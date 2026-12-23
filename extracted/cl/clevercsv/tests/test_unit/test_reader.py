@@ -11,19 +11,20 @@ import csv
 import json
 import unittest
 
+from collections.abc import Iterable
+from collections.abc import Iterator
 from io import StringIO
 
 from typing import Any
-from typing import Iterable
-from typing import Iterator
-from typing import List
 
 import clevercsv
+
+from clevercsv.dialect import SimpleDialect
 
 
 class ReaderTestCase(unittest.TestCase):
     def _read_test(
-        self, input: Iterable[str], expect: List[List[str]], **kwargs: Any
+        self, input: Iterable[str], expect: list[list[str]], **kwargs: Any
     ) -> None:
         reader = clevercsv.reader(input, **kwargs)
         result = list(reader)
@@ -83,7 +84,9 @@ class ReaderTestCase(unittest.TestCase):
             self._read_test([bigline], [[bigstring, bigstring]])
             self.assertEqual(clevercsv.field_size_limit(), size)
             clevercsv.field_size_limit(size=-1)
-            self.assertRaises(clevercsv.Error, self._read_test, [bigline], [])
+            with self.assertRaises(clevercsv.Error) as ctx:
+                self._read_test([bigline], [])
+            self.assertIn("clevercsv.field_size_limit()", str(ctx.exception))
             self.assertRaises(TypeError, clevercsv.field_size_limit, None)
             self.assertRaises(TypeError, clevercsv.field_size_limit, 1, None)
         finally:
@@ -216,6 +219,19 @@ class ReaderTestCase(unittest.TestCase):
         self.assertEqual(
             cell, [{"key": "heel_height", "value": 'Ulttra High (4"+)'}]
         )
+
+    def test_simple_dialect_not_mutated(self) -> None:
+        dialect = SimpleDialect(",", '"', "", strict=False)
+        r = clevercsv.reader(
+            ["a;b"],
+            dialect,
+            delimiter=";",
+            quotechar="'",
+            escapechar="\\",
+            strict=True,
+        )
+        self.assertEqual(list(r), [["a", "b"]])
+        self.assertEqual(dialect, SimpleDialect(",", '"', "", strict=False))
 
 
 if __name__ == "__main__":

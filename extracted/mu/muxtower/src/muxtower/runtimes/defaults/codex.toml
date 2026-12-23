@@ -66,6 +66,21 @@ option_values = [
 prompt = '^›(?!\s*\d+\.)'
 prompt_last_lines = 4
 
+[layout]
+# Its composer opens with "›" ("»" at one effort level; "!" is its shell mode, where a message would run as a command)
+# and everything under it is indented: the draft's other lines, the footer, the status line. A menu's highlighted
+# choice opens the same way, so a draft that begins "1. " cannot be told from one: then no composer is known to show.
+bottom = '[›»!]'
+under = '[ \t]|$|─{8,}[ \t]*$'
+composer = '[›»](?![ \t]*\d+\.)'
+# A dialog right under a message echoed above it: a cursor on a numbered choice, or its footer of keys.
+not_composer = '^[ \t]*[›>][ \t]*\d+\.|(?i:enter\s+(?:to\s+)?(?:submit|confirm|continue)|esc\s+(?:to\s+)?cancel)'
+# The draft's lines, then its footer: no later "›" or ">" line, indented or not (a dialog's).
+typed = '[›»](?![ \t]*\d+\.)[ \t\u00a0]?([^\n]*(?:\n[ \t]{2}[ \t]*[^\s›][^\n]*)*)(?:\n(?![ \t]*[›>])[^\n]*)*\Z'
+item = '(?:[■•◦›»⚠✔✗✘]|─+[ \t])[ \t]*\S'
+# What waits to be sent, drawn between the conversation and the composer.
+aside = '•\s+(?:Messages\s+to\s+be\s+submitted|Queued\s+follow-up\s+inputs)[^↳]*\n[ \t]+↳'
+
 [[rules]]
 # Codex asks at startup to trust hooks it does not know yet; muxtower trusts its own, so this means a
 # hook of the owner's or one Codex hashes differently. Approving continues without trusting them.
@@ -144,20 +159,25 @@ state = "plan_review"
 pattern = 'Implement\s+this\s+plan\?'
 
 [[rules]]
-# "• Working (12s • esc to interrupt)" above the composer. Only near the bottom: the conversation may
-# quote it.
+# "• Working (12s • esc to interrupt)", the last thing above the composer: the conversation may quote it. Its bullet
+# blinks (or is missing, animations off), its key can be another, and its heading is any words of the model's, with
+# parentheses too. It is one line, cut with "…" at the pane's edge, never wrapped: read when cut anywhere after a
+# number and its unit ("(2m…"); cut before, a reply cut short looks the same ("(3…"), and the rollout says that a turn
+# runs (`TurnMark`). In order: whole; cut; and with no timer ("(esc to stop)", "(esc: stop)"), whole or cut after "(esc".
+# After it only " · 1 background terminal running" and the like, and
+# under it at most what it does ("  └ …"): a reply that says the same goes on, on its line or the next.
 name = "working"
 state = "busy"
-pattern = 'esc\s+to\s+interrupt'
-last_lines = 40
+pattern = '(?m)^\S[^\n]*\((?:\d+[dhms](?: \d+[dhms])* • [^()\n]*(?:to |: ?)(?:interrupt|stop)\)(?=[ \t]*(?:$|·|…))[^\n]*|\d+[dhms](?: \d+[dhms])*(?: \d*| ?•[^()\n]*)?…[ \t]*|esc(?:(?: to |: ?)(?:interrupt|stop)\)(?=[ \t]*(?:$|·|…))[^\n]*|(?: (?:to?|to (?:i[nterup]*|s[top]*)?)?|: ?(?:i[nterup]*|s[top]*)?)?…[ \t]*))$(?!\n[ \t]*[^\s└])'
+last_item = true
 
 [[rules]]
-# Codex's red "■" lines: the turn failed (interrupting one is not a failure). Only while nothing but the
-# composer and the status line follow it (blank lines between: the viewport is not full), so a failure
-# long scrolled up does not hold a session in error.
+# Codex's red "■" lines: the turn failed (interrupting one is not a failure). Only as the last item of
+# the conversation, so one it went on from, or one quoted, holds no session in error.
 name = "error"
 state = "error"
-pattern = '(?m)^■ (?!Conversation interrupted)[^\n]*\n(?:[ \t]*\n)*(?:[^\n]*\n){0,5}[^\n]*\Z'
+pattern = '\A■\s+(?!Conversation\s+interrupted)(?P<detail>\S.*)'
+last_item = true
 
 [context]
 # What a dialog asks about, for whoever approves it away from the screen (when no hook said); only the
@@ -217,6 +237,7 @@ args = ["--dangerously-bypass-approvals-and-sandbox"]
 dangerous = true
 
 [submit]
+# `box`: only for the dialog rules, which tell a draft from a dialog by it; what is typed is read by `layout.typed`.
 # Its composer: "› " and what is typed, continued lines indented two spaces, then at most its footer: no later "›"
 # or ">" line, indented or not (a past message above a question's choices, or a dialog's, is no box; a "› 1." is a
 # choice). Typed text and an Enter right behind it can be taken for a paste and a new line (`enter_delay`): a
@@ -224,8 +245,14 @@ dangerous = true
 # The first Enter and its retry can each leave a blank line immediately above the footer rule.
 box = '^›(?![ \t]*\d+\.)[ \t\u00a0]?([^\n]*(?:\n[ \t]{2}[ \t]*[^\s›][^\n]*)*)(?:(?:\n[ \t]*){1,2}(?=\n─{8,}))?(?:\n(?![ \t]*[›>])[^\n]*){0,5}\Z'
 image = '\[Image #\d+\]'
+# A paste past 1000 characters, collapsed: its characters counted; the same size again in one draft gets " #2".
+pasted = '\[Pasted Content (?P<chars>\d+) chars\](?: #\d+)?'
 # The faint span may start with one inverse cursor glyph. A plain draft after it still counts.
 placeholder = '^(?:\x1b\[[0-9;]*m)*›(?:(?:\x1b\[[0-9;]*m)*[ \t\u00a0]+)?(?P<faint>\x1b\[.*)$'
+# Its composer takes no message: a dim "›" (questions, a server's request, setup, shutting down), whatever its hint
+# says; or, "›" as ever, the hint of a sub-agent its parent drives, which refuses all but some commands. Drawn on one
+# line, cut at the pane's edge with no mark.
+disabled = ['^([›»])', '^[›»][ \t]+(Viewing(?: sub-agent|[ a-z-]*$))']
 hook_events = ["UserPromptSubmit"]
 retry_after = 2.5
 give_up_after = 2.5
@@ -241,3 +268,31 @@ format = "toml"
 files = ["{home}/config.toml"]
 key = "model_auto_compact_token_limit"
 min_tokens = 1000
+
+[errors.codes]
+# `error.codex_error_info` of a rollout's `task_complete` (openai/codex, protocol.rs `CodexErrorInfo`, 0.145 to 0.179).
+login_required = ["unauthorized"]
+usage_limit = [
+  "usage_limit_exceeded", "session_budget_exceeded", "api_key_spend_limit_exceeded", "project_spend_limit_exceeded",
+  "organization_spend_limit_exceeded", "gateway_spend_limit_exceeded",
+]
+rate_limited = ["rate_limit_exceeded"]
+connection = [
+  "server_overloaded", "flex_unavailable", "http_connection_failed", "response_stream_connection_failed",
+  "internal_server_error", "response_stream_disconnected", "response_too_many_failed_attempts",
+]
+
+# On the screen a failure has no code.
+[[errors.text]]
+name = "signed-out"
+kind = "login_required"
+pattern = '(?i)\b(?:sign|log)\s+in\s+again\b'
+
+[[errors.text]]
+name = "usage-limit"
+kind = "usage_limit"
+pattern = '(?i)\bhit\s+your\s+usage\s+limit\b'
+resets = '(?i)\btry\s+again\s+at\s+(?P<at>(?:[A-Z][a-z]{2}\s+\d{1,2}(?:st|nd|rd|th),\s+\d{4}\s+)?\d{1,2}:\d\d\s+[AP]M)'
+resets_formats = [
+  "%b %dst, %Y %I:%M %p", "%b %dnd, %Y %I:%M %p", "%b %drd, %Y %I:%M %p", "%b %dth, %Y %I:%M %p", "%I:%M %p",
+]

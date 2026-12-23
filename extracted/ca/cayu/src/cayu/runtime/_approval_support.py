@@ -11,6 +11,7 @@ from cayu._validation import (
     copy_durable_metadata,
     copy_durable_record,
 )
+from cayu.approvals.revisions import validate_approval_revision_metadata
 from cayu.approvals.tools import (
     PendingToolApproval,
     PendingToolCallApproval,
@@ -35,6 +36,7 @@ from cayu.runtime import _resume_ledger as resume_ledger
 from cayu.runtime import _runtime_records as runtime_records
 from cayu.runtime import _tool_results as tool_results
 from cayu.runtime import _tool_round_recovery as tool_round_recovery
+from cayu.runtime._invocation_secrets import SecretResolutionScope
 from cayu.sessions import _pending_approval_reader as pending_approval_reader
 from cayu.sessions import _pending_tool_round as pending_rounds
 from cayu.sessions import _pending_tool_round_reader as pending_round_reader
@@ -238,8 +240,14 @@ def checkpoint_with_approval_resolution_intent(
     reviewed_approval_digest: str | None = None,
     pause_resolved_at: datetime | None = None,
     approved_arguments: pending_approval_reader.ApprovedToolArguments | None = None,
+    knowledge_coverage: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Set or validate one immutable decision inside an approval claim."""
+    """Set or validate one immutable decision inside an approval claim.
+
+    ``knowledge_coverage`` is the record of the doubts the approval covered
+    (``cayu.knowledge._approved_call_check``), written with a new decision only: a
+    claim that finds the decision already made keeps the record made with it.
+    """
 
     copied = _checkpoint_with_exact_pending_approval_round(
         checkpoint,
@@ -273,10 +281,71 @@ def checkpoint_with_approval_resolution_intent(
         if current.approved_arguments != approved_arguments:
             raise RuntimeError("Tool approval cannot replace its approved arguments.")
         expected = current
+    elif knowledge_coverage is not None:
+        from cayu.knowledge._approved_call_check import KNOWLEDGE_COVERAGE_CHECKPOINT_KEY
+
+        copied[KNOWLEDGE_COVERAGE_CHECKPOINT_KEY] = copy_durable_json_value(
+            dict(knowledge_coverage), "approval_resolution_knowledge"
+        )
     copied[pending_approval_reader.APPROVAL_RESOLUTION_INTENT_CHECKPOINT_KEY] = expected.model_dump(
         mode="json"
     )
     return copied
+
+
+def public_resolution_audit_fields(
+    *,
+    secret_resolution_scope: SecretResolutionScope,
+    reason: str | None,
+    metadata: dict[str, Any],
+    redactor: SecretRedactor,
+) -> dict[str, Any]:
+    """Project operator audit text only with positive static-scope evidence."""
+
+    if secret_resolution_scope != "static":
+        return {"reason": None, "metadata": {}}
+    return {
+        "reason": reason,
+        **bounded_resolution_metadata_payload(metadata, redactor=redactor),
+    }
+
+
+_MANUAL_RECOVERY_SECRET_SCOPE_UNAVAILABLE = (
+    "Externally verified tool output is unavailable because the invocation "
+    "secret scope could not be reconstructed."
+)
+
+
+def public_manual_recovery_result(
+    result: ToolResult,
+    *,
+    secret_resolution_scope: SecretResolutionScope,
+) -> ToolResult:
+    """Fail closed when recovery cannot positively prove a static secret scope."""
+
+    if secret_resolution_scope == "static":
+        return result.model_copy(deep=True)
+    return ToolResult(
+        content=_MANUAL_RECOVERY_SECRET_SCOPE_UNAVAILABLE,
+        structured={
+            "error": "invalid_tool_output",
+            "manual_recovery": True,
+            "outcome_unknown": False,
+            "reason": "invocation_secret_scope_unavailable",
+        },
+        is_error=result.is_error,
+    )
+
+
+def approval_revision_field(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Publish a declared approval revision outside the bounded audit metadata.
+
+    The request validated the declaration as digest tokens, so it carries no
+    content and is published whatever the secret scope or metadata size.
+    """
+
+    revision = validate_approval_revision_metadata(metadata)
+    return {} if revision is None else {"approval_revision": revision.model_dump(mode="json")}
 
 
 def bounded_resolution_metadata_payload(

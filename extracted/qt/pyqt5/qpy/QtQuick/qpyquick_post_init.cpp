@@ -1,6 +1,6 @@
 // This is the initialisation support code for the QtQuick module.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -34,16 +34,19 @@ void qpyquick_post_init()
 {
     // Import the Chimera helper registration functions.
     void (*register_from_qvariant_convertor)(FromQVariantConvertorFn);
+    // TODO ABI v14: Deregistration
     register_from_qvariant_convertor = (void (*)(FromQVariantConvertorFn))sipImportSymbol("pyqt5_register_from_qvariant_convertor");
     Q_ASSERT(register_from_qvariant_convertor);
     register_from_qvariant_convertor(qpyquick_from_qvariant_convertor);
 
     void (*register_to_qvariant_convertor)(ToQVariantConvertorFn);
+    // TODO ABI v14: Deregistration
     register_to_qvariant_convertor = (void (*)(ToQVariantConvertorFn))sipImportSymbol("pyqt5_register_to_qvariant_convertor");
     Q_ASSERT(register_to_qvariant_convertor);
     register_to_qvariant_convertor(qpyquick_to_qvariant_convertor);
 
     void (*register_to_qvariant_data_convertor)(ToQVariantDataConvertorFn);
+    // TODO ABI v14: Deregistration
     register_to_qvariant_data_convertor = (void (*)(ToQVariantDataConvertorFn))sipImportSymbol("pyqt5_register_to_qvariant_data_convertor");
     Q_ASSERT(register_to_qvariant_data_convertor);
     register_to_qvariant_data_convertor(qpyquick_to_qvariant_data_convertor);

@@ -1,12 +1,14 @@
 import asyncio
 import contextvars
 import json
+import uuid
 import random
 import httpx
 from functools import wraps
 from typing import Dict, Any, Optional, Type, List, Union, TypeVar, Callable, Awaitable
 from guardianhub.config.settings import settings
 from guardianhub import get_logger
+from guardianhub.privacy import PrivacyUnavailable, mask_messages
 from opentelemetry.propagate import inject
 from pydantic import BaseModel, ValidationError
 from guardianhub.clients.sovereign_base_client import SovereignBaseClient
@@ -87,6 +89,8 @@ def model_unavailable(e: Optional[BaseException]) -> bool:
         seen.add(id(e))
         if isinstance(e, NoAnswer):
             return e.unavailable
+        if isinstance(e, PrivacyUnavailable):
+            return True
         if isinstance(e, httpx.HTTPStatusError):
             return _falls_back(e) or e.response.status_code == 408
         if isinstance(e, (httpx.TransportError, ConnectionError, asyncio.TimeoutError)):
@@ -333,6 +337,16 @@ class LLMWorker(SovereignBaseClient):
             for msg in messages
         ]
 
+        # Before anything is sent or traced: identifiers are masked by Presidio. When it cannot, the caller sees what it
+        # sees when the model is down, so the work waits or is retried
+        try:
+            sanitized_messages = await mask_messages(sanitized_messages)
+        except PrivacyUnavailable as e:
+            logger.error(f"🔒 [LLM_HELD] {model_key}: not called, its text could not be masked")
+            if resolved_model is not None:
+                return _default_answer(resolved_model, f"the text could not be masked ({e})", True)
+            raise
+
         # Trace linkage goes in LiteLLM's `metadata` (its Langfuse logger reads trace_id / existing_trace_id,
         # session_id, generation_name there); raw *_trace_id keys must not reach the model server.
         langfuse_trace_id = kwargs.pop("langfuse_trace_id", None)
@@ -387,6 +401,17 @@ class LLMWorker(SovereignBaseClient):
             model_parameters={"temperature": temperature, "max_tokens": max_tokens},
             metadata={"model_group": payload["model"], "response_model": response_model_name,
                       "caller": caller.get("user")})
+        if generation is not None:
+            # The mission's trace has this call now. LiteLLM's own record goes to a trace of its own, naming the
+            # mission: with these ids it would be a second generation, and a second cost, in the mission's trace.
+            linked = payload["metadata"]
+            for key, plain in (("trace_id", "mission_trace_id"), ("session_id", "mission_session_id")):
+                value = linked.pop(key, None)
+                if value:
+                    linked[plain] = value
+            linked.pop("existing_trace_id", None)
+            # Named, not left out: without a trace_id LiteLLM takes the mission's from the traceparent header
+            linked["trace_id"] = uuid.uuid4().hex
         llm_meta: Dict[str, Any] = {}
         try:
             meta_token = LLM_CALL_META.set(llm_meta)

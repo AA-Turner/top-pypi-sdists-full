@@ -1,6 +1,6 @@
 // This implements the public API provided by PyQt to external packages.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -23,11 +23,13 @@
 
 #include "qpycore_chimera.h"
 #include "qpycore_event_handlers.h"
-#include "qpycore_objectified_strings.h"
 #include "qpycore_public_api.h"
 #include "qpycore_pyqtboundsignal.h"
 #include "qpycore_pyqtsignal.h"
+#include "qpycore_state.h"
 #include "qpycore_types.h"
+
+#include "sipAPIQtCore.h"
 
 #include <QCoreApplication>
 #include <QThread>
@@ -72,8 +74,10 @@ static void cleanup_qobject(sipSimpleWrapper *sw, void *closure)
 // instances) owned by Python.
 void pyqt5_cleanup_qobjects()
 {
+    QtCoreState *ms = get_qtcore_state();
+
     // Disable any monitoring.
-    PyQtMonitor::enabled = false;
+    ms->monitor_enabled = false;
 
     sipVisitWrappers(cleanup_qobject, QCoreApplication::instance());
 }
@@ -82,18 +86,12 @@ void pyqt5_cleanup_qobjects()
 // A replacement for PyErr_Print() that passes the exception to qFatal().
 void pyqt5_err_print()
 {
-#if PY_MAJOR_VERSION >= 3
-#define CONST_CAST(s)   s
-#else
-#define CONST_CAST(s)   const_cast<char *>(s)
-#endif
+    QtCoreState *ms = get_qtcore_state();
 
-    static bool recursing = false;
-
-    if (recursing)
+    if (ms->err_print_recursing)
         return;
 
-    recursing = true;
+    ms->err_print_recursing = true;
 
     // Save the exception in case of new exceptions raised here.
     PyObject *exception, *value, *traceback;
@@ -101,15 +99,13 @@ void pyqt5_err_print()
     PyErr_Fetch(&exception, &value, &traceback);
 
     // Get the standard exception hook.
-    static PyObject *original_hook = 0;
-
-    if (!original_hook)
-        original_hook = PySys_GetObject(CONST_CAST("__excepthook__"));
+    if (!ms->excepthook)
+        ms->excepthook = PySys_GetObject("__excepthook__");
 
     // See if the application has installed its own hook.
-    PyObject *hook = PySys_GetObject(CONST_CAST("excepthook"));
+    PyObject *hook = PySys_GetObject("excepthook");
 
-    if (hook != original_hook)
+    if (hook != ms->excepthook)
     {
         // This will invoke the application's hook.
         PyErr_Restore(exception, value, traceback);
@@ -118,28 +114,16 @@ void pyqt5_err_print()
     else
     {
         // Make sure we have the StringIO ctor.
-        static PyObject *stringio_ctor = 0;
-
-        if (!stringio_ctor)
+        if (!ms->stringio_ctor)
         {
             PyObject *io_module;
 
-#if PY_MAJOR_VERSION >= 3
             io_module = PyImport_ImportModule("io");
-#else
-            PyErr_Clear();
-            io_module = PyImport_ImportModule("cStringIO");
-
-            if (!io_module)
-            {
-                PyErr_Clear();
-                io_module = PyImport_ImportModule("StringIO");
-            }
-#endif
 
             if (io_module)
             {
-                stringio_ctor = PyObject_GetAttrString(io_module, "StringIO");
+                ms->stringio_ctor = PyObject_GetAttrString(io_module,
+                        "StringIO");
                 Py_DECREF(io_module);
             }
         }
@@ -147,13 +131,13 @@ void pyqt5_err_print()
         // Create a StringIO object and replace sys.stderr with it.
         PyObject *new_stderr = 0, *old_stderr;
 
-        if (stringio_ctor)
+        if (ms->stringio_ctor)
         {
-            old_stderr = PySys_GetObject(CONST_CAST("stderr"));
+            old_stderr = PySys_GetObject("stderr");
 
             if (old_stderr)
             {
-                new_stderr = PyObject_CallObject(stringio_ctor, NULL);
+                new_stderr = PyObject_CallObject(ms->stringio_ctor, NULL);
 
                 if (new_stderr)
                 {
@@ -161,7 +145,7 @@ void pyqt5_err_print()
                     // when it is replaced.
                     Py_INCREF(old_stderr);
 
-                    if (PySys_SetObject(CONST_CAST("stderr"), new_stderr) < 0)
+                    if (PySys_SetObject("stderr", new_stderr) < 0)
                     {
                         Py_DECREF(old_stderr);
                         Py_DECREF(new_stderr);
@@ -182,18 +166,16 @@ void pyqt5_err_print()
         if (new_stderr)
         {
             // Restore sys.stderr.
-            PySys_SetObject(CONST_CAST("stderr"), old_stderr);
+            PySys_SetObject("stderr", old_stderr);
             Py_DECREF(old_stderr);
 
             // Extract the text.
-            PyObject *text = PyObject_CallMethod(new_stderr,
-                    CONST_CAST("getvalue"), NULL);
+            PyObject *text = PyObject_CallMethod(new_stderr, "getvalue", NULL);
 
             if (text)
             {
                 // Strip the text as qFatal() likes to add a newline.
-                PyObject *stripped = PyObject_CallMethod(text,
-                        CONST_CAST("strip"), NULL);
+                PyObject *stripped = PyObject_CallMethod(text, "strip", NULL);
 
                 if (stripped)
                 {
@@ -203,8 +185,6 @@ void pyqt5_err_print()
 
                 // Encode the text using the encoding of the original
                 // sys.stderr.
-
-#if PY_MAJOR_VERSION >= 3
                 PyObject *encoding = PyObject_GetAttrString(old_stderr,
                         "encoding");
 
@@ -235,13 +215,6 @@ void pyqt5_err_print()
 
                     Py_DECREF(encoding);
                 }
-#else
-                char *buffer;
-                Py_ssize_t length;
-
-                if (PyString_AsStringAndSize(text, &buffer, &length) == 0)
-                    message = QByteArray(buffer, length);
-#endif
 
                 Py_DECREF(text);
             }
@@ -255,13 +228,19 @@ void pyqt5_err_print()
         Py_END_ALLOW_THREADS
     }
 
-    recursing = false;
+    ms->err_print_recursing = false;
 }
 
 
 // Convert a Python argv list to a conventional C argc count and argv array.
 char **pyqt5_from_argv_list(PyObject *argv_list, int &argc)
 {
+    // Ensure monitoring is enabled.  It may have been disabled if an earlier
+    // QCoreApplication instance was destroyed.  Putting it here means we don't
+    // need to export a dedicated function for QCoreApplication sub-classes to
+    // use.
+    get_qtcore_state()->monitor_enabled = true;
+
     argc = PyList_Size(argv_list);
 
     // Allocate space for two copies of the argument pointers, plus the
@@ -302,10 +281,10 @@ sipErrorState pyqt5_get_connection_parts(PyObject *slot, QObject *transmitter,
         const char *signal_signature, bool single_shot, QObject **receiver,
         QByteArray &slot_signature)
 { 
-    static QHash<QByteArray, const Chimera::Signature *> cache;
+    QtCoreState *ms = get_qtcore_state();
 
     QByteArray key(signal_signature);
-    const Chimera::Signature *parsed_signal_signature = cache.value(key);
+    const ChimeraSignature *parsed_signal_signature = ms->signature_cache.value(key);
 
     if (!parsed_signal_signature)
     {
@@ -314,7 +293,7 @@ sipErrorState pyqt5_get_connection_parts(PyObject *slot, QObject *transmitter,
         if (!parsed_signal_signature)
             return sipErrorFail;
 
-        cache.insert(key, parsed_signal_signature);
+        ms->signature_cache.insert(key, parsed_signal_signature);
     }
 
     return qpycore_get_receiver_slot_signature(slot, transmitter,
@@ -327,7 +306,9 @@ sipErrorState pyqt5_get_connection_parts(PyObject *slot, QObject *transmitter,
 sipErrorState pyqt5_get_pyqtsignal_parts(PyObject *signal,
         QObject **transmitter, QByteArray &signal_signature)
 {
-    if (PyObject_TypeCheck(signal, qpycore_pyqtBoundSignal_TypeObject))
+    QtCoreState *ms = get_qtcore_state();
+
+    if (PyObject_TypeCheck(signal, ms->pyqtBoundSignal_Type))
     {
         qpycore_pyqtBoundSignal *bs = (qpycore_pyqtBoundSignal *)signal;
 
@@ -348,8 +329,13 @@ sipErrorState pyqt5_get_pyqtslot_parts(PyObject *slot, QObject **receiver,
     PyObject *py_receiver, *decorations;
     int is_err;
     void *qobj;
-    Chimera::Signature *sig;
+    ChimeraSignature *sig;
     sipMethodDef slot_m;
+
+    PyObject *dunder_pyqtsignature = PyUnicode_InternFromString(
+            "__pyqtSignature__");
+    if (!dunder_pyqtsignature)
+        return sipErrorFail;
 
     // Get the QObject.
     if (!sipGetMethod(slot, &slot_m))
@@ -370,17 +356,18 @@ sipErrorState pyqt5_get_pyqtslot_parts(PyObject *slot, QObject **receiver,
     *receiver = reinterpret_cast<QObject *>(qobj);
 
     // Get the decoration.
-    decorations = PyObject_GetAttr(slot, qpycore_dunder_pyqtsignature);
-
+    decorations = PyObject_GetAttr(slot, dunder_pyqtsignature);
     if (!decorations)
         goto bad_callable;
 
     // Use the first one ignoring any others.
-    sig = Chimera::Signature::fromPyObject(PyList_GetItem(decorations, 0));
+    sig = ChimeraSignature::fromPyObject(PyList_GetItem(decorations, 0));
     Py_DECREF(decorations);
 
     slot_signature = sig->signature;
     slot_signature.prepend('1');
+
+    Py_DECREF(dunder_pyqtsignature);
 
     return sipErrorNone;
 
@@ -388,6 +375,8 @@ bad_callable:
     PyErr_SetString(PyExc_TypeError,
             "callable must be a method of a QtCore.QObject instance decorated "
             "by QtCore.pyqtSlot");
+
+    Py_DECREF(dunder_pyqtsignature);
 
     return sipErrorFail;
 }
@@ -397,9 +386,10 @@ bad_callable:
 sipErrorState pyqt5_get_signal_signature(PyObject *signal,
         const QObject *transmitter, QByteArray &signal_signature)
 {
+    QtCoreState *ms = get_qtcore_state();
     qpycore_pyqtSignal *ps;
 
-    if (PyObject_TypeCheck(signal, qpycore_pyqtBoundSignal_TypeObject))
+    if (PyObject_TypeCheck(signal, ms->pyqtBoundSignal_Type))
     {
         qpycore_pyqtBoundSignal *bs = (qpycore_pyqtBoundSignal *)signal;
 
@@ -412,7 +402,7 @@ sipErrorState pyqt5_get_signal_signature(PyObject *signal,
 
         ps = bs->unbound_signal;
     }
-    else if (PyObject_TypeCheck(signal, qpycore_pyqtSignal_TypeObject))
+    else if (PyObject_TypeCheck(signal, ms->pyqtSignal_Type))
     {
         ps = (qpycore_pyqtSignal *)signal;
     }
@@ -431,7 +421,9 @@ sipErrorState pyqt5_get_signal_signature(PyObject *signal,
 void pyqt5_register_from_qvariant_convertor(
         bool (*convertor)(const QVariant &, PyObject **))
 {
-    Chimera::registeredFromQVariantConvertors.append(convertor);
+    QtCoreState *ms = get_qtcore_state();
+
+    ms->registeredFromQVariantConvertors.append(convertor);
 }
 
 
@@ -439,7 +431,9 @@ void pyqt5_register_from_qvariant_convertor(
 void pyqt5_register_to_qvariant_convertor(
         bool (*convertor)(PyObject *, QVariant &, bool *))
 {
-    Chimera::registeredToQVariantConvertors.append(convertor);
+    QtCoreState *ms = get_qtcore_state();
+
+    ms->registeredToQVariantConvertors.append(convertor);
 }
 
 
@@ -448,7 +442,9 @@ void pyqt5_register_to_qvariant_convertor(
 void pyqt5_register_to_qvariant_data_convertor(
         bool (*convertor)(PyObject *, void *, int, bool *))
 {
-    Chimera::registeredToQVariantDataConvertors.append(convertor);
+    QtCoreState *ms = get_qtcore_state();
+
+    ms->registeredToQVariantDataConvertors.append(convertor);
 }
 
 

@@ -520,21 +520,6 @@ class BetaThetaTerminalStub(object):
                 request_serializer=v3grpc_dot_endpoints__pb2.FutureSnapshotMarketValueRequest.SerializeToString,
                 response_deserializer=endpoints__pb2.ResponseData.FromString,
                 _registered_method=True)
-        self.GetFutureFlatFileTradeBbo = channel.unary_stream(
-                '/BetaEndpoints.BetaThetaTerminal/GetFutureFlatFileTradeBbo',
-                request_serializer=v3grpc_dot_endpoints__pb2.FutureFlatFileTradeBboRequest.SerializeToString,
-                response_deserializer=endpoints__pb2.ResponseData.FromString,
-                _registered_method=True)
-        self.GetFutureFlatFileEod = channel.unary_stream(
-                '/BetaEndpoints.BetaThetaTerminal/GetFutureFlatFileEod',
-                request_serializer=v3grpc_dot_endpoints__pb2.FutureFlatFileEodRequest.SerializeToString,
-                response_deserializer=endpoints__pb2.ResponseData.FromString,
-                _registered_method=True)
-        self.GetFutureFlatFileBbo = channel.unary_stream(
-                '/BetaEndpoints.BetaThetaTerminal/GetFutureFlatFileBbo',
-                request_serializer=v3grpc_dot_endpoints__pb2.FutureFlatFileBboRequest.SerializeToString,
-                response_deserializer=endpoints__pb2.ResponseData.FromString,
-                _registered_method=True)
 
 
 class BetaThetaTerminalServicer(object):
@@ -1122,24 +1107,6 @@ class BetaThetaTerminalServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def GetFutureFlatFileTradeBbo(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def GetFutureFlatFileEod(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def GetFutureFlatFileBbo(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
 
 def add_BetaThetaTerminalServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -1626,21 +1593,6 @@ def add_BetaThetaTerminalServicer_to_server(servicer, server):
             'GetFutureSnapshotMarketValue': grpc.unary_stream_rpc_method_handler(
                     servicer.GetFutureSnapshotMarketValue,
                     request_deserializer=v3grpc_dot_endpoints__pb2.FutureSnapshotMarketValueRequest.FromString,
-                    response_serializer=endpoints__pb2.ResponseData.SerializeToString,
-            ),
-            'GetFutureFlatFileTradeBbo': grpc.unary_stream_rpc_method_handler(
-                    servicer.GetFutureFlatFileTradeBbo,
-                    request_deserializer=v3grpc_dot_endpoints__pb2.FutureFlatFileTradeBboRequest.FromString,
-                    response_serializer=endpoints__pb2.ResponseData.SerializeToString,
-            ),
-            'GetFutureFlatFileEod': grpc.unary_stream_rpc_method_handler(
-                    servicer.GetFutureFlatFileEod,
-                    request_deserializer=v3grpc_dot_endpoints__pb2.FutureFlatFileEodRequest.FromString,
-                    response_serializer=endpoints__pb2.ResponseData.SerializeToString,
-            ),
-            'GetFutureFlatFileBbo': grpc.unary_stream_rpc_method_handler(
-                    servicer.GetFutureFlatFileBbo,
-                    request_deserializer=v3grpc_dot_endpoints__pb2.FutureFlatFileBboRequest.FromString,
                     response_serializer=endpoints__pb2.ResponseData.SerializeToString,
             ),
     }
@@ -4262,87 +4214,6 @@ class BetaThetaTerminal(object):
             target,
             '/BetaEndpoints.BetaThetaTerminal/GetFutureSnapshotMarketValue',
             v3grpc_dot_endpoints__pb2.FutureSnapshotMarketValueRequest.SerializeToString,
-            endpoints__pb2.ResponseData.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def GetFutureFlatFileTradeBbo(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_stream(
-            request,
-            target,
-            '/BetaEndpoints.BetaThetaTerminal/GetFutureFlatFileTradeBbo',
-            v3grpc_dot_endpoints__pb2.FutureFlatFileTradeBboRequest.SerializeToString,
-            endpoints__pb2.ResponseData.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def GetFutureFlatFileEod(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_stream(
-            request,
-            target,
-            '/BetaEndpoints.BetaThetaTerminal/GetFutureFlatFileEod',
-            v3grpc_dot_endpoints__pb2.FutureFlatFileEodRequest.SerializeToString,
-            endpoints__pb2.ResponseData.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def GetFutureFlatFileBbo(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_stream(
-            request,
-            target,
-            '/BetaEndpoints.BetaThetaTerminal/GetFutureFlatFileBbo',
-            v3grpc_dot_endpoints__pb2.FutureFlatFileBboRequest.SerializeToString,
             endpoints__pb2.ResponseData.FromString,
             options,
             channel_credentials,

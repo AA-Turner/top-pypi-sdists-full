@@ -1,3 +1,4 @@
+use super::tests::write_list;
 use super::*;
 use std::collections::HashSet;
 use tempfile::NamedTempFile;
@@ -5,6 +6,34 @@ use tempfile::NamedTempFile;
 fn spelling(rank: u64) -> String {
     use base64::{Engine, engine::general_purpose::STANDARD};
     STANDARD.encode(&rank.to_be_bytes()[2..])
+}
+
+#[test]
+fn image_search_handles_both_sides_of_the_direct_offset_limit() {
+    const LAST: u64 = (1 << 48) - 1;
+    let key = |rank: u64| {
+        let mut bytes = KeyBytes::default();
+        bytes[..PREFIX_BYTES].copy_from_slice(&rank.to_be_bytes()[2..]);
+        bytes
+    };
+    for &width in Width::ALL {
+        let bytes = width.bytes();
+        let spell = |rank| BASE64.encode(&key(rank)[..bytes]);
+        // Adjacent low ranks fill one bucket. LAST occupies a sparse block.
+        for n in [480, 481] {
+            let keys = (0..n).chain([LAST]).map(key);
+            let image = IdListImage::from_sorted(width, n as usize + 1, keys).unwrap();
+            assert_eq!(
+                image.packed_ef_section().is_some(),
+                width == Width::Bits48 && n == 480
+            );
+            assert!(image.contains(&spell(0)));
+            assert!(image.contains(&spell(LAST)));
+            assert_eq!(image.contains(&spell(480)), n == 481);
+            assert!(!image.contains(""));
+            assert!(!image.contains(&BASE64.encode(vec![0; bytes + 1])));
+        }
+    }
 }
 
 #[test]
@@ -61,7 +90,7 @@ fn ef_base_handles_skew_bounds_arbitrary_strings_and_borrowed_iteration() {
     assert!(m.contains("AAAAAAAA"));
     assert!(m.all_image_keys(
         |key| orig.contains(std::str::from_utf8(&key).unwrap()),
-        |key| orig.contains(key),
+        |key| orig.contains(key.as_ref()),
     ));
     assert!(m.iter_keys.get().is_none());
     let mut cursor = 0;

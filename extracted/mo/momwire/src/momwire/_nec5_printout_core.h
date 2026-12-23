@@ -56,6 +56,7 @@
 // byte.
 #pragma once
 
+#include <algorithm>
 #include "_mw_core.h"
 #include "_nec5_seam_core.h"
 
@@ -252,6 +253,14 @@ struct ElementCurrents {
     std::vector<cd> moment, delta;
 };
 
+// `_element_currents.FAR_GAUSS_T` / `FAR_GAUSS_W` (momwire#1664): the far
+// field's 4-point Gauss-Legendre rule on [0, 1], the same numbers.
+constexpr int FAR_GAUSS_POINTS = 4;
+constexpr double FAR_GAUSS_T[FAR_GAUSS_POINTS] = {0.06943184420297371, 0.33000947820757187,
+                                                  0.6699905217924281, 0.9305681557970262};
+constexpr double FAR_GAUSS_W[FAR_GAUSS_POINTS] = {0.17392742256872679, 0.3260725774312732,
+                                                  0.3260725774312732, 0.17392742256872679};
+
 // One caller's wire as `element_currents` walks it (momwire#1042): its
 // polyline (n_points, 3) and per-edge counts -- a dropped copy's are its
 // twin's, reversed when it runs the other way -- and its solved index (-1:
@@ -269,7 +278,27 @@ class CurrentSampler {
     virtual ~CurrentSampler() = default;
     virtual std::vector<cd> at(std::size_t w, const WireWalk &ww,
                                const std::vector<double> &arcs) const = 0;
+    // The far field's halved segments of walk wire `w` (momwire#1664,
+    // `_far_halved`): its mesh segments, by index along the wire, that the
+    // basis breaks at the centre (feed_break's fed segment), so
+    // `far_gauss_elements` integrates each half on its own. None by default.
+    virtual std::vector<int64_t> halved(std::size_t w, const WireWalk &ww) const {
+        (void)w;
+        (void)ww;
+        return {};
+    }
 };
+
+// `BSplineSolver._far_halved` for one solved wire (momwire#1664): the knots
+// feed_break inserted (`inserted_knots`, indices into its `arc_at_knot`) as
+// the caller's segments they halve. The i-th inserted knot, at solved index
+// k, is the centre of caller segment k - i - 1.
+inline std::vector<int64_t> far_halved_of(std::vector<int64_t> inserted) {
+    std::sort(inserted.begin(), inserted.end());
+    std::vector<int64_t> out;
+    for (std::size_t i = 0; i < inserted.size(); i++) out.push_back(inserted[i] - static_cast<int64_t>(i) - 1);
+    return out;
+}
 
 // The run half's questions of one basis' constructed solver
 // (`compute_port_solution` and the readouts `_finish`, `_pattern` and
@@ -305,6 +334,13 @@ class PrintoutEngine {
     // its expansion. `knots` is `currents_at_knots(coeffs)`.
     virtual std::unique_ptr<CurrentSampler> sampler(const Prepared &p, const std::vector<cd> &coeffs,
                                                     const std::vector<std::vector<cd>> &knots) const = 0;
+    // Whether `solver.far_elements` integrates the current along each
+    // segment (`_far_integrates`, momwire#1664): a basis whose current
+    // curves inside one. razor2p's is linear, and keeps the trapezoid.
+    virtual bool far_integrates(const Prepared &p) const {
+        (void)p;
+        return false;
+    }
     // `solver.wire_loss_power(coeffs, omega)[0]`.
     virtual double wire_loss_power(const Prepared &p, const std::vector<cd> &coeffs,
                                    double omega) const = 0;
@@ -381,6 +417,10 @@ struct PatternBlock {
 struct FarCliff {
     int mode = 3;
     double edge_distance = 0, height = 0, eps_r2 = 0, sigma2 = 0;
+    // `cliff_mid` (momwire#1664): per far source, its mesh segment's
+    // midpoint, which the medium is picked by (NEC's rule is per segment);
+    // null when the sources are the segments' own midpoints.
+    const std::vector<double> *seg_mid = nullptr;
 };
 // `ground`: 0 free space, 1 a perfect ground, 2 a finite one (the Fresnel
 // image, `eps_r` / `sigma`). `cliff`, when given over a ground, reflects the
@@ -417,6 +457,12 @@ std::vector<double> near_grid(const Request &rq);
 // `element_currents(coeffs, subdiv)` over a walk and a basis' sampler.
 ElementCurrents element_currents_sub(const std::vector<WireWalk> &walk, const CurrentSampler &sampler,
                                      int64_t subdiv);
+// `far_elements(coeffs, segment_mids=...)` for a basis that integrates
+// (momwire#1664): the Gauss sources' (n, 3) points and moments over a walk
+// and a sampler, and (`seg_mid`, when given) per source its segment's
+// midpoint.
+void far_gauss_elements(const std::vector<WireWalk> &walk, const CurrentSampler &sampler,
+                        std::vector<double> &mid, std::vector<cd> &moment, std::vector<double> *seg_mid = nullptr);
 // `near_field_at` + `near_field_block` at `points` (`near_grid(rq)`) over
 // `element_currents(coeffs, subdiv=8)`: `ground` 0 free space, 1 a perfect
 // ground's image, 2 the composing (Sommerfeld) ground, whose eps~ is

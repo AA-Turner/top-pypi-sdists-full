@@ -376,6 +376,10 @@ class Machine(BaseModel):
     """How to reach a Windows machine over RDP: host, port, user, whether RDP
     is on and whether a password was set. None for any other machine. Never a
     password; see :class:`MachineRdp`."""
+    failure_reason: str | None = None
+    """Why the machine is ``failed``: a sentence from the step that failed it,
+    such as ``"the create failed: ..."``. None when it isn't failed, when no
+    reason was given, or from a server that predates it."""
     delete_at: datetime | None = None
     """When the platform will permanently delete this machine, whatever state
     it is in. None = no delete-after timer. Set, extend or clear it with

@@ -22,6 +22,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, cast
 
 from .cdp import CDPSession, acquire_shared_browser_ref, release_shared_browser_ref
+from .cleanup import await_cleanup
 from ..cookies import BrowserConfig
 from .. import debug
 
@@ -336,6 +337,9 @@ class CDPTab:
 
     def __init__(self, session: CDPSession) -> None:
         self._session = session
+        # Set by CDPBrowser.get: deregister from the wrapper's tab list so
+        # stop() does not close an already-closed tab a second time.
+        self._on_close: Optional[Callable[[], None]] = None
         # Expose cdp shim for providers that do ``page.send(cdp.network.enable())``
         self.cdp = _CdpShim
 
@@ -352,7 +356,12 @@ class CDPTab:
 
     async def close(self) -> None:
         """Close this tab."""
-        await self._session.close()
+        try:
+            await await_cleanup(self._session.close())
+        finally:
+            if self._on_close is not None:
+                on_close, self._on_close = self._on_close, None
+                on_close()
 
     # -- evaluation -------------------------------------------------------
 
@@ -638,23 +647,31 @@ class CDPBrowser:
         await session.start()
         tab = CDPTab(session)
         self._tabs.append(tab)
+        tab._on_close = lambda: self._tabs.remove(tab) if tab in self._tabs else None
         try:
             if url and url != "about:blank":
                 await tab.get(url)
         except BaseException:
-            self._tabs.remove(tab)
             await tab.close()
             raise
         return tab
 
     async def stop(self) -> None:
-        """Close all tabs and release the shared browser reference."""
-        for tab in list(self._tabs):
-            try:
-                await tab.close()
-            except Exception:
-                pass
-        self._tabs.clear()
+        """Close all tabs and release the shared browser reference.
+
+        Shielded from caller cancellation and every tab is attempted:
+        a cancellation (or one failing tab) must not leave the remaining
+        tabs' references held, or the idle timer never starts (#3604).
+        """
+        async def _close_all() -> None:
+            for tab in list(self._tabs):
+                try:
+                    await tab.close()
+                except Exception:
+                    pass
+            self._tabs.clear()
+
+        await await_cleanup(_close_all())
 
 
 class _BrowserCookies:

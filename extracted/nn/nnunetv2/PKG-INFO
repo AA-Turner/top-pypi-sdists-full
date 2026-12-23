@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: nnunetv2
-Version: 2.9.0
+Version: 2.9.2
 Summary: nnU-Net is a framework for out-of-the box image segmentation.
 Author: Helmholtz Imaging Applied Computer Vision Lab
 Author-email: Fabian Isensee <f.isensee@dkfz-heidelberg.de>
@@ -223,7 +223,7 @@ Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: torch!=2.9.*,>=2.1.2
 Requires-Dist: acvl-utils<0.3,>=0.2.8
-Requires-Dist: dynamic-network-architectures<0.5,>=0.4.4
+Requires-Dist: dynamic-network-architectures<0.5,>=0.4.5
 Requires-Dist: tqdm
 Requires-Dist: scipy
 Requires-Dist: batchgenerators>=0.25.6
@@ -246,7 +246,7 @@ Requires-Dist: blosc2>=4.15.0
 Requires-Dist: safetensors>=0.7.0
 Requires-Dist: huggingface_hub>=0.34
 Requires-Dist: pyyaml
-Requires-Dist: timm>=1.0
+Requires-Dist: timm>=1.0.25
 Provides-Extra: dev
 Requires-Dist: pre-commit; extra == "dev"
 Provides-Extra: intel-macos

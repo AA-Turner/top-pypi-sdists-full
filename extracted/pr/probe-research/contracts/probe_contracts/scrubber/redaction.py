@@ -15,7 +15,7 @@ import io
 import itertools
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Generator, Iterator
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -233,24 +233,82 @@ def scrub_string(value: str, *, _depth: int = 0) -> str:
 
 def _scrub_string(value: str, *, _depth: int = 0) -> str:
     """`scrub_string` without the cache."""
-    from .credential_scan.credential_scan import redact
+    loop = _ScrubLoop()
+    return loop.run(_scrub_steps(loop, value, depth=_depth, is_whole=_depth > 0))
 
+
+#: One text's scrub as a generator: it yields the scrub of a nested value and is sent the result.
+_Steps = Generator["_Steps", str, str]
+
+
+class _ScrubLoop:
+    """Runs a scrub and its nested values off a list: `a:b:c:...` is a value in a value, one per link,
+    and as calls a 330-jar classpath ran out of stack.
+
+    Each link reads the rest of the chain again, so past `free_levels` links it stops once `limit`
+    characters are read, and the rest is hidden.
+    """
+
+    def __init__(
+        self, *, free_levels: int = 500, limit: int = 24_000_000, unchanged: set[str] | None = None
+    ) -> None:
+        self.free_levels = free_levels  # more than ever fitted as calls, so no text that did is cut
+        self.limit = limit
+        self.read = 0
+        self.is_cut = False
+        #: Values already read and left unchanged: a text repeats them, and its other views hold most of them again.
+        self.unchanged: set[str] = set() if unchanged is None else unchanged
+        self._stack: list[_Steps] = []
+
+    def run(self, steps: _Steps) -> str:
+        self._stack.append(steps)
+        result = None
+        while self._stack:
+            try:
+                nested = self._stack[-1].send(result)
+            except StopIteration as done:
+                self._stack.pop()
+                result = done.value
+            else:
+                self._stack.append(nested)
+                result = None
+        return result
+
+    def can_read(self, nested: str) -> bool:
+        self.read += len(nested)
+        if len(self._stack) > self.free_levels and self.read > self.limit:
+            self.is_cut = True
+            return False
+        return True
+
+    def remember_unchanged(self, nested: str) -> None:
+        if self.read <= self.limit:  # bounds the memory too
+            self.unchanged.add(nested)
+
+
+def _scrub_steps(loop: _ScrubLoop, value: str, *, depth: int = 0, is_whole: bool = False) -> _Steps:
+    """`scrub_string`, step by step. `is_whole`: an encoded credential hides the text, never its lines alone."""
     # Inspect the original credential before ordinary scrubbing can remove
     # its prefix and leave a NUL-separated suffix behind. The inspection view
     # is never returned. Recursive JSON/encoded-text inspection uses this too.
     if "\x00" in value:
         view = value.replace("\x00", "")
-        if scrub_string(view, _depth=_depth) != view:
+        if (yield _scrub_steps(loop, view, depth=depth, is_whole=True)) != view:
             return "<redacted>"
 
     if _ENCODED_ESCAPE.search(value):
-        if _depth >= 4:
+        if depth >= 4:
             raise ValueError("encoded content exceeds scrubber nesting limit")
         decoded = _decode_escapes(value)
-        if decoded != value and scrub_string(decoded, _depth=_depth + 1) != decoded:
-            # Preserve benign encoded strings byte-for-byte; a changed decoded
-            # view proves this entire encoded value contains a credential.
-            return "<redacted>"
+        already_read = loop.read
+        clean = yield _scrub_steps(loop, decoded, depth=depth + 1, is_whole=True)
+        if clean != decoded:
+            # A changed decoded view proves the text holds a credential. Benign encoded text goes on.
+            if is_whole:
+                return "<redacted>"
+            limit = 3 * len(value) + 2 * (loop.read - already_read)
+            return _hide_encoded_lines(value, decoded, clean, functools.partial(
+                _ScrubLoop, free_levels=0, limit=limit, unchanged=loop.unchanged))
 
     # Parse embedded serialized objects so key context survives JSON escaping.
     if value.lstrip().startswith(("{", "[")):
@@ -263,14 +321,122 @@ def _scrub_string(value: str, *, _depth: int = 0) -> str:
             if clean != decoded:
                 return json.dumps(clean, ensure_ascii=False)
             return value  # Every semantic leaf was inspected; retain formatting.
+    clean = yield from _scrub_prose(loop, value, functools.partial(_scrub_steps, loop, is_whole=is_whole))
+    if is_whole and clean == value:
+        loop.remember_unchanged(value)
+    return clean
+
+
+def _scrub_prose(
+    loop: _ScrubLoop, value: str, scrub_nested: Callable[[str], _Steps], *, should_decode: bool = True
+) -> _Steps:
+    """The regex passes over one text. `scrub_nested` scrubs the value of an ordinary `key: value`."""
+    from .credential_scan.credential_scan import scan
+    from .credential_scan.events import _replaced
+
     scrubbed = _EMBEDDED_URL.sub(lambda m: _scrub_url(m.group(0)), value)
     scrubbed = _AUTH_VALUE.sub(lambda m: m.group(1) + "<redacted>", scrubbed)
-    scrubbed, _ = redact(scrubbed)
-    scrubbed = _KEYED_VALUE.sub(_keyed, scrubbed)
+    scrubbed, _ = _replaced(scrubbed, scan(scrubbed, _decode=should_decode))
+    out: list[str] = []
+    cursor = 0
+    # `search`, not `finditer`: a waiting iterator keeps ~200 bytes per character it matched, at every link.
+    while (match := _KEYED_VALUE.search(scrubbed, cursor)) is not None:
+        if is_sensitive_key(match.group("key")):
+            out += scrubbed[cursor:match.start()], _keyed(match)
+        else:
+            nested = match.group("value")
+            out.append(scrubbed[cursor:match.start("value")])
+            if nested in loop.unchanged:
+                out.append(nested)
+            else:
+                out.append((yield scrub_nested(nested)) if loop.can_read(nested) else "<redacted>")
+        cursor = match.end()
+    out.append(scrubbed[cursor:])
     # Keep existing SDK vendor-prefix coverage, including short synthetic/test
     # credentials. Never use a global entropy sweep: UUIDs and model vocabulary
     # are content, not evidence of a secret.
-    return _TOKEN_PREFIXED.sub("<redacted>", scrubbed)
+    return _TOKEN_PREFIXED.sub("<redacted>", "".join(out))
+
+
+def _hide_encoded_lines(value: str, decoded: str, clean: str, make_loop: Callable[[], _ScrubLoop]) -> str:
+    """`value`, whose escape view `decoded` scrubs to `clean`, with its credentials hidden.
+
+    One readable as written costs its line what it costs in a text with no escapes; one that shows
+    only once decoded, or spans lines, costs the whole text. So every line kept is one the decoded
+    scan kept too. A changed line with an escape goes whole: the cut may have left a piece. No pass
+    adds a newline, so equal counts mean the lines pair up. `make_loop` bounds each further reading:
+    a text whose escapes break up a long chain costs far more as written than decoded.
+    """
+    from .credential_scan.decoding import _ENCODED_CHAR
+
+    if "\n" not in value or _is_json(value):
+        return "<redacted>"
+    if len(value) > 1.5 * len(decoded):
+        return "<redacted>"  # mostly escapes: reading it as written costs several times the decoded read
+    count = value.count("\n")
+    if decoded.count("\n") != count or clean.count("\n") != count:
+        return "<redacted>"
+    views = [(decoded, clean)]
+    loops = [make_loop(), make_loop()]
+    try:
+        written = loops[0].run(_scrub_as_written(loops[0], value))
+        # The key-name passes never decode `\\xNN`, so `clean` can miss `password\\x3d...`.
+        fully_decoded = _decode_all(decoded)
+        if fully_decoded != decoded:
+            views.append((fully_decoded, loops[1].run(_scrub_steps(loops[1], fully_decoded, is_whole=True))))
+    except ValueError:  # nested too deep, or a lone surrogate in a link only this view holds
+        return "<redacted>"
+    if any(loop.is_cut for loop in loops) or any(text.count("\n") != count for text in (written, *views[-1])):
+        return "<redacted>"
+    kept = io.StringIO()
+    pairs = (zip(_read_lines(view), _read_lines(scrubbed), strict=True) for view, scrubbed in views)
+    for line, scrubbed, *seen in zip(_read_lines(value), _read_lines(written), *pairs, strict=True):
+        has_escape = _ENCODED_CHAR.search(line) is not None
+        for before, after in seen:
+            if before != after and (scrubbed == line if has_escape else scrubbed != after):
+                return "<redacted>"
+        kept.write("<redacted>" + "\n" * line.endswith("\n") if has_escape and scrubbed != line else scrubbed)
+    return kept.getvalue()
+
+
+def _scrub_as_written(loop: _ScrubLoop, value: str) -> _Steps:
+    """The regex passes with nothing decoded, nested values included."""
+    clean = yield from _scrub_prose(loop, value, functools.partial(_scrub_as_written, loop), should_decode=False)
+    if clean == value:
+        loop.remember_unchanged(value)
+    return clean
+
+
+def _decode_all(text: str) -> str:
+    """The text with `%XX`, `\\uXXXX` and `\\xNN` decoded, however nested, and without NULs (they split words)."""
+    for _ in range(6):
+        decoded = _HEX_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), _decode_escapes(text)).replace("\x00", "")
+        if decoded == text:
+            return text
+        text = decoded
+    raise ValueError("encoded content exceeds scrubber nesting limit")
+
+
+def _read_lines(text: str) -> Iterator[str]:
+    """Each line with its newline, one at a time: a list of short lines takes 20 times the text's memory."""
+    start = 0
+    while (end := text.find("\n", start) + 1):
+        yield text[start:end]
+        start = end
+    yield text[start:]
+
+
+def _is_json(value: str) -> bool:
+    """Whether the text is one JSON document: its keys reach values on other lines."""
+    if not value.lstrip().startswith(("{", "[")):
+        return False
+    try:
+        json.loads(value)
+    except RecursionError:
+        return True  # too deep to say: the caller hides it
+    except ValueError:
+        return False
+    return True
 
 
 _scrub_string_cached = functools.lru_cache(maxsize=SCRUB_CACHE_SIZE)(lambda value: _scrub_string(value))
@@ -720,6 +886,7 @@ _TOKEN_PREFIXED = re.compile(
 #: `KEY=VALUE`, `KEY: VALUE`, `'KEY': 'VALUE'` where KEY reads as a secret.
 _ENCODED_ESCAPE = re.compile(r"%[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}")
 _UNICODE_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
+_HEX_ESCAPE = re.compile(r"\\x([0-9a-fA-F]{2})")
 _AUTH_VALUE = re.compile(
     r"(?i)(\bauthorization[\"']?\s*[:=]\s*[\"']?(?:Bearer|Basic)\s+)"
     r"([^\s\"'<>;,]+)"

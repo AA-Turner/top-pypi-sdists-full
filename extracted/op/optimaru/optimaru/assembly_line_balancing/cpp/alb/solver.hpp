@@ -4,7 +4,7 @@
 #include <utility>
 
 #include "alb/model/domain.hpp"
-#include "optimaru/score/decomposed_objective.hpp"
+#include "optimaru/score/calculation/decomposed_objective.hpp"
 #include "optimaru/solution/editor.hpp"
 #include "optimaru/solver_config.hpp"
 
@@ -13,7 +13,7 @@ namespace alb {
 // Thin domain-side wrapper around the generic engine in core/optimaru/: it
 // runs the domain construction (a first fit, see
 // construction.hpp), freezes the station value range, wires up the
-// incremental score calculator and the domain's own move (CloseStationMove)
+// default constraint assembly and the domain's own move (CloseStationMove)
 // and value recommender, and delegates the search to
 // optimaru::Solver<AssemblyLineBalancingProblem> (late acceptance + adaptive
 // ruin-and-recreate on top of the built-in change / swap moves).

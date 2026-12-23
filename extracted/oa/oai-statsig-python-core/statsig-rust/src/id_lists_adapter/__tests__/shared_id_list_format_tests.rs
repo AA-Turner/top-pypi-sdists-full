@@ -1,12 +1,56 @@
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::sync::Arc;
 
-use super::shared_id_list_format::{
-    HEADER_LEN, IdListImage, digest, stable_hash, write_list, write_list_with_format,
+use super::{
+    EMPTY, HEADER_LEN, IdListImage, ImageBytes, digest, fingerprint, invalid, stable_hash,
+    write_list_with_format,
 };
-use super::{IdList, IdListIds, IdListMetadata, IdListUpdate};
+use crate::id_lists_adapter::{IdList, IdListIds, IdListMetadata, IdListUpdate};
+
+impl IdListImage {
+    /// Verifies the writer's semantic invariants in construction tests.
+    pub(super) fn validate_membership(&self) -> io::Result<()> {
+        for (table, is_inline) in [(self.inline, true), (self.other, false)] {
+            for slot in 0..table.capacity {
+                let control = self.map[table.controls + slot];
+                if control == EMPTY {
+                    continue;
+                }
+                let value = self.slot_bytes(table, slot, is_inline);
+                if control != fingerprint(stable_hash(value), is_inline) {
+                    return Err(invalid("ID-list fingerprint does not match its key"));
+                }
+                if self.find_slot(table, value, is_inline) != Some(slot) {
+                    return Err(invalid("duplicate or unreachable ID-list hash entry"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::id_lists_adapter) fn has_cached_iter_keys(&self) -> bool {
+        self.iter_keys.get().is_some()
+    }
+
+    pub(in crate::id_lists_adapter) fn is_compact(&self) -> bool {
+        self.ef.is_some()
+    }
+
+    pub(in crate::id_lists_adapter) fn is_mapped(&self) -> bool {
+        matches!(self.map, ImageBytes::Mapped(_))
+    }
+}
+
+pub(in crate::id_lists_adapter) fn write_list(
+    file: &mut File,
+    namespace: &[u8; 32],
+    name: &str,
+    ids: &IdListIds,
+) -> io::Result<String> {
+    write_list_with_format(file, namespace, name, ids, false)
+}
 
 fn mapped_ids(ids: &IdListIds) -> IdListIds {
     let namespace = digest(b"round-trip-fixture");

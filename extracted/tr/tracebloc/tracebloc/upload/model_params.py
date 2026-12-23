@@ -221,6 +221,9 @@ def check_failure(
         # Any other failure: the handler's ``failure_reason``, if it set one.
         reason = getattr(model_check, "failure_reason", None)
         detail = f" Reason: {reason}" if reason else ""
+        if getattr(model_check, "request_sent", True) is False:
+            # Refused on this machine: the server was never asked.
+            return ModelValidationError(f"'{model_name}' failed its model checks.{detail}")
         return ModelValidationError(
             f"'{model_name}' upload failed: "
             f"server did not return a model id.{detail}"

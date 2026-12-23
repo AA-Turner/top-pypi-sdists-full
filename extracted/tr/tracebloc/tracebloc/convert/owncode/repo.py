@@ -15,7 +15,7 @@ import tempfile
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from tracebloc.convert.interfaces import (
     ConversionInput,
@@ -32,16 +32,19 @@ from tracebloc.convert.owncode.checkpoint import (
     WEIGHT_SUFFIXES,
     Checkpoint,
     load,
+    refuse_lone_weights,
     refuse_no_source,
     strip,
 )
 from tracebloc.convert.owncode.generate import returns_structure
+from tracebloc.convert.owncode.head import last_head
 from tracebloc.convert.owncode.model_class import ClassIndex, choose
+from tracebloc.convert.owncode.returns import returned_layers
+from tracebloc.convert.owncode.stored import ACCESS_HOOKS, ClassMembers, decorated
 from tracebloc.convert.owncode.source_tree import (
     RUN_DIRS,
     SKIPPED_DIRS,
     SourceTree,
-    dotted,
 )
 from tracebloc.utils.constants import Framework
 
@@ -75,8 +78,18 @@ def _modified(path: Path) -> float:
         return float("-inf")
 
 
+def _beside(root: Path) -> list[Path]:
+    """A lone ``.py``'s weights: the files beside it, never below it."""
+    return _ranked(
+        sorted(p for p in root.iterdir() if p.is_file() and p.suffix in WEIGHT_SUFFIXES)
+    )
+
+
 def _checkpoint_files(root: Path, tree: SourceTree) -> list[Path]:
-    files = tree.files(WEIGHT_SUFFIXES, skipped=SKIPPED_DIRS - RUN_DIRS)
+    return _ranked(tree.files(WEIGHT_SUFFIXES, skipped=SKIPPED_DIRS - RUN_DIRS))
+
+
+def _ranked(files: list[Path]) -> list[Path]:
     best = [p for p in files if p.name.startswith("best")]
     last = [p for p in files if p.name.startswith("last")]
     rest = sorted(
@@ -107,9 +120,7 @@ def unpack(path: Path) -> Path:
     if path.suffix in NO_SOURCE_SUFFIXES:
         raise refuse_no_source(path.name, "holds a compiled model with no source")
     if path.is_file() and path.suffix in WEIGHT_SUFFIXES:
-        raise refuse_no_source(
-            path.name, "is weights without the code that defines them"
-        )
+        raise refuse_lone_weights(path)
     return _extract(path) if path.suffix == ".zip" else path
 
 
@@ -124,24 +135,37 @@ def prepare(path: Path) -> tuple[Path, SourceTree, str | None]:
 def read_checkpoint(
     root: Path, tree: SourceTree, single: bool
 ) -> tuple[Checkpoint | None, list[str]]:
-    files = [] if single else _checkpoint_files(root, tree)
+    files = _beside(root) if single else _checkpoint_files(root, tree)
     if not files:
         return None, []
     tried: list[str] = []
+    pickled: ConversionRefusedError | None = None
+    skipped: list[str] = []
     for chosen in files:
         relative = chosen.relative_to(root).as_posix()
         try:
             checkpoint = load(chosen, relative)
         except ConversionRefusedError as error:
+            # A pickled file gives way to a readable sibling like any other
+            # unreadable one; it is refused only when nothing else loads.
             if "holds pickled Python objects" in error.message:
-                raise
-            tried.append(error.message)
+                pickled = pickled or error
+                skipped.append(relative)
+            else:
+                tried.append(error.message)
             continue
         others = [p.relative_to(root).as_posix() for p in files if p is not chosen]
         notes: list[str] = []
         if others:
             notes.append(f"weights read from {relative}, not {', '.join(others)}")
+        if skipped:
+            notes.append(
+                f"{', '.join(skipped)} holds pickled Python objects, which are "
+                "never unpickled, so its weights were not used"
+            )
         return checkpoint, notes
+    if pickled is not None:
+        raise pickled
     raise none_readable(tried)
 
 
@@ -226,7 +250,12 @@ def class_state(
     ``known`` are values that outrank ``sources``: a live object's own record.
     """
     model = index.classes[key]
-    params = args.parameters(index.method(key, "__init__"))
+    methods = class_methods(index, key)
+    init = methods.get("__init__")  # the definition Python binds, as every helper is read
+    params = args.parameters(init)
+    forward = methods.get("forward")
+    returned = returned_layers(forward)
+    class_count, layer = args.class_count_parameter(init, returned, methods)
     values: dict[str, SourcedValue] = {}
     defaults: dict[str, SourcedValue] = {}
     for param in params:
@@ -239,7 +268,17 @@ def class_state(
             defaults[param.name] = SourcedValue(
                 default, Provenance(ValueSource.DEFAULT, f"{model.name}.__init__")
             )
-    forward = index.method(key, "forward")
+    trained = _trained_rows(weights, layer)  # only a layer the count sizes
+    default = defaults.get(class_count or "")
+    # The weights' count is recorded where the constructor would build another.
+    if (
+        class_count
+        and class_count not in values
+        and trained is not None
+        and (default is None or default.value != trained.value)
+    ):
+        values[class_count] = trained
+        defaults.pop(class_count, None)
     return {
         "tree": tree,
         "roots": ((model.module.name, model.name),),
@@ -257,25 +296,146 @@ def class_state(
         "stem": stem,
         "proof": proof,
         "entry_detail": model.module.relative,
+        "class_count": class_count,
         "trained_classes": sources.first(args.CLASS_COUNT_PARAMETERS),
-        "return_heads": returned_layers(forward),
+        "return_heads": returned,
     }
 
 
-def returned_layers(forward: Any) -> tuple[str, ...]:
-    """The ``self.<layer>`` whose call ``forward`` returns (a tuple's first item)."""
-    found: set[str] = set()
-    for node in ast.walk(forward) if forward is not None else ():
-        if not isinstance(node, ast.Return) or node.value is None:
+def _class_level(body: list[ast.stmt]) -> list[ast.stmt]:
+    """The statements a class body runs, through a class-level ``if``, ``try``,
+    ``with`` or loop, in order."""
+    found: list[ast.stmt] = []
+    for stmt in body:
+        if isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith)):
+            found += _class_level(stmt.body) + _class_level(getattr(stmt, "orelse", []))
+        elif isinstance(stmt, (ast.Try, ast.TryStar)):
+            found += _class_level(stmt.body)
+            for handler in stmt.handlers:
+                found += _class_level(handler.body)
+            found += _class_level(stmt.orelse) + _class_level(stmt.finalbody)
+        else:
+            found.append(stmt)
+    return found
+
+
+def _readable(value: ast.expr | None) -> bool:
+    try:
+        ast.literal_eval(value)  # type: ignore[arg-type]
+    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+        return False
+    return True
+
+
+def _binds_names(body: list[ast.stmt]) -> bool:
+    """Whether a class body binds a name through a loop or ``with`` target, an
+    exception name or a walrus, none of which :func:`_members` follows."""
+    stack: list[ast.AST] = list(body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
             continue
-        value = node.value
-        if isinstance(value, ast.Tuple) and value.elts:
-            value = value.elts[0]
-        if isinstance(value, ast.Call):
-            parts = dotted(value.func)
-            if parts and len(parts) == 2 and parts[0] == "self":
-                found.add(parts[1])
-    return tuple(sorted(found))
+        if (
+            isinstance(node, (ast.For, ast.AsyncFor, ast.NamedExpr))
+            or (isinstance(node, ast.ExceptHandler) and node.name)
+            or (
+                isinstance(node, (ast.With, ast.AsyncWith))
+                and any(item.optional_vars for item in node.items)
+            )
+        ):
+            return True
+        stack.extend(ast.iter_child_nodes(node))
+    return False
+
+
+def _members(members: ClassMembers, body: list[ast.stmt]) -> dict[str, ast.FunctionDef]:
+    """One class body's methods, the last definition of each name (the one
+    Python binds), with what it assigns recorded on ``members``. The class is left
+    ``opaque`` when the body binds a name in a way that cannot be followed: a name
+    defined twice or under a class-level branch (which one runs depends on the
+    branch), an access hook, a
+    decorated method, or any statement other than a ``def``, ``class``, assignment
+    or bare expression (``import``, ``match``, ``del``, a loop or ``with`` target)."""
+    own: dict[str, ast.FunctionDef] = {}
+    top = {id(s) for s in body}
+    for stmt in _class_level(body):
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            method = cast("ast.FunctionDef", stmt)
+            # A def under a class-level ``if``/``try``/loop may not run, so the
+            # one Python binds is the base's when the branch is not taken.
+            if (
+                id(stmt) not in top
+                or stmt.name in own
+                or stmt.name in ACCESS_HOOKS
+                or decorated(method)
+            ):
+                members.opaque = True
+            own[stmt.name] = method
+        elif isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+            members.attributes.update(
+                n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name)
+            )
+            if stmt.value is not None and not _readable(stmt.value):
+                members.opaque = True
+        elif isinstance(stmt, ast.ClassDef):
+            members.attributes.add(stmt.name)
+        elif not isinstance(stmt, (ast.Expr, ast.Pass)):
+            members.opaque = True
+    if _binds_names(body):
+        members.opaque = True
+    return own
+
+
+def class_methods(index: ClassIndex, key: str) -> ClassMembers:
+    """Every method ``key`` has, its own and its local bases', depth first as
+    :meth:`ClassIndex.method` resolves a name, the nearest definition under its
+    name. A definition it overrides is kept too, as ``<name>@<base>``, since
+    ``super().<name>()`` runs it: an inherited helper is read like the class's own.
+    A class decorator, or an overridden name under several local bases (where Python's
+    order may differ from this one), leaves the class ``opaque``.
+    ``async def`` and a def under a class-level ``if`` or ``try`` count, and what
+    the bodies assign is recorded (:class:`ClassMembers`)."""
+    found = ClassMembers()
+    seen: set[str] = set()
+    forked = False
+
+    def visit(current: str) -> None:
+        nonlocal forked
+        if current in seen:
+            return
+        seen.add(current)
+        node = index.classes[current].node
+        if index.foreign_bases(current) or node.decorator_list:
+            found.opaque = True  # an unreadable base or a class decorator can rewrite any member
+        if len(index.local_bases(current)) > 1:
+            forked = True
+        for name, stmt in _members(found, node.body).items():
+            if name not in found:
+                found[name] = stmt
+            else:
+                found.setdefault(f"{name}@{current}", stmt)
+        for base in index.local_bases(current):
+            visit(base)
+
+    visit(key)
+    if forked and any("@" in name for name in found):
+        found.opaque = True  # multiple bases: Python's order may bind another definition
+    return found
+
+
+def _trained_rows(weights: Any, layer: str | None) -> SourcedValue | None:
+    """The class count the weights were trained for: the rows of ``layer``'s
+    last 2-D weight, the one ``forward`` returns or the class count sizes."""
+    if not weights or layer is None:
+        return None
+    path = last_head(weights, None, under=layer)
+    if path is None:
+        return None
+    rows = int(weights[f"{path}.weight"].shape[0])
+    return SourcedValue(
+        rows, Provenance(ValueSource.MODEL, f"the weights' {path}.weight ({rows} rows)")
+    )
 
 
 def forward_required(forward: Any) -> tuple[str, ...]:

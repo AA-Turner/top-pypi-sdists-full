@@ -121,15 +121,17 @@ def not_signed_in(t: str) -> str:
 # a card switched on and never signed in read "Not set up" on the page while triage and the agents were told they could reach it, and a
 # failing card read "connection ✓" in the data-source picker. `state` decides; the API sends it (State) and every surface reads that.
 # A card with no sign-in of its own is on once it is switched on: the catalogue's `keyless` cards (a local folder, a free public feed),
-# a keyless or borrowed-sign-in API read (apireads, the page's `bare`), and an `mcp` card - each agent CLI signs in to that (remotemcp).
+# a keyless or borrowed-sign-in API read (apireads, the page's `bare`), excluding MCP servers whose terminal login is separate.
 def keyless(t: str) -> bool:
     from . import apireads
     s, c = apireads.table().get(t), by_type(t) or {}
     borrowed = s and s.get('auth') in apireads.SIGN_INS and s.get('auth') != 'oauth' and not s.get('key')     # another card's sign-in
-    return bool(c.get('keyless') or c.get('mcp') or (s and (s.get('keyless') or borrowed)))
+    return bool(c.get('keyless') or (s and (s.get('keyless') or borrowed)))
 def signed_in(c: dict, srcs=()) -> bool:
     "A card that is on and holds what it needs to reach its system - a card switched on and never signed in is not (the walks, 2026-11-18)."
     if not c.get('Active'): return False
+    if (by_type(c.get('Type')) or {}).get('mcp'):
+        return bool(c.get('HasSecret') or c.get('Secret'))
     try: cfg = json.loads(c.get('ConfigJson') or '{}') or {}
     except (TypeError, ValueError): cfg = {}
     return bool(c.get('HasSecret') or c.get('LastSyncAt') or c.get('Secret') or (isinstance(cfg, dict) and cfg.get('google_refresh_token'))
@@ -217,9 +219,12 @@ def site_card(host) -> dict | None:
     h = str(host or '').lower().rstrip('.')
     return next((c for c in cards() for d in c.get('hosts') or [] if h == d or h.endswith('.' + d)), None)
 def actions(t: str) -> list: return list((by_type(t) or {}).get('actions') or [])
-def action_for(tool: str) -> dict | None:
-    "The declared act a run_tool on `tool` is, with the card it belongs to - None for a tool no card sets up for a press."
-    return next(({**a, 'card': c['type']} for c in cards() for a in c.get('actions') or [] if a.get('tool') == tool), None) if tool else None
+def action_for(tool: str, p: dict = None) -> dict | None:
+    """The declared act a run_tool on `tool` is, with the card it belongs to - None for a tool no card sets up for a press. A poll (`p`) carries
+    its question and choices too: an ordinary post has no such boxes, on its card or in what it takes."""
+    act = next(({**a, 'card': c['type']} for c in cards() for a in c.get('actions') or [] if a.get('tool') == tool), None) if tool else None
+    if act and act.get('poll') and 'poll_question' in (p or {}): act['fields'] = [act['fields'][0], *act['poll'], *act['fields'][1:]]
+    return act
 def field(act: dict, key: str) -> dict | None: return next((f for f in (act or {}).get('fields') or [] if f['key'] == key), None)
 # A FIELD IS GIVEN BY THE NAME THAT SAYS WHAT IT TAKES (walk 25, 2026-11-26: a LinkedIn post carries a picture or a video, and the field its
 # agent was told to put the video in was `image`): `as` is that name - what an agent is told and gives - and `key` what the card keeps. The
@@ -235,7 +240,8 @@ def carries(act: dict) -> str:
     n = next((f['max'] for f in act.get('fields') or () if f['type'] == 'text' and f.get('max')), None)
     pic = next((f for f in act.get('fields') or () if f['type'] == 'image'), None)
     media = f"one picture or video in `{given(pic)}`" if takes_video(act) else f"one picture in `{given(pic)}`, no video" if pic else 'no picture or video'
-    return f"Carries {f'text up to {n} characters' if n else 'text'} and {media}."
+    poll = ' Or a native poll: `propose` with `poll` {question, options, duration} - 2-4 options, no media, SEVEN_DAYS unless given.' if act.get('poll') else ''
+    return f"Carries {f'text up to {n} characters' if n else 'text'} and {media}." + poll
 def keyed(act: dict, p: dict) -> dict:
     "`p` with each field given by its `as` name kept under its key - one given by the key stands."
     names = {f['as']: f['key'] for f in (act or {}).get('fields') or [] if f.get('as')}
@@ -290,7 +296,7 @@ def label_of(f: dict, v) -> str:
 def with_defaults(p: dict, conf: dict) -> dict:
     """An agent's proposal, its unnamed choices filled: the connection's own default (`default_<key>` on its card, set under Connections),
     else the catalogue's. What the agent named stays - the card shows the result, and the owner may change it before pressing."""
-    act = action_for((p or {}).get('type'))
+    act = action_for((p or {}).get('type'), p)
     if not act: return p
     mine = lambda f: (conf or {}).get(f'default_{f["key"]}')
     fill = {f['key']: mine(f) if mine(f) not in (None, '') and choice_ok(f, mine(f)) else f.get('default') for f in act['fields'] if f.get('setting') or f.get('default')}
@@ -301,7 +307,7 @@ def owner_edits(p: dict, fields: dict) -> dict:
     """The owner's changes on the card, at the press: only the fields its act declares editable (never the tool, the connection or a path) -
     a choice only among its own values, a line of words (a title, labels) as he left it. Anything else is refused, not dropped - the owner
     pressed for what the card said."""
-    act = action_for((p or {}).get('type'))
+    act = action_for((p or {}).get('type'), p)
     if not fields: return p
     if not act: raise ValueError('this step has no card to change it on')
     out = dict(p)

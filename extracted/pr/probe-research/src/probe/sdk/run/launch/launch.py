@@ -28,6 +28,7 @@ from typing import Any
 
 # scanning disabled: from .redaction import _MODEL_TOKEN_KEYS, is_sensitive_key, scrub_string
 from ...redaction import _MODEL_TOKEN_KEYS
+from .program import get_absolute_folder
 
 LAUNCH_SCHEMA = "probe.launch/1"
 
@@ -197,11 +198,11 @@ def process_identity(
     # field, never the slot. `os.getcwd()` raises FileNotFoundError when the
     # launch directory has been unlinked underneath the process -- a scratch
     # mount cleaned mid-job, a container dir replaced -- and an explicit relative
-    # `cwd` does NOT dodge it, because `abspath` calls `getcwd()` itself to
-    # resolve one. Unguarded, that lands as `missing: [launch_process]` exactly
+    # `cwd` does NOT dodge it, because resolving one calls `getcwd()` itself.
+    # Unguarded, that lands as `missing: [launch_process]` exactly
     # like the /proc parse did.
     try:
-        info["cwd"] = os.path.abspath(cwd or os.getcwd())
+        info["cwd"] = get_absolute_folder(cwd or os.getcwd())
     except OSError as exc:
         errors.append(f"cwd: {exc}")
         if cwd:

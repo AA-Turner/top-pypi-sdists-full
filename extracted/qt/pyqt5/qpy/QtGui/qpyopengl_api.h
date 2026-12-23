@@ -1,6 +1,6 @@
 // This defines the OpenGL related API provided by this library.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -42,8 +42,8 @@ void qpyopengl_init();
 const GLfloat *qpyopengl_attribute_array(PyObject *values, PyObject *shader,
         PyObject *key, int *tsize, sipErrorState *estate);
 const void *qpyopengl_uniform_value_array(PyObject *values, PyObject *shader,
-        PyObject *key, const sipTypeDef **array_type, int *array_len,
-        int *tsize, sipErrorState *estate);
+        PyObject *key, sipTypeID *array_type, int *array_len, int *tsize,
+        sipErrorState *estate);
 
 #if QT_VERSION >= 0x050100
 // Support for QOpenGLContext.versionFunctions().

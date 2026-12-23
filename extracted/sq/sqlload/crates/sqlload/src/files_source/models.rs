@@ -165,6 +165,8 @@ pub struct FilesRead {
     /// Time and timestamp columns read at nanoseconds, as the files hold them, where the destination keeps them.
     pub nanos: Vec<String>,
     pub batch_rows: usize,
+    /// The warning for new files below a `delete_insert`'s range that the load leaves out, as a day that arrived late would be; `None` when there are none.
+    pub late_warning: Option<String>,
 }
 
 /// One batch's Parquet footers by store key (`StoredFile::store_key`), read once; a file missing here has its footer read when it is.
@@ -214,6 +216,8 @@ pub struct FileSelection<'a> {
     pub paths: &'a PathValues,
     pub from: Option<&'a str>,
     pub to: Option<&'a str>,
+    /// `cursor_start` as cursor text: a new file before it is left out on purpose, never refused.
+    pub cursor_start: Option<&'a str>,
 }
 
 /// One Parquet file's footer: its Arrow schema and its metadata (row groups and statistics).
@@ -451,6 +455,8 @@ pub struct FilesEncoding {
     pub record: Option<String>,
     /// Which of a JSON record's fields holding objects load as one column per key, `<field>__<key>` (none when a `transform` runs, whose output flattens instead).
     pub flatten: Flatten,
+    /// The table's pinned column types, under which files whose types differ load as the pin when it holds both.
+    pub pinned: BTreeMap<String, ColumnType>,
 }
 
 /// A files source's `pattern`: a glob over each file's path below `path`, `*` within one name and `**` across folders.

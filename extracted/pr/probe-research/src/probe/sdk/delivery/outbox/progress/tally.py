@@ -51,6 +51,8 @@ class RunCount:
     #: Best-effort writes still in line (`held.is_best_effort`): waited for, never a reason to raise;
     #: one set aside after a failure is not counted at all.
     best_effort: int = 0
+    #: A finished run's log copies in line or held (`ops.is_after_finish`): counted nowhere else, waited for by nothing.
+    after_finish: int = 0
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ class _OpFacts:
     #: A big-file dead letter its run's landing still requeues (`multipart.is_resent_when_its_run_lands`): not
     #: counted (multipart writes never hold the result), only listed for a caller that waits for every file.
     is_resent_when_run_lands: bool = False
+    is_after_finish: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,6 +122,8 @@ class QueueTally:
             lanes_held = held_lanes(base)
             for relative, field_name in _FOLDERS:
                 for facts in self._read_folder(base / relative, should_recheck=relative in _LETTER_FOLDERS):
+                    if facts.is_after_finish and field_name == "failed":
+                        continue  # nothing waits for it, dead letter or not
                     if field_name == "failed":
                         counts.setdefault(facts.run_ref, RunCount()).dead_letters += 1
                         if not facts.blocking:
@@ -126,6 +131,11 @@ class QueueTally:
                                 writes.append(UnsentWrite("failed", facts, str(base)))
                             continue
                     if _is_superseded(facts, min_epochs):
+                        continue
+                    if facts.is_after_finish:
+                        if field_name in ("pending", "held"):
+                            counts.setdefault(facts.run_ref, RunCount()).after_finish += 1
+                            queued += field_name == "pending"  # still work for the worker
                         continue
                     if field_name in ("failed", "discarded") and facts.is_final:
                         if facts.blocking and (not facts.is_stale_epoch or _has_floor(facts, min_epochs)):
@@ -225,7 +235,7 @@ class QueueTally:
             ref, _size_of(op), op.get("blocking", True) is not False, _lane_of(op), is_best_effort(op),
             _write_epoch_of(op), is_final_letter(op, error), is_stale_epoch_letter(error), bool(op.get(KEY_EXPIRED_KEY)),
             name, anchor, bool(upload) and _is_checkpoint_upload(upload), _get_petname_service(op, ref, anchor),
-            _is_resent_when_run_lands(op),
+            _is_resent_when_run_lands(op), is_after_finish(op),
         )
 
     def _count_waiting(self, queue: Any, counts: dict, writes: list[UnsentWrite] | None = None) -> int:
@@ -322,7 +332,7 @@ def _size_of(op: dict) -> int:
 
 
 from probe.sdk.delivery.ops.ops import _write_epoch_of  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import KEY_EXPIRED_KEY, _lane_of  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import KEY_EXPIRED_KEY, _lane_of, is_after_finish  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.failures.discards import is_final_letter, is_stale_epoch_letter  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.foundation.durable.durable import read_plain_file  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.spill.spill import read_spilled  # noqa: E402 -- pieces need each other; the front door loads this one first

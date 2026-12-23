@@ -1,6 +1,4 @@
 # -*- coding: utf-8 -*-
-# pyright: reportArgumentType=error, reportIndexIssue=error, reportOperatorIssue=error
-# pyright: reportGeneralTypeIssues=error, reportAttributeAccessIssue=error
 """
 Prepare PDF output and publish serialized PDFs to filesystem paths.
 
@@ -27,6 +25,7 @@ from pypdf.generic import (
     FloatObject,
     IndirectObject,
     NameObject,
+    NumberObject,
     StreamObject,
 )
 
@@ -36,17 +35,19 @@ from .constants import (
     AS,
     COMB,
     DR,
+    ENCODING_CODECS,
     MULTILINE,
+    PASSWORD,
     XFA,
     AcroForm,
     Annots,
     BBox,
     D,
     Encoding,
+    ExtGState,
     Fields,
     Font,
     Form,
-    MacRomanEncoding,
     N,
     Off,
     Q,
@@ -55,9 +56,9 @@ from .constants import (
     Subtype,
     Type,
     V,
-    WinAnsiEncoding,
     XObject,
 )
+from .content_section import font_operations
 from .encryption import use_encryption
 from .errors import OutputOSError
 from .field_graph import FieldGraph
@@ -71,14 +72,15 @@ from .patterns import (
     decode_text_stream,
     get_field_rect,
     get_selected_option,
-    get_text_field_style,
+    get_shown_appearance,
     get_widget_field,
     get_widget_type,
+    has_format_action,
     is_state_name,
     parse_alignment,
     resolve_inherited_entry,
 )
-from .pikepdf_adapter import generate_appearances
+from .pikepdf_adapter import Position, generate_appearances
 from .pypdf_adapter import (
     add_object,
     edit_pdf,
@@ -90,9 +92,7 @@ from .pypdf_adapter import (
 )
 from .utils import is_appearance_dictionary
 
-# the Python codecs of the font encodings qpdf draws generated appearances in;
-# it draws in ASCII with a font of any other encoding
-GENERATOR_ENCODINGS = {WinAnsiEncoding: "cp1252", MacRomanEncoding: "mac_roman"}
+_FieldKey = tuple[int, int] | tuple[int]
 
 
 def write_path(dest: str | bytes | os.PathLike, content: bytes) -> None:
@@ -152,16 +152,19 @@ def appearance_streams_handler(pdf: bytes, generate_appearance_streams: bool) ->
     2. Setting the /NeedAppearances flag in the AcroForm dictionary, which asks
        PDF viewers to generate appearance streams for form fields.
     3. Generating appearance streams with pikepdf if `generate_appearance_streams`
-       is True. `generate_appearances` restores the original values of
-       text streams and checkboxes without `/AP` after generation. Then
-       `_remove_unsupported_appearances` removes appearances that the generator
-       cannot draw correctly so PDF viewers draw those fields instead.
+       is True. `generate_appearances` draws the text fields and dropdowns
+       whose appearance is missing or shows other text than
+       `_get_shown_text` reads, such as the ones filling changed, and keeps
+       the other appearances. Then `_remove_unsupported_appearances`
+       removes the ones qpdf drew that it cannot draw correctly, so PDF
+       viewers draw those fields instead.
 
     The result can be reused while caching is enabled.
 
     Args:
         pdf (bytes): The PDF file content as a bytes stream.
-        generate_appearance_streams (bool): Whether to explicitly generate appearance streams for all form fields.
+        generate_appearance_streams (bool): Whether to generate the appearance
+            streams of the text fields and dropdowns that need one.
 
     Returns:
         bytes: The modified PDF content as a bytes stream.
@@ -176,51 +179,112 @@ def appearance_streams_handler(pdf: bytes, generate_appearance_streams: bool) ->
         del acroform[XFA]
 
     writer.set_need_appearances_writer()
+    shown = _get_shown_texts(writer) if generate_appearance_streams else {}
 
     result = write_pdf(writer)
 
     if generate_appearance_streams:
-        result = _remove_unsupported_appearances(generate_appearances(result))
+        result = _remove_unsupported_appearances(*generate_appearances(result, shown))
 
     return result
 
 
-def _remove_unsupported_appearances(pdf: bytes) -> bytes:
+def _get_shown_texts(writer: PdfWriter) -> Dict[Position, Optional[str]]:
     """
-    Removes generated appearances that don't show what a field shows.
+    Reads displayed text by position, skipping password fields.
 
-    qpdf, which generates appearance streams for pikepdf, draws a text field
-    or dropdown on a single line, aligned left, with its value (`/V`) encoded
-    as its font's `/Encoding` names, `/WinAnsiEncoding` or
-    `/MacRomanEncoding`, or else as ASCII, writing `?` for a character the
-    encoding doesn't have. So a text field or dropdown loses its appearance
-    when it is centered or right aligned, including by the AcroForm's
-    default, when it is a multiline or comb text field, when its value has
-    such a character, or when it is a dropdown whose selected option, as
-    `get_selected_option` reads it, has another displayed text than its
-    value. PDF viewers then draw
-    it from its value, as after a fill without generated appearances.
+    Args:
+        writer (PdfWriter): The PDF.
+
+    Returns:
+        Dict[Position, Optional[str]]: The text `_get_shown_text` reads for
+            each widget, by its page's index and its index in the page's
+            `/Annots`.
+    """
+    shown = {}
+    for page_index, page in enumerate(writer.pages):
+        for index, annot in enumerate(get_array(page, Annots)):
+            widget = annot.get_object()
+            if isinstance(widget, DictionaryObject):
+                _type = get_widget_type(widget)
+                # A password mask cannot be compared with the stored value.
+                if _type is Text and check_field_flag(widget, PASSWORD):
+                    continue
+                if _type in (Text, Dropdown):
+                    shown[(page_index, index)] = _get_shown_text(widget, _type)
+    return shown
+
+
+def _get_shown_text(widget: DictionaryObject, _type: type) -> Optional[str]:
+    """
+    Reads the text that a text field or dropdown widget shows.
+
+    This is a text field's value (`/V`), or a dropdown's selected option's
+    displayed text, as `get_selected_option` reads it, or its value when no
+    option matches. A field without a value shows no text, unless it has a
+    format action and shows an appearance stream, as `get_shown_appearance`
+    gets it, which can show the placeholder that the action gives an empty
+    value.
+
+    Args:
+        widget (DictionaryObject): The widget annotation.
+        _type (type): The widget's middleware type, `Text` or `Dropdown`.
+
+    Returns:
+        Optional[str]: The text, or None when it isn't known: for a field with
+            a format or keystroke action, as `has_format_action` describes,
+            except an empty one that shows no appearance stream, and a value
+            that isn't text, such as a stream that can't be decoded.
+    """
+    value = _resolve_entry(widget, V, None)
+    if _type is Text and isinstance(value, StreamObject):
+        value = decode_text_stream(value)
+        if not isinstance(value, str):
+            return None
+    option = get_selected_option(widget) if _type is Dropdown else None
+    if option is None and value in (None, ""):
+        # a format action can show a placeholder, which a stream keeps
+        if get_shown_appearance(widget) is not None and has_format_action(widget):
+            return None
+        return ""
+    if has_format_action(widget):
+        return None
+    if option is not None:
+        return option.display
+    return value if isinstance(value, str) else None
+
+
+def _remove_unsupported_appearances(pdf: bytes, drawn: frozenset[Position]) -> bytes:
+    """
+    Removes appearances that qpdf drew incorrectly so viewers can redraw them.
+
+    qpdf draws text fields and dropdowns on one line, aligned left. Viewers
+    redraw multiline and comb fields, centered or right-aligned text, and
+    dropdowns whose drawn text differs from the selected label. They also
+    redraw text drawn without a usable font or in a font that cannot encode it.
+    Only appearances generated by qpdf are checked.
 
     Args:
         pdf (bytes): The PDF with generated appearance streams.
+        drawn (frozenset[Position]): The positions of the widgets qpdf drew,
+            as `generate_appearances` returns them.
 
     Returns:
         bytes: The PDF without those appearances, or `pdf` when no widget
             loses one.
     """
+    if not drawn:
+        return pdf
+
     writer = edit_pdf(pdf)
     acroform = get_dictionary(writer.root_object, AcroForm)
     removed = False
-    for page in writer.pages:
-        for annot in get_array(page, Annots):
-            widget = annot.get_object()
-            if (
-                isinstance(widget, DictionaryObject)
-                and AP in widget
-                and not _can_generator_draw(widget, acroform)
-            ):
-                del widget[AP]
-                removed = True
+    for page_index, index in drawn:
+        widget = get_array(writer.pages[page_index], Annots)[index].get_object()
+        # pages can share a widget, whose appearance is then removed once
+        if AP in widget and not _can_generator_draw(widget, acroform):
+            del widget[AP]
+            removed = True
 
     if not removed:
         return pdf
@@ -232,7 +296,7 @@ def _can_generator_draw(
     widget: DictionaryObject, acroform: Optional[DictionaryObject]
 ) -> bool:
     """
-    Checks whether qpdf's appearance of a widget shows what the field shows.
+    Checks whether qpdf's appearance of a widget shows what its field shows.
 
     Args:
         widget (DictionaryObject): The widget annotation, with the appearance
@@ -240,14 +304,11 @@ def _can_generator_draw(
         acroform (Optional[DictionaryObject]): The AcroForm dictionary, or None.
 
     Returns:
-        bool: False for a text field or dropdown that
-            `_remove_unsupported_appearances` removes the appearance of, and
-            True for any other widget.
+        bool: False for a widget that `_remove_unsupported_appearances`
+            removes the appearance of, and True otherwise.
     """
-    _type = get_widget_type(widget)
-    if _type not in (Text, Dropdown):
-        return True
-
+    # qpdf draws only text fields and dropdowns, as `_get_shown_texts` finds them
+    _type = cast("type", get_widget_type(widget))
     multiline_or_comb = _type is Text and (
         check_field_flag(widget, MULTILINE) or check_field_flag(widget, COMB)
     )
@@ -270,20 +331,26 @@ def _can_generator_draw_value(
         acroform (Optional[DictionaryObject]): The AcroForm dictionary, or None.
 
     Returns:
-        bool: False for a value with a character the font's encoding doesn't
-            have, or a dropdown whose selected option has another displayed
-            text than its value, and True otherwise.
+        bool: False for a missing font, a character the font's encoding
+            doesn't have, or a dropdown whose selected option has another
+            displayed text than the drawn text, and True otherwise.
     """
+    encoding = _get_generator_encoding(widget, acroform)
+    if encoding is None:
+        return False
     value = _resolve_entry(widget, V, None)
     if _type is Text and isinstance(value, StreamObject):
         value = decode_text_stream(value)
     if not isinstance(value, str):
         return True
-    option = get_selected_option(widget) if _type is Dropdown else None
-    if option is not None and option.display != value:
-        return False
+    if _type is Dropdown:
+        shown = _get_shown_text(widget, _type)
+        value = value if shown is None else shown
+        option = get_selected_option(widget)
+        if option is not None and option.display != value:
+            return False
     try:
-        value.encode(_get_generator_encoding(widget, acroform))
+        value.encode(encoding)
     except UnicodeEncodeError:
         return False
 
@@ -292,13 +359,17 @@ def _can_generator_draw_value(
 
 def _get_generator_encoding(
     widget: DictionaryObject, acroform: Optional[DictionaryObject]
-) -> str:
+) -> Optional[str]:
     """
     Gets the Python codec of the encoding qpdf drew a widget's value in.
 
-    The font is the one the default appearance (`/DA`) names, looked up in
-    the generated appearance's resources and then in the AcroForm's default
-    resources (`/DR`), as qpdf looks it up.
+    Follow the font from the start of the appearance through graphics state
+    saves and restores. A `Tf` selects a font from the appearance or the
+    AcroForm's default resources. A `gs` can set a font directly.
+
+    qpdf encodes the value using the last `Tf` in the section, even if
+    `Q` restores a different font. Without a `Tf` it uses ASCII. Only
+    accept ASCII when the encoding and the active font disagree.
 
     Args:
         widget (DictionaryObject): The widget annotation, with the appearance
@@ -306,27 +377,161 @@ def _get_generator_encoding(
         acroform (Optional[DictionaryObject]): The AcroForm dictionary, or None.
 
     Returns:
-        str: `cp1252` for `/WinAnsiEncoding`, `mac_roman` for
-            `/MacRomanEncoding`, and `ascii` otherwise.
+        Optional[str]: None without a text draw or a usable font, `cp1252` for
+            `/WinAnsiEncoding`, `mac_roman` for `/MacRomanEncoding`, and
+            `ascii` otherwise.
     """
-    font_name = get_text_field_style(widget, acroform).font
-    appearance = get_dictionary(widget, AP)
-    stream = get_dictionary(appearance, N) if appearance is not None else None
-    for owner, key in ((stream, Resources), (acroform, DR)):
-        resources = get_dictionary(owner, key) if owner is not None else None
-        fonts = get_dictionary(resources, Font) if resources is not None else None
-        for name, font in (fonts or {}).items():
-            # pypdf decodes escapes in names, which the /DA keeps
-            if NameObject(name).renumber().decode() == font_name:
-                font = font.get_object()
-                encoding = (
-                    get_entry(font, Encoding)
-                    if isinstance(font, DictionaryObject)
-                    else None
-                )
-                return GENERATOR_ENCODINGS.get(str(encoding), "ascii")
+    resources, content = _read_shown_appearance(widget)
+    defaults = get_dictionary(acroform, DR) if acroform is not None else None
+    active_codec = None
+    qpdf_codec = "ascii"
+    saved: list[Optional[str]] = []
+    for operator, operand in font_operations(content):
+        if operator == b"Tj":
+            return _get_drawn_codec(active_codec, qpdf_codec)
+        if operator == b"q":
+            saved.append(active_codec)
+        elif operator == b"Q":
+            active_codec = saved.pop() if saved else active_codec
+        elif operator == b"BMC":
+            qpdf_codec = "ascii"
+        elif operator == b"Tf":
+            active_codec = _font_codec(_find_font(resources, defaults, operand))
+            qpdf_codec = active_codec or "ascii"
+        else:
+            active_codec = _get_state_codec(resources, operand, active_codec)
+    return None
 
-    return "ascii"
+
+def _find_font(
+    resources: Optional[DictionaryObject],
+    defaults: Optional[DictionaryObject],
+    operand: bytes,
+) -> Optional[DictionaryObject]:
+    """
+    Finds the font a `Tf` selects.
+
+    Args:
+        resources (Optional[DictionaryObject]): The stream's resources.
+        defaults (Optional[DictionaryObject]): The AcroForm's default resources.
+        operand (bytes): The font's name, as the stream has it.
+
+    Returns:
+        Optional[DictionaryObject]: The font of the stream's resources, else of
+            the default resources, or None if neither has it.
+    """
+    name = _resource_name(operand)
+    font = _resource(resources, Font, name)
+    return _resource(defaults, Font, name) if font is None else font
+
+
+def _read_shown_appearance(
+    widget: DictionaryObject,
+) -> tuple[Optional[DictionaryObject], bytes]:
+    """
+    Reads the resources and content of the appearance a widget shows.
+
+    Args:
+        widget (DictionaryObject): The widget annotation.
+
+    Returns:
+        tuple[Optional[DictionaryObject], bytes]: The appearance's resources,
+            or None, and its decoded content, empty without an appearance.
+    """
+    stream = get_shown_appearance(widget)
+    resources = get_dictionary(stream, Resources) if stream is not None else None
+    return resources, stream.get_data() if stream is not None else b""
+
+
+def _get_drawn_codec(active_codec: Optional[str], qpdf_codec: str) -> Optional[str]:
+    """
+    Gets the codec of a value qpdf drew, from the fonts at its `Tj`.
+
+    Args:
+        active_codec (Optional[str]): The codec of the font in use, or None
+            without a usable font.
+        qpdf_codec (str): The codec qpdf encoded the value in.
+
+    Returns:
+        Optional[str]: None without a usable font, the codec when both agree,
+            and `ascii` otherwise.
+    """
+    if active_codec is None:
+        return None
+    return qpdf_codec if active_codec == qpdf_codec else "ascii"
+
+
+def _get_state_codec(
+    resources: Optional[DictionaryObject], operand: bytes, active_codec: Optional[str]
+) -> Optional[str]:
+    """
+    Gets the codec of the font in use after a `gs`.
+
+    Args:
+        resources (Optional[DictionaryObject]): The stream's resources.
+        operand (bytes): The name of the graphics state, as the stream has it.
+        active_codec (Optional[str]): The codec of the font in use before.
+
+    Returns:
+        Optional[str]: The codec of the graphics state's font, as `_font_codec`
+            gives it, or `active_codec` when the state sets no font.
+    """
+    state = _resource(resources, ExtGState, _resource_name(operand))
+    if state is None or Font not in state:
+        return active_codec
+    pair = get_array(state, Font)
+    size = pair[1].get_object() if len(pair) == 2 else None
+    return _font_codec(
+        pair[0].get_object() if isinstance(size, (NumberObject, FloatObject)) else None
+    )
+
+
+def _resource_name(operand: bytes) -> str:
+    """
+    Decodes a resource name from a content stream operand.
+
+    Args:
+        operand (bytes): The name, as the stream has it.
+
+    Returns:
+        str: The name, with `#` escapes resolved.
+    """
+    return NameObject.unnumber(operand).decode("utf-8", "surrogateescape")
+
+
+def _font_codec(font: object) -> Optional[str]:
+    """
+    Gets the codec for a font selected by `Tf` or `gs`.
+
+    Args:
+        font (object): The resolved font resource or graphics state font.
+
+    Returns:
+        Optional[str]: None without a font dictionary, the known codec for
+            WinAnsi or MacRoman, or ASCII for other encodings.
+    """
+    if not isinstance(font, DictionaryObject):
+        return None
+    return ENCODING_CODECS.get(str(get_entry(font, Encoding)), "ascii")
+
+
+def _resource(
+    resources: Optional[DictionaryObject], category: str, name: str
+) -> Optional[DictionaryObject]:
+    """
+    Looks up a dictionary in an appearance or form resource category.
+
+    Args:
+        resources (Optional[DictionaryObject]): The stream's resources or
+            the AcroForm's default resources.
+        category (str): The resource category, `/Font` or `/ExtGState`.
+        name (str): The decoded resource name.
+
+    Returns:
+        Optional[DictionaryObject]: The named dictionary, or None if missing.
+    """
+    entries = get_dictionary(resources, category) if resources is not None else None
+    return get_dictionary(entries, name) if entries is not None else None
 
 
 def _resolve_entry(
@@ -399,10 +604,32 @@ def sync_acroform_fields(
     """
     writer = field_writer(pdf)
     share_inline_objects(writer)
-    root = writer.root_object
-
     fields = ArrayObject([])
     seen_fields: set[_FieldKey] = set()
+    _repair_page_widgets(writer, fields, seen_fields)
+
+    if seen_fields:
+        _list_catalog_fields(writer.root_object, fields, seen_fields)
+    elif encryption is None or keep_unchanged:
+        return pdf
+
+    if encryption is not None:
+        use_encryption(writer, encryption)
+    return write_pdf(writer)
+
+
+def _repair_page_widgets(
+    writer: PdfWriter, fields: ArrayObject, seen_fields: set[_FieldKey]
+) -> None:
+    """
+    Repairs the page widgets of a writer and lists their top-level fields.
+
+    Args:
+        writer (PdfWriter): The writer, with inline references shared.
+        fields (ArrayObject): The fields listed so far, extended in place.
+        seen_fields (set[_FieldKey]): The keys of the listed fields, extended
+            in place.
+    """
     graph = FieldGraph.discover(writer)
     for occurrence in graph.widgets:
         widget = occurrence.widget.obj
@@ -413,29 +640,52 @@ def sync_acroform_fields(
         # repeated field remains the catalog entry, as on earlier writes.
         last = graph.last_in_lineage(occurrence.widget)
         field = last if last.parent is None else graph.nodes[last.parent]
-        field_ref = cast(IndirectObject, field.obj.indirect_reference)
-        field_key = _field_reference_key(field_ref)
-        if field_key not in seen_fields:
-            fields.append(field_ref)
-            seen_fields.add(field_key)
+        _list_field(
+            cast("IndirectObject", field.obj.indirect_reference), fields, seen_fields
+        )
 
-    if seen_fields:
-        acroform = get_dictionary(root, AcroForm)
-        if acroform is None:
-            acroform = DictionaryObject({})
-            root[NameObject(AcroForm)] = acroform
-        for field_ref in get_array(acroform, Fields):
-            field_key = _field_reference_key(field_ref)
-            if field_key not in seen_fields:
-                fields.append(field_ref)
-                seen_fields.add(field_key)
-        acroform[NameObject(Fields)] = fields
-    elif encryption is None or keep_unchanged:
-        return pdf
 
-    if encryption is not None:
-        use_encryption(writer, encryption)
-    return write_pdf(writer)
+def _list_catalog_fields(
+    root: DictionaryObject, fields: ArrayObject, seen_fields: set[_FieldKey]
+) -> None:
+    """
+    Lists the other entries of the AcroForm `/Fields` array after the page fields.
+
+    Args:
+        root (DictionaryObject): The catalog, which gets an AcroForm dictionary
+            when it has none.
+        fields (ArrayObject): The fields of the page widgets, which become the
+            new `/Fields` array.
+        seen_fields (set[_FieldKey]): The keys of the listed fields.
+    """
+    acroform = get_dictionary(root, AcroForm)
+    if acroform is None:
+        acroform = DictionaryObject({})
+        root[NameObject(AcroForm)] = acroform
+    for field_ref in get_array(acroform, Fields):
+        _list_field(field_ref, fields, seen_fields)
+    acroform[NameObject(Fields)] = fields
+
+
+def _list_field(
+    field_ref: IndirectObject | DictionaryObject,
+    fields: ArrayObject,
+    seen_fields: set[_FieldKey],
+) -> None:
+    """
+    Lists a field unless it is already listed.
+
+    Args:
+        field_ref (IndirectObject | DictionaryObject): A root reference or
+            inline field.
+        fields (ArrayObject): The fields listed so far, extended in place.
+        seen_fields (set[_FieldKey]): The keys of the listed fields, extended
+            in place.
+    """
+    field_key = _field_reference_key(field_ref)
+    if field_key not in seen_fields:
+        fields.append(field_ref)
+        seen_fields.add(field_key)
 
 
 def _repair_appearance(writer: PdfWriter, widget: DictionaryObject) -> None:
@@ -490,20 +740,12 @@ def _repair_appearance(writer: PdfWriter, widget: DictionaryObject) -> None:
         return
 
     changes: Dict[str, Optional[DictionaryObject]] = {}
-    if isinstance(normal, ArrayObject) or (
-        is_appearance_dictionary(normal) and not _selects_state(widget, normal)
-    ):
-        _type = get_widget_type(widget)
-        if _type not in (Checkbox, Radio):
-            del widget[AP]
-            return
-        if not isinstance(normal, ArrayObject) or _is_equivalent_array(
-            widget, _type, normal
-        ):
-            _repair_button_states(writer, widget, _type, normal, changes)
+    if not _repair_normal_states(writer, widget, normal, changes):
+        del widget[AP]
+        return
 
     # A valid normal appearance above requires an appearance dictionary.
-    appearance = cast(DictionaryObject, appearance)
+    appearance = cast("DictionaryObject", appearance)
     for key in (R, D):
         entry = get_entry(appearance, key)
         if entry is not None and not _is_valid_states_entry(entry):
@@ -532,6 +774,45 @@ def _repair_checkbox_state(widget: DictionaryObject) -> None:
         and get_widget_type(widget) is Checkbox
     ):
         widget[NameObject(AS)] = value
+
+
+def _repair_normal_states(
+    writer: PdfWriter,
+    widget: DictionaryObject,
+    normal: DictionaryObject | ArrayObject,
+    changes: Dict[str, Optional[DictionaryObject]],
+) -> bool:
+    """
+    Repairs the normal appearance of a widget when it doesn't select a state.
+
+    The normal appearance needs repair when it is an array, or a dictionary
+    of states that `/AS` doesn't select. Only a checkbox or radio button can
+    keep it, as `_repair_button_states` describes, and an array only if
+    `_is_equivalent_array` allows it.
+
+    Args:
+        writer (PdfWriter): The writer to add empty streams to.
+        widget (DictionaryObject): The page widget annotation.
+        normal (DictionaryObject | ArrayObject): Its normal appearance (`/N`).
+        changes (Dict[str, Optional[DictionaryObject]]): The changed entries
+            of its appearance dictionary, which gets a new `/N` when one is
+            built.
+
+    Returns:
+        bool: False when the widget must lose its appearance, otherwise True.
+    """
+    if not isinstance(normal, ArrayObject) and (
+        not is_appearance_dictionary(normal) or _selects_state(widget, normal)
+    ):
+        return True
+    _type = get_widget_type(widget)
+    if _type not in (Checkbox, Radio):
+        return False
+    if not isinstance(normal, ArrayObject) or _is_equivalent_array(
+        widget, _type, normal
+    ):
+        _repair_button_states(writer, widget, _type, normal, changes)
+    return True
 
 
 def _repair_button_states(
@@ -570,8 +851,8 @@ def _is_equivalent_array(
     use the array's elements that `is_state_name` accepts, as they are
     stored, without resolving an indirect reference, and a dictionary of the
     states has a name for each element, so every element must be one: a
-    name, or a string that spells one, such as `(/b)`. Filling writes the first state other than `/Off`,
-    whose place in a dictionary isn't kept, since qpdf sorts dictionary keys,
+    name, or a string that spells one, such as `(/b)`. Filling writes the first
+    state other than `/Off`, whose position can change when qpdf sorts dictionary keys,
     so there must be at most one. `get_checkbox_value` reads an inherited
     value only from a dictionary of states, so a checkbox without a value of
     its own mustn't inherit a name, other than `/Off`, that the array lists.
@@ -819,9 +1100,6 @@ def _get_stream_states(entry: object) -> Optional[DictionaryObject]:
     )
 
     return states or None
-
-
-_FieldKey = tuple[int, int] | tuple[int]
 
 
 def _field_reference_key(field_ref: IndirectObject | DictionaryObject) -> _FieldKey:

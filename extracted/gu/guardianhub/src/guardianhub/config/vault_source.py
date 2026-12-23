@@ -179,8 +179,9 @@ def vault_client(url: Optional[str] = None, timeout: Optional[float] = None):
     return None
 
 
-def _read(client, mount: str, path: str) -> Tuple[Optional[Dict[str, Any]], bool]:
-    """(secret data, reachable). A missing path is reachable; a network error is not."""
+def _read(client, mount: str, path: str, denied: Optional[List[str]] = None) -> Tuple[Optional[Dict[str, Any]], bool]:
+    """(secret data, reachable). A missing path is reachable; a network error is not. A path the policy refuses is
+    added to `denied`."""
     try:
         res = client.secrets.kv.v2.read_secret_version(path=path, mount_point=mount, raise_on_deleted_version=False)
         return (res or {}).get("data", {}).get("data") or {}, True
@@ -188,7 +189,9 @@ def _read(client, mount: str, path: str) -> Tuple[Optional[Dict[str, Any]], bool
         name = type(e).__name__
         if name in ("InvalidPath", "Forbidden"):
             if name == "Forbidden":
-                logger.warning(f"⚠️ [VAULT] permission denied reading {mount}/{path}")
+                logger.debug(f"[VAULT] permission denied reading {mount}/{path}")
+                if denied is not None:
+                    denied.append(path)
             return None, True
         logger.warning(f"⚠️ [VAULT] read failed for {mount}/{path}: {name}: {e}")
         return None, False
@@ -203,12 +206,13 @@ def read_layer(client, tenant_id: Optional[str] = None, entries: Optional[Iterab
     mount = mount or _env("GH_VAULT__MOUNT_POINT") or "secret"
     layer: Dict[str, Any] = {}
     found = 0
+    denied: List[str] = []
     for entry in entries if entries is not None else manifest_entries():
         sub = entry["vault_path"].strip("/")
         secret: Dict[str, Any] = {}
         # system first, then the tenant's own keys over it (key by key): a tenant path holds only what differs
         for who in [SYSTEM_TENANT] + ([tenant_id] if tenant_id and tenant_id != SYSTEM_TENANT else []):
-            data, reachable = _read(client, mount, f"{NAMESPACE}/{who}/{sub}")
+            data, reachable = _read(client, mount, f"{NAMESPACE}/{who}/{sub}", denied)
             if not reachable:
                 logger.warning(f"⚠️ [VAULT] Vault unreachable; using {found} secret(s) read so far")
                 return layer
@@ -216,6 +220,10 @@ def read_layer(client, tenant_id: Optional[str] = None, entries: Optional[Iterab
         if secret:
             found += 1
             layer = deep_merge(layer, layer_from_secret(entry, secret))
+    if denied:
+        # normal with a role of its own: a service may read only what it uses. One line, not a warning per path.
+        logger.info(f"🔐 [VAULT] not given to this service: "
+                    f"{sorted({p.split('/', len(NAMESPACE.split('/')) + 1)[-1] for p in denied})}")
     logger.info(f"🔐 [VAULT] {found} secret(s) loaded for {tenant_id or SYSTEM_TENANT}: "
                 f"{sorted((k, len(v)) for k, v in layer.items())}")
     return layer

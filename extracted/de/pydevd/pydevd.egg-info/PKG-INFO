@@ -1,12 +1,11 @@
 Metadata-Version: 2.1
 Name: pydevd
-Version: 3.5.0
+Version: 4.0.0
 Summary: PyDev.Debugger (used in PyDev, PyCharm and VSCode Python)
 Home-page: https://github.com/fabioz/PyDev.Debugger/
 Author: Fabio Zadrozny and others
 License: EPL
 Keywords: pydev,pydevd,pydev.debugger
-Platform: UNKNOWN
 Classifier: Development Status :: 6 - Mature
 Classifier: Environment :: Console
 Classifier: Intended Audience :: Developers
@@ -16,12 +15,13 @@ Classifier: Operating System :: Microsoft :: Windows
 Classifier: Operating System :: POSIX
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Debuggers
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE-EPL
 
@@ -89,7 +89,11 @@ For instructions on how to `Remote Debug` with `PyDev`, see: https://www.pydev.o
 
 For instructions on how to `Remote Debug` with `PyDev for VSCode`, see: https://marketplace.visualstudio.com/items?itemName=fabioz.vscode-pydev-python-debugger
 
-`pydevd` is compatible with Python 3.8 onwards and is tested both with CPython as well as PyPy.
+`pydevd` is compatible with Python 3.11 onwards and is tested with CPython.
+
+PyPy 3.10 should keep using `pydevd 3.5.0`.
+
+For `Python 3.8 to 3.10` please keep using `pydevd 3.5.0`.
 
 For `Python 3.3 to 3.7` please keep using `pydevd 2.10.0`.
 
@@ -98,5 +102,3 @@ For `Python 2` please keep using `pydevd 2.8.0`.
 Recent versions contain speedup modules using Cython, which are generated with a few changes in the regular files
 to `cythonize` the files. To update and compile the cython sources (and generate some other auto-generated files),
 `build_tools/build.py` should be run -- note that the resulting .pyx and .c files should be commited.
-
-

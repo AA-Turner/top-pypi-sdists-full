@@ -6,6 +6,7 @@ use crate::column_parse::models::ColumnParse;
 use crate::load_events::models::PhaseTiming;
 use crate::load_naming::models::{Compat, LoadedNames, NameMemo, NameRules, Naming};
 use crate::row_batches::models::{Flatten, Unnest};
+use crate::schema_plan::main::narrow_integer_problem::narrow_integer_problem;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -28,6 +29,7 @@ use crate::load_cancel::constants::LOAD_CANCELLED;
 use crate::loader::_helpers::render::problem_item;
 use crate::loader::_helpers::resolve::display_name;
 use crate::loader::_helpers::sources::PLANNED_SOURCES;
+use crate::loader::_helpers::specs::spelled_match;
 use crate::masking::models::MaskRules;
 use crate::postgres_source::models::{ReadColumn, SourceTable};
 use crate::project::models::{
@@ -166,6 +168,8 @@ pub struct TableSpec {
     pub test_loader_route: bool,
     /// Where an integer `batch_size`'s windows end without `--end-cursor`: the Postgres source's cursor maximum, read at plan.
     pub source_end: Option<SourceEnd>,
+    /// A `session` table's cursor `delete_insert`: the newest cursor value its query holds, read at plan, which bounds the read from below so a source ending before the table trims it (see [`SourceNewest`]).
+    pub source_newest: Option<SourceNewest>,
     pub pinned: BTreeMap<String, ColumnType>,
     /// The child tables' declared columns under `unnest`, each by its dotted path (`items.sku`), which an enforced contract loads alone, as it does the table's `pinned`.
     pub child_pinned: BTreeMap<String, ColumnType>,
@@ -552,6 +556,48 @@ pub struct ResolvedDestination {
     pub table: String,
     pub target: String,
     pub place: DestinationPlace,
+    /// The table's name under the source's own spelling, when it differs from the warehouse table the load plans: an existing table that spelling matches takes the load instead, as `DailyOrders` takes `daily_orders`'s.
+    pub spelled: Option<String>,
+}
+
+impl ResolvedDestination {
+    /// Whether this load and `other`'s, into one schema of one connection, can end in one table through the source spelling a load matches existing tables by, whichever loads first: one's spelling matches the table the other plans (`DailyOrders` and a `dailyorders` table), or both spellings match one existing table (`DailyOrders` and `DAILYorders`). Loads planning the same table are compared by their places, not here.
+    pub fn spells_into_one_table(&self, other: &ResolvedDestination) -> bool {
+        let (
+            DestinationPlace::Warehouse {
+                connection,
+                warehouse,
+                table,
+            },
+            DestinationPlace::Warehouse {
+                connection: other_connection,
+                warehouse: other_warehouse,
+                table: other_table,
+            },
+        ) = (&self.place, &other.place)
+        else {
+            return false;
+        };
+        let adapter = sql_adapter(*warehouse);
+        let one_database = match (&table.database, &other_table.database) {
+            (Some(database), Some(other_database)) => {
+                adapter.names_one_table(database, other_database)
+            }
+            (database, other_database) => database == other_database,
+        };
+        let takes = |spelled: &Option<String>, planned: &str| {
+            spelled.as_deref().is_some_and(|spelled| {
+                spelled_match(adapter, spelled, &adapter.stored_table_name(planned))
+            })
+        };
+        connection == other_connection
+            && warehouse == other_warehouse
+            && one_database
+            && adapter.names_one_table(&table.schema, &other_table.schema)
+            && (takes(&self.spelled, &other_table.table)
+                || takes(&other.spelled, &table.table)
+                || matches!((&self.spelled, &other.spelled), (Some(spelled), Some(other)) if spelled.eq_ignore_ascii_case(other)))
+    }
 }
 
 /// A table's place in its target: a warehouse table, or a files target's folder.
@@ -839,6 +885,20 @@ impl ProjectPlan {
 }
 
 impl TablePlan {
+    /// `Err` naming the table and the first value of an integer column inferred from sampled values that the narrower live column the plan lets it load into as it is can't hold, which the destination would fail on or wrap.
+    pub(crate) fn checked_integers(
+        &self,
+        batch: &arrow_array::RecordBatch,
+    ) -> Result<(), crate::loader::errors::LoaderError> {
+        match narrow_integer_problem(batch, &self.schema.narrowed) {
+            Some(problem) => Err(crate::loader::errors::LoaderError::Invalid(format!(
+                "{}: {problem}",
+                self.spec.destination.table
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Where the table comes from and goes, and how it is written, for its outcome.
     pub fn origin(&self) -> OutcomeOrigin {
         OutcomeOrigin {
@@ -897,6 +957,8 @@ pub struct PlanOptions {
     pub on_memory_wait: Option<crate::memory_budget::models::MemoryWaitCallback>,
     /// Cancels the load from outside it (see [`LoadCancel`](crate::load_cancel::models::LoadCancel)).
     pub cancel: Option<crate::load_cancel::models::LoadCancel>,
+    /// The plan is only shown or applied, never loaded (`plan`, `apply`), so it skips source queries only a load needs, such as a `session` query's newest cursor value; every caller that loads leaves it unset.
+    pub plan_only: bool,
 }
 
 /// The typed cursor range flags, as given.
@@ -1157,6 +1219,19 @@ pub enum SourceEnd {
     Maximum { maximum: String, end: String },
 }
 
+/// The newest cursor value a `session` table's query holds, read at plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceNewest {
+    /// The query holds no cursor value: an incremental load writes nothing, so an empty source never deletes.
+    Empty,
+    /// Its newest cursor value, as text.
+    Value(String),
+    /// Why its newest cursor value could not be read, which blocks the table once it holds rows.
+    Failed(String),
+    /// Not read, as the plan doesn't load: a load reads it, and `plan` says so.
+    AtLoad,
+}
+
 /// How a table's rows are cut into commits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommitRule {
@@ -1244,7 +1319,7 @@ pub struct Publisher {
     pub builds: bool,
     /// The indexes to re-create on the build table once it is swapped in.
     pub indexes: Vec<String>,
-    /// A table planned from its data that this load creates (see [`created_at_commit`](crate::loader::_helpers::publish::created_at_commit)): it is created at the first commit with every column seen by then.
+    /// A table planned from its data that this load creates (see [`created_at_commit`](crate::loader::_helpers::specs::created_at_commit)): it is created at the first commit with every column seen by then.
     pub new_table: bool,
     /// The `created ...` line of a table created at its first commit, until its load reports it.
     pub changes: Vec<String>,

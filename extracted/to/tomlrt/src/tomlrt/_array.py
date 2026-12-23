@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import operator
 import sys
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, SupportsIndex, TypeVar, overload
 
 if sys.version_info >= (3, 12):
@@ -22,8 +23,8 @@ from tomlrt._comma_comments import (
 )
 from tomlrt._comma_ops import (
     clear_items,
-    detect_style,
     reorder_owned,
+    separator,
     splice_in,
     splice_insert,
     splice_out,
@@ -47,7 +48,6 @@ if TYPE_CHECKING:
         Callable,
         Iterable,
         Iterator,
-        Mapping,
         MutableMapping,
         Sequence,
     )
@@ -55,9 +55,6 @@ if TYPE_CHECKING:
 
     from _typeshed import SupportsRichComparison
 
-    from tomlrt._comma_ops import (
-        CommaStyle,
-    )
     from tomlrt._container import Container, DecodedValue, Document, Table, TomlInput
     from tomlrt._format import FormatOptions
     from tomlrt._values import (
@@ -198,9 +195,6 @@ class Array(_View, list[Any]):
         # ``_value`` stays: it's reused if this view is attached elsewhere.
         self._layout_root = None
 
-    def _style(self) -> CommaStyle:
-        return detect_style(self._value)
-
     @property
     def multiline(self) -> bool:
         """Whether this array is written across multiple lines."""
@@ -282,6 +276,7 @@ class Array(_View, list[Any]):
 
     def _synth_item(self, value: TomlInput) -> tuple[Value, DecodedValue]:
         """Synthesise one validated value for this inline array."""
+        value = _container._independent_of(value, self)  # noqa: SLF001
         return _container._synth_value(value, self._layout_root, self)  # noqa: SLF001
 
     def _prepare_item(self, value: TomlInput) -> tuple[Value, DecodedValue]:
@@ -304,24 +299,21 @@ class Array(_View, list[Any]):
     @override
     def append(self, value: Any) -> None:
         cst, decoded = self._prepare_item(value)
-        self._append_with_style(cst, decoded, self._style())
+        self._append_item(cst, decoded, separator(self._value))
 
-    def _append_with_style(
-        self, cst: Value, decoded: DecodedValue, style: CommaStyle
-    ) -> None:
+    def _append_item(self, cst: Value, decoded: DecodedValue, sep: str) -> None:
         """Append an already-synthesised item with the sampled layout."""
-        new_item = ArrayItem(cst)
-        splice_in(self._value, new_item, style, self._doc_newline)
+        splice_in(self._value, ArrayItem(cst), sep, self._doc_newline)
         list.append(self, decoded)
 
     def _extend_prepared(self, prepared: Iterable[tuple[Value, DecodedValue]]) -> None:
         """Append a batch, resampling while its layout settles."""
-        style = self._style()
+        sep = separator(self._value)
         for offset, (cst, decoded) in enumerate(prepared):
-            self._append_with_style(cst, decoded, style)
+            self._append_item(cst, decoded, sep)
             # The first append relocates closing trivia; two items establish pads.
             if offset == 0 or len(self) <= 2:
-                style = self._style()
+                sep = separator(self._value)
 
     @override
     def extend(self, values: Iterable[Any]) -> None:
@@ -356,7 +348,7 @@ class Array(_View, list[Any]):
         i = _norm_insert_index(index, len(self))
         cst, decoded = self._prepare_item(value)
         if i == len(self):
-            self._append_with_style(cst, decoded, self._style())
+            self._append_item(cst, decoded, separator(self._value))
             return
         new_item = ArrayItem(cst)
         splice_insert(self._value, (new_item,), i, self._doc_newline)
@@ -586,7 +578,7 @@ class AoT(_View, list["Table"]):
         ``entry`` supplies the table's initial values; ``None`` creates an
         empty table.
         """
-        body = _prepare_aot_entries((entry,))[0] if entry is not None else None
+        body = self._prepare_entries(({} if entry is None else entry,))[0]
         return self._append_validated(body)
 
     # Each of these must route attached vs. detached AoTs differently:
@@ -641,7 +633,7 @@ class AoT(_View, list["Table"]):
         if isinstance(index, slice):
             indices, values = _prepare_slice_assignment(self, index, value)
             # Atomicity preflight: validate everything before mutating.
-            typed_values = _prepare_aot_entries(values)
+            typed_values = self._prepare_entries(values)
             if self._layout_root is None:
                 entries = [
                     self[indices[offset]]
@@ -654,7 +646,7 @@ class AoT(_View, list["Table"]):
             _layout_ops.assign_aot_entries(self, indices, typed_values)
             return
         i = _norm_index(index, len(self), "list assignment")
-        entry = _prepare_aot_entries((value,))[0]
+        entry = self._prepare_entries((value,))[0]
         if self._layout_root is None:
             if self[i] is not entry:
                 list.__setitem__(self, i, _make_unattached_entry(entry))
@@ -664,10 +656,24 @@ class AoT(_View, list["Table"]):
     @override
     def append(self, value: Table | Mapping[str, TomlInput]) -> None:
         # Same semantics as `add(body)` but with no return value (list API).
-        entry = _prepare_aot_entries((value,))[0]
+        entry = self._prepare_entries((value,))[0]
         self._append_validated(entry)
 
-    def _append_validated(self, entry: Mapping[str, TomlInput] | None) -> Table:
+    def _prepare_entries(
+        self, values: Iterable[Mapping[str, TomlInput]]
+    ) -> list[Mapping[str, TomlInput]]:
+        """Snapshot entries, checking all mapping shapes before their contents."""
+        entries = list(values)
+        for entry in entries:
+            _require_mapping(entry, label="AoT entry")
+        for i, entry in enumerate(entries):
+            _container._validate_mapping_items(entry, inline_only=False)  # noqa: SLF001
+            independent = _container._independent_of(entry, self)  # noqa: SLF001
+            assert isinstance(independent, Mapping)
+            entries[i] = independent
+        return entries
+
+    def _append_validated(self, entry: Mapping[str, TomlInput]) -> Table:
         """Append an entry that has passed validation."""
         if self._layout_root is None:
             created = _make_unattached_entry(entry)
@@ -678,7 +684,7 @@ class AoT(_View, list["Table"]):
     @override
     def extend(self, values: Iterable[Table | Mapping[str, TomlInput]]) -> None:
         # Snapshot so ``aot.extend(aot)`` duplicates once like list does.
-        entries = _prepare_aot_entries(values)
+        entries = self._prepare_entries(values)
         if self._layout_root is None:
             for entry in entries:
                 self._append_validated(entry)
@@ -689,7 +695,7 @@ class AoT(_View, list["Table"]):
     def insert(
         self, index: SupportsIndex, value: Table | Mapping[str, TomlInput]
     ) -> None:
-        entry = _prepare_aot_entries((value,))[0]
+        entry = self._prepare_entries((value,))[0]
         if self._layout_root is None:
             list.insert(self, index, _make_unattached_entry(entry))
             return
@@ -739,7 +745,7 @@ class AoT(_View, list["Table"]):
         if n == 1 or not self:
             return self
         if self._layout_root is None:
-            bodies = _prepare_aot_entries(self)
+            bodies = self._prepare_entries(self)
             copies: list[Table] = []
             for _ in range(n - 1):
                 for body in bodies:
@@ -755,19 +761,7 @@ class AoT(_View, list["Table"]):
         return self
 
 
-def _prepare_aot_entries(
-    values: Iterable[Mapping[str, TomlInput]],
-) -> list[Mapping[str, TomlInput]]:
-    """Snapshot entries, checking all mapping shapes before their contents."""
-    entries = list(values)
-    for entry in entries:
-        _require_mapping(entry, label="AoT entry")
-    for entry in entries:
-        _container._validate_mapping_items(entry, inline_only=False)  # noqa: SLF001
-    return entries
-
-
-def _make_unattached_entry(body: Mapping[str, TomlInput] | None) -> Table:
+def _make_unattached_entry(body: Mapping[str, TomlInput]) -> Table:
     """Keep a section factory or build an independent AoT-entry placeholder."""
     # Keep ordinary mappings free of cold-path helper calls.
     if isinstance(body, _container.Table) and not body._inline:  # noqa: SLF001
@@ -777,8 +771,7 @@ def _make_unattached_entry(body: Mapping[str, TomlInput] | None) -> Table:
         assert isinstance(entry, _container.Table)
         return entry
     t = _container.Table()
-    if body is not None:
-        _container._populate_unattached(t, body)  # noqa: SLF001
+    _container._populate_unattached(t, body)  # noqa: SLF001
     return t
 
 

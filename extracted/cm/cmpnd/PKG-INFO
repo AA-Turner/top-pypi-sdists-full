@@ -1,8 +1,8 @@
 Metadata-Version: 2.5
 Name: cmpnd
-Version: 0.187.1
+Version: 0.190.0
 Summary: DSPy observability and deployment SDK for cmpnd
-Project-URL: Source Commit, https://github.com/cmpnd-ai/cmpnd-platform/commit/a8dbac0cb7602caf05f6de61e58b289f3e17de75
+Project-URL: Source Commit, https://github.com/cmpnd-ai/cmpnd-platform/commit/e776b6f1c857d51cb5588938e285236e080c1533
 Project-URL: Homepage, https://cmpnd.ai
 Author-email: cmpnd <hello@cmpnd.ai>
 License: MIT
@@ -19,6 +19,7 @@ Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
 Requires-Python: >=3.11
 Requires-Dist: dspy<4,>=3.3.0
+Requires-Dist: dulwich<2,>=1.2.22
 Requires-Dist: httpx>=0.27.0
 Requires-Dist: pydantic>=2.0
 Requires-Dist: sniffio>=1.3.0
@@ -1021,6 +1022,8 @@ errors:
   sent, so submitting again is safe. It is a `RunSubmissionUncertain`.
 - A spent budget raises `RunWaitTimeout`, which holds the run ID and, once a
   worker admitted the run, the `trace_id` of the trace it is streaming.
+- If Cmpnd loses the answer before saving it, a later read raises
+  `RunResultLost`. The run still finished. The SDK never repeats it.
 - An answer that expired before it was read raises `RunResultExpired`.
 
 `sdk.deployment_run_id(result)` returns the run ID of a result, or of an

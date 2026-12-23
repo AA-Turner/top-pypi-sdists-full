@@ -1,6 +1,6 @@
 // This is the implementation of the QPyQmlValidatorProxy class.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -19,6 +19,7 @@
 
 
 #include "qpyqmlvalidator.h"
+#include "qpyqml_state.h"
 
 #include "sipAPIQtQml.h"
 
@@ -26,32 +27,36 @@
 // Forward declarations.
 static void bad_result(PyObject *res, const char *context);
 
-// The list of registered Python types.
-QList<PyTypeObject *> QPyQmlValidatorProxy::pyqt_types;
-
-// The set of proxies in existence.
-QSet<QObject *> QPyQmlValidatorProxy::proxies;
-
 
 // The ctor.
 QPyQmlValidatorProxy::QPyQmlValidatorProxy(QObject *parent) :
         QValidator(parent), py_proxied(0)
 {
-    proxies.insert(this);
+    SIP_BLOCK_THREADS
+
+    QtQmlState *ms = get_qtqml_state();
+
+    ms->validator_proxies.insert(this);
+
+    SIP_UNBLOCK_THREADS
 }
 
 
 // The dtor.
 QPyQmlValidatorProxy::~QPyQmlValidatorProxy()
 {
-    proxies.remove(this);
-
     SIP_BLOCK_THREADS
+
+    QtQmlState *ms = get_qtqml_state();
+
+    ms->validator_proxies.remove(this);
+
     Py_XDECREF(py_proxied);
-    SIP_UNBLOCK_THREADS
 
     if (!proxied.isNull())
         delete proxied.data();
+
+    SIP_UNBLOCK_THREADS
 }
 
 
@@ -132,26 +137,37 @@ int QPyQmlValidatorProxy::qt_metacall(QMetaObject::Call call, int idx, void **ar
 // Add a new Python type and return its number.
 int QPyQmlValidatorProxy::addType(PyTypeObject *type)
 {
-    pyqt_types.append(type);
+    int nr_proxy_types;
 
-    return pyqt_types.size() - 1;
+    SIP_BLOCK_THREADS
+
+    QtQmlState *ms = get_qtqml_state();
+
+    ms->py_validator_proxy_types.append(type);
+
+    nr_proxy_types = ms->py_validator_proxy_types.size();
+
+    SIP_UNBLOCK_THREADS
+
+    return nr_proxy_types - 1;
 }
 
 
 // Create the Python instance.
 void QPyQmlValidatorProxy::createPyObject(QObject *parent)
 {
-    static const sipTypeDef *qvalidator_td = 0;
-
     SIP_BLOCK_THREADS
 
-    if (!qvalidator_td)
-        qvalidator_td = sipFindType("QValidator");
+    QtQmlState *ms = get_qtqml_state();
 
-    if (qvalidator_td)
+    if (ms->qvalidator == sipType_Invalid)
+        ms->qvalidator = sipFindType("QValidator");
+
+    if (ms->qvalidator != sipType_Invalid)
     {
-        py_proxied = sipCallMethod(NULL, (PyObject *)pyqt_types.at(typeNr()),
-                "D", parent, qvalidator_td, NULL);
+        py_proxied = sipCallMethod(NULL,
+                (PyObject *)ms->py_validator_proxy_types.at(typeNr()), "D",
+                parent, ms->qvalidator, NULL);
 
         if (py_proxied)
             proxied = reinterpret_cast<QValidator *>(
@@ -172,14 +188,19 @@ void QPyQmlValidatorProxy::createPyObject(QObject *parent)
 // Resolve any proxy.
 void *QPyQmlValidatorProxy::resolveProxy(void *proxy)
 {
+    SIP_BLOCK_THREADS
+
+    QtQmlState *ms = get_qtqml_state();
+
     QObject *qobj = reinterpret_cast<QObject *>(proxy);
 
     // We have to search for proxy instances because we have subverted the
     // usual sub-class detection mechanism.
-    if (proxies.contains(qobj))
-        return static_cast<QPyQmlValidatorProxy *>(qobj)->proxied.data();
+    if (ms->validator_proxies.contains(qobj))
+        proxy = static_cast<QPyQmlValidatorProxy *>(qobj)->proxied.data();
 
-    // It's not a proxy.
+    SIP_UNBLOCK_THREADS
+
     return proxy;
 }
 
@@ -225,14 +246,7 @@ void QPyQmlValidatorProxy::pyClassBegin()
 
     bool ok = false;
 
-    static PyObject *method_name = 0;
-
-    if (!method_name)
-#if PY_MAJOR_VERSION >= 3
-        method_name = PyUnicode_FromString("classBegin");
-#else
-        method_name = PyString_FromString("classBegin");
-#endif
+    PyObject *method_name = PyUnicode_InternFromString("classBegin");
 
     if (method_name)
     {
@@ -248,6 +262,8 @@ void QPyQmlValidatorProxy::pyClassBegin()
 
             Py_DECREF(res);
         }
+
+        Py_DECREF(method_name);
     }
 
     if (!ok)
@@ -267,14 +283,7 @@ void QPyQmlValidatorProxy::pyComponentComplete()
 
     bool ok = false;
 
-    static PyObject *method_name = 0;
-
-    if (!method_name)
-#if PY_MAJOR_VERSION >= 3
-        method_name = PyUnicode_FromString("componentComplete");
-#else
-        method_name = PyString_FromString("componentComplete");
-#endif
+    PyObject *method_name = PyUnicode_InternFromString("componentComplete");
 
     if (method_name)
     {
@@ -290,6 +299,8 @@ void QPyQmlValidatorProxy::pyComponentComplete()
 
             Py_DECREF(res);
         }
+
+        Py_DECREF(method_name);
     }
 
     if (!ok)
@@ -309,14 +320,7 @@ void QPyQmlValidatorProxy::pySetTarget(const QQmlProperty &target)
 
     bool ok = false;
 
-    static PyObject *method_name = 0;
-
-    if (!method_name)
-#if PY_MAJOR_VERSION >= 3
-        method_name = PyUnicode_FromString("setTarget");
-#else
-        method_name = PyString_FromString("setTarget");
-#endif
+    PyObject *method_name = PyUnicode_InternFromString("setTarget");
 
     if (method_name)
     {
@@ -346,6 +350,8 @@ void QPyQmlValidatorProxy::pySetTarget(const QQmlProperty &target)
                 Py_DECREF(res);
             }
         }
+
+        Py_DECREF(method_name);
     }
 
     if (!ok)
@@ -358,20 +364,8 @@ void QPyQmlValidatorProxy::pySetTarget(const QQmlProperty &target)
 // Raise an exception for an unexpected result.
 static void bad_result(PyObject *res, const char *context)
 {
-#if PY_MAJOR_VERSION >= 3
     PyErr_Format(PyExc_TypeError, "unexpected result from %s: %S", context,
             res);
-#else
-    PyObject *res_s = PyObject_Str(res);
-
-    if (res_s != NULL)
-    {
-        PyErr_Format(PyExc_TypeError, "unexpected result from %s: %s", context,
-                PyString_AsString(res_s));
-
-        Py_DECREF(res_s);
-    }
-#endif
 }
 
 

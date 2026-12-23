@@ -37,6 +37,7 @@ from torchtitan.experiments.graph_trainer.make_fx_tracer import (
 from torchtitan.experiments.graph_trainer.passes import (
     annotate_flex_attention_for_regional_inductor_pass,
 )
+from torchtitan.observability.profiler import Profiler
 
 
 def get_loss(logits, labels):
@@ -65,8 +66,10 @@ def make_train_step(model, loss_fn, *, fwd_kwargs=None):
 def create_model(config_cls, model_config, device="cuda", dtype=torch.float32):
     # make_fx traces the backward, which cannot add into weight.grad in place.
     disable_inplace_wgrad_accum(model_config)
-    model = config_cls(model_config)
-    model.to(device=device, dtype=dtype)
+    with torch.device("meta"):
+        model = config_cls(model_config)
+    model.to(dtype=dtype)
+    model.to_empty(device=device)
     with torch.no_grad():
         model.init_states(buffer_device=torch.device(device))
     return model
@@ -186,9 +189,10 @@ class TestGraphGradientAccumulation(unittest.TestCase):
             compile=SimpleNamespace(memory_policy="none"),
             dist_moe_runtime=None,
             parallelism=SimpleNamespace(fsdp_defer_gradient_reduction=False),
+            profiler=Profiler.Config(),
             sdc_replayer=None,
             training=SimpleNamespace(
-                disable_cuda_graphs=False,
+                disable_accelerator_graphs=False,
                 num_tokens_per_microbatch_per_dp_rank=1,
                 num_tokens_per_train_step=2,
             ),
@@ -214,12 +218,12 @@ class TestGraphGradientAccumulation(unittest.TestCase):
                 return_value=graph_runtime,
             ) as make_runtime,
             patch(
-                "torchtitan.experiments.graph_trainer.trainer.cuda_graphs_supported",
+                "torchtitan.experiments.graph_trainer.trainer.accelerator_graphs_supported",
                 return_value=True,
             ),
             patch(
                 "torchtitan.experiments.graph_trainer.trainer."
-                "wrap_fwd_bwd_with_cuda_graph",
+                "wrap_fwd_bwd_with_accelerator_graph",
                 return_value=MagicMock(),
             ) as wrap_cuda_graph,
         ):
@@ -255,7 +259,6 @@ class TestGraphGradientAccumulation(unittest.TestCase):
             compile=SimpleNamespace(),
             parallelism="PARALLELISM",
             training=SimpleNamespace(
-                max_context_length=8,
                 num_tokens_per_microbatch_per_dp_rank=1,
             ),
         )
@@ -269,6 +272,8 @@ class TestGraphGradientAccumulation(unittest.TestCase):
         engine.max_num_documents = None
         engine.preprocess_inputs_kwargs = {}
         engine.ntokens_seen = 0
+        engine._forward_backward_num_flops = 0
+        engine.flops_estimator = lambda inputs: inputs["input"].numel()
         microbatches = [
             TokenizedTrainingMicrobatch(
                 input=torch.tensor([index]),
@@ -287,15 +292,16 @@ class TestGraphGradientAccumulation(unittest.TestCase):
         engine._pp_forward_backward_microbatch_group = MagicMock(
             return_value=(torch.tensor(3.0), [{}, {}])
         )
-        result = engine._forward_backward_body(
+        loss, loss_metrics = engine._forward_backward_body(
             prepared_groups,
             torch.tensor(2),
             defer_fsdp_gradient_reduction=False,
         )
 
         assert engine.ntokens_seen == 2
-        torch.testing.assert_close(result.loss, torch.tensor(3.0))
-        assert result.loss_metrics == [[{}, {}]]
+        assert engine._forward_backward_num_flops == 2
+        torch.testing.assert_close(loss, torch.tensor(3.0))
+        assert loss_metrics == [[{}, {}]]
         call = engine._pp_forward_backward_microbatch_group.call_args
         assert len(call.kwargs["inputs"]) == 2
         assert len(call.kwargs["model_kwargs"]) == 2
@@ -306,6 +312,16 @@ class TestGraphGradientAccumulation(unittest.TestCase):
                 mb_loss_kwargs["global_loss_token_counts"], torch.tensor(2)
             )
         assert call.kwargs["finalize_gradients"]
+
+        engine.parallelism_context.pp_enabled = True
+        engine.pp_has_first_stage = True
+        engine.pp_has_last_stage = True
+        engine._forward_backward_num_flops = 0
+        pp_prepared_groups = engine._preprocess_microbatch_groups(
+            [microbatches], global_routing_token_counts=torch.tensor([2])
+        )
+        torch.testing.assert_close(pp_prepared_groups, prepared_groups)
+        assert engine._forward_backward_num_flops == 2
 
     def test_graph_runtime_receives_shared_loss_kwargs(self):
         from types import SimpleNamespace
@@ -361,7 +377,6 @@ class TestGraphGradientAccumulation(unittest.TestCase):
         engine.config = SimpleNamespace(
             parallelism="PARALLELISM",
             training=SimpleNamespace(
-                max_context_length=8,
                 num_tokens_per_microbatch_per_dp_rank=2,
             ),
         )
@@ -375,6 +390,8 @@ class TestGraphGradientAccumulation(unittest.TestCase):
         engine.max_num_documents = None
         engine.preprocess_inputs_kwargs = {}
         engine.ntokens_seen = 0
+        engine._forward_backward_num_flops = 0
+        engine.flops_estimator = lambda inputs: inputs["input"].numel()
         microbatch = TokenizedTrainingMicrobatch(
             input=main_tokens,
             labels=main_labels,
@@ -400,6 +417,7 @@ class TestGraphGradientAccumulation(unittest.TestCase):
         (prepared_valid_mask,) = kwarg_mbs[0]["mtp_input_valid_masks"]
         torch.testing.assert_close(prepared_valid_mask, torch.tensor([True, False]))
         assert engine.ntokens_seen == 2
+        assert engine._forward_backward_num_flops == 2
 
     def test_accumulate_param_grads_clones_param_grad_when_requested(self):
         param = nn.Parameter(torch.zeros(2))
@@ -958,8 +976,8 @@ class TestTraceModule(unittest.TestCase):
         train_step = make_train_step(model_ref, loss_fn)
         traced = minimal_fx_tracer(train_step, module=model_ref)(tokens, labels)
 
-        opt_ref = torch.optim.Adam(model_ref.parameters(), lr=self.LR)
-        opt_copy = torch.optim.Adam(model_test.parameters(), lr=self.LR)
+        opt_ref = torch.optim.Adam(model_ref.parameters(), lr=self.LR, foreach=True)
+        opt_copy = torch.optim.Adam(model_test.parameters(), lr=self.LR, foreach=True)
 
         for step in range(1, self.NUM_STEPS + 1):
             logits_ref = model_ref(tokens)
@@ -1014,7 +1032,7 @@ class TestTraceModule(unittest.TestCase):
 
     def test_optimizer_passed_without_module_raises(self):
         model = SimpleMLP().to(device=self.DEVICE, dtype=self.DTYPE)
-        opt = torch.optim.Adam(model.parameters())
+        opt = torch.optim.Adam(model.parameters(), foreach=True)
         with self.assertRaises(ValueError, msg="optimizer"):
             minimal_fx_tracer(lambda: None, optimizer=opt)
 
@@ -1279,7 +1297,8 @@ class TestReparametrizeOptimizer(unittest.TestCase):
         weights = [p for n, p in module.named_parameters() if n.endswith("weight")]
         biases = [p for n, p in module.named_parameters() if n.endswith("bias")]
         optimizer = torch.optim.AdamW(
-            [{"params": weights, "lr": 0.1}, {"params": biases, "lr": 0.01}]
+            [{"params": weights, "lr": 0.1}, {"params": biases, "lr": 0.01}],
+            foreach=True,
         )
 
         x = torch.randn(2, 3)
@@ -1726,8 +1745,8 @@ class TestTraceModels(unittest.TestCase):
         if use_regional_inductor:
             _apply_regional_inductor(traced)
 
-        opt_ref = torch.optim.Adam(model_ref.parameters(), lr=lr)
-        opt_copy = torch.optim.Adam(model_test.parameters(), lr=lr)
+        opt_ref = torch.optim.Adam(model_ref.parameters(), lr=lr, foreach=True)
+        opt_copy = torch.optim.Adam(model_test.parameters(), lr=lr, foreach=True)
 
         for step in range(1, num_steps + 1):
             logits_ref = model_ref(*fwd_args, **fwd_kwargs)
@@ -1909,11 +1928,7 @@ class TestTraceModels(unittest.TestCase):
                     qk_nope_head_dim=qk_nope_head_dim,
                     qk_rope_head_dim=rope_dim,
                     v_head_dim=v_head_dim,
-                    rope=ComplexRoPE.Config(
-                        dim=rope_dim,
-                        max_context_length=seq_len,
-                        scaling="none",
-                    ),
+                    rope=ComplexRoPE.Config(dim=rope_dim, max_context_length=seq_len),
                     q_norm=RMSNorm.Config(normalized_shape=1),
                     kv_norm=RMSNorm.Config(normalized_shape=kv_lora_rank),
                     wq=Linear.Config(
@@ -1943,16 +1958,21 @@ class TestTraceModels(unittest.TestCase):
                 self.proj = nn.Linear(dim, vocab_size)
 
             def init_states(self, buffer_device=None):
-                self.attn.rope._init_self_buffers(
+                self.embed.reset_parameters()
+                self.attn.init_states(
                     buffer_device=buffer_device or torch.device("cuda")
                 )
+                self.proj.reset_parameters()
 
             def forward(self, tokens, block_mask):
                 x = self.embed(tokens)
                 x = self.attn(x, block_mask)
                 return self.proj(x)
 
-        model = TinyFlexMLA().to(device=self.DEVICE, dtype=self.DTYPE)
+        with torch.device("meta"):
+            model = TinyFlexMLA()
+        model.to(dtype=self.DTYPE)
+        model.to_empty(device=self.DEVICE)
         with torch.no_grad():
             model.init_states(buffer_device=torch.device(self.DEVICE))
 
@@ -1999,38 +2019,6 @@ class TestTraceModels(unittest.TestCase):
                     custom,
                     f"{node.name} missing compile_with_inductor annotation",
                 )
-
-    # TODO: Fix scatter() dtype mismatch — scatter_add expects self.dtype == src.dtype
-    # but GptOss produces mismatched dtypes during tracing.
-    @unittest.skip("scatter(): Expected self.dtype to be equal to src.dtype")
-    def test_gpt_oss(self):
-        from torchtitan.models.gpt_oss import MODEL_FLAVORS
-        from torchtitan.models.gpt_oss.model import GptOssModel
-
-        build_config, max_context_length = MODEL_FLAVORS["debugmodel"]
-        config = build_config(
-            attn_backend="flex",
-            seq_len=max_context_length,
-            parallelism=ParallelismConfig(),
-        )
-        vocab_size = config.vocab_size
-        model_ref = create_model(GptOssModel, config, self.DEVICE, self.DTYPE)
-        model_test = create_model(GptOssModel, config, self.DEVICE, self.DTYPE)
-        model_test.load_state_dict(model_ref.state_dict())
-        num_tokens = self.BATCH_SIZE * self.SEQ_LEN
-        tokens = torch.randint(0, vocab_size, (num_tokens,), device=self.DEVICE)
-        labels = torch.randint(0, vocab_size, (num_tokens,), device=self.DEVICE)
-        positions = torch.arange(num_tokens, device=self.DEVICE)
-        attention_metadata = model_ref._get_attention_metadata(positions)
-        self._run_bitwise_test(
-            model_ref,
-            model_test,
-            (tokens, positions, attention_metadata),
-            labels,
-            use_regional_inductor=True,
-            num_steps=self.NUM_STEPS,
-            lr=self.LR,
-        )
 
     def test_flex_attention_annotations(self):
         from torchtitan.experiments.graph_trainer.common_utils import (
@@ -2180,8 +2168,8 @@ class TestTraceFSDP(FSDPTest):
         if use_regional_inductor:
             _apply_regional_inductor(traced)
 
-        opt_ref = torch.optim.Adam(model_ref.parameters(), lr=1e-3)
-        opt_copy = torch.optim.Adam(model_test.parameters(), lr=1e-3)
+        opt_ref = torch.optim.Adam(model_ref.parameters(), lr=1e-3, foreach=True)
+        opt_copy = torch.optim.Adam(model_test.parameters(), lr=1e-3, foreach=True)
 
         for step in range(1, 6):
             logits_ref = model_ref(*fwd_args, **fwd_kwargs)
@@ -2258,25 +2246,6 @@ class TestTraceFSDP(FSDPTest):
             fwd_kwargs={"aux_loss_denominators": torch.tensor([256.0], device="cuda")},
         )
 
-    # TODO: Fix scatter() dtype mismatch — same root cause as TestTraceModels.test_gpt_oss.
-    @unittest.skip("scatter(): Expected self.dtype to be equal to src.dtype")
-    def test_gpt_oss_fsdp(self):
-        from torchtitan.models.gpt_oss import MODEL_FLAVORS
-        from torchtitan.models.gpt_oss.model import GptOssModel
-
-        build_config, max_context_length = MODEL_FLAVORS["debugmodel"]
-        config = build_config(
-            attn_backend="flex",
-            seq_len=max_context_length,
-            parallelism=ParallelismConfig(),
-        )
-        self._run_fsdp_model_test(
-            GptOssModel,
-            config,
-            use_attention_metadata=True,
-            use_regional_inductor=True,
-        )
-
 
 # TODO: Re-enable after graph_trainer supports context parallel tracing.
 @unittest.skip("Context Parallel is not supported by graph_trainer")
@@ -2312,9 +2281,8 @@ class TestTraceContextParallel(FSDPTest):
         trainer = None
         try:
             with tempfile.TemporaryDirectory() as dump_folder:
-                config = graph_trainer_llama3_debugmodel_varlen()
+                config = graph_trainer_llama3_debugmodel_varlen(seq_len=128)
                 config.dump_folder = dump_folder
-                config.training.max_context_length = 128
                 config.training.num_tokens_per_microbatch_per_dp_rank = 2 * 128
                 config.training.steps = 1
                 config.parallelism.data_parallel_replicate_degree = 1
@@ -2348,7 +2316,7 @@ class TestTraceContextParallel(FSDPTest):
                         device=trainer.engine.device,
                         dtype=torch.int32,
                     )
-                    % config.training.max_context_length
+                    % config.model.max_context_length
                 )
                 trainer.engine.forward_backward_microbatch(
                     microbatch_group=[

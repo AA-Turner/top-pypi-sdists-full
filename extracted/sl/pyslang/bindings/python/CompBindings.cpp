@@ -151,6 +151,8 @@ void registerCompilation(nb::module_& m, nb::module_& ast, nb::module_& driver) 
     EXPOSE_ENUM(ast, ElabSystemTaskKind);
     EXPOSE_ENUM(ast, RandMode);
     EXPOSE_ENUM(ast, PrimitivePortDirection);
+    EXPOSE_ENUM(ast, ChargeStrength);
+    EXPOSE_ENUM(ast, DriveStrength);
 
     nb::enum_<PreprocessOutputFlags>(m, "PreprocessOutputFlags", nb::is_arithmetic(), nb::is_flag())
         .value("None_", PreprocessOutputFlags::None)
@@ -185,7 +187,8 @@ void registerCompilation(nb::module_& m, nb::module_& ast, nb::module_& driver) 
         .value("AllowArrayConcatAssignPattern", CompilationFlags::AllowArrayConcatAssignPattern)
         .value("AllowCrossAutoBinMax", CompilationFlags::AllowCrossAutoBinMax)
         .value("AllowInvalidTop", CompilationFlags::AllowInvalidTop)
-        .value("CheckUninstantiated", CompilationFlags::CheckUninstantiated);
+        .value("CheckUninstantiated", CompilationFlags::CheckUninstantiated)
+        .value("RelaxArrayStateConversions", CompilationFlags::RelaxArrayStateConversions);
 
     nb::class_<CompilationOptions>(ast, "CompilationOptions")
         .def(nb::init<>())
@@ -287,6 +290,7 @@ void registerCompilation(nb::module_& m, nb::module_& ast, nb::module_& driver) 
         .def("freeze", &Compilation::freeze)
         .def("unfreeze", &Compilation::unfreeze)
         .def_prop_ro("defaultTimeScale", &Compilation::getDefaultTimeScale)
+        .def_prop_ro("simulationTimeUnit", &Compilation::getSimulationTimeUnit)
         .def_prop_ro("bitType", &Compilation::getBitType, byrefint)
         .def_prop_ro("logicType", &Compilation::getLogicType, byrefint)
         .def_prop_ro("intType", &Compilation::getIntType, byrefint)

@@ -1,6 +1,7 @@
 """The SDK's one guard: a Probe problem never stops a training job unless it is on `CRITICAL` (DESIGN.md)."""
 
 from .arguments import drop_bad_argument, drop_unknown_arguments
+from .attach_arguments import ATTACH_ARGUMENTS, JoinAdvice, drop_attach_arguments, refuse_attach_arguments
 from .guard import (
     CRITICAL,
     SDK_GUARD,
@@ -31,11 +32,14 @@ from .guard import (
 )
 
 __all__ = [
+    "ATTACH_ARGUMENTS",
     "CRITICAL",
     "SDK_GUARD",
     "STRICT_ENV",
     "Critical",
     "Guard",
+    "JoinAdvice",
+    "drop_attach_arguments",
     "drop_bad_argument",
     "drop_unknown_arguments",
     "enter_guard",
@@ -56,6 +60,7 @@ __all__ = [
     "mark_forwarder",
     "mark_guarded",
     "raise_to_caller",
+    "refuse_attach_arguments",
     "run_guarded",
     "stop_if_critical",
     "stop_run",

@@ -22,6 +22,8 @@ class SiteSshAccess:
         Attributes:
             permitted (bool): Whether SSH may be used on this site: the package type includes it AND the account is a paying
                 one (trials and unpaid accounts are refused).
+            own_server_id (str): The site's own cloud server when the site's org owns it, else `""`. Its firewall, which the
+                customer sets, governs who can reach SSH, so a client links it rather than saying SSH is open to any address.
             unavailable_reason (SiteSshAccessUnavailableReason): Why `permitted` is false. `plan` = the package excludes
                 SSH; `not_paying` = a trial or an account with no payment yet. Keys stay LISTED, adding one answers `422` with
                 `refusal.ssh.paidOnly`, and the account's login shell is locked on the server (keys kept, SFTP unaffected) until
@@ -45,6 +47,7 @@ class SiteSshAccess:
     """
 
     permitted: bool
+    own_server_id: str
     unavailable_reason: SiteSshAccessUnavailableReason
     can_create: bool
     keys: list[SiteSshKey]
@@ -57,6 +60,8 @@ class SiteSshAccess:
 
     def to_dict(self) -> dict[str, Any]:
         permitted = self.permitted
+
+        own_server_id = self.own_server_id
 
         unavailable_reason = self.unavailable_reason.value
 
@@ -84,6 +89,7 @@ class SiteSshAccess:
         field_dict.update(
             {
                 "permitted": permitted,
+                "own_server_id": own_server_id,
                 "unavailable_reason": unavailable_reason,
                 "can_create": can_create,
                 "keys": keys,
@@ -104,6 +110,8 @@ class SiteSshAccess:
 
         d = dict(src_dict)
         permitted = d.pop("permitted")
+
+        own_server_id = d.pop("own_server_id")
 
         unavailable_reason = SiteSshAccessUnavailableReason(d.pop("unavailable_reason"))
 
@@ -130,6 +138,7 @@ class SiteSshAccess:
 
         site_ssh_access = cls(
             permitted=permitted,
+            own_server_id=own_server_id,
             unavailable_reason=unavailable_reason,
             can_create=can_create,
             keys=keys,

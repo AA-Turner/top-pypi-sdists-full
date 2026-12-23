@@ -702,6 +702,17 @@ def is_bot_login(username: str) -> bool:
     return username.lower().endswith(BOT_LOGIN_SUFFIX)
 
 
+def is_login(value: str) -> bool:
+    """Whether a user-list entry names a person: not the wildcard, not a bot,
+    and not a ref the compile step didn't expand (`@org/team`, `$alias`).
+    """
+    if value == "*":
+        return False
+    if is_bot_login(value):
+        return False
+    return not is_unexpanded_ref(value)
+
+
 def _split_check_ref(ref: str) -> tuple[str, str]:
     """An `unless` ref as (producer slug lowercased, check name).
 
@@ -1088,6 +1099,18 @@ class ConfigModel(BaseModel):
                 )
         return extends
 
+    def user_list_values(self) -> list[str]:
+        """Every value in a user-list field: the scopes' `USER_LIST_FIELDS`
+        and `large_scale_change.reviewers`/`alternates`."""
+        values: list[str] = []
+        for scope in self.scopes:
+            for field in USER_LIST_FIELDS:
+                values.extend(getattr(scope, field))
+        if self.large_scale_change:
+            values.extend(self.large_scale_change.reviewers)
+            values.extend(self.large_scale_change.alternates)
+        return values
+
     def compiled_config(
         self,
         config_path: Path,
@@ -1375,40 +1398,42 @@ class ConfigModels(_ConfigModelsBase):
         # Cheap pre-check: a team ref can only enter a compile as a literal
         # `@`/`!@` value in a user-list field or an alias value. Most repos
         # have none, and skipping the compile keeps this near-free for them.
-        candidate_lists: list[list[str]] = []
+        candidates: list[str] = []
         for config in self.root.values():
-            candidate_lists.extend(config.aliases.values())
-            for scope in config.scopes:
-                for field in USER_LIST_FIELDS:
-                    candidate_lists.append(getattr(scope, field))
-            if config.large_scale_change:
-                candidate_lists.append(config.large_scale_change.reviewers)
-                candidate_lists.append(config.large_scale_change.alternates)
-        if not any(
-            _split_team_ref(value) is not None
-            for values in candidate_lists
-            for value in values
-        ):
+            for alias_values in config.aliases.values():
+                candidates.extend(alias_values)
+            candidates.extend(config.user_list_values())
+        if not any(_split_team_ref(value) is not None for value in candidates):
             return set()
 
         refs: set[str] = set()
-
-        def collect_refs(values: list[str]) -> None:
-            for value in values:
-                if (split := _split_team_ref(value)) is not None:
-                    refs.add(split[1].lower())
-
         for config in self.compiled(teams=None).get_config_models().values():
             if config.template:
                 continue
-            for scope in config.scopes:
-                for field in USER_LIST_FIELDS:
-                    collect_refs(getattr(scope, field))
-            if config.large_scale_change:
-                collect_refs(config.large_scale_change.reviewers)
-                collect_refs(config.large_scale_change.alternates)
-
+            for value in config.user_list_values():
+                if (split := _split_team_ref(value)) is not None:
+                    refs.add(split[1].lower())
         return refs
+
+    def usernames(self) -> set[str]:
+        """Collect every username written in a user-list field, directly or
+        through an `$alias`. The `*` wildcard, bots, and the members of a team
+        are not included.
+
+        Meant for callers that check the usernames against the host, which
+        this library never calls. An offline compile, like `team_refs`, so a
+        name in an alias nothing references is not collected.
+        """
+        usernames: set[str] = set()
+        for config in self.compiled(teams=None).get_config_models().values():
+            if config.template:
+                continue
+            for value in config.user_list_values():
+                # A negated alias holding a negated name compiles to "!!name".
+                username = value.lstrip("!")
+                if is_login(username):
+                    usernames.add(username)
+        return usernames
 
     def compiled(
         self, teams: dict[str, list[str]] | None = None

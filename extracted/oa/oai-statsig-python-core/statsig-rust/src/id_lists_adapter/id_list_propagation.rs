@@ -5,7 +5,11 @@ use std::{
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::IdListMetadata;
+use super::{
+    IdListMetadata,
+    file_format::{FILE_PREFIX, KeyEncoding},
+};
+use url::Url;
 
 /// Optional delivery evidence for ID-list propagation telemetry.
 /// Existing listeners may ignore this and continue receiving ordinary list updates.
@@ -38,8 +42,76 @@ fn is_remote<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Erro
     Ok(serde_json::Value::deserialize(deserializer)?.as_str() == Some("remote"))
 }
 
+/// Read the additional file metadata only on opted-in instances.
+#[serde_with::serde_as]
+#[derive(Deserialize)]
+pub(super) struct ListFiles {
+    #[serde(flatten)]
+    list: IdListManifestEntry,
+    #[serde(default, rename = "encodedFile")]
+    #[serde_as(deserialize_as = "serde_with::DefaultOnError")]
+    encoded: Option<FileDescriptor>,
+}
+
+#[derive(Deserialize)]
+struct FileDescriptor {
+    #[serde(rename = "fileID")]
+    id: String,
+    #[serde(rename = "companyID")]
+    company_id: String,
+    size: u64,
+    encoding: String,
+}
+
 fn optional_u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
     Ok(serde_json::Value::deserialize(deserializer)?.as_u64())
+}
+
+impl ListFiles {
+    pub(super) fn select(self, proxy: Option<&Url>) -> IdListManifestEntry {
+        let mut list = self.list;
+        if list.is_remote() {
+            return list;
+        }
+        list.ts = None; // The timestamp attests only to delivery of the original file.
+        let selected = self.encoded.and_then(|file| {
+            let url = file.private_url(proxy?)?;
+            Some((file, url))
+        });
+        if let Some((file, url)) = selected {
+            list.metadata.url = url;
+            list.metadata.file_id = Some(file.id);
+            list.metadata.size = file.size;
+        } else {
+            // A listed file that cannot be loaded still identifies the list and its mode.
+            // Neither its legacy URL nor its membership revision is a Local target.
+            list.metadata.url.clear();
+            list.metadata.file_id = None;
+        }
+        list
+    }
+}
+
+impl FileDescriptor {
+    fn private_url(&self, proxy: &Url) -> Option<String> {
+        let (encoding, _) = self.id.strip_prefix(FILE_PREFIX)?.split_once('.')?;
+        let format = KeyEncoding::for_file(Some(&self.id));
+        if encoding != self.encoding || !format.valid_size(self.size) {
+            return None;
+        }
+        if !safe_component(&self.company_id) || !safe_component(&self.id) {
+            return None;
+        }
+        // The manifest identifies a file. Only the configured SFP supplies a destination.
+        let prefix = proxy.path().strip_suffix("/v1/id_list_membership")?;
+        let mut url = proxy.clone();
+        url.set_path(&format!(
+            "{prefix}/v1/download_id_list_file/{}%2F{}",
+            self.company_id, self.id
+        ));
+        url.set_query(Some("private=true"));
+        Some(url.into())
+    }
 }
 
 impl IdListManifestEntry {
@@ -57,6 +129,14 @@ impl IdListManifestEntry {
             applied_range: None,
         }
     }
+}
+
+fn safe_component(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
 }
 
 fn file_identity_url(raw_url: &str) -> String {

@@ -102,7 +102,10 @@ MISSING_HOME_FIXES = {
         "probe: this run needs a project. Set PROBE_PROJECT=<slug>, or pass project= "
         '(probe.init(project="<slug or id>"); CLI: --project), or set one for this computer: '
         "probe project use <slug>. Your projects: probe project list. "
-        "None fits: probe project create <slug> --kind <kind> --name \"...\""),
+        "None fits: probe project create <slug> --kind <kind> --name \"...\". "
+        "Started by a coding agent outside `probe exec` (tmux, nohup, a remote controller)? Run "
+        "`eval \"$(probe session env)\"` in the agent's shell first (tmux: start its own server, "
+        "`tmux -L <new name> new-session ...`; one already up keeps the chat it was started from)."),
     MissingHome.NOT_DAEMON: (
         "probe: this run needs a project. The Probe daemon does not record this session, so nothing "
         "will set this session's project (`probe session home show`). Type `/probe on` for the Probe daemon to "

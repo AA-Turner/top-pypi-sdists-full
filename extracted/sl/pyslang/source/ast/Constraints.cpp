@@ -291,15 +291,30 @@ struct ConstraintExprVisitor {
     }
 
 private:
+    bool hasRandVars(const Expression& expr) const {
+        bool result = false;
+        expr.visitSymbolReferences([&](const Expression&, const Symbol& sym) {
+            if (context.getRandMode(sym) != RandMode::None)
+                result = true;
+        });
+        return result;
+    }
+
     bool fail() {
         failed = true;
         return false;
     }
 
     bool checkType(const Expression& expr) {
-        if (!expr.type->isValidForRand(RandMode::Rand,
-                                       context.getCompilation().languageVersion()) &&
+        auto languageVersion = context.getCompilation().languageVersion();
+        if (!expr.type->isValidForRand(RandMode::Rand, languageVersion) &&
             !expr.type->isUnbounded()) {
+            // Subexpressions may have operands that are neither integral nor real
+            // as long as they contain no random variables [18.3].
+            if (!isTop && languageVersion >= LanguageVersion::v1800_2023 && !hasRandVars(expr)) {
+                return true;
+            }
+
             // Some tools allow 'string' expressions (typically equality comparisons)
             // within constraint if-conditions. The LRM requires the predicate to be
             // boolean-convertible but does not explicitly require all sub-expressions to be
@@ -437,7 +452,12 @@ Constraint& UniquenessConstraint::fromSyntax(const UniquenessConstraintSyntax& s
             bad = true;
         }
         else {
+            // Items may be any variables; non-random ones act as state
+            // variables, which other tools accept.
             auto sym = expr.getSymbolReference();
+            if (sym && !VariableSymbol::isKind(sym->kind))
+                sym = nullptr;
+
             if (!sym || !isAllowedForUniqueness(sym->getDeclaredType()->getType(), lv)) {
                 if (!sym) {
                     context.addDiag(diag::InvalidUniquenessExpr, expr.sourceRange);
@@ -456,8 +476,6 @@ Constraint& UniquenessConstraint::fromSyntax(const UniquenessConstraintSyntax& s
                 RandMode mode = context.getRandMode(*sym);
                 if (mode == RandMode::RandC)
                     context.addDiag(diag::RandCInUnique, expr.sourceRange);
-                else if (mode == RandMode::None)
-                    context.addDiag(diag::InvalidUniquenessExpr, expr.sourceRange);
                 else if (!commonType)
                     commonType = symType;
                 else if (!commonType->isEquivalent(*symType)) {

@@ -203,9 +203,9 @@ impl ProjectParser for PipfileLockParser {
         let mut seen_packages = HashSet::new();
 
         for (package_name, package_info) in &lock.default_packages {
-            let is_direct = companion_set.as_ref().map_or(true, |set| {
-                set.is_empty() || set.contains(&PackageName::new(package_name))
-            });
+            let is_direct = companion_set
+                .as_ref()
+                .is_none_or(|set| set.is_empty() || set.contains(&PackageName::new(package_name)));
             if direct_only && !is_direct {
                 continue;
             }
@@ -218,7 +218,7 @@ impl ProjectParser for PipfileLockParser {
 
         if include_optional {
             for (package_name, package_info) in &lock.develop_packages {
-                let is_direct = companion_set.as_ref().map_or(true, |set| {
+                let is_direct = companion_set.as_ref().is_none_or(|set| {
                     set.is_empty() || set.contains(&PackageName::new(package_name))
                 });
                 if direct_only && !is_direct {
@@ -282,14 +282,15 @@ impl PipfileLockParser {
         package_name: &str,
         package_info: &PipfileLockPackage,
         is_direct: bool,
-        seen_packages: &mut HashSet<PackageName>,
+        seen_packages: &mut HashSet<(PackageName, Option<String>)>,
     ) -> Result<Option<ParsedDependency>> {
         let package_name_obj = PackageName::new(package_name);
 
-        if seen_packages.contains(&package_name_obj) {
+        // `default` and `develop` usually pin a shared package to the same version; when a
+        // lock pins them apart, both pins are scanned, so only an exact repeat is dropped.
+        if !seen_packages.insert((package_name_obj.clone(), package_info.version.clone())) {
             return Ok(None);
         }
-        seen_packages.insert(package_name_obj.clone());
 
         let version = if let Some(version_str) = &package_info.version {
             let clean_version = version_str
@@ -443,6 +444,39 @@ django = ">=4.2"
         assert!(
             deps.iter().all(|d| d.is_direct),
             "all packages should be marked direct when no Pipfile companion"
+        );
+    }
+
+    // A package pinned apart in `default` and `develop` is scanned at both versions; the
+    // same pin in both sections is still reported once.
+    #[tokio::test]
+    async fn test_pipfile_lock_keeps_both_pins_of_a_package() {
+        let lock_content = r#"
+{
+    "default": {
+        "django": {"version": "==4.2.16"},
+        "certifi": {"version": "==2024.1.1"}
+    },
+    "develop": {
+        "django": {"version": "==5.1.2"},
+        "certifi": {"version": "==2024.1.1"}
+    }
+}
+"#;
+        let (_temp_dir, project_path) = create_test_pipfile_lock(lock_content).await;
+        let (deps, _) = PipfileLockParser::new()
+            .parse_dependencies(&project_path, false, true, false)
+            .await
+            .unwrap();
+
+        let mut pins: Vec<String> = deps
+            .iter()
+            .map(|d| format!("{}=={}", d.name, d.version))
+            .collect();
+        pins.sort();
+        assert_eq!(
+            pins,
+            ["certifi==2024.1.1", "django==4.2.16", "django==5.1.2"]
         );
     }
 

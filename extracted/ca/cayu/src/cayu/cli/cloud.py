@@ -35,8 +35,6 @@ from cayu.cli._cloud_agent_homes import (
     require_intended_organization,
 )
 from cayu.cli._cloud_agent_sign_ins import end_kept_sign_ins
-from cayu.cli._cloud_ai_connections import WRITES as AI_CONNECTION_WRITES
-from cayu.cli._cloud_ai_connections import add_ai_connections_parser, ai_connections_command
 from cayu.cli._cloud_api import (
     CANDIDATE_REFUSAL_CODES,
     CLOUD_READ_HOLD_LIMIT_SECONDS,
@@ -88,10 +86,9 @@ from cayu.cli._cloud_compound_pull import ChangePullError
 from cayu.cli._cloud_connections import (
     ConnectionCheckFailedError,
     add_connections_parsers,
-    add_models_parser,
+    add_moved_models_parser,
     connections_command,
     connectors_command,
-    models_command,
 )
 from cayu.cli._cloud_console import PROJECT_WRITES as CONSOLE_PROJECT_WRITES
 from cayu.cli._cloud_console import add_console_parser, console_command
@@ -128,6 +125,7 @@ from cayu.cli._cloud_features import WRITES as FEATURE_WRITES
 from cayu.cli._cloud_features import _reworded, add_features_parser, features_command
 from cayu.cli._cloud_gateway import add_gateway_parser, gateway_command, public_gateway
 from cayu.cli._cloud_gateway_delegations import DelegationError
+from cayu.cli._cloud_gateway_providers import WRITES as GATEWAY_PROVIDER_WRITES
 from cayu.cli._cloud_hosts import add_hosts_parser, hosts_command
 from cayu.cli._cloud_inbox import DECISIONS as INBOX_DECISIONS
 from cayu.cli._cloud_inbox import add_inbox_parser, inbox_command
@@ -307,7 +305,6 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
     ("api-keys", "revoke"): "organization",
     **{("team", action): "organization" for action in TEAM_CHANGES},
     ("team", "set-agent-people"): "agent",
-    **{("ai-connections", action): "organization" for action in AI_CONNECTION_WRITES},
     **{("features", action): "organization" for action in FEATURE_WRITES},
     **{("organizations", "limits", action): "organization" for action in ORGANIZATION_LIMIT_WRITES},
     **{
@@ -330,11 +327,14 @@ _CHANGING_COMMANDS: dict[tuple[str, ...], str] = {
     ("gateway", "keys", "create"): "agent",
     **{("gateway", "keys", action): "organization" for action in ("rotate", "restrict", "revoke")},
     ("gateway", "models", "set"): "agent",
+    ("gateway", "models", "use"): "agent",
+    ("gateway", "models", "reset"): "agent",
     ("gateway", "models", "pin"): "agent",
     ("gateway", "models", "fallback"): "organization",
     ("gateway", "limits", "set"): "agent",
     ("gateway", "limits", "alerts"): "agent",
     ("gateway", "timezone", "set"): "organization",
+    **{("gateway", "providers", action): "organization" for action in GATEWAY_PROVIDER_WRITES},
     **{("gateway", "delegations", action): "organization" for action in ("grant", "revoke")},
     **{
         ("connections", action): "organization"
@@ -1929,13 +1929,12 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
     add_api_keys_parser(commands)
     add_team_parser(commands)
     add_gateway_parser(commands)
-    add_ai_connections_parser(commands)
     add_features_parser(commands)
     add_cases_parser(commands, seconds=_positive_finite_seconds)
     add_reach_parser(commands)
 
     add_connections_parsers(commands, seconds=_positive_finite_seconds)
-    add_models_parser(commands)
+    add_moved_models_parser(commands)
     add_agent_parser(commands)
 
     add_compass_parser(commands, application=_application_slug, seconds=_positive_finite_seconds)
@@ -1964,6 +1963,8 @@ def _configure_parser(parser: argparse.ArgumentParser) -> None:
         "verify",
         description="Verify the integrity of every local evidence record.",
     )
+    # The moved `models` stub stays out of the usage line too; remove this with the stub.
+    commands.metavar = "{" + ",".join(name for name in commands.choices if name != "models") + "}"
     _mark_changing_commands(parser)
 
 
@@ -3177,8 +3178,6 @@ def _client_command(
                 else None
             ),
         )
-    if arguments.command == "ai-connections":
-        return ai_connections_command(arguments, client=client)
     if arguments.command == "features":
         return features_command(arguments, client=client)
     if arguments.command == "cases":
@@ -3235,12 +3234,6 @@ def _client_command(
         )
     if arguments.command == "agent":
         return agent_command(
-            arguments,
-            client=client,
-            application_id=_application_id(client, arguments.application),
-        )
-    if arguments.command == "models":
-        return models_command(
             arguments,
             client=client,
             application_id=_application_id(client, arguments.application),
@@ -5213,6 +5206,7 @@ def _deploy_handoff_warnings(
         drain_warnings,
         interrupted_tasks_warning,
         task_check_unsupported_notice,
+        worker_run_warnings,
     )
 
     warnings: list[str] = []
@@ -5224,13 +5218,14 @@ def _deploy_handoff_warnings(
         )
         if warning is not None:
             warnings.append(warning)
-    if not (
+    serves = (
         waited
-        and replaced
         and isinstance(service, dict)
         and service.get("deployment_id") == deployment.get("id")
-    ):
-        return warnings
+    )
+    if not (serves and replaced):
+        # A run left on an earlier Release is what goes on now, whichever command replaced it.
+        return [*warnings, *(worker_run_warnings(service) if serves and service else [])]
     release = deployment
     if reread and isinstance(running_tasks, dict) and running_tasks.get("tasks"):
         # What Cloud recorded about the held tasks once it published this release.
@@ -5247,6 +5242,7 @@ def _deploy_handoff_warnings(
         if notice is not None:
             warnings.append(notice)
     warnings.extend(drain_warnings(service, replaced_by=str(deployment.get("id"))))
+    warnings.extend(worker_run_warnings(service))
     return warnings
 
 
@@ -6611,7 +6607,11 @@ def _service(
             _raise_paused_without_service(exc, arguments, application_id)
             raise
         _service_status(result)
-        from cayu.cli._cloud_worker_handoff import drain_warnings, worker_exits_report
+        from cayu.cli._cloud_worker_handoff import (
+            drain_warnings,
+            worker_exits_report,
+            worker_run_warnings,
+        )
 
         result = {
             **with_last_request_at(result),
@@ -6622,6 +6622,7 @@ def _service(
 
         warnings = [
             *drain_warnings(result),
+            *worker_run_warnings(result),
             *(
                 warning
                 for warning in (
@@ -6635,6 +6636,11 @@ def _service(
             return {"operation": "service.status", "result": result, "warnings": warnings}
     elif action in {"restart", "sleep", "wake"}:
         result = change("POST", f"{path}/{action}")
+        if action == "restart":
+            from cayu.cli._cloud_worker_handoff import worker_run_warnings
+
+            if warnings := worker_run_warnings(result, restarted=True):
+                return {"operation": "service.restart", "result": result, "warnings": warnings}
     elif action == "redeploy":
         return _redeploy(arguments, client=client, application_id=application_id)
     elif action in {"pause", "resume"}:

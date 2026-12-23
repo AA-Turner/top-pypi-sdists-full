@@ -37,6 +37,8 @@ from uncountable.types.request_headers_t import (
 from .file_upload import FileUpload, FileUploader, UploadedFile
 from .transient_retries import (
     TRANSIENT_BACKOFF_BASE_SECONDS,
+    RequestObserver,
+    send_with_observer,
     send_with_transient_retries,
 )
 from .types import (
@@ -86,6 +88,7 @@ class ClientConfig(ClientConfigOptions, kw_only=True):
     read_attempt_timeout_secs: int | None = None
     transient_retry_backoff_base_secs: int = TRANSIENT_BACKOFF_BASE_SECONDS
     parse_floats_as_decimal: bool = False
+    request_observer: RequestObserver | None = None
 
 
 OAUTH_REFRESH_WINDOW_SECONDS = 60 * 5
@@ -299,13 +302,20 @@ class Client(ClientMethods):
     def _send_request(
         self, request: requests.Request, *, timeout: float | None = None
     ) -> requests.Response:
+        if self._cfg.request_observer is not None:
+            self._cfg.request_observer.logical_request_started()
         if self._cfg.extra_headers is not None:
             request.headers = {**request.headers, **self._cfg.extra_headers}
         if self._cfg.transform_request is not None:
             request = self._cfg.transform_request(request)
         prepared_request = request.prepare()
         if not _is_repeatable_request(request=prepared_request, timeout=timeout):
-            return self._session.send(prepared_request, timeout=timeout)
+            return send_with_observer(
+                send=functools.partial(
+                    self._session.send, prepared_request, timeout=timeout
+                ),
+                observer=self._cfg.request_observer,
+            )
         send = functools.partial(
             self._session.send,
             prepared_request,
@@ -315,6 +325,7 @@ class Client(ClientMethods):
             send=send,
             logger=self._cfg.logger,
             backoff_base_secs=self._cfg.transient_retry_backoff_base_secs,
+            observer=self._cfg.request_observer,
         )
 
     @override

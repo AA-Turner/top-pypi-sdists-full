@@ -25,7 +25,7 @@ use crate::{
     StatsigErr, StatsigOptions,
     interned_string::InternedString,
     interned_values::{InternedStore, interned_store::MmapProjectId},
-    networking::{DEFAULT_CDN_SPECS_URL, NetworkClient, ResponseData},
+    networking::{DEFAULT_CDN_SPECS_URL, NetworkClient, ResponseData, providers::ProviderScope},
     observability::{
         observability_client_adapter::{MetricType, ObservabilityEvent},
         ops_stats::OpsStatsForInstance,
@@ -46,6 +46,8 @@ use super::{SpecStore, blob_repair::ConditionMap};
 #[path = "lazy_dynamic_config_refresh.rs"]
 mod refresh;
 
+// Deadline for load/admission work. A synchronous getter has a separate short
+// wait budget; its timeout leaves the shared download running.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_CONFIG_LOADS: usize = 8;
 
@@ -72,6 +74,10 @@ mod retry_tests;
 #[cfg(all(test, not(feature = "custom_network_provider")))]
 #[path = "__tests__/lazy_dynamic_config_admission_tests.rs"]
 mod admission_tests;
+
+#[cfg(all(test, not(feature = "custom_network_provider")))]
+#[path = "__tests__/lazy_dynamic_config_runtime_tests.rs"]
+mod runtime_tests;
 
 // Preserve the original payload for hydration; the evaluation template below
 // deliberately removes remote references and blanks return values.
@@ -130,19 +136,31 @@ pub(crate) struct LazyDynamicConfigLoad {
     // Identify the loaded revision without forming a cycle: its DeferredConfig
     // already owns this job through load_state.shared_load.
     slot: Option<std::sync::Weak<DeferredConfig>>,
+    // A provisional shared job can be observed before runtime registration.
+    // Failure to admit it is retryable without the download-failure cooldown.
+    admitted: AtomicBool,
+    runtime_id: Option<tokio::runtime::Id>,
     completion: parking_lot::Mutex<LoadCompletion>,
     notified: tokio::sync::Notify,
+    changed: parking_lot::Condvar,
 }
 
 impl LazyDynamicConfigLoad {
-    fn new(slot: Option<&Arc<DeferredConfig>>, result: Option<Result<(), StatsigErr>>) -> Self {
+    fn new(
+        slot: Option<&Arc<DeferredConfig>>,
+        result: Option<Result<(), StatsigErr>>,
+        runtime_id: Option<tokio::runtime::Id>,
+    ) -> Self {
         Self {
             slot: slot.map(Arc::downgrade),
+            admitted: AtomicBool::new(false),
+            runtime_id,
             completion: parking_lot::Mutex::new(LoadCompletion {
                 result,
                 retry_at: None,
             }),
             notified: tokio::sync::Notify::new(),
+            changed: parking_lot::Condvar::new(),
         }
     }
 
@@ -155,11 +173,21 @@ impl LazyDynamicConfigLoad {
         completion.retry_at = retry_at;
         drop(completion);
         self.notified.notify_waiters();
+        self.changed.notify_all();
     }
 
-    fn reuse_outcome(&self) -> Option<&'static str> {
-        let completion = self.completion.lock();
-        match &completion.result {
+    fn reuse_outcome(
+        &self,
+        deadline: Option<Instant>,
+    ) -> Result<Option<&'static str>, StartLoadError> {
+        let completion = match deadline {
+            Some(deadline) => self
+                .completion
+                .try_lock_until(deadline)
+                .ok_or_else(admission_timeout)?,
+            None => self.completion.lock(),
+        };
+        Ok(match &completion.result {
             None => Some("shared_wait"),
             Some(Ok(())) => Some("ready"),
             Some(Err(_))
@@ -170,6 +198,30 @@ impl LazyDynamicConfigLoad {
                 None
             }
             Some(Err(_)) => Some("backoff"),
+        })
+    }
+
+    /// Wait only for this caller's remaining budget. Dropping or timing out the
+    /// wait leaves the shared job running, without spawning a waiter task.
+    /// None means this caller timed out; Some(Err(_)) is a completed load failure.
+    pub(crate) fn wait_until(&self, deadline: Instant) -> Option<Result<(), StatsigErr>> {
+        // SDK callbacks can synchronously join the download scheduled on their
+        // own executor. Inspect completion without occupying its worker.
+        let deadline = if tokio::runtime::Handle::try_current()
+            .ok()
+            .is_some_and(|runtime| self.runtime_id == Some(runtime.id()))
+        {
+            Instant::now()
+        } else {
+            deadline
+        };
+        let mut completion = self.completion.try_lock_until(deadline)?;
+        loop {
+            if let Some(result) = &completion.result {
+                return Some(result.clone());
+            }
+            let remaining = deadline.checked_duration_since(Instant::now())?;
+            self.changed.wait_for(&mut completion, remaining);
         }
     }
 
@@ -203,9 +255,24 @@ impl Drop for LoadCompletionGuard {
             Err(StatsigErr::InvalidOperation(
                 "Lazy dynamic config job was cancelled".into(),
             )),
-            Some(Instant::now() + retry_delay(1)),
+            // A caller's admission timeout did not attempt a download. Wake its
+            // waiters, but let the next caller retry immediately after contention.
+            Some(
+                Instant::now()
+                    + if self.0.admitted.load(Ordering::Acquire) {
+                        retry_delay(1)
+                    } else {
+                        Duration::ZERO
+                    },
+            ),
         );
     }
+}
+
+fn admission_timeout() -> StartLoadError {
+    StartLoadError::Failed(StatsigErr::InvalidOperation(
+        "Lazy dynamic config admission deadline exceeded".into(),
+    ))
 }
 
 enum StartLoadError {
@@ -346,7 +413,10 @@ impl DeferredConfig {
     }
 }
 
+type BindingWait = fn(&mut (dyn FnMut() + Send));
+
 pub(crate) struct LazyConfigResolver {
+    wait_with_binding: OnceLock<BindingWait>,
     network: Arc<NetworkClient>,
     runtime: Arc<crate::StatsigRuntime>,
     refreshes: Arc<refresh::RefreshQueue>,
@@ -370,15 +440,22 @@ impl LazyConfigResolver {
             sdk_key,
             options.service_name.as_deref(),
         );
-        let network = Arc::new(NetworkClient::new(sdk_key, Some(headers), Some(options)));
+        // An owned executor and independent built-in HTTP pools let downloads
+        // progress even when a synchronous getter blocks the caller's runtime.
+        let network = Arc::new(NetworkClient::new_with_provider_scope(
+            sdk_key,
+            Some(headers),
+            Some(options),
+            ProviderScope::Isolated,
+        ));
+        // Inherit verification flags only. An explicit load must not defer itself again.
+        let mut hydrator =
+            RemoteConfigValueHydrator::new_with_ops_stats(Arc::clone(&network), Arc::clone(&ops))
+                .with_retry_jitter();
+        hydrator.configure_verification(options);
         let resolver = Arc::new(Self {
-            hydrator: Arc::new(
-                RemoteConfigValueHydrator::new_with_ops_stats(
-                    Arc::clone(&network),
-                    Arc::clone(&ops),
-                )
-                .with_retry_jitter(),
-            ),
+            wait_with_binding: OnceLock::new(),
+            hydrator: Arc::new(hydrator),
             network,
             runtime: crate::StatsigRuntime::get_runtime_with_options_and_owned_preference(
                 options.sdk_runtime_thread_count,
@@ -397,6 +474,14 @@ impl LazyConfigResolver {
             closed: AtomicBool::new(false),
             ops,
         });
+        let weak_resolver = Arc::downgrade(&resolver);
+        resolver
+            .runtime
+            .on_owned_runtime_started(move |runtime, deadline| {
+                if let Some(resolver) = weak_resolver.upgrade() {
+                    resolver.refreshes.start_on(&resolver, runtime, deadline);
+                }
+            });
         resolver.refreshes.start(&resolver);
         resolver
     }
@@ -770,6 +855,7 @@ impl SpecStore {
             }
         }
         resolver.refreshes.replace(refreshes);
+        resolver.refreshes.start(resolver);
     }
 
     #[cfg(feature = "testing")]
@@ -783,10 +869,72 @@ impl SpecStore {
                 .is_some_and(SpecPointer::has_pending_lazy_values)
     }
 
+    pub(crate) fn set_lazy_dynamic_config_wait(&self, wait: BindingWait) {
+        if let Some(resolver) = &self.lazy_config_resolver {
+            let _ = resolver.wait_with_binding.set(wait);
+        }
+    }
+
+    pub(crate) fn wait_for_dynamic_config_load_sync(
+        self: &Arc<Self>,
+        name: &str,
+        deadline: Instant,
+    ) -> Result<Option<()>, StatsigErr> {
+        let mut result = None;
+        let mut wait = || {
+            result = Some(
+                self.start_dynamic_config_load_sync(name, deadline)
+                    .and_then(|load| load.wait_until(deadline).transpose()),
+            );
+        };
+        self.with_lazy_dynamic_config_wait(&mut wait);
+        result.expect("synchronous wait callback must run the wait")
+    }
+
+    pub(crate) fn with_lazy_dynamic_config_wait(&self, wait: &mut (dyn FnMut() + Send)) {
+        // Release interpreter locks only for cold I/O waits. Evaluation and
+        // conversion of eager/warm results keep their fast path.
+        match self
+            .lazy_config_resolver
+            .as_ref()
+            .and_then(|resolver| resolver.wait_with_binding.get())
+        {
+            Some(with_binding) => with_binding(wait),
+            None => wait(),
+        }
+    }
+
+    /// Start or join one revision's existing job. At the instance-wide job
+    /// limit this declines new work immediately; an existing job is still joined.
+    pub(crate) fn start_dynamic_config_load_sync(
+        self: &Arc<Self>,
+        name: &str,
+        deadline: Instant,
+    ) -> Result<Arc<LazyDynamicConfigLoad>, StatsigErr> {
+        match self.try_start_dynamic_config_load_until(name, None, Some(deadline)) {
+            Err(StartLoadError::Capacity) => {
+                if let Some(resolver) = &self.lazy_config_resolver {
+                    resolver.record("capacity", None);
+                }
+                Err(StartLoadError::Capacity.into_error())
+            }
+            result => result.map_err(StartLoadError::into_error),
+        }
+    }
+
     fn try_start_dynamic_config_load(
         self: &Arc<Self>,
         name: &str,
         reserved: Option<tokio::sync::OwnedSemaphorePermit>,
+    ) -> Result<Arc<LazyDynamicConfigLoad>, StartLoadError> {
+        self.try_start_dynamic_config_load_until(name, reserved, None)
+    }
+
+    fn try_start_dynamic_config_load_until(
+        self: &Arc<Self>,
+        name: &str,
+        reserved: Option<tokio::sync::OwnedSemaphorePermit>,
+        deadline: Option<Instant>,
     ) -> Result<Arc<LazyDynamicConfigLoad>, StartLoadError> {
         let resolver = self.lazy_config_resolver.as_ref().ok_or_else(|| {
             StartLoadError::Failed(StatsigErr::InvalidOperation(
@@ -798,6 +946,21 @@ impl SpecStore {
                 "Lazy dynamic config resolver is shut down".into(),
             )));
         }
+        let runtime = match deadline {
+            Some(deadline) => resolver
+                .runtime
+                .try_get_or_create_owned_runtime_handle(deadline)
+                .ok_or_else(admission_timeout)?,
+            None => resolver
+                .runtime
+                .get_handle()
+                .map_err(StartLoadError::Failed)?,
+        };
+        resolver.refreshes.start_on(
+            resolver,
+            &runtime,
+            deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(5)),
+        );
         let name = InternedString::from_str_ref(name);
         let current = self.load_data();
         let pointer = current.snapshot.dynamic_configs.get(&name).ok_or_else(|| {
@@ -806,15 +969,25 @@ impl SpecStore {
             ))
         })?;
         let Some(config) = pointer.deferred().cloned() else {
-            return Ok(Arc::new(LazyDynamicConfigLoad::new(None, Some(Ok(())))));
+            return Ok(Arc::new(LazyDynamicConfigLoad::new(
+                None,
+                Some(Ok(())),
+                None,
+            )));
         };
         // Check and install the shared handle under one lock so simultaneous
         // getters cannot each spawn a job for the same revision.
-        let mut state = config.load_state.lock();
+        let mut state = match deadline {
+            Some(deadline) => config
+                .load_state
+                .try_lock_until(deadline)
+                .ok_or_else(admission_timeout)?,
+            None => config.load_state.lock(),
+        };
         // Keep completed failures through cooldown so a hot failing getter
         // cannot allocate another background task for every caller.
         if let Some(existing) = state.shared_load.as_ref() {
-            if let Some(outcome) = existing.reuse_outcome() {
+            if let Some(outcome) = existing.reuse_outcome(deadline)? {
                 let existing = Arc::clone(existing);
                 drop(state);
                 // Telemetry can call a user logger which re-enters this getter.
@@ -831,6 +1004,7 @@ impl SpecStore {
             return Ok(Arc::new(LazyDynamicConfigLoad::new(
                 Some(&config),
                 Some(Ok(())),
+                None,
             )));
         }
         let permit = match reserved {
@@ -848,7 +1022,11 @@ impl SpecStore {
                     })?
             }
         };
-        let load = Arc::new(LazyDynamicConfigLoad::new(Some(&config), None));
+        let load = Arc::new(LazyDynamicConfigLoad::new(
+            Some(&config),
+            None,
+            Some(runtime.id()),
+        ));
         state.shared_load = Some(Arc::clone(&load));
         drop(state);
         resolver.load_started.notify_waiters();
@@ -858,26 +1036,33 @@ impl SpecStore {
         let store = Arc::clone(self);
         let verified = Arc::clone(&current.verified_remote_values);
         let (registered, registration) = tokio::sync::oneshot::channel();
-        let spawn_result =
-            resolver
-                .runtime
-                .spawn("lazy_dynamic_config_load", move |_| async move {
-                    let _permit = permit;
-                    let guard = completion_guard;
-                    // A verified-cache hit can finish immediately. Wait until
-                    // StatsigRuntime has registered its task before completing.
-                    if registration.await.is_err() {
-                        return;
-                    }
-                    let (result, retry_at) = store
-                        .resolve_dynamic_config_version(&name, &config, &verified)
-                        .await;
-                    guard.0.complete(result, retry_at);
-                });
-        if let Err(error) = spawn_result {
-            load.complete(Err(error.clone()), Some(Instant::now() + retry_delay(1)));
-            return Err(StartLoadError::Failed(error));
+        let task = async move {
+            let _permit = permit;
+            let guard = completion_guard;
+            // A verified-cache hit can finish immediately. Wait until
+            // StatsigRuntime has registered its task before completing.
+            if registration.await.is_err() {
+                return;
+            }
+            let (result, retry_at) = store
+                .resolve_dynamic_config_version(&name, &config, &verified)
+                .await;
+            guard.0.complete(result, retry_at);
+        };
+        // Use the selected executor for both kinds of callers, so runtime_id
+        // identifies the actual job even across a concurrent runtime reset.
+        // Sync registration shares its caller's original admission deadline.
+        if !resolver.runtime.try_spawn_on(
+            &runtime,
+            deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(5)),
+            "lazy_dynamic_config_load",
+            task,
+        ) {
+            // Dropping the unstarted task completes its shared job through the
+            // guard and wakes joiners for immediate admission retry.
+            return Err(admission_timeout());
         }
+        load.admitted.store(true, Ordering::Release);
         resolver.record("job_started", None);
         let _ = registered.send(());
         Ok(load)
@@ -963,6 +1148,11 @@ impl SpecStore {
                 .await?
                 .expect("unrestricted loads do not reject a revision");
             let result = load.wait().await;
+            if result.is_err() && !load.admitted.load(Ordering::Acquire) {
+                // This waiter may have joined a sync caller's provisional job.
+                // Its admission deadline is not this async caller's deadline.
+                continue;
+            }
             // A refresh may have replaced the requested revision during the wait.
             // Accept this result only for the same slot; otherwise use the latest
             // ready value or retry its pending revision within this bounded loop.

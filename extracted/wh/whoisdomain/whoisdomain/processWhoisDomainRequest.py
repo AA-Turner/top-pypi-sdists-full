@@ -1,4 +1,3 @@
-# import sys
 import logging
 
 from .context.dataContext import DataContext
@@ -12,15 +11,6 @@ from .whoisCliInterface import WhoisCliInterface
 from .whoisParser import WhoisParser
 
 log = logging.getLogger(__name__)
-
-
-TLD_LIB_PRESENT: bool = False
-try:
-    import tld as lib_tld
-
-    TLD_LIB_PRESENT = True
-except ImportError as ee:
-    _ = ee  # ignore any error
 
 
 class ProcessWhoisDomainRequest:
@@ -47,6 +37,9 @@ class ProcessWhoisDomainRequest:
 
         # test with: www.dublin.airport.aero see make withPublicSuffix
         if self.dc.hasLibTld and self.pc.withPublicSuffix:
+            # imported only when asked for: the tld package takes about 30 ms to import
+            import tld as lib_tld  # ruff: ignore[import-outside-top-level]
+
             res = lib_tld.get_tld(
                 self.dc.domain,
                 fail_silently=True,
@@ -63,7 +56,7 @@ class ProcessWhoisDomainRequest:
             self.dc.dList = []
             return
 
-        if self.dc.dList[0] == "www" and self.pc.noIgnoreWww is False:
+        if self.dc.dList[0] == "www" and not self.pc.noIgnoreWww:
             self.dc.dList = self.dc.dList[1:]
 
         if len(self.dc.dList) == 0:
@@ -144,7 +137,7 @@ class ProcessWhoisDomainRequest:
                 wci=self.wci,
             )
         except Exception as e:
-            if self.pc.simplistic is False:
+            if not self.pc.simplistic:
                 raise
 
             self.dc.exceptionStr = f"{e}"
@@ -186,7 +179,7 @@ class ProcessWhoisDomainRequest:
         try:
             self._analyzeDomainStringAndValidate()  # may raise UnknownTld
         except UnknownTldError:
-            if self.pc.simplistic is False:
+            if not self.pc.simplistic:
                 raise
 
             self.dc.exceptionStr = "UnknownTld"
@@ -222,7 +215,7 @@ class ProcessWhoisDomainRequest:
                 )
                 return True
 
-            if self.pc.simplistic is False:
+            if not self.pc.simplistic:
                 raise UnknownTldError(msg)
 
             self.dc.exceptionStr = msg  # was: self.dc.exceptionStr = "UnknownTld"
@@ -234,7 +227,6 @@ class ProcessWhoisDomainRequest:
             return True
 
         # find my compiled info under key: tld and use {} as the default
-        # self.dc.thisTld = get_TLD_RE().get(self.dc.tldString, {})
         self.parser.getThisTld(self.dc.tldString)
 
         if self.parser.verifyPrivateRegistry():  # may raise WhoisPrivateRegistry
@@ -257,7 +249,7 @@ class ProcessWhoisDomainRequest:
 
     def processRequest(self) -> Domain | None:
         finished = self._prepRequest()
-        if finished is True:
+        if finished:
             return self.dom
 
         # if the tld is a multi level we should not move further down than the tld itself

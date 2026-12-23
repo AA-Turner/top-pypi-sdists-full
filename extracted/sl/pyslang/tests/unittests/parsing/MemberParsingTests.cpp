@@ -6,6 +6,7 @@
 #include "slang/parsing/Parser.h"
 #include "slang/parsing/Preprocessor.h"
 #include "slang/syntax/SyntaxPrinter.h"
+#include "slang/syntax/SyntaxVisitor.h"
 
 TEST_CASE("Simple module") {
     auto& text = "module foo(); endmodule";
@@ -191,6 +192,20 @@ module memMod();
 
     function C::f();
     endfunction
+endmodule
+)";
+
+    parseCompilationUnit(text);
+    CHECK_DIAGNOSTICS_EMPTY;
+}
+
+TEST_CASE("Optional semicolon before endsequence and endproperty") {
+    auto& text = R"(
+module m;
+    sequence s1; a ##1 b endsequence : s1
+    sequence s2; a ##1 b; endsequence
+    property p1; s1 endproperty
+    property p2; s2; endproperty
 endmodule
 )";
 
@@ -641,6 +656,24 @@ endmodule
     CHECK(diagnostics[5].code == diag::Delay3NotAllowed);
 }
 
+TEST_CASE("Gate misplaced strength and extra delay recovery") {
+    auto& text = R"(
+module m;
+    and #1 (strong0, strong1) g1(a, b, c);
+    nmos #(1, 2, 3, (4)) g2(a, b, c);
+    wire #(1, 2, 3, 4) w;
+endmodule
+)";
+
+    auto& unit = parseCompilationUnit(text);
+    CHECK(SyntaxPrinter().setIncludeTrivia(true).setIncludeSkipped(true).print(unit).str() == text);
+
+    REQUIRE(diagnostics.size() == 3);
+    CHECK(diagnostics[0].code == diag::StrengthAfterDelay);
+    CHECK(diagnostics[1].code == diag::TooManyDelayValues);
+    CHECK(diagnostics[2].code == diag::TooManyDelayValues);
+}
+
 TEST_CASE("Subroutine prototype errors") {
     auto& text = R"(
 import "DPI-C" function automatic void foo();
@@ -747,6 +780,27 @@ endmodule
     CHECK(diagnostics[11].code == diag::IfNoneEdgeSensitive);
     CHECK(diagnostics[12].code == diag::TooManyEdgeDescriptors);
     CHECK(diagnostics[13].code == diag::EdgeDescWrongKeyword);
+}
+
+TEST_CASE("ifnone paths with edge identifiers") {
+    auto& text = R"(
+module m(input clk, d, output out);
+    specify
+        ifnone (posedge clk => out) = 1;
+        ifnone (negedge clk *> out) = 1;
+        ifnone (edge clk => out) = 1;
+        if (d) (clk => out) = 2;
+        ifnone (clk => out) = 1;
+    endspecify
+endmodule
+)";
+
+    parseCompilationUnit(text);
+
+    REQUIRE(diagnostics.size() == 3);
+    CHECK(diagnostics[0].code == diag::IfNoneEdgeSensitive);
+    CHECK(diagnostics[1].code == diag::IfNoneEdgeSensitive);
+    CHECK(diagnostics[2].code == diag::IfNoneEdgeSensitive);
 }
 
 TEST_CASE("PATHPULSE$ specparams") {
@@ -1110,6 +1164,46 @@ endmodule
     CHECK(diagnostics[1].code == diag::InterconnectTypeSyntax);
     CHECK(diagnostics[2].code == diag::InterconnectDelaySyntax);
     CHECK(diagnostics[3].code == diag::InterconnectInitializer);
+}
+
+TEST_CASE("UDP ANSI ports with attributes") {
+    auto& text = R"(
+primitive p1((* a *) output o, (* b, c = 1 *) input i, input j);
+    table
+        0 0 : 1;
+        1 ? : 0;
+    endtable
+endprimitive
+)";
+
+    auto& unit = parseCompilationUnit(text);
+    CHECK_DIAGNOSTICS_EMPTY;
+
+    auto& udp = unit.members[0]->as<UdpDeclarationSyntax>();
+    REQUIRE(udp.portList->kind == SyntaxKind::AnsiUdpPortList);
+    auto& ports = udp.portList->as<AnsiUdpPortListSyntax>().ports;
+    REQUIRE(ports.size() == 3);
+    CHECK(ports[0]->attributes.size() == 1);
+    CHECK(ports[1]->attributes.size() == 1);
+    CHECK(ports[2]->attributes.empty());
+}
+
+TEST_CASE("Attributes on interface extern method prototypes") {
+    auto& text = R"(
+interface I;
+    (* x *) extern function void f(int x);
+    (* y = 1 *) extern forkjoin task t();
+endinterface
+)";
+
+    auto& unit = parseCompilationUnit(text);
+    CHECK_DIAGNOSTICS_EMPTY;
+
+    auto& iface = unit.members[0]->as<ModuleDeclarationSyntax>();
+    REQUIRE(iface.members.size() == 2);
+    CHECK(iface.members[0]->kind == SyntaxKind::ExternInterfaceMethod);
+    CHECK(iface.members[0]->attributes.size() == 1);
+    CHECK(iface.members[1]->attributes.size() == 1);
 }
 
 TEST_CASE("Extern module/primitive parsing") {
@@ -1886,4 +1980,40 @@ endmodule
     CHECK(diags[0].code == diag::DirectionOnInterfacePort);
     CHECK(diags[1].code == diag::DirectionOnInterfacePort);
     CHECK(diags[2].code == diag::DirectionOnInterfacePort);
+}
+
+TEST_CASE("Bins select expressions give && higher precedence than ||") {
+    auto& text = R"(
+module m;
+    int a, b;
+    covergroup cg;
+        ca: coverpoint a;
+        cb: coverpoint b;
+        cross ca, cb {
+            bins s1 = binsof(ca) intersect {0} || binsof(cb) intersect {0} && binsof(ca) intersect {1};
+            bins s2 = binsof(ca) && binsof(cb) || binsof(ca) && binsof(cb);
+        }
+    endgroup
+endmodule
+)";
+    auto tree = SyntaxTree::fromText(text);
+    CHECK(tree->diagnostics().empty());
+
+    // Collect the outermost binary select expression of each bins.
+    struct Collector : public SyntaxVisitor<Collector> {
+        SmallVector<const BinaryBinsSelectExprSyntax*> exprs;
+        void handle(const BinaryBinsSelectExprSyntax& syntax) { exprs.push_back(&syntax); }
+    };
+
+    Collector collector;
+    tree->root().visit(collector);
+    REQUIRE(collector.exprs.size() == 2);
+
+    for (auto expr : collector.exprs) {
+        CHECK(expr->op.kind == TokenKind::DoubleOr);
+        CHECK(expr->right->kind == SyntaxKind::BinaryBinsSelectExpr);
+        CHECK(expr->right->as<BinaryBinsSelectExprSyntax>().op.kind == TokenKind::DoubleAnd);
+    }
+    CHECK(collector.exprs[1]->left->as<BinaryBinsSelectExprSyntax>().op.kind ==
+          TokenKind::DoubleAnd);
 }

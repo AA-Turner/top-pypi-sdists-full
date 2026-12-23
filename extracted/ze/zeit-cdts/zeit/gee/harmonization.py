@@ -1,6 +1,7 @@
 import math
 import warnings
 from collections.abc import Mapping
+from datetime import datetime, timedelta
 
 import ee
 
@@ -24,7 +25,16 @@ _HLS_L30_BANDS = ("B2", "B3", "B4", "B5", "B6", "B7")
 _HLS_S30_BANDS = ("B2", "B3", "B4", "B8A", "B11", "B12")
 
 # Temporary clear-mask band carried through dense collections for local noise screening.
-_CLEAR_BAND = "_zeit_clear"
+_CLEAR_BAND = "zeit_clear"  # Earth Engine refuses band names that start with "_"
+
+
+def _through(end_date):
+    """The end to give ``filterDate``, which leaves its end out, so that the day ``end_date`` (YYYY-MM-DD) is in, as in
+    the STAC builders. Anything else (a date with a time, an ``ee.Date``) is an instant and stays as it is."""
+    try:
+        return (datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+    except (TypeError, ValueError):
+        return end_date
 
 
 def _focal_buffer(mask_img, radius_px: int):
@@ -162,7 +172,7 @@ def get_harmonized_collection(roi: ee.Geometry, start_date: str, end_date: str, 
     Args:
         roi (ee.Geometry): Region of interest.
         start_date (str): Start date (YYYY-MM-DD).
-        end_date (str): End date (YYYY-MM-DD).
+        end_date (str): End date (YYYY-MM-DD), included.
         mask (optional): Classes to mask, as in `apply_cloud_mask` (None: cloud, shadow,
             cirrus and snow, not water; changed in 3.13.0).
         harmonize (str, optional): ``"oli_to_etm"`` adjusts Landsat 8/9 to ETM+ and
@@ -173,7 +183,7 @@ def get_harmonized_collection(roi: ee.Geometry, start_date: str, end_date: str, 
         buffer (float or Mapping, optional): Buffer distance in metres around masked classes.
         scale (float): Pixel size in metres for converting ``buffer`` to pixels (default 30).
         keep_clear_band (bool): If True, mask only fill pixels on the spectral bands and append
-            the binary clear mask as ``"_zeit_clear"`` (used for local noise screening).
+            the binary clear mask as ``"zeit_clear"`` (used for local noise screening).
 
     Returns:
         ee.ImageCollection: The cloud-masked Landsat collection, SR_B2 ... SR_B7.
@@ -201,16 +211,16 @@ def get_harmonized_collection(roi: ee.Geometry, start_date: str, end_date: str, 
             return image.updateMask(fill_ok).addBands(clear.unmask(0).toFloat().rename(_CLEAR_BAND), overwrite=True)
         return apply_cloud_mask(image, mask, buffer=buffer, scale=eff_scale)
 
-    l8 = ee.ImageCollection("LANDSAT/LC08/C02/T1_L2").filterBounds(roi).filterDate(start_date, end_date)
-    l9 = ee.ImageCollection("LANDSAT/LC09/C02/T1_L2").filterBounds(roi).filterDate(start_date, end_date)
+    l8 = ee.ImageCollection("LANDSAT/LC08/C02/T1_L2").filterBounds(roi).filterDate(start_date, _through(end_date))
+    l9 = ee.ImageCollection("LANDSAT/LC09/C02/T1_L2").filterBounds(roi).filterDate(start_date, _through(end_date))
 
     selected_oli = common_bands + ([_CLEAR_BAND] if keep_clear_band else [])
     oli = l8.merge(l9).map(masked).select(selected_oli).map(lambda img: img.toFloat())
     if harmonize == "oli_to_etm":
         oli = oli.map(adjust)
 
-    l5 = ee.ImageCollection("LANDSAT/LT05/C02/T1_L2").filterBounds(roi).filterDate(start_date, end_date)
-    l7 = ee.ImageCollection("LANDSAT/LE07/C02/T1_L2").filterBounds(roi).filterDate(start_date, end_date)
+    l5 = ee.ImageCollection("LANDSAT/LT05/C02/T1_L2").filterBounds(roi).filterDate(start_date, _through(end_date))
+    l7 = ee.ImageCollection("LANDSAT/LE07/C02/T1_L2").filterBounds(roi).filterDate(start_date, _through(end_date))
     
     def rename_etm(image: ee.Image) -> ee.Image:
         etm_bands = ['SR_B1', 'SR_B2', 'SR_B3', 'SR_B4', 'SR_B5', 'SR_B7']
@@ -490,6 +500,7 @@ def get_sentinel2_collection(
     buffer=None,
     scale: float = 10,
     keep_clear_band: bool = False,
+    merge_granules: bool = True,
 ) -> ee.ImageCollection:
     """Sentinel-2 L2A (`COPERNICUS/S2_SR_HARMONIZED`) masked with Cloud Score+ and/or SCL.
 
@@ -497,6 +508,10 @@ def get_sentinel2_collection(
     scaled integers (scale ``1e-4``, offset ``0.0``; baseline 04.00 ``+1000`` shift is
     already removed by Earth Engine). ``QA60`` is intentionally not used because it is
     masked out in Earth Engine between 2022-01-25 and 2024-02-28 inclusive.
+
+    ``merge_granules``: where MGRS tiles overlap, an acquisition is in the collection once per
+    tile; the granules of a date and orbit become one image **before** the mask, so each pixel
+    has the spectra and the mask of one granule (`deduplicate_by_date_orbit`).
     """
     cfg = check_sensor_options(
         "sentinel2",
@@ -517,7 +532,7 @@ def get_sentinel2_collection(
             stacklevel=2,
         )
 
-    s2 = ee.ImageCollection(_S2_COLLECTION).filterBounds(roi).filterDate(start_date, end_date)
+    s2 = ee.ImageCollection(_S2_COLLECTION).filterBounds(roi).filterDate(start_date, _through(end_date))
     mask_none = mask is not None and cfg["mask"] == ()
     if effective_cloud in ("cs_plus", "both") and not mask_none:
         cs_plus = ee.ImageCollection(_CS_PLUS_COLLECTION)
@@ -525,6 +540,8 @@ def get_sentinel2_collection(
 
     src_bands = ["B2", "B3", "B4", cfg["nir"], "B11", "B12"]
     out_bands = list(_ROLES)
+    if merge_granules:
+        s2 = deduplicate_by_date_orbit(s2)
 
     def _prepare(image: ee.Image) -> ee.Image:
         if keep_clear_band:
@@ -568,17 +585,19 @@ def deduplicate_by_date_orbit(col: ee.ImageCollection) -> ee.ImageCollection:
     def _tag(img):
         day = ee.Date(img.get("system:time_start")).format("YYYY-MM-dd")
         orbit = ee.Algorithms.String(img.get("SENSING_ORBIT_NUMBER"))
-        return img.set("_date_orbit", ee.String(day).cat("_").cat(orbit))
+        return img.set("date_orbit", ee.String(day).cat("_").cat(orbit))
 
+    # A join, not one filter per group: filtering the collection again for each overpass exceeds
+    # Earth Engine's memory limit with a year of images. Ordered by time, the last granule on top.
     tagged = col.map(_tag)
-    keys = ee.List(tagged.aggregate_array("_date_orbit")).distinct()
+    same = ee.Filter.equals(leftField="date_orbit", rightField="date_orbit")
+    groups = ee.Join.saveAll("granules", "system:time_start", True).apply(tagged.distinct("date_orbit"), tagged, same)
 
-    def _mosaic_key(key):
-        group = tagged.filter(ee.Filter.eq("_date_orbit", key))
-        first = ee.Image(group.first())
-        return group.mosaic().set("system:time_start", first.get("system:time_start"))
+    def _mosaic(first):
+        granules = ee.ImageCollection.fromImages(ee.List(first.get("granules")))
+        return granules.mosaic().set("system:time_start", first.get("system:time_start"))
 
-    return ee.ImageCollection.fromImages(keys.map(_mosaic_key)).sort("system:time_start")
+    return ee.ImageCollection(groups).map(_mosaic).sort("system:time_start")
 
 
 def _hls_fmask_clear(image: ee.Image, mask=None, buffer=None, scale: float = 30):
@@ -644,13 +663,13 @@ def get_hls_collection(
     l30 = (
         ee.ImageCollection(_HLS_L30_COLLECTION)
         .filterBounds(roi)
-        .filterDate(start_date, end_date)
+        .filterDate(start_date, _through(end_date))
         .map(lambda img: _prepare(img, _HLS_L30_BANDS, "L30"))
     )
     s30 = (
         ee.ImageCollection(_HLS_S30_COLLECTION)
         .filterBounds(roi)
-        .filterDate(start_date, end_date)
+        .filterDate(start_date, _through(end_date))
         .map(lambda img: _prepare(img, _HLS_S30_BANDS, "S30"))
     )
     return l30.merge(s30).sort("system:time_start")

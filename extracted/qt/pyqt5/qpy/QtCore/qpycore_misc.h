@@ -1,6 +1,6 @@
 // This defines the interfaces to various odd and ends.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -27,7 +27,7 @@
 #include "sipAPIQtCore.h"
 
 
-bool qpycore_is_pyqt_class(const sipTypeDef *td);
+bool qpycore_is_pyqt_class(sipTypeID td);
 
 
 #endif

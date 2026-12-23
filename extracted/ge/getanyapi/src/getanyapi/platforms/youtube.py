@@ -1920,10 +1920,10 @@ class YoutubeNamespace:
         to hours: it is charged when the lookup starts, refunded automatically if no
         email is found within 48 hours, and the call returns a request id at once
         with a link that collects the answer later with no API key. A finished
-        answer stays readable for 3 days after it is found. Set `fresh` to true to
-        have the address read from YouTube now instead of one a source already
-        holds: that costs more per email found, and it runs only on the source that
-        offers it.
+        answer stays readable for 3 days after it is found, or for 24 hours when the
+        account keeps no responses. Set `fresh` to true to have the address read
+        from YouTube now instead of one a source already holds: that costs more per
+        email found, and it runs only on the source that offers it.
 
         Example:
             res = client.youtube.channel_contact(handle="@mkbhd")
@@ -2774,10 +2774,10 @@ class AsyncYoutubeNamespace:
         to hours: it is charged when the lookup starts, refunded automatically if no
         email is found within 48 hours, and the call returns a request id at once
         with a link that collects the answer later with no API key. A finished
-        answer stays readable for 3 days after it is found. Set `fresh` to true to
-        have the address read from YouTube now instead of one a source already
-        holds: that costs more per email found, and it runs only on the source that
-        offers it.
+        answer stays readable for 3 days after it is found, or for 24 hours when the
+        account keeps no responses. Set `fresh` to true to have the address read
+        from YouTube now instead of one a source already holds: that costs more per
+        email found, and it runs only on the source that offers it.
 
         Example:
             res = client.youtube.channel_contact(handle="@mkbhd")

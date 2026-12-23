@@ -20,7 +20,7 @@
 #include "vrp/constraints.hpp"
 #include "vrp/model/domain.hpp"
 #include "vrp/model/haversine.hpp"
-#include "vrp/score/score_calculator.hpp"
+#include "vrp/score/calculation/score_calculator.hpp"
 #include "vrp/solver.hpp"
 
 // Constraints a build scores beyond the default assembly (optimaru::python::ConstraintExtension,
@@ -380,9 +380,7 @@ PYBIND11_MODULE(_core, m) {
             py::arg("plan"),
             "Recompute the derived fields (vehicle_index, arrival_time) and the "
             "hard / medium / soft score (also stores plan.score). The score is the "
-            "one solve(plan) stores: the four core constraints, or the default constraints "
-            "when the plan has a group of two or more visits, a profile visit list, a visit "
-            "with several time windows, a break or an extra capacity dimension.");
+            "one solve(plan) stores: the default constraints (get_constraints()).");
 
     // The acceptance criteria the engine offers.
     opy::bind_acceptor_type(m);
@@ -445,6 +443,8 @@ PYBIND11_MODULE(_core, m) {
                            &Solver::Config::iterated_local_search_max_segment)
             .def_readwrite("iterated_local_search_max_evaluations",
                            &Solver::Config::iterated_local_search_max_evaluations)
+            .def_readwrite("iterated_local_search_near",
+                           &Solver::Config::iterated_local_search_near)
             // --- visit groups ---
             .def_readwrite("group_ruin_recreate", &Solver::Config::group_ruin_recreate)
             .def_property(
@@ -472,7 +472,11 @@ PYBIND11_MODULE(_core, m) {
             .def_readwrite("driving_time_nearby", &Solver::Config::driving_time_nearby)
             .def_readwrite("driving_time_nearby_size", &Solver::Config::driving_time_nearby_size)
             .def_readwrite("driving_time_nearby_probability",
-                           &Solver::Config::driving_time_nearby_probability);
+                           &Solver::Config::driving_time_nearby_probability)
+            .def_readwrite("driving_time_nearby_wait_weight",
+                           &Solver::Config::driving_time_nearby_wait_weight)
+            .def_readwrite("driving_time_nearby_late_weight",
+                           &Solver::Config::driving_time_nearby_late_weight);
 
     py::class_<Solver>(m, "Solver", py::module_local())
             .def(py::init<>())
@@ -482,15 +486,9 @@ PYBIND11_MODULE(_core, m) {
             .def(
                     "solve",
                     [](Solver& solver, VehicleRoutePlan& plan) {
+                        // Scored on the default constraints (Solver::solve),
+                        // which also refreshes the derived fields.
                         solver.solve(plan);
-                        // A plan with groups or profile visits was scored with
-                        // the default constraints (Solver::solve); the core
-                        // score would leave their constraints out of plan.score.
-                        if (needsConstraintAssembly(plan)) {
-                            ScoreCalculator::updateShadowVariables(plan);
-                        } else {
-                            ScoreCalculator::score(plan);
-                        }
                     },
                     py::arg("plan"),
                     // Released for the solve: with parallel_solver_count > 1 the
@@ -503,9 +501,9 @@ PYBIND11_MODULE(_core, m) {
             // own instance (a fresh copy of the default component) with its own
             // knobs.
             //
-            // updateShadowVariables, not score: the plugin solve already
-            // stored the score THIS calculator computed, and a full recompute
-            // would overwrite it with the monolithic default one.
+            // updateShadowVariables, not score: the solve already stored the
+            // score THIS calculator computed, and the reference full recompute
+            // would overwrite it with the four core constraints' one.
             //
             // The picks go through withAlwaysOnConstraints: a plan with
             // forbidden visits is scored on profileForbiddenVisitCost whether

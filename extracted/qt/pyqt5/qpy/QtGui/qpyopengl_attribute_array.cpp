@@ -1,6 +1,6 @@
 // This contains the support for shader program attribute arrays.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -34,11 +34,7 @@
 
 
 // Forward declaratations.
-#if defined(SIP_USE_PYCAPSULE)
 static void array_dtor(PyObject *capsule);
-#else
-static void array_dtor(void *array);
-#endif
 
 
 // Parse a Python object as a sequence of either QVector[234]D instances or a
@@ -101,7 +97,7 @@ const GLfloat *qpyopengl_attribute_array(PyObject *values, PyObject *shader,
     // The first element determines the type expected.
     PyObject *itm = Sequence_Fast_GetItem(values, 0);
 
-    const sipTypeDef *td;
+    sipTypeID td;
     Py_ssize_t nr_dim;
 
     if (sipCanConvertToType(itm, sipType_QVector2D, SIP_NOT_NONE))
@@ -121,7 +117,7 @@ const GLfloat *qpyopengl_attribute_array(PyObject *values, PyObject *shader,
     }
     else if (PySequence_Check(itm) && (nr_dim = PySequence_Size(itm)) >= 1)
     {
-        td = 0;
+        td = sipType_Invalid;
     }
     else
     {
@@ -148,7 +144,7 @@ const GLfloat *qpyopengl_attribute_array(PyObject *values, PyObject *shader,
 
         itm = Sequence_Fast_GetItem(values, i);
 
-        if (td)
+        if (td != sipType_Invalid)
         {
             void *cpp;
 
@@ -198,11 +194,7 @@ const GLfloat *qpyopengl_attribute_array(PyObject *values, PyObject *shader,
                 {
                     PyErr_Format(PyExc_TypeError,
                             "attribute array elements should all be sequences "
-#if PY_VERSION_HEX >= 0x02050000
                             "of length %zd",
-#else
-                            "of length %d",
-#endif
                             nr_dim);
 
                     Py_DECREF(itm);
@@ -248,11 +240,7 @@ const GLfloat *qpyopengl_attribute_array(PyObject *values, PyObject *shader,
     *tsize = nr_dim;
 
     // Wrap the array in a Python object so that it won't leak.
-#if defined(SIP_USE_PYCAPSULE)
     PyObject *array_obj = PyCapsule_New(array, 0, array_dtor);
-#else
-    PyObject *array_obj = PyCObject_FromVoidPtr(array, array_dtor);
-#endif
 
     if (!array_obj)
     {
@@ -279,17 +267,10 @@ const GLfloat *qpyopengl_attribute_array(PyObject *values, PyObject *shader,
 
 
 // The dtor for the saved attribute array.
-#if defined(SIP_USE_PYCAPSULE)
 static void array_dtor(PyObject *capsule)
 {
     delete[] reinterpret_cast<GLfloat *>(PyCapsule_GetPointer(capsule, 0));
 }
-#else
-static void array_dtor(void *array)
-{
-    delete[] reinterpret_cast<GLfloat *>(array);
-}
-#endif
 
 
 #endif

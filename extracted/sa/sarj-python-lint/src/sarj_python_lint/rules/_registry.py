@@ -293,6 +293,7 @@ from sarj_python_lint.rules.limit_requires_order_by import LimitRequiresOrderBy
 from sarj_python_lint.rules.merge_converging_adjacent_guards import MergeConvergingAdjacentGuards
 from sarj_python_lint.rules.nan_hidden_by_builtin_min import NanHiddenByBuiltinMin
 from sarj_python_lint.rules.no_all_string_record import NoAllStringRecord
+from sarj_python_lint.rules.no_app_import_per_test_case import NoAppImportPerTestCase
 from sarj_python_lint.rules.no_async_client_in_constructor import NoAsyncClientInConstructor
 from sarj_python_lint.rules.no_bool_coupled_nullable_slot import NoBoolCoupledNullableSlot
 from sarj_python_lint.rules.no_boolean_state_soup import NoBooleanStateSoup
@@ -331,6 +332,7 @@ from sarj_python_lint.rules.no_future_annotations_py314 import NoFutureAnnotatio
 from sarj_python_lint.rules.no_gather_first_exception_reraise import NoGatherFirstExceptionReraise
 from sarj_python_lint.rules.no_http_exception_in_services import NoHttpExceptionInServices
 from sarj_python_lint.rules.no_imperative_enum_subset_rejection import NoImperativeEnumSubsetRejection
+from sarj_python_lint.rules.no_import_retention_constant import NoImportRetentionConstant
 from sarj_python_lint.rules.no_impossible_pydantic_field_bounds import NoImpossiblePydanticFieldBounds
 from sarj_python_lint.rules.no_impure_value_model_or_property import NoImpureValueModelOrProperty
 from sarj_python_lint.rules.no_injected_dependency_close import NoInjectedDependencyClose
@@ -446,6 +448,7 @@ from sarj_python_lint.rules.prefer_validated_uuid_comparison import PreferValida
 from sarj_python_lint.rules.prefer_zoneinfo_type import PreferZoneinfoType
 from sarj_python_lint.rules.preserve_json_merge_patch_nulls import PreserveJsonMergePatchNulls
 from sarj_python_lint.rules.pytest_fixture_returns_closed_resource import PytestFixtureReturnsClosedResource
+from sarj_python_lint.rules.pytest_large_table_as_cases import PytestLargeTableAsCases
 from sarj_python_lint.rules.pytest_test_size_budget import PytestTestSizeBudget
 from sarj_python_lint.rules.redundant_test_constructor_forwarder import RedundantTestConstructorForwarder
 from sarj_python_lint.rules.require_bounded_fetchall import RequireBoundedFetchall
@@ -474,6 +477,8 @@ from sarj_python_lint.rules.validator_returns_witness import ValidatorReturnsWit
 
 _AUTHORING_REGISTRY: Mapping[str, type[Rule]] = MappingProxyType(
     {
+        PytestLargeTableAsCases.id: PytestLargeTableAsCases,
+        NoAppImportPerTestCase.id: NoAppImportPerTestCase,
         PreferContextvarTokenWith.id: PreferContextvarTokenWith,
         NoBaseHttpMiddleware.id: NoBaseHttpMiddleware,
         NoVendorExceptionWithoutClient.id: NoVendorExceptionWithoutClient,
@@ -854,6 +859,7 @@ _AUTHORING_REGISTRY: Mapping[str, type[Rule]] = MappingProxyType(
         NoUnusedUnderscoredKeywordParameter.id: NoUnusedUnderscoredKeywordParameter,
         PreferNominalIdTypes.id: PreferNominalIdTypes,
         NoAnyMappingTypes.id: NoAnyMappingTypes,
+        NoImportRetentionConstant.id: NoImportRetentionConstant,
         NoUniqueViolationMessageMatch.id: NoUniqueViolationMessageMatch,
         NegativeOnlyHttpStatusAssertion.id: NegativeOnlyHttpStatusAssertion,
         ProductionDerivedTestCases.id: ProductionDerivedTestCases,

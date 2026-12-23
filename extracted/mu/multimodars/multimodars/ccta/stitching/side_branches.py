@@ -7,17 +7,20 @@ it loses its junction: it stays in the mesh as a loose piece (see
 to the intravascular wall that replaces the segment:
 
 1. The CCTA piece is cut at the plane of one of the branch's contours in the
-   discretized tree (contour 0 unless chosen otherwise), and everything
-   between that plane and the parent vessel is removed.  The cut leaves a
-   clean, planar rim.
+   discretized tree, and everything between that plane and the parent vessel
+   is removed.  The cut leaves a clean, planar rim.  Unless a contour is
+   chosen, the first one from the parent outwards that joins the branch is
+   taken: next to the parent the plane usually still crosses the junction.
 2. That rim is carried back along the branch centerline to the branch's
    first point, one layer per centerline point, each turned to lie across
    the centerline there.  Where each rim point, followed from layer to
    layer, first crosses the intravascular wall gives the hole, and the wall
    inside it is removed.  A branch wider than the intravascular vessel is
-   narrowed to at most *max_hole_fraction* of its circumference.  The hole's
-   rim is snapped onto that outline, since the intravascular grid is coarse
-   along the vessel (one ring per frame).
+   narrowed to at most *max_hole_fraction* of its circumference, and a hole
+   running past an end of the intravascular segment is moved in, clear of
+   the two rings at that end.  The hole's rim is snapped onto that outline,
+   since the intravascular grid is coarse along the vessel (one ring per
+   frame).
 3. The cut rim is bridged to the hole through the layers short of the wall:
    a strip between each two consecutive layers, then one from the last layer
    to the hole's rim.  All come from the same contour and so have about the
@@ -39,7 +42,7 @@ import numpy as np
 import trimesh
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
-from scipy.spatial import cKDTree
+from scipy.spatial import ConvexHull, QhullError, cKDTree
 
 from ...multimodars import cut_mesh_at_contour as _cut_mesh_at_contour
 from .boundary import _densify_boundary, clean_open_boundary
@@ -53,7 +56,23 @@ if TYPE_CHECKING:
     )
 
 _VESSELS = ("rca", "lca")
+_OVERLAPS = "its hole would overlap or touch the hole of "
 _MIN_PIECE_VERTICES = 20
+# A hole running past an end of the intravascular segment is squeezed to fit,
+# down to this share of the length of the part on that side of its middle.
+_MIN_END_SQUEEZE = 0.5
+# Distance in mm a squeezed hole keeps from the rings it may not reach.
+_END_CLEARANCE = 1e-3
+# Rings further from an end a moved-in hole is tried at when cleaning its rim
+# reaches the end ring.
+#: Rim vertices of a hole sharper than this (cosine of the corner, 0.5 is 60 degrees)
+#: are cut away.  The rim is laid on the outline afterwards, so blunter corners
+#: need no cleaning, and cleaning them eats the wall up to the next hole or
+#: the end of the segment.
+_RIM_SPIKE_COS = 0.5
+_RIM_INTO_END = "cleaning its rim would cut into the end of the intravascular segment"
+# Contours tried for a side branch without a chosen cut slice.
+_MAX_AUTO_CONTOURS = 20
 
 
 def reconnect_side_branches(
@@ -94,11 +113,13 @@ def reconnect_side_branches(
         point (on the parent vessel), and the bridge runs through the layers.
     cut_slices : dict of (str, int) to int, optional
         Contour index each branch is cut at, by ``(vessel, branch_id)``
-        (e.g. ``{("rca", 3): 2}``); a branch not listed is cut at contour 0.
-        If the cut fails (the plane crosses the rim left by the removal, or a
-        junction) or the cut rim reaches into the intravascular lumen, the
-        branch is left loose with a warning naming the key to set; no other
-        contour is tried.
+        (e.g. ``{("rca", 3): 2}``).  If that cut fails (the plane crosses the
+        rim left by the removal, or a junction) or the cut rim reaches into
+        the intravascular lumen, the branch is left loose with a warning
+        naming the key to set; no other contour is tried.  For a branch not
+        listed, its contours are tried from the first on (up to 20) and the
+        first that joins the branch is taken; one that would cut off a branch
+        growing out of it ends the search.
     max_hole_fraction : float, optional
         Largest share of the intravascular circumference a hole may span
         (default 0.5); a wider footprint is narrowed towards the branch side.
@@ -123,10 +144,21 @@ def reconnect_side_branches(
     -----
     Two branches leaving side by side can share a stub and so one loose
     piece; each is cut and joined on its own, and the piece is reconnected
-    only if all of them can be.  A branch is refused (with a warning naming
+    only if all of them can be.  Two of them whose holes would overlap (a
+    double branch on one trunk) are joined through one hole instead: each is
+    carried towards the wall until the two meet, there they run into one
+    trunk ring around both, and the trunk is joined to the wall like a
+    single branch.  Otherwise a branch is refused (with a warning naming
     the other branch) if its hole would overlap or touch another's (two rims
     keep at least one wall vertex between them), or if its bridge would cut
     through another branch or its bridge.
+
+    A hole keeps clear of the two rings at each end of the intravascular
+    segment (the end ring joins the stitch's patch, the next becomes the
+    hole's rim).  A footprint running past them is moved in: ring points that
+    missed the wall are brought to the furthest that met it, and the rest of
+    that side is squeezed towards the footprint's middle, down to half its
+    length.  A branch needing more than that is left loose.
     """
     out = reconnect_side_branches_report(
         ccta_mesh,
@@ -197,6 +229,7 @@ def reconnect_side_branches_report(
         lumen=lumen,
         # The wall before any hole, for the imprints.
         wall=trimesh.Trimesh(iv_vertices.copy(), iv_faces, process=False),
+        results=results,
         tree=tree,
         centerlines=centerlines,
         cut_slices=dict(cut_slices or {}),
@@ -223,51 +256,38 @@ def reconnect_side_branches_report(
             continue
         # Every branch the piece starts with is reconnected, or none: cutting
         # one drops the stub the others hang off.
-        trial = state.copy()
-        done: list[_Joined] = []
-        for vessel, branch_id in roots:
+        out = _join_piece(
+            ctx, state, ccta_mesh.vertices, ccta_faces, piece, roots, joined
+        )
+        if isinstance(out[0], str):
+            reason, (vessel, branch_id) = out
             name = f"{vessel.upper()} branch {branch_id}"
-            out = _join_branch(
-                ctx,
-                trial,
-                ccta_mesh.vertices,
-                ccta_faces,
-                piece,
-                vessel,
-                branch_id,
-                [*joined, *done],
+            siblings = [f"{v.upper()} branch {b}" for v, b in roots if b != branch_id]
+            also = (
+                f" (nor {', '.join(siblings)}, which leave the same loose piece)"
+                if siblings
+                else ""
             )
-            if isinstance(out, str):
-                siblings = [
-                    f"{v.upper()} branch {b}" for v, b in roots if b != branch_id
-                ]
-                also = (
-                    f" (nor {', '.join(siblings)}, which leave the same loose piece)"
-                    if siblings
-                    else ""
+            warnings.warn(
+                f"{name}: {reason}, not reconnected{also}",
+                UserWarning,
+                stacklevel=2,
+            )
+            not_reconnected[(vessel, branch_id)] = reason
+            for key in roots:
+                not_reconnected.setdefault(
+                    key,
+                    f"leaves the same loose piece as {name}, which was not reconnected",
                 )
-                warnings.warn(
-                    f"{name}: {out}, not reconnected{also}",
-                    UserWarning,
-                    stacklevel=2,
-                )
-                not_reconnected[(vessel, branch_id)] = out
-                for key in roots:
-                    not_reconnected.setdefault(
-                        key,
-                        f"leaves the same loose piece as {name}, which was not reconnected",
-                    )
-                break
-            done.append(out)
-        else:
-            state = trial
-            ccta_faces = ccta_faces[~np.isin(ccta_faces[:, 0], piece)]
-            joined += done
-            for j in done:
-                print(
-                    f"Reconnected {j.name}: cut at contour {j.slice_idx}, rims of "
-                    f"{j.n_ring} and {j.n_rim} points"
-                )
+            continue
+        state, done = out
+        ccta_faces = ccta_faces[~np.isin(ccta_faces[:, 0], piece)]
+        joined += done
+        for j in done:
+            print(
+                f"Reconnected {j.name}: cut at contour {j.slice_idx}, rims of "
+                f"{j.n_ring} and {j.n_rim} points"
+            )
 
     if not joined:
         return Reconnection(ccta_mesh, iv_mesh, [], {}, not_reconnected)
@@ -286,12 +306,65 @@ def reconnect_side_branches_report(
     )
 
 
+def _join_piece(
+    ctx: _Context,
+    state: _WallState,
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    piece: np.ndarray,
+    roots: list[tuple[str, int]],
+    joined: list[_Joined],
+):
+    """Join every branch *piece* starts with.  Returns the new wall state and
+    the joined branches, or why one could not be joined and which.
+
+    Two branches whose holes overlap (a double branch on one trunk) are
+    tried again as a pair, see :func:`_join_pair`."""
+    pair: tuple[_Joined, tuple[str, int]] | None = None
+    while True:
+        trial = state.copy()
+        done: list[_Joined] = []
+        again = False
+        for vessel, branch_id in roots:
+            if pair is not None and (vessel, branch_id) == pair[1]:
+                continue
+            others = [*joined, *done]
+            if pair is not None and (vessel, branch_id) == pair[0].key:
+                both = _join_pair(
+                    ctx, trial, vertices, faces, piece, pair[0], *pair[1], others
+                )
+                if isinstance(both, str):
+                    mate = f"{pair[1][0].upper()} branch {pair[1][1]}"
+                    reason = (
+                        f"its hole would overlap that of {mate}, which leaves the "
+                        "same loose piece, and the two could not be joined on a "
+                        f"common trunk ({both})"
+                    )
+                    return reason, (vessel, branch_id)
+                done += both
+                continue
+            out = _join_branch(
+                ctx, trial, vertices, faces, piece, vessel, branch_id, others
+            )
+            if isinstance(out, str):
+                first = _overlapped(out, done) if pair is None else None
+                if first is None:
+                    return out, (vessel, branch_id)
+                pair = (first, (vessel, branch_id))
+                again = True
+                break
+            done.append(out)
+        if not again:
+            return trial, done
+
+
 @dataclass
 class _Context:
     """What every branch of :func:`reconnect_side_branches` is joined with."""
 
     lumen: _Lumen
     wall: trimesh.Trimesh
+    results: dict
     tree: PyDiscretizedVesselTree
     centerlines: Mapping[str, PyCenterline]
     cut_slices: dict[tuple[str, int], int]
@@ -346,14 +419,17 @@ def _join_branch(
     others: list[_Joined],
 ) -> _Joined | str:
     """Cut one branch of *piece*, cut its hole into *state* and bridge the two,
-    or say why not (*state* is then left as it was, or partly changed)."""
+    or say why not (*state* is then left as it was).
+
+    The branch is cut at the contour chosen in ``cut_slices``.  Without a
+    choice the contours are tried from the parent outwards and the first that
+    joins the branch without cutting off a branch growing out of it is taken
+    (up to ``_MAX_AUTO_CONTOURS``)."""
     lumen = ctx.lumen
-    name = f"{vessel.upper()} branch {branch_id}"
-    hint = f"choose another plane with cut_slices[({vessel!r}, {branch_id})]"
-    contours = list(getattr(ctx.tree, vessel)[branch_id].contours)
-    slice_idx = ctx.cut_slices.get((vessel, branch_id), 0)
-    if not 0 <= slice_idx < len(contours):
-        return f"cut slice {slice_idx} out of range ({len(contours)} contours)"
+    nodes = getattr(ctx.tree, vessel)
+    contours = list(nodes[branch_id].contours)
+    if not contours:
+        return "it has no contours in the discretized tree"
     origin = float(lumen.position(np.array([contours[0].centroid]))[0])
     if not 0.0 <= origin <= lumen.arclength[-1]:
         gap, where = (
@@ -366,6 +442,104 @@ def _join_branch(
             "where there is no intravascular wall to join it to"
         )
 
+    chosen = ctx.cut_slices.get((vessel, branch_id))
+    if chosen is not None and not 0 <= chosen < len(contours):
+        return f"cut slice {chosen} out of range ({len(contours)} contours)"
+    candidates = (
+        list(range(min(len(contours), _MAX_AUTO_CONTOURS)))
+        if chosen is None
+        else [chosen]
+    )
+    reasons: dict[int, str] = {}
+    for slice_idx in candidates:
+        trial = state.copy()
+        out = _join_branch_at(
+            ctx, trial, vertices, faces, piece, vessel, branch_id, slice_idx, others
+        )
+        if not isinstance(out, str):
+            lost = _branches_cut_off(ctx, vertices[piece], out.piece, vessel, branch_id)
+            if lost and chosen is not None:
+                names = ", ".join(str(k) for k in lost)
+                print(
+                    f"Warning: the cut of {vessel.upper()} branch {branch_id} at "
+                    f"contour {chosen} also cuts off {vessel.upper()} branch {names}, "
+                    "which leaves it before the cut and is not in the stitched mesh"
+                )
+            elif lost:
+                # So would every contour further out.
+                return (
+                    f"none of its contours 0 to {slice_idx - 1} could be joined, and "
+                    f"a cut from contour {slice_idx} on would cut off "
+                    f"{vessel.upper()} branch {lost[0]}, which leaves it before; "
+                    f"choose a plane with cut_slices[({vessel!r}, {branch_id})]"
+                )
+        if not isinstance(out, str):
+            state.__dict__.update(trial.__dict__)
+            return out
+        reasons[slice_idx] = out
+    if chosen is not None:
+        return reasons[chosen]
+    # The reason of the first contour that could be cut says most: next to
+    # the parent the plane still crosses the junction.
+    cut_ok = [k for k, why in reasons.items() if not why.startswith("cutting at")]
+    k = cut_ok[0] if cut_ok else candidates[-1]
+    return (
+        f"none of its contours 0 to {candidates[-1]} could be joined "
+        f"(contour {k}: {reasons[k]})"
+    )
+
+
+def _branches_cut_off(
+    ctx: _Context,
+    piece_coords: np.ndarray,
+    cut_piece: trimesh.Trimesh,
+    vessel: str,
+    branch_id: int,
+) -> list[int]:
+    """Branches growing out of *branch_id* that the loose piece holds and the
+    cut piece has lost (``_MIN_PIECE_VERTICES`` of their vertices or more):
+    they leave the branch before the cut."""
+    nodes = getattr(ctx.tree, vessel)
+    below = {branch_id}
+    grown = True
+    while grown:
+        grown = False
+        for k, node in nodes.items():
+            if k not in below and node.parent is not None and node.parent[0] in below:
+                below.add(k)
+                grown = True
+    below.discard(branch_id)
+    if not below:
+        return []
+    before = set(map(tuple, piece_coords))
+    after = set(map(tuple, cut_piece.vertices))
+    labels = ctx.results.get(f"{vessel}_branches", {})
+    return [
+        k
+        for k in sorted(below)
+        if len(before.intersection(map(tuple, labels.get(k, []))) - after)
+        >= _MIN_PIECE_VERTICES
+    ]
+
+
+def _join_branch_at(
+    ctx: _Context,
+    state: _WallState,
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    piece: np.ndarray,
+    vessel: str,
+    branch_id: int,
+    slice_idx: int,
+    others: list[_Joined],
+) -> _Joined | str:
+    """:func:`_join_branch` at contour *slice_idx* (on failure *state* may be
+    partly changed)."""
+    lumen = ctx.lumen
+    name = f"{vessel.upper()} branch {branch_id}"
+    hint = f"choose another plane with cut_slices[({vessel!r}, {branch_id})]"
+    contours = list(getattr(ctx.tree, vessel)[branch_id].contours)
+
     cut_piece = _cut_branch(vertices, faces, piece, contours[slice_idx])
     if isinstance(cut_piece, str):
         return f"cutting at contour {slice_idx} failed ({cut_piece}), {hint}"
@@ -373,46 +547,13 @@ def _join_branch(
     if (lumen.outside_by(branch_pts) < 0.0).any():
         return f"contour {slice_idx} reaches into the intravascular lumen, {hint}"
 
-    # The cut rim, carried back along the branch centerline to its first
-    # point (one layer per centerline point, each turned to face along the
-    # centerline), leaves its imprint on the wall where each point first
-    # meets it.  The layers short of the wall become the bridge's rings.
     path = _branch_path(
         ctx.centerlines[vessel], branch_id, np.asarray(contours[slice_idx].centroid)
     )
-    layers = _sweep_ring(branch_pts, path)
-    imprint, hit, reach = _imprint(layers, ctx.wall)
-    layers = _layers_short_of_wall(layers, reach)
-    footprint = _Footprint(
-        lumen, imprint, branch_pts.mean(axis=0), ctx.max_hole_fraction
-    )
-    if not hit.all():
-        print(
-            f"{name}: {np.count_nonzero(~hit)} of {len(hit)} ring points "
-            "miss the intravascular wall (branch wider than the vessel)"
-        )
-    if footprint.narrowed < 1.0:
-        print(
-            f"{name}: narrowed the hole to {footprint.narrowed:.0%} of its width "
-            f"({ctx.max_hole_fraction:.0%} of the intravascular circumference)"
-        )
-    cut = _cut_footprint(state, footprint)
-    if isinstance(cut, str):
-        return cut
-    new_faces, hole, rim = cut
-    if len(rim) < len(footprint.outline):
-        # A small branch on a coarse wall: one rim vertex per ring point.
-        new_faces, rim = _densify_rim(state, new_faces, rim, len(footprint.outline))
-    # Each ring point's imprint becomes a rim vertex (where narrowing moved
-    # the outline, the outline's point does).
-    anchors = footprint.to_wall(footprint.outline)
-    if footprint.narrowed == 1.0:
-        anchors[hit] = imprint[hit]
-    laid = footprint.anchor(state.vertices[rim], state.frame[rim], anchors)
-    if isinstance(laid, str):
-        return laid
-    order, rim_pts, at = laid
-    bridge = _layered_bridge(layers, rim_pts, at)
+    made = _hole_for_ring(ctx, state, name, hint, branch_pts, path)
+    if isinstance(made, str):
+        return made
+    bridge, notes, hole = made
     for other in others:
         if (
             _meshes_cross(bridge, other.bridge)
@@ -424,23 +565,445 @@ def _join_branch(
                 f"{hint} nearer the parent vessel, or of {other.name}"
             )
 
-    index = len(state.names)
-    state.names.append(name)
-    state.faces = new_faces
-    state.vertices[rim[order]] = rim_pts
-    # The hole, its rim and the vertices next to the rim are this branch's.
-    band = np.unique(new_faces[np.isin(new_faces, rim).any(axis=1)])
-    state.owner[hole] = index
-    state.owner[band] = index
+    # Only now: a contour that is not taken says nothing.
+    for note in notes:
+        print(note)
+    n_rim = hole.commit(state, name)
     return _Joined(
-        name,
-        (vessel, branch_id),
-        slice_idx,
-        piece_mesh,
-        bridge,
-        len(branch_pts),
-        len(rim_pts),
+        name, (vessel, branch_id), slice_idx, piece_mesh, bridge, len(branch_pts), n_rim
     )
+
+
+@dataclass
+class _Hole:
+    """A hole cut for a ring, not yet part of the wall state."""
+
+    faces: np.ndarray
+    removed: np.ndarray
+    rim: np.ndarray
+    rim_pts: np.ndarray
+
+    def commit(self, state: _WallState, name: str) -> int:
+        """Make the hole part of *state* as *name*'s.  Returns its rim size."""
+        index = len(state.names)
+        state.names.append(name)
+        state.faces = self.faces
+        state.vertices[self.rim] = self.rim_pts
+        # The hole, its rim and the vertices next to the rim are this branch's.
+        band = np.unique(self.faces[np.isin(self.faces, self.rim).any(axis=1)])
+        state.owner[self.removed] = index
+        state.owner[band] = index
+        return len(self.rim)
+
+
+def _hole_for_ring(
+    ctx: _Context,
+    state: _WallState,
+    name: str,
+    hint: str,
+    ring: np.ndarray,
+    path: np.ndarray,
+) -> tuple[trimesh.Trimesh, list[str], _Hole] | str:
+    """The bridge from *ring* to the wall along *path* (which starts at the
+    ring's centre), what to say about it and the hole it ends in, or why not.
+    *state* is not changed but for vertices added to a rim."""
+    lumen = ctx.lumen
+    # The cut rim, carried back along the branch centerline to its first
+    # point (one layer per centerline point, each turned to face along the
+    # centerline), leaves its imprint on the wall where each point first
+    # meets it.  The layers short of the wall become the bridge's rings.
+    layers = _sweep_ring(ring, path)
+    imprint, hit, reach = _imprint(layers, ctx.wall)
+    layers = _layers_short_of_wall(layers, reach)
+    notes = []
+    if not hit.all():
+        notes.append(
+            f"{name}: {np.count_nonzero(~hit)} of {len(hit)} ring points "
+            "miss the intravascular wall (branch wider than the vessel)"
+        )
+    footprint = _Footprint(
+        lumen, imprint, ring.mean(axis=0), ctx.max_hole_fraction, hit
+    )
+    if footprint.overrun is not None:
+        end, past = footprint.overrun
+        return (
+            f"its footprint runs {past:.1f} mm past the {end} end of the "
+            f"intravascular segment, too far to move the hole in; {hint} (a "
+            "contour further out often leaves a shorter footprint)"
+        )
+    cut = _cut_footprint(state, footprint)
+    if isinstance(cut, str):
+        return cut
+    if footprint.narrowed < 1.0:
+        notes.append(
+            f"{name}: narrowed the hole to {footprint.narrowed:.0%} of its width "
+            f"({ctx.max_hole_fraction:.0%} of the intravascular circumference)"
+        )
+    for end, mm in footprint.moved_in.items():
+        notes.append(
+            f"{name}: its footprint ran {mm:.1f} mm past the {end} end of the "
+            "intravascular segment, moved that end of the hole in"
+        )
+    new_faces, hole, rim = cut
+    if len(rim) < len(footprint.outline):
+        # A small branch on a coarse wall: one rim vertex per ring point.
+        new_faces, rim = _densify_rim(state, new_faces, rim, len(footprint.outline))
+    # Each ring point's imprint becomes a rim vertex (where narrowing or
+    # shortening moved the outline, the outline's point does).
+    anchors = footprint.to_wall(footprint.outline)
+    exact = hit & footprint.kept
+    anchors[exact] = imprint[exact]
+    laid = footprint.anchor(state.vertices[rim], state.frame[rim], anchors)
+    if isinstance(laid, str):
+        return laid
+    order, rim_pts, at = laid
+    bridge = _layered_bridge(layers, rim_pts, at)
+    return bridge, notes, _Hole(new_faces, hole, rim[order], rim_pts)
+
+
+def _overlapped(reason: str, done: list[_Joined]) -> _Joined | None:
+    """The branch of *done* whose hole *reason* says is in the way."""
+    at = reason.find(_OVERLAPS)
+    if at < 0:
+        return None
+    name = reason[at + len(_OVERLAPS) :].rstrip(")")
+    return next((j for j in done if j.name == name), None)
+
+
+def _join_pair(
+    ctx: _Context,
+    state: _WallState,
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    piece: np.ndarray,
+    first: _Joined,
+    vessel: str,
+    branch_id: int,
+    others: list[_Joined],
+) -> list[_Joined] | str:
+    """Join *first* and branch *branch_id*, which leave the same loose piece
+    and whose holes overlap, through one hole (*state* has neither's yet), or
+    say why not.
+
+    Each is cut at its own contour (*first* where it was cut before) and
+    carried towards the wall until the two meet.  There they run into one
+    trunk ring around both, and the trunk is joined to the wall like a single
+    branch."""
+    contours = list(getattr(ctx.tree, vessel)[branch_id].contours)
+    chosen = ctx.cut_slices.get((vessel, branch_id))
+    candidates = (
+        list(range(min(len(contours), _MAX_AUTO_CONTOURS)))
+        if chosen is None
+        else [chosen]
+    )
+    reasons: dict[int, str] = {}
+    for slice_idx in candidates:
+        trial = state.copy()
+        out = _join_pair_at(
+            ctx,
+            trial,
+            vertices,
+            faces,
+            piece,
+            first,
+            vessel,
+            branch_id,
+            slice_idx,
+            others,
+        )
+        if not isinstance(out, str):
+            state.__dict__.update(trial.__dict__)
+            return out
+        reasons[slice_idx] = out
+    cut_ok = [k for k, why in reasons.items() if not why.startswith("cutting")]
+    k = cut_ok[0] if cut_ok else candidates[-1]
+    return f"contour {k}: {reasons[k]}" if chosen is None else reasons[k]
+
+
+def _join_pair_at(
+    ctx: _Context,
+    state: _WallState,
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    piece: np.ndarray,
+    first: _Joined,
+    vessel: str,
+    branch_id: int,
+    slice_idx: int,
+    others: list[_Joined],
+) -> list[_Joined] | str:
+    """:func:`_join_pair` with the second branch cut at contour *slice_idx*."""
+    lumen = ctx.lumen
+    second = f"{vessel.upper()} branch {branch_id}"
+    name = f"{first.name} and {second}"
+    hint = "choose other planes with cut_slices"
+    pieces, tubes, paths = [], [], []
+    for (v, b), k in ((first.key, first.slice_idx), ((vessel, branch_id), slice_idx)):
+        contour = list(getattr(ctx.tree, v)[b].contours)[k]
+        cut = _cut_branch(vertices, faces, piece, contour)
+        if isinstance(cut, str):
+            return f"cutting {v.upper()} branch {b} at contour {k} failed ({cut})"
+        piece_mesh, ring = cut
+        if (lumen.outside_by(ring) < 0.0).any():
+            return (
+                f"contour {k} of {v.upper()} branch {b} reaches into the "
+                "intravascular lumen"
+            )
+        path = _branch_path(ctx.centerlines[v], b, np.asarray(contour.centroid))
+        layers = _sweep_ring(ring, path)
+        tubes.append(_layers_short_of_wall(layers, _imprint(layers, ctx.wall)[2]))
+        pieces.append(piece_mesh)
+        paths.append(path)
+
+    trunk = _trunk(lumen, tubes, paths)
+    if isinstance(trunk, str):
+        return trunk
+    made = _hole_for_ring(ctx, state, name, hint, trunk.ring, trunk.path)
+    if isinstance(made, str):
+        return made
+    to_wall, notes, hole = made
+    bridges = [
+        cast(
+            trimesh.Trimesh,
+            trimesh.util.concatenate([*_ring_strips(tube), pants, *extra]),
+        )
+        for tube, pants, extra in zip(trunk.tubes, trunk.pants, ([to_wall], []))
+    ]
+    for other in others:
+        if any(
+            _meshes_cross(bridge, other.bridge) or _meshes_cross(bridge, other.piece)
+            for bridge in bridges
+        ) or any(_meshes_cross(part, other.bridge) for part in pieces):
+            return f"the common trunk would cross {other.name} or its bridge; {hint}"
+
+    for note in notes:
+        print(note)
+    print(
+        f"{name} leave the wall through one hole: joined on a common trunk "
+        f"of {len(trunk.ring)} points"
+    )
+    n_rim = hole.commit(state, name)
+    return [
+        _Joined(
+            first.name,
+            first.key,
+            first.slice_idx,
+            pieces[0],
+            bridges[0],
+            trunk.tubes[0].shape[1],
+            n_rim,
+        ),
+        _Joined(
+            second,
+            (vessel, branch_id),
+            slice_idx,
+            pieces[1],
+            bridges[1],
+            trunk.tubes[1].shape[1],
+            n_rim,
+        ),
+    ]
+
+
+@dataclass
+class _Trunk:
+    """Where two branches run into one, see :func:`_trunk`."""
+
+    #: Each branch's rings, from its cut to where the two meet.
+    tubes: list[np.ndarray]
+    #: Each branch's strip from its last ring to its half of the trunk ring.
+    pants: list[trimesh.Trimesh]
+    #: The ring around both, and the way from its centre to the wall.
+    ring: np.ndarray
+    path: np.ndarray
+
+
+def _ring_strips(layers: np.ndarray) -> list[trimesh.Trimesh]:
+    """The tube through *layers*, point ``j`` joined to point ``j`` (nothing
+    for a single layer)."""
+    k, n = layers.shape[:2]
+    if k < 2:
+        return []
+    one = np.asarray(_anchored_bridge(layers[0], layers[0], np.arange(n)).faces)
+    return [
+        trimesh.Trimesh(
+            vertices=layers.reshape(-1, 3),
+            faces=np.vstack([one + i * n for i in range(k - 1)]),
+            process=False,
+        )
+    ]
+
+
+def _path_ahead(path: np.ndarray, ring: np.ndarray) -> np.ndarray:
+    """The centre of *ring*, then the points of *path* after the one nearest it."""
+    centre = ring.mean(axis=0)
+    i = int(np.argmin(np.linalg.norm(path - centre, axis=1)))
+    return np.vstack([centre[None], path[i + 1 :]])
+
+
+def _resampled(line: np.ndarray, n: int) -> np.ndarray:
+    """*n* points evenly along the polyline *line*, ends included."""
+    s = np.concatenate(
+        [[0.0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+    )
+    q = np.linspace(0.0, s[-1], n)
+    return np.column_stack([np.interp(q, s, line[:, i]) for i in range(line.shape[1])])
+
+
+def _trunk(
+    lumen: _Lumen, tubes: list[np.ndarray], paths: list[np.ndarray]
+) -> _Trunk | str:
+    """Run the two *tubes* (each a branch's rings on its way to the wall along
+    its *path*) into one trunk ring.
+
+    The tubes are shortened from the wall's side until they do not cross and
+    the trunk ring, a step ahead of their last rings, lies outside the lumen.
+    """
+    tubes = list(tubes)
+    while True:
+        strips = [_ring_strips(t) for t in tubes]
+        crossing = bool(
+            strips[0] and strips[1] and _meshes_cross(strips[0][0], strips[1][0])
+        )
+        made = None if crossing else _trunk_ring(tubes, paths)
+        if isinstance(made, str):
+            return made
+        if made is not None and (lumen.outside_by(made.ring) > 0.0).all():
+            return made
+        if max(len(t) for t in tubes) < 2:
+            return (
+                "the two branches meet inside the intravascular lumen; choose "
+                "contours further out with cut_slices"
+            )
+        tubes = [t[:-1] if len(t) > 1 else t for t in tubes]
+
+
+def _trunk_ring(tubes: list[np.ndarray], paths: list[np.ndarray]) -> _Trunk | str:
+    """The trunk ring a step ahead of the last rings of the two *tubes*: the
+    hull around both, seen along their common direction.  A seam across it,
+    between the two, closes each half into a loop for that branch's strip."""
+    ends = [t[-1] for t in tubes]
+    ahead = [_path_ahead(p, e) for p, e in zip(paths, ends)]
+    if min(len(a) for a in ahead) < 2:
+        return "a branch has no centerline left towards the wall"
+    heading = [a[1] - a[0] for a in ahead]
+    t = sum(h / max(np.linalg.norm(h), 1e-12) for h in heading)
+    if np.linalg.norm(t) < 1e-6:
+        return "the two branches run against each other"
+    t = t / np.linalg.norm(t)
+    e1 = np.cross(t, [1.0, 0.0, 0.0] if abs(t[0]) < 0.9 else [0.0, 1.0, 0.0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(t, e1)
+    centres = [e.mean(axis=0) for e in ends]
+    origin = 0.5 * (centres[0] + centres[1])
+
+    def flat(points: np.ndarray) -> np.ndarray:
+        rel = points - origin
+        return np.column_stack([rel @ e1, rel @ e2])
+
+    flats = [flat(e) for e in ends]
+    both = np.vstack(flats)
+    try:
+        hull = both[ConvexHull(both).vertices]  # anticlockwise
+    except QhullError:
+        return "the two cut rings do not span a trunk"
+    mids = [f.mean(axis=0) for f in flats]
+    across = mids[1] - mids[0]
+    if np.linalg.norm(across) < 1e-6:
+        return "the two branches lie on top of each other"
+    across = across / np.linalg.norm(across)
+    middle = 0.5 * (mids[0] + mids[1])
+    # Where the line between the two leaves the hull.
+    side = (hull - middle) @ across
+    ends_at = [
+        i
+        for i in range(len(hull))
+        if (side[i] < 0.0) != (side[(i + 1) % len(hull)] < 0.0)
+    ]
+    if len(ends_at) != 2:
+        return "the two cut rings do not span a trunk"
+
+    def crossing(i: int) -> np.ndarray:
+        a, b = hull[i], hull[(i + 1) % len(hull)]
+        f = side[i] / (side[i] - side[(i + 1) % len(hull)])
+        return a + f * (b - a)
+
+    def arc(i: int, j: int) -> np.ndarray:
+        """Along the hull from its crossing after vertex i to the one after j."""
+        k, between = (i + 1) % len(hull), []
+        while True:
+            between.append(hull[k])
+            if k == j:
+                break
+            k = (k + 1) % len(hull)
+        return np.vstack(
+            [crossing(i)[None], *[b[None] for b in between], crossing(j)[None]]
+        )
+
+    i, j = ends_at
+    arcs = [arc(i, j), arc(j, i)]
+    if ((arcs[0] - middle) @ across).mean() > 0.0:
+        arcs = arcs[::-1]
+    counts = [e.shape[0] for e in ends]
+    halves = [_resampled(a, n + 1)[:-1] for a, n in zip(arcs, counts)]
+    ring_flat = np.vstack(halves)
+    spacing = float(
+        np.linalg.norm(
+            np.diff(np.vstack([ring_flat, ring_flat[:1]]), axis=0), axis=1
+        ).mean()
+    )
+    p, q = halves[0][0], halves[1][0]
+    n_seam = max(1, round(float(np.linalg.norm(q - p)) / max(spacing, 1e-9)) - 1)
+    along = np.arange(1, n_seam + 1) / (n_seam + 1)
+    seam_flat = p + along[:, None] * (q - p)
+
+    radius = float(
+        np.mean([np.linalg.norm(f - m, axis=1).mean() for f, m in zip(flats, mids)])
+    )
+    step = 0.5 * radius
+    front = max(float(((e - origin) @ t).max()) for e in ends)
+    base = origin + (front + step) * t
+
+    def lifted(points: np.ndarray, back: np.ndarray | float = 0.0) -> np.ndarray:
+        return (
+            base
+            + points[:, :1] * e1
+            + points[:, 1:] * e2
+            - np.reshape(back, (-1, 1)) * t
+        )
+
+    ring = lifted(ring_flat)
+    # The seam rises towards the branches: their carina.
+    seam = lifted(seam_flat, step * np.sin(np.pi * along))
+    n0 = counts[0]
+    loops = [
+        np.vstack([ring[:n0], ring[n0 : n0 + 1], seam[::-1]]),
+        np.vstack([ring[n0:], ring[:1], seam]),
+    ]
+    pants = [_strip_to_loop(e, loop, flat) for e, loop in zip(ends, loops)]
+
+    centre = ring.mean(axis=0)
+    way = 0.5 * (_resampled(ahead[0], 12) + _resampled(ahead[1], 12))
+    way = way[(way - centre) @ t > 0.5 * step]
+    if len(way) == 0:
+        return "the common trunk has no way left to the wall"
+    return _Trunk(tubes, pants, ring, np.vstack([centre[None], way]))
+
+
+def _strip_to_loop(ring: np.ndarray, loop: np.ndarray, flat) -> trimesh.Trimesh:
+    """Strip from *ring* to the closed *loop* ahead of it, both seen in the
+    plane *flat* maps to: the loop is taken the way the ring runs, from the
+    point nearest the ring's first, and the two are paired by their share of
+    the way round."""
+    ring_flat, loop_flat = flat(ring), flat(loop)
+    if np.sign(_area_2d(ring_flat)) != np.sign(_area_2d(loop_flat)):
+        loop, loop_flat = loop[::-1], loop_flat[::-1]
+    start = int(np.argmin(np.linalg.norm(loop_flat - ring_flat[0], axis=1)))
+    loop = np.roll(loop, -start, axis=0)
+    steps = np.linalg.norm(np.diff(np.vstack([ring, ring[:1]]), axis=0), axis=1)
+    share = np.concatenate([[0.0], np.cumsum(steps)[:-1]]) / steps.sum()
+    at = np.minimum((share * len(loop)).astype(int), len(loop) - 1)
+    return _anchored_bridge(ring, loop, at)
 
 
 def _densify_rings(rings: np.ndarray, max_spacing: float) -> np.ndarray:
@@ -505,6 +1068,21 @@ class _Lumen:
 
     def nearest_frame(self, points: np.ndarray) -> np.ndarray:
         return self.tree.query(points)[1]
+
+    def hole_span(self, end_rings: int = 2) -> tuple[float, float]:
+        """Positions along the axis a hole must lie strictly between: past
+        the *end_rings* rings at each end.  The end ring joins the stitch's
+        patch and the one next to it becomes the hole's rim at the nearest."""
+
+        def along(frame: int) -> np.ndarray:
+            return self.arclength[frame] + self.rings[frame] @ self.tangents[frame]
+
+        if len(self.rings) < 2 * end_rings + 1:
+            return np.inf, -np.inf
+        return (
+            float(max(along(k).max() for k in range(end_rings))),
+            float(min(along(-1 - k).min() for k in range(end_rings))),
+        )
 
     def _local(self, points: np.ndarray):
         """Nearest frame, position along its axis, radial offset and wall radius
@@ -846,7 +1424,9 @@ class _Footprint:
     from *points* on (or, where a wide branch misses the wall, outside) the
     wall, each placed on the wall in the direction it lies from the axis.  Its
     arc is narrowed towards the branch side to at most *max_fraction* of the
-    circumference.
+    circumference, and an end running past an end of the lumen is moved in,
+    clear of its *end_rings* rings there (see :meth:`_fit_between_ends`;
+    *hit* says which points met the wall).
     """
 
     def __init__(
@@ -855,8 +1435,12 @@ class _Footprint:
         points: np.ndarray,
         towards: np.ndarray,
         max_fraction: float,
+        hit: np.ndarray | None = None,
+        end_rings: int = 2,
     ) -> None:
         self.lumen = lumen
+        self.end_rings = end_rings
+        met = np.ones(len(points), bool) if hit is None else hit
         frame = int(lumen.nearest_frame(points.mean(axis=0)[None])[0])
         self.d, self.e = lumen.basis(towards - lumen.centroids[frame])
         self.radius = float(lumen.radii[frame])
@@ -864,7 +1448,10 @@ class _Footprint:
         limit = np.pi * max_fraction * self.radius
         widest = np.abs(sa[:, 1]).max()
         self.narrowed = min(1.0, limit / widest) if widest > 0 else 1.0
-        self.outline = np.column_stack([sa[:, 0], sa[:, 1] * self.narrowed])
+        s, self.moved_in, self.overrun = self._fit_between_ends(sa[:, 0], met)
+        self.outline = np.column_stack([s, sa[:, 1] * self.narrowed])
+        #: Outline points still where their point met the wall.
+        self.kept = (s == sa[:, 0]) if self.narrowed == 1.0 else np.zeros(len(s), bool)
         self.center = self.outline.mean(axis=0)
         rel = self.outline - self.center
         angles = np.arctan2(rel[:, 1], rel[:, 0])
@@ -872,6 +1459,43 @@ class _Footprint:
         self._angles = angles[order]
         self._radii = np.linalg.norm(rel, axis=1)[order]
         self._ring_angles: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+
+    def _fit_between_ends(
+        self, s: np.ndarray, hit: np.ndarray
+    ) -> tuple[np.ndarray, dict[str, float], tuple[str, float] | None]:
+        """Outline positions *s* along the lumen, kept clear of its ends.
+
+        Past an end (see :meth:`_Lumen.hole_span`), points that missed the
+        wall (not *hit*: they have no imprint, only the place the sweep ended)
+        are brought in to the furthest point that met it, and what still runs
+        past is squeezed towards the outline's middle until it fits.  The
+        other side stays as it is.
+
+        Returns the positions, how far (mm) each end that met the wall past
+        the lumen's end was moved in, and
+        ``(end, mm)`` when the outline cannot be fitted: its middle lies past
+        the end, or its part on that side would be squeezed to less than
+        ``_MIN_END_SQUEEZE`` of its length.
+        """
+        lo, hi = self.lumen.hole_span(self.end_rings)
+        core = s[hit] if hit.any() else s
+        middle = 0.5 * (core.min() + core.max())
+        out = s.copy()
+        moved: dict[str, float] = {}
+        for end, bound, sign in (("proximal", lo, -1.0), ("distal", hi, 1.0)):
+            if (sign * (s - bound)).max() < 0.0:
+                continue
+            past = float((sign * (core - bound)).max())
+            room = sign * (bound - middle) - _END_CLEARANCE
+            reach = float((sign * (core - middle)).max())
+            if room <= 0.0 or room < _MIN_END_SQUEEZE * reach:
+                return s, {}, (end, max(past, 0.0))
+            side = sign * (s - middle) > 0.0
+            off = np.minimum(sign * (s[side] - middle), reach)
+            out[side] = middle + sign * off * min(1.0, room / reach)
+            if past > -_END_CLEARANCE:
+                moved[end] = past + _END_CLEARANCE
+        return out, moved, None
 
     def wall_coords(self, points: np.ndarray, frames: np.ndarray) -> np.ndarray:
         """``(s, a)`` of wall *points*, each on the ring of its frame."""
@@ -1027,15 +1651,20 @@ def _cut_footprint(
     if rows.min() <= 1 or rows.max() >= last - 1:
         return "its footprint reaches the end of the intravascular segment"
 
+    # Before the rim: a hole inside an earlier one has no rim of its own.
+    taken = state.owner[hole]
+    if (taken >= 0).any():
+        return f"{_OVERLAPS}{state.names[int(taken[taken >= 0][0])]}"
+
     kept = faces[~np.isin(faces, hole).any(axis=1)]
     removed_faces = faces[np.isin(faces, hole).any(axis=1)]
     seeds = set(np.setdiff1d(removed_faces.ravel(), hole).tolist())
-    extra, rings = clean_open_boundary(kept, vertices, seeds, target_n=1)
+    extra, rings = clean_open_boundary(
+        kept, vertices, seeds, target_n=1, despike_cos=_RIM_SPIKE_COS
+    )
     if extra:
         if np.isin(frames[np.asarray(list(extra))], [0, last]).any():
-            return (
-                "cleaning its rim would cut into the end of the intravascular segment"
-            )
+            return _RIM_INTO_END
         kept = kept[~np.isin(kept, list(extra)).any(axis=1)]
         hole = np.union1d(hole, list(extra))
     if not rings:
@@ -1044,7 +1673,7 @@ def _cut_footprint(
     owners = state.owner[np.concatenate([hole, rim])]
     if (owners >= 0).any():
         other = state.names[int(owners[owners >= 0][0])]
-        return f"its hole would overlap or touch the hole of {other}"
+        return f"{_OVERLAPS}{other}"
     return kept, hole, rim
 
 

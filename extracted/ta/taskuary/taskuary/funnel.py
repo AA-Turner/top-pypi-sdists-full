@@ -289,7 +289,7 @@ def from_feed(store, rows: list, *, canonical=False) -> list:
     out, agents, reviews, threads = [], set(), set(), {}
     speaks, more = thread_speaker(rows), {}
     from .ingest import own_addresses
-    from .wrapup import reads_reply_row
+    from .wrapup import no_one_behind, reads_reply_row
     own = own_addresses(store)
     for r in rows:
         if not canonical and _feed_skip(r): continue
@@ -320,7 +320,9 @@ def from_feed(store, rows: list, *, canonical=False) -> list:
                     # ...and whom it is aimed at, the owner or the agent: a scam on the owner is said as one (the owner, 2026-10-30)
                     danger_aim=(r.get('DangerAim') or 'agent') if r.get('Danger') else None,
                     # ...and whether anybody reads a reply to it: a card's own Reply stands only then (wrapup.reads_reply_row, the owner 2026-11-10)
-                    replies=reads_reply_row(store, r, own))
+                    replies=reads_reply_row(store, r, own),
+                    # ...and whether anybody SENT it, a machine too: an FYI's Reply is his own box (concierge.own_box)
+                    own_reply=not no_one_behind(r.get('Channel')))
         subj = says(r)
         if r.get('MsgStatus') == 'triaging':
             # A RANKED ARRIVAL WAITING ITS TURN IS NOT BEING TRIAGED (the owner, 2026-09-28: "they should be ranked
@@ -2019,13 +2021,6 @@ def _idea_done(store, key: str, by: str):
     except Exception as e: logger.debug(f'the idea behind {key} was not read: {e}'); ids = []
     for i in ids:
         if (store.get_idea(i) or {}).get('Status') in ('open', 'snoozed'): store.set_idea_status(i, 'done', by)
-    # ...and the owner's own Done ON THE IDEA ITSELF says what is worth bringing up (the 2026-11-01 audit: "What to bring up" stayed empty
-    # while hundreds of ideas were put down this way - only Make a task and Dismiss taught it). Never one line per press: the model weighs
-    # it against the lines already there (learning.teach); a personal one teaches nothing
-    if m and by == 'owner' and (i := store.get_idea(int(m.group(1)))):
-        from . import learning
-        facts = f"The idea: {' '.join(str(i.get('Text') or '').split())[:400]}\nIts kind: {i.get('Kind') or 'idea'}\nThe owner: handled it (Done)"
-        learning.teach_soon(store, 'idea_done', f"idea{i['IdeaId']}", facts)
 
 _SHOWING = contextvars.ContextVar('funnel_showing', default=None)
 

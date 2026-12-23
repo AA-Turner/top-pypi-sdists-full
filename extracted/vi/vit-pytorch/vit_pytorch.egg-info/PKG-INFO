@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: vit-pytorch
-Version: 1.27.2
+Version: 1.27.4
 Summary: Vision Transformer (ViT) - Pytorch
 Author-email: Phil Wang <lucidrains@gmail.com>
 License: MIT License
@@ -2594,6 +2594,18 @@ Coming from computer vision and new to transformers? Here are some resources tha
     archivePrefix = {arXiv},
     primaryClass = {cs.CV},
     url     = {https://arxiv.org/abs/2503.11651},
+}
+```
+
+```bibtex
+@misc{wang2025pi3scalablepermutationequivariantvisual,
+    title   = {$\pi^3$: Scalable Permutation-Equivariant Visual Geometry Learning},
+    author  = {Yifan Wang and Jianjun Zhou and Haoyi Zhu and Wenzheng Chang and Yang Zhou and Zizun Li and Junyi Chen and Jiangmiao Pang and Chunhua Shen and Tong He},
+    year    = {2025},
+    eprint  = {2507.13347},
+    archivePrefix = {arXiv},
+    primaryClass = {cs.CV},
+    url     = {https://arxiv.org/abs/2507.13347},
 }
 ```
 

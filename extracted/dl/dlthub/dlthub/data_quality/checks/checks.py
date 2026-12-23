@@ -15,7 +15,13 @@ from sqlglot import exp as sge
 from sqlglot.errors import ParseError
 
 from dlthub.data_quality._engine import MeasureContext
-from dlthub.data_quality.checks._base import CheckContext, CheckEvaluation, LazyCheck, RowCheck
+from dlthub.data_quality.checks._base import (
+    CheckContext,
+    CheckEvaluation,
+    LazyCheck,
+    RowCheck,
+    build_check_options,
+)
 from dlthub.data_quality.metrics import column as column_metrics
 from dlthub.data_quality.metrics import table as table_metrics
 from dlthub.data_quality.metrics._base import (
@@ -23,6 +29,7 @@ from dlthub.data_quality.metrics._base import (
     _BaseMetricDefinition,
     format_description,
 )
+from dlthub.data_quality.typing import TCheckSeverity
 
 
 __all__ = (
@@ -43,8 +50,15 @@ class is_unique(RowCheck):
 
     version: int = 1
 
-    def __init__(self, column: str) -> None:
-        self._arguments = dict(column=column)
+    def __init__(
+        self,
+        column: str,
+        *,
+        threshold: Optional[float] = None,
+        severity: Optional[TCheckSeverity] = None,
+        name: Optional[str] = None,
+    ) -> None:
+        self._arguments = dict(column=column, **build_check_options(threshold, severity, name))
 
     def metrics(self) -> Sequence[RowCountMetric]:
         return (column_metrics.duplicate_count(self.arguments["column"]),)
@@ -55,8 +69,15 @@ class is_not_null(RowCheck):
 
     version: int = 1
 
-    def __init__(self, column: str) -> None:
-        self._arguments = dict(column=column)
+    def __init__(
+        self,
+        column: str,
+        *,
+        threshold: Optional[float] = None,
+        severity: Optional[TCheckSeverity] = None,
+        name: Optional[str] = None,
+    ) -> None:
+        self._arguments = dict(column=column, **build_check_options(threshold, severity, name))
 
     def metrics(self) -> Sequence[RowCountMetric]:
         return (column_metrics.null_count(self.arguments["column"]),)
@@ -67,10 +88,19 @@ class is_primary_key(RowCheck):
 
     version: int = 1
 
-    def __init__(self, columns: str | Sequence[str]) -> None:
+    def __init__(
+        self,
+        columns: str | Sequence[str],
+        *,
+        threshold: Optional[float] = None,
+        severity: Optional[TCheckSeverity] = None,
+        name: Optional[str] = None,
+    ) -> None:
         if isinstance(columns, str):
             columns = [columns]
-        self._arguments = dict(columns=list(columns))
+        self._arguments = dict(
+            columns=list(columns), **build_check_options(threshold, severity, name)
+        )
 
     def metrics(self) -> Sequence[RowCountMetric]:
         columns = self.arguments["columns"]
@@ -89,19 +119,32 @@ class is_in(RowCheck):
     version: int = 1
 
     # use more specific type annotation than `Any`
-    def __init__(self, column: str, values: Collection[Any], true_is_success: bool = True):
+    def __init__(
+        self,
+        column: str,
+        values: Collection[Any],
+        true_is_success: bool = True,
+        *,
+        threshold: Optional[float] = None,
+        severity: Optional[TCheckSeverity] = None,
+        name: Optional[str] = None,
+    ):
         if not values:
             raise ValueError("`values` of `is_in` check must not be empty.")
         if isinstance(values, (set, frozenset)):
             # keep check arguments serializable and deterministic in schema hints
             values = sorted(values, key=repr)
-        self._arguments = dict(column=column, values=list(values), true_is_success=true_is_success)
+        self._arguments = dict(
+            column=column,
+            values=list(values),
+            true_is_success=true_is_success,
+            **build_check_options(threshold, severity, name),
+        )
 
     @property
     def qualified_name(self) -> str:
-        # NOTE it's doesn't make much sense to stack multiple `is_in()` check for the same column
-        # therefore, it simplifies namespacing needs
-        return f"{self._arguments['column']}__is_in"
+        # one `is_in` per column by default, `name` tells apart more of them
+        return str(self.arguments.get("name") or f"{self.arguments['column']}__is_in")
 
     def metrics(self) -> Sequence[RowCountMetric]:
         column, values = self.arguments["column"], self.arguments["values"]
@@ -121,7 +164,13 @@ class case(RowCheck):
     version: int = 1
 
     def __init__(
-        self, condition: str, true_is_success: bool = True, name: Optional[str] = None
+        self,
+        condition: str,
+        true_is_success: bool = True,
+        name: Optional[str] = None,
+        *,
+        threshold: Optional[float] = None,
+        severity: Optional[TCheckSeverity] = None,
     ) -> None:
         """Checks a SQL `condition` in the destination dialect on every row.
 
@@ -131,10 +180,14 @@ class case(RowCheck):
             name (Optional[str]): Qualified name of the check. By default the columns of
                 `condition` and its operator ie. `amount__case__GT` for `amount > 0`. Set it to
                 tell apart checks on the same columns with the same operator.
+            threshold (Optional[float]): Share of rows that may fail, from 0 to 1. 0 by default.
+            severity (Optional[TCheckSeverity]): `error` (default) or `warn`.
         """
-        self._arguments = dict(condition=condition, true_is_success=true_is_success)
-        if name is not None:
-            self._arguments["name"] = name
+        self._arguments = dict(
+            condition=condition,
+            true_is_success=true_is_success,
+            **build_check_options(threshold, severity, name),
+        )
 
     @property
     def description(self) -> str:
@@ -179,7 +232,12 @@ class references(LazyCheck):
     version: int = 1
 
     def __init__(
-        self, columns: Optional[Union[str, Sequence[str]]] = None, foreign: bool = False
+        self,
+        columns: Optional[Union[str, Sequence[str]]] = None,
+        foreign: bool = False,
+        *,
+        threshold: Optional[float] = None,
+        severity: Optional[TCheckSeverity] = None,
     ) -> None:
         """Checks references declared with the `references` table hint.
 
@@ -194,10 +252,17 @@ class references(LazyCheck):
                 columns. All references when not passed.
             foreign (bool): Selects references that other tables declare to this table instead
                 of the references this table declares. `columns` are then referenced columns.
+            threshold (Optional[float]): Share of rows without a match that may fail, from 0 to
+                1. 0 by default.
+            severity (Optional[TCheckSeverity]): `error` (default) or `warn`.
         """
         if isinstance(columns, str):
             columns = [columns]
-        self._arguments = dict(columns=list(columns) if columns else None, foreign=foreign)
+        self._arguments = dict(
+            columns=list(columns) if columns else None,
+            foreign=foreign,
+            **build_check_options(threshold, severity),
+        )
 
     @property
     def qualified_name(self) -> str:
@@ -239,6 +304,7 @@ class references(LazyCheck):
                 f"Check `{self.qualified_name}` on table `{table_name}` selects no reference."
                 f" Available references: {available or 'none'}."
             )
+        threshold, severity = self.arguments.get("threshold"), self.arguments.get("severity")
         bound: List[Tuple[str, LazyCheck]] = []
         for declaring_table, reference in selected:
             x_end, y_end = get_cardinality_ends(reference)
@@ -249,13 +315,19 @@ class references(LazyCheck):
                         reference["columns"],
                         reference["referenced_table"],
                         reference["referenced_columns"],
+                        threshold=threshold,
+                        severity=severity,
                     ),
                 ))
             if x_end == "one":
                 bound.append((
                     reference["referenced_table"],
                     _table_reference(
-                        reference["referenced_columns"], declaring_table, reference["columns"]
+                        reference["referenced_columns"],
+                        declaring_table,
+                        reference["columns"],
+                        threshold=threshold,
+                        severity=severity,
                     ),
                 ))
         if not bound:
@@ -288,10 +360,19 @@ class _table_reference(RowCheck):
     version: int = 1
 
     def __init__(
-        self, columns: Sequence[str], other_table: str, other_columns: Sequence[str]
+        self,
+        columns: Sequence[str],
+        other_table: str,
+        other_columns: Sequence[str],
+        *,
+        threshold: Optional[float] = None,
+        severity: Optional[TCheckSeverity] = None,
     ) -> None:
         self._arguments = dict(
-            columns=list(columns), other_table=other_table, other_columns=list(other_columns)
+            columns=list(columns),
+            other_table=other_table,
+            other_columns=list(other_columns),
+            **build_check_options(threshold, severity),
         )
 
     @property
@@ -342,6 +423,7 @@ class freshness(LazyCheck):
         *,
         reference: TFreshnessReference = "load_package_timestamp",
         name: Optional[str] = None,
+        severity: Optional[TCheckSeverity] = None,
     ) -> None:
         """Checks that `column` has data not older than `max_age`.
 
@@ -350,17 +432,21 @@ class freshness(LazyCheck):
             max_age (Union[datetime.timedelta, float]): Maximum age of the latest value, a
                 number is in seconds.
             reference (TFreshnessReference): Time the age is measured at:
-                `load_package_timestamp` is the creation time of the latest load of the checked
-                dataset, `now` is the time the check runs.
+                `load_package_timestamp` is the creation time of the load package that stores
+                the results, `now` is the time the check runs.
             name (Optional[str]): Qualified name of the check, by default `<column>__freshness`.
+            severity (Optional[TCheckSeverity]): `error` (default) or `warn`.
         """
         if reference not in get_args(TFreshnessReference):
             raise ValueErrorWithKnownValues("reference", reference, get_args(TFreshnessReference))
         if isinstance(max_age, datetime.timedelta):
             max_age = max_age.total_seconds()
-        self._arguments = dict(column=column, max_age=float(max_age), reference=reference)
-        if name is not None:
-            self._arguments["name"] = name
+        self._arguments = dict(
+            column=column,
+            max_age=float(max_age),
+            reference=reference,
+            **build_check_options(severity=severity, name=name),
+        )
 
     @property
     def qualified_name(self) -> str:
@@ -395,9 +481,9 @@ class freshness(LazyCheck):
         return CheckEvaluation(age, threshold, "pass" if age <= threshold else "fail", "double")
 
     def _reference_time(self, ctx: CheckContext) -> datetime.datetime:
-        if self.arguments["reference"] == "load_package_timestamp" and ctx.checked_load_id:
-            # creation time of the load package, as dlt computes it
-            return datetime.datetime.fromtimestamp(
-                float(ctx.checked_load_id), datetime.timezone.utc
-            )
+        if (
+            self.arguments["reference"] == "load_package_timestamp"
+            and ctx.load_package_created_at is not None
+        ):
+            return ensure_datetime_in_tz(ctx.load_package_created_at, datetime.timezone.utc)
         return datetime.datetime.now(datetime.timezone.utc)

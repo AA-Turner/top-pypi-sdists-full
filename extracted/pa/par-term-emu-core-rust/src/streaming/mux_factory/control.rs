@@ -47,7 +47,14 @@ impl MuxLines {
         std::thread::Builder::new()
             .name("mux-mirror-reader".to_string())
             .spawn(move || {
-                for line in BufReader::new(stream).lines() {
+                // Split on the line feed alone: `lines()` would also drop a
+                // `\r` before it, which a screen replay ends blank history
+                // rows with.
+                for line in BufReader::new(stream).split(b'\n') {
+                    let line = line.and_then(|bytes| {
+                        String::from_utf8(bytes)
+                            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+                    });
                     let failed = line.is_err();
                     if stop.load(Ordering::Relaxed) || tx.send(line).is_err() || failed {
                         break;
@@ -80,6 +87,14 @@ pub(super) fn command_with_generation(
     line: &str,
     timeout: Duration,
 ) -> io::Result<(Vec<String>, Option<u64>)> {
+    // One call is one command: a line break would start a second one. The
+    // line is not echoed, since it may carry text from a viewer.
+    if line.contains(['\n', '\r']) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "control command contains a line break",
+        ));
+    }
     writeln!(writer, "{line}")?;
     writer.flush()?;
     let deadline = Instant::now() + timeout;

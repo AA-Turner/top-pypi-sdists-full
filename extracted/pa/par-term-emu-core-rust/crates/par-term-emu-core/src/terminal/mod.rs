@@ -6,6 +6,7 @@
 // Submodules
 pub mod action;
 mod apc_filter;
+mod unfinished;
 // Fuzz-only re-export (ENH-020): the module is pub(crate), the fuzz crate is
 // an external path dependency, and cargo-fuzz is the only builder that sets
 // the cfg.
@@ -74,6 +75,7 @@ pub use event_broker::ObserverDispatchBatch;
 #[cfg(test)]
 pub(crate) use event_broker::{MAX_BELL_EVENTS, MAX_TERMINAL_EVENTS};
 pub use export_snapshot::TextExportSnapshot;
+pub use write::MAX_COMBINING_MARKS;
 
 /// Maximum undrained device-query response bytes retained (SEC-207). A
 /// parse pass that would grow the queue past this drops the replies it
@@ -123,8 +125,9 @@ pub(crate) use state::{
     DcsState, HostConfig, HyperlinkState, InlineImageState, KeyboardState, MarginState,
     MouseHistoryState, NotificationState, OutputBudgetState, ParseBuffers, PixelSizeState,
     PointerShapeState, ProfilingState, ProgressBellState, RecordingState, RenderingState,
-    SavedCursorState, SearchState, SecurityFlagsState, ShellState, SyncState, TerminalModes,
-    TextAttributes, TitleState, TmuxState, UnicodeConfigState,
+    SavedCursorState, SearchState, SecurityFlagsState, ShellState, SyncEndScan, SyncState,
+    TerminalModes, TextAttributes, TitleState, TmuxState, UnicodeConfigState, MAX_SYNC_UPDATE_AGE,
+    MAX_SYNC_UPDATE_BYTES,
 };
 pub use state::{AttributeChangeExtent, Charset, GraphicsState, DEFAULT_MAX_OSC_DATA_LENGTH};
 // Generic helpers relocated to `crate::text_utils` (ARC-009); re-exported so
@@ -141,6 +144,7 @@ use crate::color::{Color, NamedColor};
 use crate::cursor::Cursor;
 use crate::graphics::kitty::KittyParser;
 use crate::graphics::GraphicsStore;
+use crate::graphics::PlacementBuffer;
 use crate::grid::{Grid, ScreenPositions};
 use crate::terminal::apc_filter::ApcFilterState;
 
@@ -165,11 +169,26 @@ pub fn sanitize_clipboard_content(content: &mut String, max_bytes: usize) {
     if content.len() > effective_max {
         let suffix_len = CLIPBOARD_TRUNCATION_SUFFIX.len();
         let keep = effective_max.saturating_sub(suffix_len);
-        content.truncate(keep);
+        content.truncate(content.floor_char_boundary(keep));
         if suffix_len <= effective_max {
             content.push_str(CLIPBOARD_TRUNCATION_SUFFIX);
         }
     }
+}
+
+/// How many bytes at the end of `bytes` start a UTF-8 character that needs
+/// more bytes. Invalid bytes count as none.
+fn incomplete_utf8_len(bytes: &[u8]) -> usize {
+    for len in 1..=bytes.len().min(3) {
+        let start = bytes.len() - len;
+        if bytes[start] & 0xC0 != 0x80 {
+            return match std::str::from_utf8(&bytes[start..]) {
+                Err(err) if err.valid_up_to() == 0 && err.error_len().is_none() => len,
+                _ => 0,
+            };
+        }
+    }
+    0
 }
 
 /// Get current timestamp in microseconds
@@ -178,18 +197,6 @@ pub fn get_timestamp_us() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_micros() as u64
-}
-
-/// Helper function to check if byte slice contains a subsequence
-/// More efficient than converting to String and using contains()
-#[inline]
-pub(crate) fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return false;
-    }
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
 }
 
 /// A terminal emulator covering VT100/VT220/VT320/VT420/VT520 sequences with
@@ -216,8 +223,8 @@ pub struct Terminal {
     pub(crate) alt_cursor: Cursor,
     /// Current SGR pen: fg/bg/underline color + cell flags (ARC-002 sub-struct)
     pub(crate) attrs: TextAttributes,
-    /// DECSC/DECRC saved terminal state: cursor + SGR colors/flags (ARC-001 sub-struct)
-    pub(crate) saved_state: SavedCursorState,
+    /// DECSC/DECRC saved state of the primary and the alternate screen
+    pub(crate) saved_state: [SavedCursorState; 2],
     /// Cell border table and wide-character variants (ARC-001 sub-struct)
     pub(crate) borders: BorderState,
     /// Window title, title stack, answerback string (ARC-001 sub-struct)
@@ -359,6 +366,13 @@ impl Terminal {
     /// this constructor states only the geometry-derived fields: the grids,
     /// tab stops, margins, badge session variables, and pixel dimensions.
     pub fn with_scrollback(cols: usize, rows: usize, scrollback: usize) -> Self {
+        // The alternate screen has no scrollback
+        let grid = Grid::new(cols, rows, scrollback);
+        Self::from_grids(cols, rows, grid, Grid::new(cols, rows, 0))
+    }
+
+    /// A new terminal around two blank `cols`x`rows` screens.
+    fn from_grids(cols: usize, rows: usize, grid: Grid, alt_grid: Grid) -> Self {
         // Initialize tab stops at every 8 columns
         let mut tab_stops = vec![false; cols];
         for i in (0..cols).step_by(8) {
@@ -366,14 +380,14 @@ impl Terminal {
         }
 
         let mut terminal = Self {
-            grid: Grid::new(cols, rows, scrollback),
-            alt_grid: Grid::new(cols, rows, 0), // Alt screen has no scrollback
+            grid,
+            alt_grid,
             default_consumer_gen: 0,
             alt_screen_active: false,
             cursor: Cursor::new(),
             alt_cursor: Cursor::new(),
             attrs: TextAttributes::default(),
-            saved_state: SavedCursorState::default(),
+            saved_state: Default::default(),
             borders: BorderState::default(),
             title_state: TitleState::default(),
             pointer_state: PointerShapeState::default(),
@@ -550,6 +564,11 @@ impl Terminal {
     fn resize_internal(&mut self, cols: usize, rows: usize, viewport_top: Option<usize>) -> usize {
         crate::debug_log!("TERMINAL_RESIZE", "Requested resize to {}x{}", cols, rows);
 
+        if cols > 0 && rows > 0 && (self.grid.cols(), self.grid.rows()) != (cols, rows) {
+            self.events
+                .push(crate::terminal::TerminalEvent::SizeChanged(cols, rows));
+        }
+
         // Reflow moves rows across the scrollback boundary; pending trigger
         // indices cannot follow that, so scan before it happens (ARC-064).
         self.flush_pending_trigger_rows();
@@ -584,13 +603,19 @@ impl Terminal {
                     primary_cursor.row,
                     primary_active && self.pending_wrap,
                 ),
-                saved: self
-                    .saved_state
+                saved: self.saved_state[0]
                     .saved_cursor
-                    .filter(|_| primary_active || self.saved_state.saved_on_primary)
                     .map(|saved| (saved.col, saved.row)),
             };
+            // Rows the primary scrolls off the top to keep its cursor's line
+            // (`Grid::resize_with_cursor`); a width change reflows instead.
+            let pushed = match rows.checked_sub(1) {
+                Some(last) if cols == self.grid.cols() => primary_cursor.row.saturating_sub(last),
+                _ => 0,
+            };
+            let history = self.grid.scrollback_len();
             self.grid.resize_with_cursor(cols, rows, &mut positions);
+            self.scroll_images_off(PlacementBuffer::Primary, pushed, old_rows, history);
             let (col, row, pending_wrap) = positions.cursor;
             if primary_active {
                 self.cursor.col = col;
@@ -601,12 +626,38 @@ impl Terminal {
                 self.alt_cursor.row = row;
             }
             if let Some((col, row)) = positions.saved {
-                if let Some(saved) = self.saved_state.saved_cursor.as_mut() {
+                let slot = &mut self.saved_state[0];
+                if let Some(saved) = slot.saved_cursor.as_mut() {
+                    // A save that moved up with its line keeps its wrap.
+                    slot.saved_dec.pending_wrap &=
+                        saved.col == col && saved.row.checked_sub(pushed) == Some(row);
                     saved.col = col;
                     saved.row = row;
                 }
             }
             // The alt screen never reflows (see Grid::resize_without_reflow).
+            // It keeps its cursor's line the same way, into no scrollback.
+            let alt_cursor = if primary_active {
+                &mut self.alt_cursor
+            } else {
+                &mut self.cursor
+            };
+            let dropped = match rows.checked_sub(1) {
+                Some(last) if cols > 0 => alt_cursor.row.saturating_sub(last),
+                _ => 0,
+            };
+            alt_cursor.row -= dropped;
+            self.alt_grid.scroll_up(dropped);
+            self.scroll_images_off(PlacementBuffer::Alternate, dropped, old_rows, 0);
+            let slot = &mut self.saved_state[1];
+            if let Some(saved) = slot.saved_cursor.as_mut() {
+                // A save whose row left loses its wrap with it.
+                slot.saved_dec.pending_wrap &= saved.row >= dropped;
+                saved.row = saved.row.saturating_sub(dropped);
+            }
+            // A wrap ends if it is no longer at the edge.
+            slot.saved_dec.pending_wrap &=
+                slot.saved_cursor.is_some_and(|saved| saved.col + 1 == cols);
             self.alt_grid.resize_without_reflow(cols, rows);
             self.grid.scrollback_len()
         };
@@ -661,10 +712,9 @@ impl Terminal {
             self.margins.scroll_region_bottom
         );
 
-        // Clamp left/right margins to new width
-        self.margins.left_margin = self.margins.left_margin.min(cols.saturating_sub(1));
-        self.margins.right_margin = self.margins.right_margin.min(cols.saturating_sub(1));
-        if self.margins.left_margin > self.margins.right_margin {
+        // A new width forgets the left/right margins: a stale pair would
+        // confine a wider screen to its old width.
+        if cols != old_cols {
             self.margins.left_margin = 0;
             self.margins.right_margin = cols.saturating_sub(1);
         }
@@ -683,6 +733,32 @@ impl Terminal {
 
         self.record_resize(cols, rows);
         viewport_top
+    }
+
+    /// Move `buffer`'s images up with the `lines` a height shrink scrolled off
+    /// that screen. `history` is the scrollback length before they left.
+    fn scroll_images_off(
+        &mut self,
+        buffer: PlacementBuffer,
+        lines: usize,
+        old_rows: usize,
+        history: usize,
+    ) {
+        if lines == 0 {
+            return;
+        }
+        let keeps = self.grid.max_scrollback() > 0;
+        let store = &mut self.graphics.graphics_store;
+        for line in 0..lines {
+            let entered = if keeps { history + line } else { 0 };
+            store.scroll_buffer_up(buffer, old_rows - 1, entered);
+        }
+        let evicted = self.grid.take_scrollback_evictions();
+        if evicted > 0 {
+            self.graphics
+                .graphics_store
+                .rebase_scrollback_after_shrink(evicted);
+        }
     }
 
     /// Resize both screens as xterm.js resizes its normal and
@@ -704,32 +780,41 @@ impl Terminal {
         }
         let old_cols = self.grid.cols();
         let primary_active = !self.alt_screen_active;
-        let saved = self.saved_state.saved_cursor;
-        // The saved cursor belongs to the buffer it was saved on. The one
-        // save that matters while the alternate screen is shown is 1049's
-        // entry save, taken on the primary just before the switch, so the
-        // saved position always reflows with the primary buffer's lines.
-        let positions_of =
-            |cursor: &Cursor, active: bool, pending_wrap: bool, owns_saved: bool| BufferPositions {
-                cursor_col: if active && pending_wrap {
-                    old_cols
-                } else {
-                    cursor.col
-                },
-                cursor_row: cursor.row,
-                saved_col: saved.filter(|_| owns_saved).map_or(0, |saved| saved.col),
-                saved_row: saved.filter(|_| owns_saved).map_or(0, |saved| saved.row),
-                viewport_top: 0,
-            };
+        // Each screen's save moves with that screen's lines.
+        let positions_of = |cursor: &Cursor,
+                            active: bool,
+                            pending_wrap: bool,
+                            saved: Option<Cursor>| BufferPositions {
+            cursor_col: if active && pending_wrap {
+                old_cols
+            } else {
+                cursor.col
+            },
+            cursor_row: cursor.row,
+            saved_col: saved.map_or(0, |saved| saved.col),
+            saved_row: saved.map_or(0, |saved| saved.row),
+            viewport_top: 0,
+        };
         // While the alternate screen is shown the primary cursor waits in `alt_cursor`.
         let (primary_cursor, alternate_cursor) = if primary_active {
             (self.cursor, self.alt_cursor)
         } else {
             (self.alt_cursor, self.cursor)
         };
-        let mut primary = positions_of(&primary_cursor, primary_active, self.pending_wrap, true);
-        let mut alternate =
-            positions_of(&alternate_cursor, !primary_active, self.pending_wrap, false);
+        let [primary_saved, alternate_saved] =
+            [0, 1].map(|screen| self.saved_state[screen].saved_cursor);
+        let mut primary = positions_of(
+            &primary_cursor,
+            primary_active,
+            self.pending_wrap,
+            primary_saved,
+        );
+        let mut alternate = positions_of(
+            &alternate_cursor,
+            !primary_active,
+            self.pending_wrap,
+            alternate_saved,
+        );
         let scrollback = self.grid.scrollback_len();
         let alt_scrollback = self.alt_grid.scrollback_len();
         primary.viewport_top = viewport_top.unwrap_or(scrollback);
@@ -792,9 +877,13 @@ impl Terminal {
             place(&mut self.alt_cursor, &primary);
             place(&mut self.cursor, &alternate);
         }
-        if let Some(saved) = self.saved_state.saved_cursor.as_mut() {
-            saved.col = primary.saved_col;
-            saved.row = primary.saved_row;
+        for (slot, moved) in self.saved_state.iter_mut().zip([&primary, &alternate]) {
+            if let Some(saved) = slot.saved_cursor.as_mut() {
+                slot.saved_dec.pending_wrap &=
+                    (saved.col, saved.row) == (moved.saved_col, moved.saved_row);
+                saved.col = moved.saved_col;
+                saved.row = moved.saved_row;
+            }
         }
         self.pending_wrap = false;
         primary.viewport_top
@@ -805,25 +894,48 @@ impl Terminal {
         self.sync_state.synchronized_updates
     }
 
-    /// Flush the synchronized update buffer
+    /// Flush the synchronized update buffer, delivering observer events
+    /// inline.
     pub fn flush_synchronized_updates(&mut self) {
-        if !self.sync_state.update_buffer.is_empty() {
-            let buffer = std::mem::take(&mut self.sync_state.update_buffer);
-            crate::debug_log!("SYNC_UPDATE", "Flushing buffer ({} bytes)", buffer.len());
-            // Process the buffered data without synchronized mode
-            let saved_mode = self.sync_state.synchronized_updates;
-            self.sync_state.sync_update_explicitly_disabled = false;
-            self.sync_state.synchronized_updates = false;
-            self.process(&buffer);
-
-            // Restore only if it was originally enabled and not explicitly disabled
-            if saved_mode
-                && !self.sync_state.sync_update_explicitly_disabled
-                && !self.sync_state.synchronized_updates
-            {
-                self.sync_state.synchronized_updates = true;
-            }
+        if self.replay_synchronized_buffer() {
+            self.finish_applied_actions();
         }
+    }
+
+    /// [`Terminal::flush_synchronized_updates`] without invoking observer
+    /// callbacks: deliver the returned batch after releasing any lock held
+    /// around this call, as for [`Terminal::process_deferred`].
+    #[must_use = "the batch holds the observer events until delivered"]
+    pub fn flush_synchronized_updates_deferred(&mut self) -> ObserverDispatchBatch {
+        if !self.replay_synchronized_buffer() {
+            return ObserverDispatchBatch::default();
+        }
+        self.finish_applied_actions_deferred()
+    }
+
+    /// Parse the buffered synchronized update, leaving its events queued for
+    /// the caller to deliver. Returns `false` when there was nothing to do.
+    pub(crate) fn replay_synchronized_buffer(&mut self) -> bool {
+        if self.sync_state.update_buffer.is_empty() {
+            return false;
+        }
+        let buffer = std::mem::take(&mut self.sync_state.update_buffer);
+        self.sync_state.buffering_since = None;
+        crate::debug_log!("SYNC_UPDATE", "Flushing buffer ({} bytes)", buffer.len());
+        // Process the buffered data without synchronized mode
+        let saved_mode = self.sync_state.synchronized_updates;
+        self.sync_state.sync_update_explicitly_disabled = false;
+        self.sync_state.synchronized_updates = false;
+        self.parse_chunk(&buffer);
+
+        // Restore only if it was originally enabled and not explicitly disabled
+        if saved_mode
+            && !self.sync_state.sync_update_explicitly_disabled
+            && !self.sync_state.synchronized_updates
+        {
+            self.sync_state.synchronized_updates = true;
+        }
+        true
     }
 
     /// Get the grid with scrollback applied (for screenshots/export)
@@ -1023,7 +1135,9 @@ impl Terminal {
                                 // scrollback promotion apply exactly as they
                                 // do for a multi-row text write. Virtual
                                 // placements (U=1) never move the cursor.
-                                for _ in 0..span_rows {
+                                let line_feeds =
+                                    span_rows.min(crate::graphics::MAX_PLACEMENT_LINE_FEEDS);
+                                for _ in 0..line_feeds {
                                     self.write_char('\n');
                                 }
                                 self.write_char('\r');
@@ -1102,6 +1216,41 @@ impl Terminal {
         }
     }
 
+    /// Feed output bytes to the parser, never splitting a UTF-8 character
+    /// between two calls: vte 0.15 drops text after a character that arrives
+    /// in two parts.
+    fn advance_parser(&mut self, mut bytes: &[u8]) {
+        let mut held = self.parse_buffers.utf8_tail_len as usize;
+        if held == 0 && bytes.last().is_none_or(u8::is_ascii) {
+            return self.feed_parser(bytes);
+        }
+        if held > 0 {
+            let mut tail = self.parse_buffers.utf8_tail;
+            while held < tail.len() && incomplete_utf8_len(&tail[..held]) == held {
+                let Some((&byte, rest)) = bytes.split_first() else {
+                    break;
+                };
+                if byte & 0xC0 != 0x80 {
+                    break;
+                }
+                tail[held] = byte;
+                held += 1;
+                bytes = rest;
+            }
+            if bytes.is_empty() && incomplete_utf8_len(&tail[..held]) == held {
+                self.parse_buffers.utf8_tail = tail;
+                self.parse_buffers.utf8_tail_len = held as u8;
+                return;
+            }
+            self.parse_buffers.utf8_tail_len = 0;
+            self.feed_parser(&tail[..held]);
+        }
+        let (complete, cut) = bytes.split_at(bytes.len() - incomplete_utf8_len(bytes));
+        self.feed_parser(complete);
+        self.parse_buffers.utf8_tail[..cut.len()].copy_from_slice(cut);
+        self.parse_buffers.utf8_tail_len = cut.len() as u8;
+    }
+
     /// Feed bytes to the vte parser. `vte::Parser::advance` needs `&mut self`
     /// (as the `Perform` impl) and `&mut parser`, but `parser` is a field of
     /// `self` — temporarily move it out to satisfy the borrow checker.
@@ -1113,7 +1262,7 @@ impl Terminal {
     /// always are (so vte's own state machine never desyncs), and the
     /// resulting truncated dispatch is dropped whole via
     /// `osc_discard_dispatch` in `osc_dispatch_impl`.
-    fn advance_parser(&mut self, bytes: &[u8]) {
+    fn feed_parser(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
@@ -1125,6 +1274,8 @@ impl Terminal {
             parser.advance(self, bytes);
             self.parser = parser;
             self.flush_print_run();
+            // After the advance: RIS replaces the state during it.
+            self.parse_buffers.unfinished.follow_plain(bytes);
             return;
         }
 
@@ -1165,9 +1316,13 @@ impl Terminal {
         match kept {
             Some(kept) => {
                 parser.advance(self, &kept);
+                self.parse_buffers.unfinished.follow_escaped(&kept);
                 self.parse_buffers.osc_scratch = kept;
             }
-            None => parser.advance(self, bytes),
+            None => {
+                parser.advance(self, bytes);
+                self.parse_buffers.unfinished.follow_escaped(bytes);
+            }
         }
         self.parser = parser;
         self.flush_print_run();
@@ -1277,6 +1432,12 @@ impl Terminal {
         if !self.process_internal(data) {
             return ObserverDispatchBatch::default();
         }
+        self.finish_applied_actions_deferred()
+    }
+
+    /// [`Terminal::finish_applied_actions`], handing the observer delivery to
+    /// the caller.
+    fn finish_applied_actions_deferred(&mut self) -> ObserverDispatchBatch {
         self.flush_evicted_zones();
         let batch = self.take_observer_dispatch_batch();
         self.cap_terminal_events();
@@ -1289,22 +1450,39 @@ impl Terminal {
     /// original early return when data is being buffered for synchronized-
     /// update coalescing rather than parsed immediately.
     fn process_internal(&mut self, data: &[u8]) -> bool {
-        self.borders.begin_pass();
-        let responses_before = self.response_buffer.len();
         if self.recording_state.is_recording.load(Ordering::SeqCst) {
             self.record_event(RecordingEventType::Output, data.to_vec());
         }
+        self.parse_chunk(data)
+    }
+
+    /// `process_internal` without the recording: the synchronized-update
+    /// flush replays bytes that were recorded as they arrived.
+    fn parse_chunk(&mut self, data: &[u8]) -> bool {
+        self.borders.begin_pass();
+        let responses_before = self.response_buffer.len();
 
         if self.sync_state.synchronized_updates {
             // Buffer data instead of processing it immediately
+            let since = *self
+                .sync_state
+                .buffering_since
+                .get_or_insert_with(std::time::Instant::now);
             self.sync_state.update_buffer.extend_from_slice(data);
 
-            // Peek at the end of the buffer to see if it contains the disable sequence
-            // We check the last 32 bytes to account for sequences split across chunks
-            let peek_len = 32.min(self.sync_state.update_buffer.len());
-            let peek_start = self.sync_state.update_buffer.len() - peek_len;
-            if contains_bytes(&self.sync_state.update_buffer[peek_start..], b"\x1b[?2026l") {
-                self.flush_synchronized_updates();
+            let mut ended = false;
+            for &byte in data {
+                ended |= self.sync_state.end_scan.step(byte);
+            }
+            // Past a cap the end marker is not coming: show what there is.
+            if ended
+                || self.sync_state.update_buffer.len() > MAX_SYNC_UPDATE_BYTES
+                || since.elapsed() > MAX_SYNC_UPDATE_AGE
+            {
+                // Off before the flush: only the buffered bytes (an end
+                // marker, RIS, a new begin) decide the mode afterwards.
+                self.sync_state.synchronized_updates = false;
+                return self.replay_synchronized_buffer();
             }
             return false;
         }
@@ -1330,6 +1508,17 @@ impl Terminal {
             self.filter_apc_and_advance(data);
         }
         self.cap_parsed_responses(responses_before);
+
+        if self.sync_state.synchronized_updates {
+            // The update began in this read, so the read may end partway into
+            // the marker that closes it.
+            let tail = data.iter().rposition(|&b| b == 0x1b).unwrap_or(data.len());
+            self.sync_state.end_scan = SyncEndScan::default();
+            for &byte in &data[tail..] {
+                self.sync_state.end_scan.step(byte);
+            }
+            self.sync_state.buffering_since = None;
+        }
 
         true
     }
@@ -1390,12 +1579,17 @@ impl Terminal {
     /// modes without touching the screen.
     pub fn reset(&mut self) {
         let (cols, rows) = self.size();
-        let scrollback = self.grid.max_scrollback();
+        // Carried into the new grids below (ENH-025).
+        let max_gen = self.grid.generation().max(self.alt_grid.generation());
 
         // xterm keeps user-configured tab stops across RIS.
         let tab_stops = self.tab_stops.clone();
 
-        let mut fresh = Self::with_scrollback(cols, rows, scrollback);
+        // The screens are blanked in place: building new ones for every RIS
+        // costs time in proportion to the screen size.
+        let grid = std::mem::replace(&mut self.grid, Grid::new(0, 0, 0));
+        let alt_grid = std::mem::replace(&mut self.alt_grid, Grid::new(0, 0, 0));
+        let mut fresh = Self::from_grids(cols, rows, grid.into_blank(), alt_grid.into_blank());
 
         std::mem::swap(&mut fresh.host, &mut self.host);
         fresh.apply_host_config();
@@ -1491,11 +1685,8 @@ impl Terminal {
         fresh.pixels = self.pixels;
         std::mem::swap(&mut fresh.profiling, &mut self.profiling);
 
-        // RIS swaps in a fresh Terminal whose grid counters start at zero;
-        // carry the old maximum so consumers holding pre-reset generations
-        // still see the reset screen as fully dirty (ENH-025).
-        let max_gen = self.grid.generation().max(self.alt_grid.generation());
-
+        // The new grids' counters start at zero; raising them to the old
+        // maximum keeps the reset screen dirty for every consumer (ENH-025).
         *self = fresh;
         self.tab_stops = tab_stops;
         self.wire_output_budget();
@@ -1551,6 +1742,9 @@ impl Terminal {
     pub fn set_max_scrollback(&mut self, max_scrollback: usize) {
         self.sync_damage_generations();
         let excess = self.grid.set_max_scrollback(max_scrollback);
+        // The shrink stamps the primary grid only; the alternate one must not
+        // fall behind a generation a consumer already holds.
+        self.sync_damage_generations();
         // Graphics anchored in the scrollback follow the same shrink: the
         // dropped lines' images leave the store, survivors rebase.
         self.graphics
@@ -1617,8 +1811,9 @@ impl Terminal {
 
         self.charset_state = CharsetState::default();
 
-        // DECSC saved state: home with default attributes.
-        self.saved_state = SavedCursorState {
+        // DECSC saved state of the screen in use: home with default
+        // attributes. The other screen keeps its save, as in xterm.
+        self.saved_state[usize::from(self.alt_screen_active)] = SavedCursorState {
             saved_cursor: Some(Cursor::new()),
             ..SavedCursorState::default()
         };

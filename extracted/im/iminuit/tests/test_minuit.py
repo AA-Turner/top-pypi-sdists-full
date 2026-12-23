@@ -1,18 +1,17 @@
 # type:ignore
-import platform
+import sys
 import warnings
-import pytest
-import numpy as np
-from numpy.testing import assert_allclose, assert_equal
-from iminuit import Minuit
-from iminuit.util import Param, make_func_code
-from iminuit.warnings import IMinuitWarning, ErrordefAlreadySetWarning
-from iminuit.typing import Annotated
-from pytest import approx
 from argparse import Namespace
 
+import numpy as np
+import pytest
+from numpy.testing import assert_allclose, assert_equal
+from pytest import approx
 
-is_pypy = platform.python_implementation() == "PyPy"
+from iminuit import Minuit
+from iminuit.typing import Annotated
+from iminuit.util import Param
+from iminuit.warnings import ErrordefAlreadySetWarning, IMinuitWarning
 
 
 def test_version():
@@ -53,7 +52,7 @@ class Func2:
     errordef = 4
 
     def __init__(self):
-        self.func_code = make_func_code(["x", "y"])
+        self.func_code = Namespace(co_varnames=("x", "y"), co_argcount=2)
 
     def __call__(self, *arg):
         return func0(arg[0], arg[1]) * 4
@@ -180,15 +179,45 @@ def test_mncontour_interpolated_2():
     assert len(pts) == 200
 
 
+@pytest.mark.parametrize("bound", (0.75, 1.5))
+def test_mncontour_interpolated_limits(bound):
+    pytest.importorskip("scipy.interpolate")
+
+    # A unit circle around (0, 3), with the contour axes swapped.
+    m = Minuit(lambda x, y: x**2 + (y - 3) ** 2, 0, 3)
+    m.limits = [(-bound, bound), (3 - bound, 3 + bound)]
+    m.migrad()
+    cl = -np.expm1(-0.5)
+    if bound < 1:
+        with pytest.warns(IMinuitWarning, match="linear interpolation"):
+            pts = m.mncontour("y", "x", cl=cl, size=16, interpolated=33)
+        assert np.all(np.abs(pts - [3, 0]) <= bound)
+        assert_allclose(pts[1::2], (pts[:-1:2] + pts[2::2]) / 2, atol=1e-14)
+    else:
+        pts = m.mncontour("y", "x", cl=cl, size=16, interpolated=33)
+        # Replacing a feasible cubic by straight segments would miss by 0.019.
+        assert_allclose(np.linalg.norm(pts - [3, 0], axis=1), 1, atol=1e-3)
+    assert pts.shape == (33, 2)
+    assert_equal(pts[0], pts[-1])
+
+
+def test_mncontour_infeasible_points(monkeypatch):
+    pytest.importorskip("scipy.interpolate")
+    m = Minuit(lambda x, y: x**2 + y**2, 0, 0)
+    m.limits = (-1, 1)
+    m.migrad()
+    pts = [(-1, 0), (0, -1), (2, 0), (0, 1)]
+    monkeypatch.setattr(Minuit, "_experimental_mncontour", lambda *args: pts)
+    with pytest.raises(RuntimeError, match="outside parameter limits"):
+        m.mncontour("x", "y", size=4, interpolated=21, experimental=True)
+
+
 def test_func0():
     m1 = func_test_helper(func0)
     m2 = func_test_helper(func0, grad=func0_grad)
     m3 = func_test_helper(func0, grad=func0_grad, g2=func0_g2)
     m4 = func_test_helper(func0, grad=func0_grad, hessian=func0_hessian)
-    with pytest.warns(IMinuitWarning, match="passing g2 has no effect"):
-        m5 = func_test_helper(
-            func0, grad=func0_grad, g2=func0_g2, hessian=func0_hessian
-        )
+    m5 = func_test_helper(func0, grad=func0_grad, g2=func0_g2, hessian=func0_hessian)
 
     assert m1.ngrad == 0
     assert m1.ng2 == 0
@@ -200,6 +229,7 @@ def test_func0():
     assert m2.nfcn < m1.nfcn
     assert m3.ngrad > 0
     assert m3.ng2 > 0
+    assert f"Ng2 = {m3.ng2}" in str(m3.fmin)
     assert m3.nhessian == 0
     # check that providing gradient and g2 further reduces number of function calls
     assert m3.nfcn < m2.nfcn
@@ -208,11 +238,60 @@ def test_func0():
     assert m4.nhessian > 0
     # check that providing gradient and hessian further reduces number of function calls
     assert m4.nfcn < m2.nfcn
-    # g2 should be ignored when hessian is passed, m5 is equivalent to m4
+    # This convex quadratic uses the Hessian without a separate G2 call.
     assert m5.ngrad == m4.ngrad
     assert m5.ng2 == 0
     assert m5.nhessian == m4.nhessian
     assert m5.nfcn == m4.nfcn
+
+
+@pytest.mark.filterwarnings("error::iminuit.warnings.IMinuitWarning")
+def test_g2_used_when_hessian_provided():
+    def cost(x, y):
+        return x**4 - x**2 + y**2
+
+    def grad(x, y):
+        return (4 * x**3 - 2 * x, 2 * y)
+
+    g2_calls = []
+
+    def g2(x, y):
+        g2_calls.append((x, y))
+        return (12 * x**2 - 2, 2.0)
+
+    def hessian(x, y):
+        return ((12 * x**2 - 2, 0.0), (0.0, 2.0))
+
+    # Start with negative curvature to exercise the G2 line search.
+    m = Minuit(cost, 0.1, 1.0, grad=grad, g2=g2, hessian=hessian)
+    m.migrad()
+
+    assert m.valid
+    assert m.fval == pytest.approx(-0.25, abs=1e-4)
+    assert m.ng2 > 0
+    assert m.nhessian > 0
+    assert g2_calls
+    assert len(g2_calls) == m.ng2
+
+
+def test_hessian_without_g2():
+    # https://github.com/scikit-hep/iminuit/issues/1250
+    def cost(x, y):
+        return x**4 - x**2 + y**2
+
+    def grad(x, y):
+        return (4 * x**3 - 2 * x, 2 * y)
+
+    def hessian(x, y):
+        return ((12 * x**2 - 2, 0.0), (0.0, 2.0))
+
+    # Start with negative curvature, where Minuit2 needs second derivatives.
+    m = Minuit(cost, 0.1, 1.0, grad=grad, hessian=hessian)
+    m.migrad()
+
+    assert m.valid
+    assert m.fval == pytest.approx(-0.25, abs=1e-4)
+    assert m.nhessian > 0
 
 
 def test_lambda():
@@ -224,8 +303,7 @@ def test_Func1():
 
 
 def test_Func2():
-    with pytest.warns(FutureWarning):
-        func_test_helper(Func2())
+    func_test_helper(Func2())
 
 
 def test_no_signature():
@@ -306,6 +384,28 @@ def test_covariance():
     assert c["x", "x"] == approx(1.0)
 
 
+@pytest.mark.parametrize("fixed", (None, "x", "y", "z"))
+def test_covariance_correlated_with_fixed(fixed):
+    hess = np.array([[4.0, 1.0, 0.5], [1.0, 3.0, -1.0], [0.5, -1.0, 2.0]])
+
+    def fcn(x, y, z):
+        v = np.array([x, y, z])
+        return 0.5 * v @ hess @ v
+
+    m = Minuit(fcn, x=0.1, y=0.2, z=0.3)
+    free = [i for i, name in enumerate(m.parameters) if name != fixed]
+    if fixed:
+        m.fixed[fixed] = True
+    m.migrad()
+    m.hesse()
+
+    expected = np.zeros((3, 3))
+    ix = np.ix_(free, free)
+    expected[ix] = 2 * np.linalg.inv(hess[ix])
+    assert_allclose(m.covariance, expected, atol=1e-4)
+    assert m.covariance["x", "z"] == m.covariance[0, 2]
+
+
 def test_array_func_1():
     m = Minuit(func_np, (2, 1))
     m.errors = (1, 1)
@@ -368,7 +468,9 @@ def test_wrong_use_of_array_init():
 
 
 @pytest.mark.parametrize(
-    "wrap", [lambda v: np.array(v), lambda v: np.array([v]), lambda v: np.float64(v)]
+    "wrap",
+    [lambda v: np.array(v), lambda v: np.array([v]), lambda v: np.float64(v)],
+    ids=["0d", "1d", "float64"],
 )
 def test_cost_returns_size_one_array(wrap):
     # cost functions that return a numpy scalar or a size-1 array (0-d or
@@ -511,6 +613,13 @@ def test_fixto():
         m.fixto([1], [1, 2])
 
 
+def test_fixto_iterator():
+    m = Minuit(func0, x=0, y=0)
+    m.fixto(["x", "y"], iter([1.0, 2.0]))
+    assert np.all(m.fixed)
+    assert_equal(m.values, [1, 2])
+
+
 @pytest.mark.parametrize("grad", (None, func0_grad))
 def test_minos(grad):
     m = Minuit(func0, grad=grad, x=0, y=0)
@@ -585,16 +694,36 @@ def test_minos_some_fix():
 
 @pytest.mark.parametrize("grad", (None, func0_grad))
 def test_minos_single(grad):
-    m = Minuit(func0, grad=func0_grad, x=0, y=0)
+    m = Minuit(func0, grad=grad, x=0, y=0)
 
     m.strategy = 0
     m.migrad()
+    ngrad_before_minos = m.ngrad
     m.minos("x")
+    ngrad_minos = m.ngrad - ngrad_before_minos
+    if grad is None:
+        assert ngrad_minos == 0
+    else:
+        assert ngrad_minos > 0
     assert len(m.merrors) == 1
     me = m.merrors["x"]
     assert me.name == "x"
     assert me.lower == approx(-2, rel=2e-3)
     assert me.upper == approx(2, rel=2e-3)
+
+
+@pytest.mark.parametrize("kwargs", ({"g2": func0_g2}, {"hessian": func0_hessian}))
+def test_minos_updates_fmin_counters(kwargs):
+    # see item 40 in #1192
+    m = Minuit(func0, grad=func0_grad, x=0, y=0, **kwargs)
+    m.migrad()
+    n = m.ng2 + m.nhessian
+    m.minos()
+    assert m.ng2 + m.nhessian > n  # Minos calls the second derivatives
+    assert m.fmin.nfcn == m.nfcn
+    assert m.fmin.ngrad == m.ngrad
+    assert m.fmin.ng2 == m.ng2
+    assert m.fmin.nhessian == m.nhessian
 
 
 def test_minos_single_fixed():
@@ -619,6 +748,21 @@ def test_minos_single_fixed_raising():
     m.minos()
     assert len(m.merrors) == 1
     assert "y" in m.merrors
+
+
+@pytest.mark.parametrize("migrad", (False, True))
+def test_minos_all_fixed(migrad):
+    # see item 40 in #1192
+    m = Minuit(func0, x=0, y=0)
+    if migrad:
+        m.migrad()
+    m.fixed = True
+    with pytest.warns(
+        IMinuitWarning, match="Minos called with all parameters fixed"
+    ) as w:
+        assert m.minos() is m
+    assert len(w) == 1
+    assert len(m.merrors) == 0
 
 
 def test_minos_single_no_migrad():
@@ -686,6 +830,22 @@ def test_initial_value():
 
     with pytest.raises(RuntimeError):
         Minuit(func0)
+
+
+@pytest.mark.parametrize(
+    "args,kwargs,name",
+    (
+        (("a", 1), {}, "x"),
+        ((1, "a"), {}, "y"),
+        ((), {"x": "a", "y": 1}, "x"),
+        (([1, "a"],), {}, "y"),
+        ((1, None), {}, "y"),
+    ),
+)
+def test_initial_value_is_not_a_number(args, kwargs, name):
+    # see item 40 in #1192
+    with pytest.raises(TypeError, match=f"start value of parameter '{name}' is not"):
+        Minuit(func0, *args, **kwargs)
 
 
 @pytest.mark.parametrize("grad", (None, func0_grad))
@@ -766,9 +926,44 @@ def test_mncontour_no_fmin():
     # compute reference to compare with
     m2 = Minuit(func0, x=0, y=0)
     m2.migrad()
-    c2 = m.mncontour("x", "y", size=10)
+    c2 = m2.mncontour("x", "y", size=10)
 
-    assert_allclose(c, c2)
+    # The two contours can sample different points between their extrema.
+    assert_allclose(c.min(axis=0), c2.min(axis=0), atol=1e-2)
+    assert_allclose(c.max(axis=0), c2.max(axis=0), atol=1e-2)
+
+
+def test_mncontour_experimental_after_simplex():
+    pytest.importorskip("scipy.optimize")
+
+    m = Minuit(func0, x=0, y=0)
+    m.simplex()
+    assert m.covariance is None
+    c = m.mncontour("x", "y", size=10, experimental=True)
+    assert m.covariance is not None
+
+    # same minimum, contour from Minuit2's MnContours
+    c2 = m.mncontour("x", "y", size=10)
+    assert_allclose(c.min(axis=0), c2.min(axis=0), atol=1e-2)
+    assert_allclose(c.max(axis=0), c2.max(axis=0), atol=1e-2)
+
+
+@pytest.mark.parametrize("algorithm", ("simplex", "scan"))
+def test_mncontour_after_minimizer_without_covariance(algorithm):
+    m = Minuit(func0, x=1.5, y=5.2)
+    m.throw_nan = True
+    getattr(m, algorithm)()
+    assert m.valid
+    assert m.covariance is None
+    c = m.mncontour("x", "y", size=10)
+    assert m.covariance is not None
+
+    # simplex and scan stop near the minimum, the contour is the same
+    m2 = Minuit(func0, x=1.5, y=5.2)
+    m2.migrad()
+    c2 = m2.mncontour("x", "y", size=10)
+    assert_allclose(c.min(axis=0), c2.min(axis=0), atol=0.1)
+    assert_allclose(c.max(axis=0), c2.max(axis=0), atol=0.1)
 
 
 def test_mncontour_with_fixed_var():
@@ -935,13 +1130,13 @@ def test_normalize_key_negative_and_numpy_int():
     m.migrad()
 
     # negative index
-    x, y, _ = m.mnprofile(-1, size=3)
-    x2, y2, _ = m.mnprofile(1, size=3)
+    x, _y, _ = m.mnprofile(-1, size=3)
+    x2, _y2, _ = m.mnprofile(1, size=3)
     assert_allclose(x, x2)
 
     # numpy integer index
-    x3, y3, _ = m.mnprofile(np.int64(0), size=3)
-    x4, y4, _ = m.mnprofile(0, size=3)
+    x3, _y3, _ = m.mnprofile(np.int64(0), size=3)
+    x4, _y4, _ = m.mnprofile(0, size=3)
     assert_allclose(x3, x4)
 
     # out-of-range index gives a clear error mentioning the correct max
@@ -987,7 +1182,7 @@ def test_mnprofile_bad_func():
         m.mnprofile("x")
 
 
-def test_fmin_uninitialized(capsys):
+def test_fmin_uninitialized():
     m = Minuit(func0, x=0, y=0)
     assert m.fmin is None
     assert m.fval is None
@@ -1003,6 +1198,15 @@ def test_reverse_limit():
         m.limits["x"] = (3.0, 2.0)
 
 
+@pytest.mark.parametrize("bad", [(3, 1), (1, 2, 3), 1])
+def test_rejected_limit_keeps_old_limit(bad):
+    m = Minuit(lambda x: x**2, x=1)
+    m.limits["x"] = (-3, 3)
+    with pytest.raises((ValueError, TypeError)):
+        m.limits["x"] = bad
+    assert m.limits["x"] == (-3, 3)
+
+
 @pytest.fixture
 def minuit():
     m = Minuit(func0, x=0, y=0)
@@ -1010,6 +1214,22 @@ def minuit():
     m.hesse()
     m.minos()
     return m
+
+
+def test_limits_none_removes_all_limits():
+    # see item 25 in #1192
+    m = Minuit(lambda x, y: x**2 + y**2, x=1, y=2)
+    m.limits = (0, 5)
+    m.limits = None
+    assert m.limits == [(-np.inf, np.inf), (-np.inf, np.inf)]
+
+    m.limits = (0, 5)
+    m.limits[:] = None
+    assert m.limits == [(-np.inf, np.inf), (-np.inf, np.inf)]
+
+    m.limits = (0, 5)
+    m.limits["x", "y"] = None
+    assert m.limits == [(-np.inf, np.inf), (-np.inf, np.inf)]
 
 
 def test_fcn():
@@ -1254,16 +1474,194 @@ def test_errordef_updates_covariance():
     assert m.fmin.errordef == 0.5
 
 
+def test_errordef_clears_merrors():
+    m = Minuit(func0, x=0, y=0)
+    m.migrad()
+    m.minos()
+    assert len(m.merrors) == 2
+    m.errordef = 1  # unchanged
+    assert len(m.merrors) == 2
+    m.errordef = 4
+    assert len(m.merrors) == 0
+    assert m.params[0].merror is None
+    m.minos()
+    assert m.merrors["x"].upper == approx(4, abs=1e-2)
+
+
 def test_print_level():
+    m1 = Minuit(lambda x: x**2, x=1)
+    m2 = Minuit(lambda x: x**2, x=1)
+    assert m1.print_level == 0
+    m1.print_level = 1
+    assert m1.print_level == 1
+    assert m2.print_level == 0
+
+    with pytest.raises(TypeError):
+        m1.print_level = "1"
+
+
+PRINT_LEVEL_METHODS = {
+    "migrad": lambda m: m.migrad(),
+    "simplex": lambda m: m.simplex(),
+    "scan": lambda m: m.scan(ncall=10),
+    "hesse": lambda m: m.hesse(),
+    "minos": lambda m: m.minos(),
+    "mnprofile": lambda m: m.mnprofile("x", size=2),
+    "mncontour": lambda m: m.mncontour("x", "y", size=4),
+}
+
+
+@pytest.mark.parametrize("method", PRINT_LEVEL_METHODS)
+@pytest.mark.parametrize(
+    "in_thread",
+    (
+        False,
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(
+                sys.platform == "emscripten", reason="no threads in Pyodide"
+            ),
+        ),
+    ),
+)
+def test_print_level_output(method, in_thread, capfd):
+    from concurrent.futures import ThreadPoolExecutor
+
     from iminuit._core import MnPrint
 
-    m = Minuit(lambda x: 0, x=0)
-    m.print_level = 0
-    assert m.print_level == 0
-    assert MnPrint.global_level == 0
+    def run(level):
+        m = Minuit(lambda x, y: (x - 1) ** 2 + (y - 2) ** 2, x=0, y=0)
+        m.errors = 1
+        if method in ("minos", "mnprofile", "mncontour"):
+            m.migrad()
+        capfd.readouterr()
+        m.print_level = level
+        call = PRINT_LEVEL_METHODS[method]
+        if in_thread:
+            with ThreadPoolExecutor(1) as executor:
+                executor.submit(call, m).result()
+        else:
+            call(m)
+        captured = capfd.readouterr()
+        return captured.out + captured.err
+
+    prev = MnPrint.global_level
+    assert run(4) != ""
+    assert MnPrint.global_level == prev
+    assert run(0) == ""
+
+
+PRINT_LEVEL_GRID_METHODS = {
+    "profile": lambda m: m.profile("x", bound=(-1, 1), size=3),
+    "contour": lambda m: m.contour("x", "y", bound=((-1, 1), (0, 1)), size=3),
+    "scan": lambda m: m.scan(ncall=9),
+}
+
+
+@pytest.mark.parametrize("method", PRINT_LEVEL_GRID_METHODS)
+def test_print_level_nan_warning(method, capfd):
+    # NaN is far from the best point, so in scan() only the grid part can hit it
+    def fcn(x, y):
+        return np.nan if x < -0.5 else (x - 1) ** 2 + y**2
+
+    def run(level):
+        m = Minuit(fcn, x=0, y=0)
+        m.errors = 1
+        m.print_level = level
+        capfd.readouterr()
+        PRINT_LEVEL_GRID_METHODS[method](m)
+        captured = capfd.readouterr()
+        return captured.out + captured.err
+
+    assert "result is NaN" in run(1)
+    assert run(0) == ""
+
+
+@pytest.mark.parametrize("method", PRINT_LEVEL_GRID_METHODS)
+def test_print_level_restored_if_grid_raises(method):
+    from iminuit._core import MnPrint
+
+    levels = []
+
+    def failing(x, y):
+        levels.append(MnPrint.global_level)
+        raise ZeroDivisionError
+
+    prev = MnPrint.global_level
+    m = Minuit(failing, x=0, y=0)
+    m.errors = 1
+    m.print_level = prev + 1
+    with pytest.raises(ZeroDivisionError):
+        PRINT_LEVEL_GRID_METHODS[method](m)
+    assert levels == [prev + 1]
+    assert MnPrint.global_level == prev
+
+
+def test_print_level_nan_warning_scipy_jacobian(capfd):
+    opt = pytest.importorskip("scipy.optimize")
+
+    # without a Jacobian in the result, scipy() computes it with extra FCN calls
+    def method(fun, x0, args, **kwargs):
+        return opt.OptimizeResult(x=x0, fun=fun(x0), nfev=1, success=True)
+
+    def run(level):
+        m = Minuit(lambda x: np.nan if x > 0 else x**2, x=0)
+        m.strategy = 0  # no Hesse, which also calls FCN
+        m.print_level = level
+        capfd.readouterr()
+        m.scipy(method=method)
+        captured = capfd.readouterr()
+        return captured.out + captured.err
+
+    assert "result is NaN" in run(1)
+    assert run(0) == ""
+
+
+def test_print_level_nested_and_exception():
+    from iminuit._core import MnPrint
+
+    levels = []
+
+    def inner(y):
+        levels.append(("inner", MnPrint.global_level))
+        return y**2
+
+    def outer(x):
+        m = Minuit(inner, y=1)
+        m.print_level = 0
+        m.migrad()
+        levels.append(("outer", MnPrint.global_level))
+        return x**2
+
+    m = Minuit(outer, x=1)
     m.print_level = 1
-    assert MnPrint.global_level == 1
-    MnPrint.global_level = 0
+    m.migrad()
+    assert set(levels) == {("inner", 0), ("outer", 1)}
+
+    def failing(x):
+        raise ZeroDivisionError
+
+    prev = MnPrint.global_level
+    m = Minuit(failing, x=1)
+    m.print_level = prev + 1
+    with pytest.raises(ZeroDivisionError):
+        m.migrad()
+    assert MnPrint.global_level == prev
+
+
+def test_print_level_pickle():
+    import pickle
+
+    m = Minuit(func0, x=1, y=2)
+    m.print_level = 1
+    assert pickle.loads(pickle.dumps(m)).print_level == 1
+
+    # pickles from older versions have no print level
+    _, state = m.__reduce_ex__(2)[2]
+    del state["_print_level"]
+    m2 = Minuit.__new__(Minuit)
+    m2.__setstate__((None, state))
+    assert m2.print_level == 0
 
 
 def test_params():
@@ -1283,9 +1681,13 @@ def test_params():
     m.minos()
     assert m.init_params == expected
 
+    # The MINOS endpoints satisfy exp((y - 5)**2) - 1 == 1.
+    y_merror = np.sqrt(np.log(2.0))
     expected = [
-        Namespace(number=0, name="x", value=1.0, error=3.0, merror=(-3.0, 3.0)),
-        Namespace(number=1, name="y", value=5.0, error=1.0, merror=(-1.0, 1.0)),
+        Namespace(number=0, name="x", value=1.0, error=3.0, merror=None),
+        Namespace(
+            number=1, name="y", value=5.0, error=1.0, merror=(-y_merror, y_merror)
+        ),
     ]
 
     params = m.params
@@ -1295,7 +1697,10 @@ def test_params():
         assert p.name == exp.name
         assert p.value == approx(exp.value, rel=1e-2)
         assert p.error == approx(exp.error, rel=1e-2)
-        assert p.error == approx(exp.error, rel=1e-2)
+        if exp.merror is None:
+            assert p.merror is None
+        else:
+            assert p.merror == approx(exp.merror, rel=1e-2)
 
 
 def test_non_analytical_function():
@@ -1317,7 +1722,8 @@ def test_non_invertible():
     m.strategy = 0
     m.migrad()
     assert m.fmin.is_valid
-    m.hesse()
+    with pytest.warns(IMinuitWarning, match="Hesse invalidated the previous minimum"):
+        m.hesse()
     assert not m.fmin.is_valid
     assert m.covariance is None
 
@@ -1417,6 +1823,58 @@ def test_hesse_after_modifying_values():
     assert m.covariance is not None
     assert m.errors["x"] == approx(1.0, abs=1e-4)
     assert m.errors["y"] == approx(1.0, abs=1e-4)
+
+
+def test_hesse_warns_when_invalidation_follows_a_valid_fit():
+    m = Minuit(lambda x, y: x**2, x=0, y=0)
+    m.strategy = 0
+    m.migrad()
+    assert m.valid
+
+    with pytest.warns(IMinuitWarning, match="Hesse invalidated the previous minimum"):
+        assert m.hesse() is m
+    assert not m.valid
+    assert m.fmin.hesse_failed
+
+    # An already-invalid minimum should not trigger another warning.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", IMinuitWarning)
+        m.hesse()
+
+
+@pytest.mark.parametrize("modified", (False, True))
+def test_hesse_does_not_warn_about_invalidation_when_reseeding(modified):
+    m = Minuit(lambda x, y: x**2, x=0, y=0)
+    m.strategy = 0
+    if modified:
+        m.migrad()
+        assert m.valid
+        m.values["y"] = 1
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", IMinuitWarning)
+        m.hesse()
+    assert m.fmin.hesse_failed
+
+
+def test_hesse_with_no_free_parameters_only_warns_about_fixed_parameters():
+    m = Minuit(lambda x: x**2, x=0)
+    m.migrad()
+    m.fixed["x"] = True
+    with pytest.warns(
+        IMinuitWarning, match="Hesse called with all parameters fixed"
+    ) as w:
+        m.hesse()
+    assert len(w) == 1
+
+
+def test_scipy_implicit_hesse_does_not_warn_about_invalidation():
+    pytest.importorskip("scipy.optimize")
+    m = Minuit(lambda x, y: x**2, x=0, y=0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", IMinuitWarning)
+        m.scipy(method="BFGS")
+    assert not m.valid
+    assert m.fmin.hesse_failed
 
 
 def test_fmin_time_accumulates():
@@ -1562,6 +2020,18 @@ def test_precision():
     fcn.precision = 0.1
     fm3 = Minuit(fcn, x=-1).migrad().fmin
     assert fm3.edm == fm1.edm
+
+
+def test_hesse_with_precision():
+    def cost(x, y):
+        # single precision rounds the result to multiples of about 6e-5
+        return float(np.float32(1000 + (10 * (x - 1)) ** 2 + (20 * (y - 2)) ** 2))
+
+    m = Minuit(cost, x=1, y=2)
+    m.errordef = 1
+    m.precision = 1e-7
+    m.hesse()
+    assert_allclose(m.errors, (0.1, 0.05), rtol=1e-2)
 
 
 @pytest.mark.parametrize("grad", (None, func0_grad))
@@ -1726,7 +2196,7 @@ def test_confidence_level(cl, experimental):
 
     # check that minos interval  indeed contains fraction of random points equal to CL
     m.minos(cl=cl)
-    for ipar, (v, me) in enumerate(zip(m.values, m.merrors.values())):
+    for ipar, (v, me) in enumerate(zip(m.values, m.merrors.values(), strict=True)):
         a = v + me.lower
         b = v + me.upper
         cl2 = np.sum((a < r[:, ipar]) & (r[:, ipar] < b)) / n
@@ -1788,10 +2258,30 @@ def func_simple(x, y):
     return (x - 1) ** 2 + (y - 2) ** 2
 
 
+@pytest.mark.parametrize("with_g2", (False, True))
+def test_pickle_function_minimum_with_analytical_gradient(with_g2):
+    # see item 23 in #1192
+    import pickle
+
+    def fcn(x, y):
+        return (x - 1) ** 2 + (y - 2) ** 2
+
+    def grad(x, y):
+        return 2 * (x - 1), 2 * (y - 2)
+
+    def g2(x, y):
+        return 2.0, 2.0
+
+    m = Minuit(fcn, x=0, y=0, grad=grad, g2=g2 if with_g2 else None)
+    m.migrad()
+    fm = m.fmin._src
+    assert pickle.loads(pickle.dumps(fm)) == fm
+
+
 @pytest.mark.parametrize("copy_fn", ("pickle", "deepcopy"))
 def test_pickle_reuses_minimum(copy_fn):
-    import pickle
     import copy
+    import pickle
 
     m = Minuit(func_simple, x=0, y=0)
     m.migrad()
@@ -1850,6 +2340,26 @@ def test_minos_cleared_by_new_minimization(algorithm):
     assert m.params[0].merror is None
 
 
+@pytest.mark.parametrize("algorithm", ("simplex", "scan"))
+def test_minos_after_minimizer_without_covariance(algorithm):
+    m = Minuit(func0, x=1.5, y=5.2)
+    m.throw_nan = True
+    getattr(m, algorithm)()
+    assert m.valid
+    assert m.covariance is None
+    m.minos()
+    assert m.covariance is not None
+
+    # simplex and scan stop near the minimum, the interval is the same
+    half_width_y = np.log(2) ** 0.5
+    expected = {"x": (0, 4), "y": (5 - half_width_y, 5 + half_width_y)}
+    for name, (lower, upper) in expected.items():
+        me = m.merrors[name]
+        assert me.is_valid
+        assert m.values[name] + me.lower == approx(lower, abs=0.1)
+        assert m.values[name] + me.upper == approx(upper, abs=0.1)
+
+
 def test_minos_without_migrad():
     m = Minuit(lambda x, y: (x - 1) ** 2 + (y / 2) ** 2, 1.001, 0.001)
     m.minos()
@@ -1875,6 +2385,31 @@ def test_call_limit_reached_in_hesse():
     assert m.fmin.nfcn < 205
 
 
+def test_hesse_uses_current_tol_and_errordef():
+    # see item 19 in #1192
+    m = Minuit(lambda x, y: (x - 1) ** 2 + (y - 2) ** 2, x=0, y=0)
+    m.migrad()
+    goal = m.fmin.edm_goal
+    m.hesse()
+    assert m.fmin.edm_goal == goal
+
+    m.tol /= 100
+    m.hesse()
+    assert m.fmin.edm_goal == approx(goal / 100)
+
+    m.errordef = 0.5
+    m.hesse()
+    assert m.fmin.edm_goal == approx(goal / 200)
+
+
+def test_hesse_keeps_edm_goal_of_simplex():
+    m = Minuit(lambda x, y: (x - 1) ** 2 + (y - 2) ** 2, x=0, y=0)
+    m.simplex()
+    goal = m.fmin.edm_goal
+    m.hesse()
+    assert m.fmin.edm_goal == goal
+
+
 def test_bad_cl():
     m = Minuit(func0, 1, 1)
     m.migrad()
@@ -1885,6 +2420,20 @@ def test_bad_cl():
 
         with pytest.raises(ValueError):
             m.mncontour("x", "y", cl=cl)
+
+
+@pytest.mark.parametrize("bad", (0, -0.5))
+def test_rejected_error_is_replaced_like_initial_error(bad):
+    # see item 26 in #1192
+    m = Minuit(lambda x, y: x**2 + y**2, x=100, y=0)
+    initial = tuple(m.errors)
+    assert initial == (1.0, 0.1)
+    m.errors = (5, 5)
+    with pytest.warns(IMinuitWarning, match="Assigned errors must be positive"):
+        m.errors["x"] = bad
+    with pytest.warns(IMinuitWarning, match="Assigned errors must be positive"):
+        m.errors["y"] = bad
+    assert tuple(m.errors) == initial
 
 
 def test_negative_errors():
@@ -1931,26 +2480,59 @@ def test_annotated_cost_function():
     m2 = Minuit(cost, 0.5, 0.5, name=("x", "y"))
     assert m2.limits["x"] == (-np.inf, np.inf)
     assert m2.limits["y"] == (0.1, 1.0)
-    m.migrad()
-    assert_allclose(m.values, (0, 0.1), atol=1e-2)
+    m2.migrad()
+    assert_allclose(m2.values, (0, 0.1), atol=1e-2)
 
 
-def test_enforced_grad():
-    def cost(a, b):
+@pytest.mark.parametrize("name", (("x",), ("x", "y", "z")))
+def test_annotated_cost_function_wrong_number_of_names(name):
+    def cost(a, b: Annotated[float, 0.1:1]):
         return a**2 + b**2
 
-    with pytest.raises(ValueError):
-        Minuit(cost, 0, 0, grad=True)
+    with pytest.raises(ValueError, match=f"2 parameter.*fit has {len(name)}"):
+        Minuit(cost, *np.ones(len(name)), name=name)
 
 
-def test_bad_grad():
-    def cost(a, b):
-        return a**2 + b**2
+def test_annotated_cost_function_with_array_argument():
+    def cost(x: Annotated[np.ndarray, 0.1:1]):
+        return np.sum(x**2)
 
+    # the limits cannot be assigned if the array has more than one element
+    with pytest.raises(ValueError, match="1 parameter.*fit has 2"):
+        Minuit(cost, (0.5, 0.5))
+
+    assert Minuit(cost, (0.5,)).limits[0] == (0.1, 1)
+
+
+@pytest.mark.parametrize("option", ["grad", "g2", "hessian"])
+def test_enforced_derivative(option):
+    with pytest.raises(ValueError, match="enforced"):
+        Minuit(func0, 0, 0, **{option: True})
+
+
+@pytest.mark.parametrize(
+    "option, kind", [("grad", "gradient"), ("g2", "g2"), ("hessian", "hessian")]
+)
+def test_bad_derivative(option, kind):
     with pytest.raises(
-        ValueError, match="provided gradient function is not a CostVector"
+        ValueError, match=f"provided {kind} function is not a CostVector"
     ):
-        Minuit(cost, 0, 0, grad="foo")
+        Minuit(func0, 0, 0, **{option: "foo"})
+
+
+def test_second_derivative_switches():
+    def cost(x, y):
+        return func0(x, y)
+
+    cost.g2 = func0_g2
+    cost.hessian = func0_hessian
+    m = Minuit(cost, 0, 0, g2=True, hessian=False)
+    assert m.g2 is func0_g2
+    assert m.hessian is None
+
+    m = Minuit(cost, 0, 0, g2=False, hessian=True)
+    assert m.g2 is None
+    assert m.hessian is func0_hessian
 
 
 def test_errordef_already_set_warning():

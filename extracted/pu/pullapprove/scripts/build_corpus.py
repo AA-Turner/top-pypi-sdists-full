@@ -55,7 +55,9 @@ def main(export_path: Path) -> None:
         slug = slugify(rep["full_name"])
 
         for path, content in key:
-            dest = CORPUS / slug / path
+            # ".txt" keeps PullApprove from reading these as this repo's own
+            # configs (see tests/corpus/README.md).
+            dest = CORPUS / slug / f"{path}.txt"
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(content)
             files_written += 1

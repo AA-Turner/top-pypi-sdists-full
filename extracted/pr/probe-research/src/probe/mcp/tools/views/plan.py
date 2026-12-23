@@ -1,5 +1,6 @@
 """plan view: a project's plan stages in order, each with its done-when, status and the runs and experiments
-behind it; and the short plan block the project card carries (plan stages R21)."""
+behind it; the short plan block the project card carries (plan stages R21); and the row `browse(mode="plans")`
+lists."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from probe.mcp.delivery.context import current_delivery
 from probe.mcp.tools.view import _Req, _ViewData
 from probe.sdk import errors
 from probe.sdk.values.stage_key import PLAN_STAGES_FEATURE
+from probe.shared.reads.search_contract import EntityType
 
 #: What a server without plan stages, or a project without a plan, answers: one plain line, never an error.
 PLAN_OFF_NOTE = "This Probe server has no plan stages yet."
@@ -36,6 +38,21 @@ def build_stage_row(stage: dict[str, Any]) -> dict[str, Any]:
         row["records_truncated"] = True  # `record_count` is the whole count
         row["records_cursor"] = stage["records_cursor"]  # the rest, from `.../plan/stages/{key}/records`
     return row
+
+
+def build_plan_row(plan: dict[str, Any]) -> dict[str, Any]:
+    """One listed plan: `ref` is its project's address (`entity(<ref>, view="plan")` reads the stages)."""
+    project, source = plan.get("project") or {}, plan.get("source") or {}
+    row = {
+        "ref": f"{EntityType.PROJECT.value}:{project.get('id')}",
+        "project": project.get("slug"),
+        "name": project.get("name"),
+        "path": source.get("path"),
+        "repo": source.get("repo"),
+        **{key: plan.get(key) for key in ("state", "revision", "approved_at", "updated_at", "stage_count")},
+        "stages_by_status": plan.get("stage_status_counts") or None,
+    }
+    return {key: value for key, value in row.items() if value is not None}
 
 
 def build_plan_card_block(answer: dict[str, Any]) -> dict[str, Any] | None:

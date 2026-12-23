@@ -22,8 +22,11 @@ class ContainerCodeReport:
     """
     Attributes:
         scanned (bool): False when there is no build log to read.
-        source (ContainerCodeReportSource): `image`: the live release is a ready-made image, no build of ours.
+        source (ContainerCodeReportSource): `image`: the live release is a ready-made image, no build of ours. `none`:
+            nothing has been built or released yet.
         build (int | None | Unset): The build number that was read.
+        building (bool | Unset): True while the app's FIRST build is still queued or running: its log is empty because
+            the build has not finished, so it is neither clean nor unreadable.
         worst (ContainerCodeReportWorst | Unset):
         findings (list[ContainerErrorFinding] | Unset):
     """
@@ -31,6 +34,7 @@ class ContainerCodeReport:
     scanned: bool
     source: ContainerCodeReportSource
     build: int | None | Unset = UNSET
+    building: bool | Unset = UNSET
     worst: ContainerCodeReportWorst | Unset = UNSET
     findings: list[ContainerErrorFinding] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -45,6 +49,8 @@ class ContainerCodeReport:
             build = UNSET
         else:
             build = self.build
+
+        building = self.building
 
         worst: str | Unset = UNSET
         if not isinstance(self.worst, Unset):
@@ -67,6 +73,8 @@ class ContainerCodeReport:
         )
         if build is not UNSET:
             field_dict["build"] = build
+        if building is not UNSET:
+            field_dict["building"] = building
         if worst is not UNSET:
             field_dict["worst"] = worst
         if findings is not UNSET:
@@ -92,6 +100,8 @@ class ContainerCodeReport:
 
         build = _parse_build(d.pop("build", UNSET))
 
+        building = d.pop("building", UNSET)
+
         _worst = d.pop("worst", UNSET)
         worst: ContainerCodeReportWorst | Unset
         if isinstance(_worst, Unset):
@@ -112,6 +122,7 @@ class ContainerCodeReport:
             scanned=scanned,
             source=source,
             build=build,
+            building=building,
             worst=worst,
             findings=findings,
         )

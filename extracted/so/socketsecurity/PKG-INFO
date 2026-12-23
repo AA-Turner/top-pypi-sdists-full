@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: socketsecurity
-Version: 2.16.10
+Version: 2.16.11
 Summary: Socket Security CLI for CI/CD
 Project-URL: Homepage, https://socket.dev
 Author-email: Douglas Coburn <douglas@socket.dev>
@@ -39,18 +39,16 @@ Requires-Dist: brotlicffi==1.2.1.0; platform_python_implementation != 'CPython'
 Requires-Dist: certifi>=2026.10.19
 Requires-Dist: gitpython==3.2.1
 Requires-Dist: markdown==3.11.4
-Requires-Dist: mdutils==1.8.1
+Requires-Dist: mdutils==1.9.0
 Requires-Dist: packaging==26.4
 Requires-Dist: prettytable==3.19.0
 Requires-Dist: python-dotenv==1.2.4
 Requires-Dist: requests==2.34.2
-Requires-Dist: socketdev==3.7.0
+Requires-Dist: socketdev==3.8.0
 Provides-Extra: dev
-Requires-Dist: hatch==1.18.2; extra == 'dev'
-Requires-Dist: pre-commit==4.7.0; extra == 'dev'
-Requires-Dist: ruff==0.17.6; extra == 'dev'
+Requires-Dist: ruff==0.17.7; extra == 'dev'
 Requires-Dist: twine==7.0.0; extra == 'dev'
-Requires-Dist: uv==0.13.13; extra == 'dev'
+Requires-Dist: uv==0.13.15; extra == 'dev'
 Provides-Extra: test
 Requires-Dist: pytest-asyncio==1.5.0; extra == 'test'
 Requires-Dist: pytest-cov==7.1.0; extra == 'test'

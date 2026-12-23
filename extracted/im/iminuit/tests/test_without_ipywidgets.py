@@ -1,11 +1,11 @@
-from iminuit._hide_modules import hide_modules
-from iminuit.cost import LeastSquares
 import pytest
+
+from iminuit.cost import LeastSquares
 
 pytest.importorskip("ipywidgets")
 
 
-def test_interactive(mock_ipython):
+def test_interactive(mock_ipython, hide_modules):
     pytest.importorskip("matplotlib")
     import iminuit
 
@@ -13,6 +13,8 @@ def test_interactive(mock_ipython):
 
     iminuit.Minuit(cost, 1).interactive()
 
-    with hide_modules("ipywidgets", reload="iminuit.ipywidget"):
-        with pytest.raises(ModuleNotFoundError, match="Please install ipywidgets"):
-            iminuit.Minuit(cost, 1).interactive()
+    with (
+        hide_modules("ipywidgets", reload="iminuit.ipywidget"),
+        pytest.raises(ModuleNotFoundError, match="Please install ipywidgets"),
+    ):
+        iminuit.Minuit(cost, 1).interactive()

@@ -14,6 +14,8 @@ Usage::
         ConnectClient,
         GetMetricDataPaginator,
         ListAgentStatusesPaginator,
+        ListAnalyticsDashboardsPaginator,
+        ListAnalyticsWidgetsPaginator,
         ListApprovedOriginsPaginator,
         ListAttachedFilesConfigurationsPaginator,
         ListAuthenticationProfilesPaginator,
@@ -78,6 +80,8 @@ Usage::
         ListWorkspacePagesPaginator,
         ListWorkspacesPaginator,
         SearchAgentStatusesPaginator,
+        SearchAnalyticsDashboardsPaginator,
+        SearchAnalyticsWidgetsPaginator,
         SearchAvailablePhoneNumbersPaginator,
         SearchContactFlowModulesPaginator,
         SearchContactFlowsPaginator,
@@ -108,6 +112,8 @@ Usage::
 
     get_metric_data_paginator: GetMetricDataPaginator = client.get_paginator("get_metric_data")
     list_agent_statuses_paginator: ListAgentStatusesPaginator = client.get_paginator("list_agent_statuses")
+    list_analytics_dashboards_paginator: ListAnalyticsDashboardsPaginator = client.get_paginator("list_analytics_dashboards")
+    list_analytics_widgets_paginator: ListAnalyticsWidgetsPaginator = client.get_paginator("list_analytics_widgets")
     list_approved_origins_paginator: ListApprovedOriginsPaginator = client.get_paginator("list_approved_origins")
     list_attached_files_configurations_paginator: ListAttachedFilesConfigurationsPaginator = client.get_paginator("list_attached_files_configurations")
     list_authentication_profiles_paginator: ListAuthenticationProfilesPaginator = client.get_paginator("list_authentication_profiles")
@@ -172,6 +178,8 @@ Usage::
     list_workspace_pages_paginator: ListWorkspacePagesPaginator = client.get_paginator("list_workspace_pages")
     list_workspaces_paginator: ListWorkspacesPaginator = client.get_paginator("list_workspaces")
     search_agent_statuses_paginator: SearchAgentStatusesPaginator = client.get_paginator("search_agent_statuses")
+    search_analytics_dashboards_paginator: SearchAnalyticsDashboardsPaginator = client.get_paginator("search_analytics_dashboards")
+    search_analytics_widgets_paginator: SearchAnalyticsWidgetsPaginator = client.get_paginator("search_analytics_widgets")
     search_available_phone_numbers_paginator: SearchAvailablePhoneNumbersPaginator = client.get_paginator("search_available_phone_numbers")
     search_contact_flow_modules_paginator: SearchContactFlowModulesPaginator = client.get_paginator("search_contact_flow_modules")
     search_contact_flows_paginator: SearchContactFlowsPaginator = client.get_paginator("search_contact_flows")
@@ -202,6 +210,8 @@ from .client import ConnectClient
 from .paginator import (
     GetMetricDataPaginator,
     ListAgentStatusesPaginator,
+    ListAnalyticsDashboardsPaginator,
+    ListAnalyticsWidgetsPaginator,
     ListApprovedOriginsPaginator,
     ListAttachedFilesConfigurationsPaginator,
     ListAuthenticationProfilesPaginator,
@@ -266,6 +276,8 @@ from .paginator import (
     ListWorkspacePagesPaginator,
     ListWorkspacesPaginator,
     SearchAgentStatusesPaginator,
+    SearchAnalyticsDashboardsPaginator,
+    SearchAnalyticsWidgetsPaginator,
     SearchAvailablePhoneNumbersPaginator,
     SearchContactFlowModulesPaginator,
     SearchContactFlowsPaginator,
@@ -299,6 +311,8 @@ __all__ = (
     "ConnectClient",
     "GetMetricDataPaginator",
     "ListAgentStatusesPaginator",
+    "ListAnalyticsDashboardsPaginator",
+    "ListAnalyticsWidgetsPaginator",
     "ListApprovedOriginsPaginator",
     "ListAttachedFilesConfigurationsPaginator",
     "ListAuthenticationProfilesPaginator",
@@ -363,6 +377,8 @@ __all__ = (
     "ListWorkspacePagesPaginator",
     "ListWorkspacesPaginator",
     "SearchAgentStatusesPaginator",
+    "SearchAnalyticsDashboardsPaginator",
+    "SearchAnalyticsWidgetsPaginator",
     "SearchAvailablePhoneNumbersPaginator",
     "SearchContactFlowModulesPaginator",
     "SearchContactFlowsPaginator",

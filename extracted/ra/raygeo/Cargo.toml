@@ -1,6 +1,6 @@
 [package]
 name = "raygeo"
-version = "2.9.7"
+version = "2.9.8"
 edition = "2021"
 description = "Geometry, toolpath and machine-control infrastructure with Python bindings"
 license = "MIT"
@@ -106,7 +106,7 @@ if-addrs = { version = "0.16", optional = true }
 libc = "0.2"
 libm = "0.2"
 lopdf = { version = "0.48", default-features = false }
-mdns-sd = { version = "0.22.0", optional = true }
+mdns-sd = { version = "0.23.1", optional = true }
 nalgebra = "0.35"
 nalgebra-sparse = "0.12"
 nanoexpr = "0.2"

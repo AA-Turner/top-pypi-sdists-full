@@ -26,6 +26,19 @@ WEIGHT_SUFFIXES = (".ckpt", ".pt", ".pth", ".bin", ".safetensors")
 #: Files that hold a model with no source to train from.
 NO_SOURCE_SUFFIXES = (".onnx", ".ptl", ".torchscript", ".tflite", ".pb", ".h5")
 
+#: The weight files a Hugging Face folder saves its model as.
+HF_WEIGHT_SUFFIXES = (".safetensors", ".bin")
+
+#: Key fragments of the layers transformers' models name (BERT, RoBERTa, GPT-2,
+#: Llama, T5): a checkpoint holding one is a transformers state dict.
+TRANSFORMERS_KEY_MARKERS = (
+    "embeddings.word_embeddings.",
+    ".attention.self.query.",
+    ".self_attn.q_proj.",
+    "transformer.h.",
+    ".layer.0.SelfAttention.",
+)
+
 #: Keys a training checkpoint nests its weights under, in the order tried.
 STATE_KEYS = ("state_dict", "model_state_dict", "model", "module")
 
@@ -54,6 +67,28 @@ def refuse_no_source(relative: str, why: str) -> ConversionRefusedError:
     )
 
 
+def refuse_lone_weights(path: Path) -> ConversionRefusedError:
+    """A weights file brought on its own. One that looks like a Hugging Face
+    model's is pointed at the folder it came from, whose config.json builds it."""
+    if path.suffix in HF_WEIGHT_SUFFIXES or transformers_keys(path):
+        return ConversionRefusedError(
+            RefusalCause.NO_SOURCE,
+            f"{path.name} can't be converted on its own: it is weights without the "
+            "model that defines them; bring the Hugging Face folder it came from, "
+            "with its config.json, or your own code with these weights beside it",
+        )
+    return refuse_no_source(path.name, "is weights without the code that defines them")
+
+
+def transformers_keys(path: Path) -> bool:
+    """Whether the checkpoint's keys name a transformers model's layers, read
+    from its pickle's strings: no tensor is loaded to choose a message."""
+    if not zipfile.is_zipfile(path):
+        return False
+    strings = _pickle_strings(path)
+    return any(marker in s for s in strings for marker in TRANSFORMERS_KEY_MARKERS)
+
+
 def _is_torchscript(path: Path) -> bool:
     if not zipfile.is_zipfile(path):
         return False
@@ -62,8 +97,9 @@ def _is_torchscript(path: Path) -> bool:
     return any(n.endswith("/constants.pkl") or "/code/" in n for n in names)
 
 
-def _pickled_globals(path: Path) -> list[str]:
-    """The classes a pickle names, read from its opcodes without loading it."""
+def _pickle_scan(path: Path) -> tuple[list[str], list[str]]:
+    """The strings and the classes a pickle names, read from its opcodes
+    without loading it; a torch zip's ``data.pkl`` holds no tensor data."""
     try:
         if zipfile.is_zipfile(path):
             with zipfile.ZipFile(path) as archive:
@@ -80,9 +116,18 @@ def _pickled_globals(path: Path) -> list[str]:
                 found.append(str(arg).replace(" ", "."))
             elif opcode.name == "STACK_GLOBAL" and len(strings) >= 2:
                 found.append(f"{strings[-2]}.{strings[-1]}")
-        return found
-    except (StopIteration, ValueError, OSError, pickle.UnpicklingError):
-        return []
+        return strings, found
+    except (StopIteration, ValueError, OSError, pickle.UnpicklingError, zipfile.BadZipFile):
+        return [], []
+
+
+def _pickled_globals(path: Path) -> list[str]:
+    """The classes a pickle names, read from its opcodes without loading it."""
+    return _pickle_scan(path)[1]
+
+
+def _pickle_strings(path: Path) -> list[str]:
+    return _pickle_scan(path)[0]
 
 
 def _tensors(mapping: Any) -> dict[str, Any] | None:

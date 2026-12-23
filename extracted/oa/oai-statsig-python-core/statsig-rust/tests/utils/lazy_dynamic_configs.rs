@@ -5,6 +5,12 @@ use statsig_rust::{
     StatsigOptions, networking::ResponseData, specs_response::statsig_config_specs as pb,
 };
 use std::{collections::HashMap, io::Write, sync::Arc, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    net::TcpListener,
+    sync::oneshot,
+    task::JoinHandle,
+};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
     matchers::{method, path},
@@ -208,4 +214,88 @@ pub fn protobuf_response(
         headers.insert("x-deltas-used".into(), "true".into());
     }
     ResponseData::from_bytes_with_headers(body, Some(headers))
+}
+
+// Hold the response until the test publishes the next delta. A fixed HTTP delay
+// would let a slow test runner finish the refresh before reaching that update.
+pub struct HeldBlob {
+    pub uri: String,
+    started: Option<oneshot::Receiver<()>>,
+    release: Option<oneshot::Sender<()>>,
+    worker: JoinHandle<()>,
+}
+
+impl HeldBlob {
+    pub async fn new(blob: &Blob) -> Self {
+        Self::new_many(std::slice::from_ref(blob)).await
+    }
+
+    /// Wait for every expected request, then release all responses together.
+    pub async fn new_many(blobs: &[Blob]) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let uri = format!("http://{}", listener.local_addr().unwrap());
+        let (started_tx, started) = oneshot::channel();
+        let (release, release_rx) = oneshot::channel();
+        let mut blobs: HashMap<_, _> = blobs
+            .iter()
+            .map(|blob| (blob.path.clone(), blob.body.clone()))
+            .collect();
+        let worker = tokio::spawn(async move {
+            let mut responses = Vec::new();
+            while !blobs.is_empty() {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).await.unwrap();
+                let path = line.split_whitespace().nth(1).unwrap();
+                let body = blobs.remove(path).expect("one request per expected blob");
+                loop {
+                    line.clear();
+                    assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                responses.push((reader.into_inner(), body));
+            }
+            started_tx.send(()).unwrap();
+            release_rx.await.unwrap();
+            for (mut stream, body) in responses {
+                let headers = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(headers.as_bytes()).await.unwrap();
+                stream.write_all(&body).await.unwrap();
+                stream.shutdown().await.unwrap();
+            }
+        });
+        Self {
+            uri,
+            started: Some(started),
+            release: Some(release),
+            worker,
+        }
+    }
+
+    pub async fn wait_for_request(&mut self) {
+        tokio::time::timeout(Duration::from_secs(5), self.started.take().unwrap())
+            .await
+            .expect("the pending lazy revision starts downloading")
+            .unwrap();
+    }
+
+    pub async fn finish(&mut self) {
+        self.release.take().unwrap().send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), &mut self.worker)
+            .await
+            .expect("the held response is sent")
+            .unwrap();
+    }
+}
+
+impl Drop for HeldBlob {
+    fn drop(&mut self) {
+        self.worker.abort();
+    }
 }

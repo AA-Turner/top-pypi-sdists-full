@@ -634,6 +634,10 @@ class ActivityFilterConfig(DataClassJsonMixin):
     exclude_owner_activities: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="exclude_owner_activities")
     )
+    # When true, activities the requesting user hid are kept in this group's feed reads and returned with hidden: true
+    include_viewer_hidden: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="include_viewer_hidden")
+    )
 
 
 @dataclass
@@ -2079,6 +2083,10 @@ class AgentReviewResponse(DataClassJsonMixin):
     confidence: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="confidence")
     )
+    # Low, medium or high confidence in this recommendation.
+    confidence_level: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="confidence_level")
+    )
     # Whether the flag is supported, a likely false positive, or uncertain
     flag_assessment: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="flag_assessment")
@@ -2086,6 +2094,10 @@ class AgentReviewResponse(DataClassJsonMixin):
     # True when Nora saw the full context of the item. Set once the review is done
     full_context: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="full_context")
+    )
+    # What a moderator should check beyond handling this message.
+    investigation: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="investigation")
     )
     # Model route that produced this review
     model_route: Optional[str] = dc_field(
@@ -2095,9 +2107,13 @@ class AgentReviewResponse(DataClassJsonMixin):
     moderator_agreement: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="moderator_agreement")
     )
-    # Whether the moderator’s decisive content action agrees with Nora’s verdict
+    # Whether the moderator’s final content visibility matches Nora’s recommendation
     moderator_verdict_agreement: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="moderator_verdict_agreement")
+    )
+    # Visibility at review time.
+    original_visibility: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="original_visibility")
     )
     # What Nora did on the item. closed means Nora marked it reviewed
     outcome: Optional[str] = dc_field(
@@ -2107,9 +2123,13 @@ class AgentReviewResponse(DataClassJsonMixin):
     reason: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="reason")
     )
-    # Action the agent recommends for the item
+    # Content action for reviews without next_steps.
     recommended_action: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="recommended_action")
+    )
+    # allow, shadow_block or remove. Check next_steps before acting.
+    recommended_visibility: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="recommended_visibility")
     )
     # Why the review was skipped or failed. Set when status is skipped or failed
     skip_reason: Optional[str] = dc_field(
@@ -2123,9 +2143,17 @@ class AgentReviewResponse(DataClassJsonMixin):
     verdict: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="verdict")
     )
+    # Independent results for each supported classifier label. Excludes blocklists.
+    detection_assessments: "Optional[List[NoraDetectionResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="detection_assessments")
+    )
     # Per-label judgments, with the evidence the agent quoted
     judgments: "Optional[List[AgentReviewJudgmentResponse]]" = dc_field(
         default=None, metadata=dc_config(field_name="judgments")
+    )
+    # Recommended moderator steps. Investigation can accompany any step, including mark_reviewed when content should stay as it is.
+    next_steps: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="next_steps")
     )
     skip_details: "Optional[NoraSkipDetailsResponse]" = dc_field(
         default=None, metadata=dc_config(field_name="skip_details")
@@ -2211,6 +2239,10 @@ class AgentReviewSummaryResponse(DataClassJsonMixin):
     confidence: float = dc_field(metadata=dc_config(field_name="confidence"))
     # done, failed, or skipped
     status: str = dc_field(metadata=dc_config(field_name="status"))
+    # Low, medium or high confidence in this recommendation.
+    confidence_level: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="confidence_level")
+    )
     # Whether the flag matches the content. Set once the review is done
     flag_assessment: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="flag_assessment")
@@ -2223,17 +2255,25 @@ class AgentReviewSummaryResponse(DataClassJsonMixin):
     moderator_agreement: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="moderator_agreement")
     )
-    # Whether the moderator’s decisive content action agrees with Nora’s verdict
+    # Whether the moderator’s final content visibility matches Nora’s recommendation
     moderator_verdict_agreement: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="moderator_verdict_agreement")
+    )
+    # Visibility at review time.
+    original_visibility: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="original_visibility")
     )
     # What Nora did on the item. closed means Nora marked it reviewed
     outcome: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="outcome")
     )
-    # The action Nora recommends. Set once the review is done
+    # Content action for reviews without next_steps.
     recommended_action: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="recommended_action")
+    )
+    # allow, shadow_block or remove. Check next_steps before acting.
+    recommended_visibility: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="recommended_visibility")
     )
     # Why the review was skipped or failed. Set when status is skipped or failed
     skip_reason: Optional[str] = dc_field(
@@ -2242,6 +2282,14 @@ class AgentReviewSummaryResponse(DataClassJsonMixin):
     # What Nora concluded about the item. Set once the review is done
     verdict: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="verdict")
+    )
+    # Independent results for each supported classifier label. Excludes blocklists.
+    detection_assessments: "Optional[List[NoraDetectionResponse]]" = dc_field(
+        default=None, metadata=dc_config(field_name="detection_assessments")
+    )
+    # Recommended moderator steps. Investigation can accompany any step, including mark_reviewed when content should stay as it is.
+    next_steps: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="next_steps")
     )
     skip_details: "Optional[NoraSkipDetailsResponse]" = dc_field(
         default=None, metadata=dc_config(field_name="skip_details")
@@ -2653,6 +2701,10 @@ class AppResponseFields(DataClassJsonMixin):
     user_response_time_enabled: bool = dc_field(
         metadata=dc_config(field_name="user_response_time_enabled")
     )
+    # Whether the daily livestream digest is on for the app.
+    video_daily_digest_enabled: bool = dc_field(
+        metadata=dc_config(field_name="video_daily_digest_enabled")
+    )
     webhook_url: str = dc_field(metadata=dc_config(field_name="webhook_url"))
     event_hooks: "List[EventHook]" = dc_field(
         metadata=dc_config(field_name="event_hooks")
@@ -2721,6 +2773,10 @@ class AppResponseFields(DataClassJsonMixin):
     )
     image_moderation_labels: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="image_moderation_labels")
+    )
+    # The call types the daily livestream digest covers. Omitted when the app has no list.
+    video_daily_digest_call_types: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="video_daily_digest_call_types")
     )
     activity_metrics_config: "Optional[Dict[str, int]]" = dc_field(
         default=None, metadata=dc_config(field_name="activity_metrics_config")
@@ -6382,6 +6438,9 @@ class CallSettingsRequest(DataClassJsonMixin):
     thumbnails: "Optional[ThumbnailsSettingsRequest]" = dc_field(
         default=None, metadata=dc_config(field_name="thumbnails")
     )
+    transcoding: "Optional[TranscodingSettingsRequest]" = dc_field(
+        default=None, metadata=dc_config(field_name="transcoding")
+    )
     transcription: "Optional[TranscriptionSettingsRequest]" = dc_field(
         default=None, metadata=dc_config(field_name="transcription")
     )
@@ -6434,6 +6493,10 @@ class CallSettingsResponse(DataClassJsonMixin):
     )
     thumbnails: "ThumbnailsSettingsResponse" = dc_field(
         metadata=dc_config(field_name="thumbnails")
+    )
+    # TranscodingSettings is the payload for server-side WebRTC transcoding settings
+    transcoding: "TranscodingSettingsResponse" = dc_field(
+        metadata=dc_config(field_name="transcoding")
     )
     transcription: "TranscriptionSettingsResponse" = dc_field(
         metadata=dc_config(field_name="transcription")
@@ -6882,6 +6945,9 @@ class CallTranscription(DataClassJsonMixin):
     language: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="language")
     )
+    model: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="model")
+    )
     translated: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="translated")
     )
@@ -7040,6 +7106,26 @@ class CallTypeRuleParameters(DataClassJsonMixin):
     call_type: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="call_type")
     )
+
+
+@dataclass
+class CallTypeSessionCounts(DataClassJsonMixin):
+    # Sessions that look like a broadcast: at least one publisher, at least three participants, and no more publishers than half of the participants
+    broadcast_like_sessions: int = dc_field(
+        metadata=dc_config(field_name="broadcast_like_sessions")
+    )
+    # The call type name
+    call_type: str = dc_field(metadata=dc_config(field_name="call_type"))
+    # Number of UTC days in the window with at least one session
+    days_with_sessions: int = dc_field(
+        metadata=dc_config(field_name="days_with_sessions")
+    )
+    # Sessions of the busiest single UTC day in the window
+    max_daily_sessions: int = dc_field(
+        metadata=dc_config(field_name="max_daily_sessions")
+    )
+    # Call sessions that ended in the window
+    sessions: int = dc_field(metadata=dc_config(field_name="sessions"))
 
 
 @dataclass
@@ -8779,6 +8865,8 @@ class ChannelOwnCapability:
     FREEZE_CHANNEL: Final[ChannelOwnCapabilityType] = "freeze-channel"
     JOIN_CHANNEL: Final[ChannelOwnCapabilityType] = "join-channel"
     LEAVE_CHANNEL: Final[ChannelOwnCapabilityType] = "leave-channel"
+    MARK_DELIVERED: Final[ChannelOwnCapabilityType] = "mark-delivered"
+    MARK_READ: Final[ChannelOwnCapabilityType] = "mark-read"
     MUTE_CHANNEL: Final[ChannelOwnCapabilityType] = "mute-channel"
     NOTIFY_CHANNEL: Final[ChannelOwnCapabilityType] = "notify-channel"
     NOTIFY_GROUP: Final[ChannelOwnCapabilityType] = "notify-group"
@@ -13832,6 +13920,24 @@ class EdgeResponse(DataClassJsonMixin):
 
 
 @dataclass
+class EditContentRequestPayload(DataClassJsonMixin):
+    # New text for the activity or comment, at most 10,000 characters
+    text: str = dc_field(metadata=dc_config(field_name="text"))
+    # ID of the activity or comment to edit (alternative to item_id)
+    entity_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="entity_id")
+    )
+    # Type of the entity. Optional: edit_activity takes only stream:feeds:v3:activity and edit_comment only stream:feeds:v3:comment, which are also the defaults
+    entity_type: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="entity_type")
+    )
+    # Reason for the edit
+    reason: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="reason")
+    )
+
+
+@dataclass
 class EgressHLSResponse(DataClassJsonMixin):
     playlist_url: str = dc_field(metadata=dc_config(field_name="playlist_url"))
     status: str = dc_field(metadata=dc_config(field_name="status"))
@@ -17681,6 +17787,21 @@ class GetCallTypeResponse(DataClassJsonMixin):
 
 
 @dataclass
+class GetCallTypeSessionCountsResponse(DataClassJsonMixin):
+    # How many days of the window have been counted. Counts run once a day after the day closes, so 0 means no counts yet and a call type's zeros only mean no sessions for the days counted
+    counted_days: int = dc_field(metadata=dc_config(field_name="counted_days"))
+    duration: str = dc_field(metadata=dc_config(field_name="duration"))
+    # First UTC day of the window, YYYY-MM-DD
+    first_day: str = dc_field(metadata=dc_config(field_name="first_day"))
+    # Last UTC day of the window (yesterday), YYYY-MM-DD
+    last_day: str = dc_field(metadata=dc_config(field_name="last_day"))
+    # Every call type of the app, built-in ones included, plus any other call type with sessions in the window. Sorted by sessions, most first
+    call_types: "List[CallTypeSessionCounts]" = dc_field(
+        metadata=dc_config(field_name="call_types")
+    )
+
+
+@dataclass
 class GetCampaignResponse(DataClassJsonMixin):
     # Duration of the request in milliseconds
     duration: str = dc_field(metadata=dc_config(field_name="duration"))
@@ -17920,6 +18041,9 @@ class GetDailyDigestResponse(DataClassJsonMixin):
     )
     call_sessions: "Optional[List[DailyDigestCallSessionSummary]]" = dc_field(
         default=None, metadata=dc_config(field_name="call_sessions")
+    )
+    call_types: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="call_types")
     )
     digest_kinds: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="digest_kinds")
@@ -18370,6 +18494,10 @@ class GetOrCreateCallResponse(DataClassJsonMixin):
     )
     # Represents a call
     call: "CallResponse" = dc_field(metadata=dc_config(field_name="call"))
+    # The ring this request sent, when it had ring: true and a ring went out. Send it back as ring_id on join, accept and reject
+    ring_id: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="ring_id")
+    )
 
 
 @dataclass
@@ -19002,7 +19130,7 @@ class HLSSettingsRequest(DataClassJsonMixin):
     enabled: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="enabled")
     )
-    # Whether HLS is the live version of the composite recording. When true, HLS renders with the recording's layout, starts and stops with the recording (a recording started in backstage starts HLS at go live), and cannot be started or stopped on its own. Requires auto_on false, broadcasting and HLS enabled, a video recording that is not disabled, and the highest quality track matching the recording quality
+    # Whether HLS is the live version of the composite recording. When true, HLS renders with the recording's layout, starts and stops with the recording (also in backstage: a stop live that keeps the recording running keeps HLS running too), and cannot be started or stopped on its own. Requires auto_on false, broadcasting and HLS enabled, a video recording that is not disabled, and the highest quality track matching the recording quality
     follow_recording: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="follow_recording")
     )
@@ -19941,7 +20069,7 @@ class KeyframeConfigRequest(DataClassJsonMixin):
     early_stop: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="early_stop")
     )
-    # Frames sampled per second of video for keyframe moderation. 0 or omitted uses 1.0; otherwise between 0.017 and 1.0. At most 100 frames are taken from a video, spread evenly over its length
+    # Frames sampled per second of video for keyframe moderation. 0 or omitted uses 1.0; otherwise between 0.017 and 1.0, or up to 10 with strategy scene_change. The frame budget (100 frames by default) caps the frames scored: uniform sampling, and scene_change at 1.0 or less, spread it evenly over the video; scene_change above 1.0 scores up to that many changed frames and redoes a video with uniform sampling when it has more
     frames_per_second: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="frames_per_second")
     )
@@ -19957,7 +20085,7 @@ class KeyframeConfigResponse(DataClassJsonMixin):
     early_stop: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="early_stop")
     )
-    # Frames sampled per second of video for keyframe moderation. 0 or omitted uses 1.0; otherwise between 0.017 and 1.0. At most 100 frames are taken from a video, spread evenly over its length
+    # Frames sampled per second of video for keyframe moderation. 0 or omitted uses 1.0; otherwise between 0.017 and 1.0, or up to 10 with strategy scene_change. The frame budget (100 frames by default) caps the frames scored: uniform sampling, and scene_change at 1.0 or less, spread it evenly over the video; scene_change above 1.0 scores up to that many changed frames and redoes a video with uniform sampling when it has more
     frames_per_second: Optional[float] = dc_field(
         default=None, metadata=dc_config(field_name="frames_per_second")
     )
@@ -23964,6 +24092,16 @@ class NoiseCancellationSettings(DataClassJsonMixin):
 
 
 @dataclass
+class NoraDetectionResponse(DataClassJsonMixin):
+    # Whether Nora agrees with this label. One of correct, incorrect or unsure.
+    assessment: str = dc_field(metadata=dc_config(field_name="assessment"))
+    # Classifier that produced the label.
+    engine: str = dc_field(metadata=dc_config(field_name="engine"))
+    # Original classifier label.
+    label: str = dc_field(metadata=dc_config(field_name="label"))
+
+
+@dataclass
 class NoraEvidence(DataClassJsonMixin):
     # The card's strength: how many items it is based on
     count: int = dc_field(metadata=dc_config(field_name="count"))
@@ -24075,6 +24213,9 @@ class NoraEvidenceItem(DataClassJsonMixin):
     )
     channel_id: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="channel_id")
+    )
+    content_sha256: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="content_sha256")
     )
     entity_type: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="entity_type")
@@ -24838,6 +24979,7 @@ class OwnCapability:
     STOP_RAW_RECORD_CALL: Final[OwnCapabilityType] = "stop-raw-record-call"
     STOP_RECORD_CALL: Final[OwnCapabilityType] = "stop-record-call"
     STOP_TRANSCRIPTION_CALL: Final[OwnCapabilityType] = "stop-transcription-call"
+    TRANSCODE_CALL: Final[OwnCapabilityType] = "transcode-call"
     UPDATE_CALL: Final[OwnCapabilityType] = "update-call"
     UPDATE_CALL_MEMBER: Final[OwnCapabilityType] = "update-call-member"
     UPDATE_CALL_PERMISSIONS: Final[OwnCapabilityType] = "update-call-permissions"
@@ -27735,14 +27877,22 @@ class QueryChannelsRequest(DataClassJsonMixin):
     message_limit: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="message_limit")
     )
+    # Cursor returned as next by a previous cursor-paginated response; fetches the following page. Cannot be combined with prev or offset
+    next: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="next"))
     # Channel pagination offset
     offset: Optional[int] = dc_field(
         default=None, metadata=dc_config(field_name="offset")
+    )
+    # Set to "cursor" to page with keyset cursors (next and prev) instead of offset. Passing next or prev implies it. Cannot be combined with offset
+    pagination: Optional[str] = dc_field(
+        default=None, metadata=dc_config(field_name="pagination")
     )
     # ID of a predefined filter to use instead of filter_conditions
     predefined_filter: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="predefined_filter")
     )
+    # Cursor returned as prev by a previous cursor-paginated response; fetches the preceding page. Cannot be combined with next or offset
+    prev: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="prev"))
     # Whether to update channel state or not
     state: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="state")
@@ -27783,6 +27933,10 @@ class QueryChannelsResponse(DataClassJsonMixin):
     channels: "List[ChannelStateResponseFields]" = dc_field(
         metadata=dc_config(field_name="channels")
     )
+    # Cursor for the following page; absent on the last page. Only for cursor-paginated requests
+    next: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="next"))
+    # Cursor for the preceding page; absent on the first page. Only for cursor-paginated requests
+    prev: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="prev"))
     predefined_filter: "Optional[ParsedPredefinedFilterResponse]" = dc_field(
         default=None, metadata=dc_config(field_name="predefined_filter")
     )
@@ -31255,6 +31409,16 @@ class RingTargetResponse(DataClassJsonMixin):
     deliveries: "List[RingDeliveryResponse]" = dc_field(
         metadata=dc_config(field_name="deliveries")
     )
+    # When the target first joined the call naming this ring as its ring_id; empty when no join named it
+    joined_at: Optional[datetime] = dc_field(
+        default=None,
+        metadata=dc_config(
+            field_name="joined_at",
+            encoder=encode_datetime,
+            decoder=datetime_from_unix_ns,
+            mm_field=fields.DateTime(format="iso"),
+        ),
+    )
 
 
 @dataclass
@@ -34101,7 +34265,7 @@ class StoriesFeedUpdatedEvent(DataClassJsonMixin):
 
 @dataclass
 class SubmitActionRequest(DataClassJsonMixin):
-    # Type of moderation action to perform. One of: mark_reviewed, delete_message, delete_activity, delete_comment, delete_reaction, delete_poll, delete_poll_option, delete_poll_answer, ban, custom, unban, restore, delete_user, delete_user_messages, unblock, block, shadow_block, unmask, kick_user, end_call, escalate, de_escalate, agent_recommendation
+    # Type of moderation action to perform. One of: mark_reviewed, delete_message, delete_activity, delete_comment, edit_activity, edit_comment, delete_reaction, delete_poll, delete_poll_option, delete_poll_answer, ban, custom, unban, restore, delete_user, delete_user_messages, unblock, block, shadow_block, unmask, kick_user, end_call, escalate, de_escalate, agent_recommendation
     action_type: str = dc_field(metadata=dc_config(field_name="action_type"))
     # UUID of the appeal to act on (required for reject_appeal, optional for other actions)
     appeal_id: Optional[str] = dc_field(
@@ -34167,6 +34331,14 @@ class SubmitActionRequest(DataClassJsonMixin):
     # Configuration for deleting all of a user's chat messages without banning them or deleting their account
     delete_user_messages: "Optional[DeleteUserMessagesRequestPayload]" = dc_field(
         default=None, metadata=dc_config(field_name="delete_user_messages")
+    )
+    # Configuration for editing the text of an activity or comment. Only text changes; author, custom data and attachments are kept.
+    edit_activity: "Optional[EditContentRequestPayload]" = dc_field(
+        default=None, metadata=dc_config(field_name="edit_activity")
+    )
+    # Configuration for editing the text of an activity or comment. Only text changes; author, custom data and attachments are kept.
+    edit_comment: "Optional[EditContentRequestPayload]" = dc_field(
+        default=None, metadata=dc_config(field_name="edit_comment")
     )
     # Configuration for escalation action
     escalate: "Optional[EscalatePayload]" = dc_field(
@@ -35114,6 +35286,18 @@ class TrackActivityMetricsResponse(DataClassJsonMixin):
 class TrackStatsResponse(DataClassJsonMixin):
     duration_seconds: int = dc_field(metadata=dc_config(field_name="duration_seconds"))
     track_type: str = dc_field(metadata=dc_config(field_name="track_type"))
+
+
+@dataclass
+class TranscodingSettingsRequest(DataClassJsonMixin):
+    # Server-side WebRTC transcoding mode. One of: available, disabled, auto-on
+    mode: Optional[str] = dc_field(default=None, metadata=dc_config(field_name="mode"))
+
+
+@dataclass
+class TranscodingSettingsResponse(DataClassJsonMixin):
+    # the resolved server-side WebRTC transcoding mode for the call
+    mode: str = dc_field(metadata=dc_config(field_name="mode"))
 
 
 @dataclass
@@ -36068,6 +36252,10 @@ class UpdateAppRequest(DataClassJsonMixin):
     user_response_time_enabled: Optional[bool] = dc_field(
         default=None, metadata=dc_config(field_name="user_response_time_enabled")
     )
+    # Turns the daily livestream digest on or off. Turning it on needs video_daily_digest_call_types
+    video_daily_digest_enabled: Optional[bool] = dc_field(
+        default=None, metadata=dc_config(field_name="video_daily_digest_enabled")
+    )
     video_primary_use_case: Optional[str] = dc_field(
         default=None, metadata=dc_config(field_name="video_primary_use_case")
     )
@@ -36088,6 +36276,10 @@ class UpdateAppRequest(DataClassJsonMixin):
     )
     user_search_disallowed_roles: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="user_search_disallowed_roles")
+    )
+    # The call types the daily livestream digest covers: names of the app's call types, without duplicates. Replaces the stored list as a whole. Cannot be empty while the digest is on
+    video_daily_digest_call_types: Optional[List[str]] = dc_field(
+        default=None, metadata=dc_config(field_name="video_daily_digest_call_types")
     )
     webhook_events: Optional[List[str]] = dc_field(
         default=None, metadata=dc_config(field_name="webhook_events")

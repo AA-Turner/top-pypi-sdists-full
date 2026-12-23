@@ -22,7 +22,7 @@ from dlthub.data_quality.storage import (
     get_value_column_data_type,
     metric_value_column_name,
 )
-from dlthub.data_quality._pipeline import ResultsTable, resolve_schema_names
+from dlthub.data_quality._pipeline import ResultsTable, list_result_names, resolve_schema_names
 from dlthub.data_quality.typing import TMetricLevel
 
 
@@ -34,6 +34,7 @@ def read_metric(
     metric: str,
     schema_names: Union[str, Sequence[str], None] = None,
     load_ids: Optional[Sequence[str]] = None,
+    completed_loads_only: bool = True,
 ) -> dlt.Relation:
     """Read values of `metric` computed on `dataset`, most recent first.
 
@@ -51,9 +52,11 @@ def read_metric(
             belongs to a pipeline that loads only results. Values stored without a schema name
             are always read.
         load_ids (Optional[Sequence[str]]): Read values written by these loads only.
+        completed_loads_only (bool): Read values of completed loads only. When `False`, also
+            reads values of loads that did not complete.
 
     Returns:
-        dlt.Relation: Rows with load id, load time, table, column, metric name, value, checked
+        dlt.Relation: Rows with load id, creation time, table, column, metric name, value, checked
             load id, schema name, metric id and description. Values of `json` and `wei`
             metrics are text.
 
@@ -64,12 +67,9 @@ def read_metric(
     """
     if table is None and column is not None:
         raise ValueError("Invalid combination of `table` and `column`")
-    naming = dataset.schema.naming
     level: TMetricLevel = "dataset"
     if table is not None:
         level = "table" if column is None else "column"
-        table = naming.normalize_tables_path(table)
-        column = naming.normalize_path(column) if column is not None else None
 
     results = ResultsTable(dataset, DLT_METRICS_TABLE_NAME)
 
@@ -79,13 +79,14 @@ def read_metric(
     conditions = [
         results.column(METRIC_LEVEL_COL).eq(_lit(level)),
         *results.build_conditions(
-            table_name=table,
+            table_names=list_result_names(dataset, table, True) if table is not None else None,
             schema_names=resolve_schema_names(dataset, schema_names),
             load_ids=load_ids,
         ),
     ]
     if column is not None:
-        conditions.append(results.column(COLUMN_NAME_COL).eq(_lit(column)))
+        column_names = list_result_names(dataset, column, False)
+        conditions.append(results.column(COLUMN_NAME_COL).isin(*map(_lit, column_names)))
     where = sge.and_(*conditions)
 
     stored_query = (
@@ -150,7 +151,7 @@ def read_metric(
         results.selected_or_null(METRIC_ID_COL, "text"),
         results.selected_or_null(METRIC_DESCRIPTION_COL, "text"),
     ]
-    return results.query(selection, where)
+    return results.query(selection, where, completed_loads_only=completed_loads_only)
 
 
 def read_metrics(
@@ -159,6 +160,7 @@ def read_metrics(
     table: Optional[str] = None,
     schema_names: Union[str, Sequence[str], None] = None,
     load_ids: Optional[Sequence[str]] = None,
+    completed_loads_only: bool = True,
 ) -> dlt.Relation:
     """Read values of all metrics computed on `dataset`, most recent first.
 
@@ -174,16 +176,19 @@ def read_metrics(
             belongs to a pipeline that loads only results. Values stored without a schema name
             are always read.
         load_ids (Optional[Sequence[str]]): Read values written by these loads only.
+        completed_loads_only (bool): Read values of completed loads only. When `False`, also
+            reads values of loads that did not complete.
 
     Returns:
-        dlt.Relation: Rows with load id, load time, level, table, column, metric name, data type
-            and the value columns.
+        dlt.Relation: Rows with load id, creation time, level, table, column, metric name, data
+            type and the value columns.
     """
     return select_metric_values(
         dataset,
         table=table,
         schema_names=resolve_schema_names(dataset, schema_names),
         load_ids=load_ids,
+        completed_loads_only=completed_loads_only,
     )
 
 
@@ -193,6 +198,7 @@ def select_metric_values(
     table: Optional[str] = None,
     schema_names: Optional[Sequence[str]] = None,
     load_ids: Optional[Sequence[str]] = None,
+    completed_loads_only: bool = True,
 ) -> dlt.Relation:
     """Values of all metrics computed on `dataset`, see `read_metrics`. Values of all schemas
     when `schema_names` is `None`."""
@@ -213,8 +219,12 @@ def select_metric_values(
         ),
     ]
     conditions = results.build_conditions(
-        table_name=dataset.schema.naming.normalize_tables_path(table) if table else None,
+        table_names=list_result_names(dataset, table, True) if table else None,
         schema_names=schema_names,
         load_ids=load_ids,
     )
-    return results.query(selection, sge.and_(*conditions) if conditions else None)
+    return results.query(
+        selection,
+        sge.and_(*conditions) if conditions else None,
+        completed_loads_only=completed_loads_only,
+    )

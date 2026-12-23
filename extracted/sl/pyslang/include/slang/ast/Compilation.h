@@ -150,8 +150,12 @@ enum class SLANG_EXPORT CompilationFlags {
     /// (untaken generate branches and uninstantiated module instances) so that
     /// additional lints, like port and parameter name checks, can run on it.
     CheckUninstantiated = 1 << 21,
+
+    /// Allow assignments between unpacked arrays whose element types are
+    /// equivalent except for four-statedness, converting each element.
+    RelaxArrayStateConversions = 1 << 22,
 };
-SLANG_BITMASK(CompilationFlags, CheckUninstantiated)
+SLANG_BITMASK(CompilationFlags, RelaxArrayStateConversions)
 
 /// Contains various options that can control compilation behavior.
 struct SLANG_EXPORT CompilationOptions {
@@ -726,6 +730,12 @@ public:
     /// Gets the default time scale to use when none is specified in the source code.
     std::optional<TimeScale> getDefaultTimeScale() const { return options.defaultTimeScale; }
 
+    /// Gets the simulation time unit, which is the smallest time precision specified
+    /// anywhere in the design [3.14.3]. This is the value that $timeunit($root) and
+    /// $timeprecision($root) return. Design elements without a time scale contribute
+    /// the default time scale's precision.
+    TimeScaleValue getSimulationTimeUnit() const;
+
     /// Gets the next system ID to use for identifying enum types.
     int getNextEnumSystemId() { return nextEnumSystemId++; }
 
@@ -854,6 +864,7 @@ public:
     /// @}
 
 private:
+    friend class FmtHelpers;
     friend class Lookup;
     friend class Scope;
     friend struct DiagnosticVisitor;

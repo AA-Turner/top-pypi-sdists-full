@@ -19,6 +19,7 @@ from muxtower.nodes.media import media_step
 from muxtower.nodes.processes import report
 from muxtower.nodes.protocol import CreateRequest
 from muxtower.nodes.shared import shared_step
+from muxtower.offers.models import Offers
 from muxtower.security.service import IncidentService
 from muxtower.sessions.archiving import Archiver
 from muxtower.sessions.directory import SessionDirectory
@@ -60,6 +61,7 @@ class NodeApi:
         self.usage_now: Callable[[], MachineUsage] | None = None  # set once the usage sampler runs
         self.plans: PlanReader | None = None  # this machine's plans (`subscriptions/`), sent to the hub
         self.incidents: IncidentService | None = None  # this daemon's security incidents, told to the hub
+        self.offers: Callable[[], Offers] | None = None  # blocking: every way this daemon answers, told to the hub
         self.recover: Callable[[list[str]], list[Session]] | None = None  # set by the recovery service
         self.resume_archived: Callable[[str, str | None], Session] | None = None  # likewise
         self.search: Callable[[str, int], list[dict[str, Any]]] | None = None  # full-text, set by the app
@@ -126,7 +128,8 @@ class NodeApi:
             case "resolve_held_input":
                 d.resolve_held(sid, str(params.get("input_id", "")), type_now=params.get("type_now") is True)
             case "approve":
-                return _json(d.approve(sid, params.get("option"), params.get("answers"), params.get("expected")))
+                option, answers, expected = params.get("option"), params.get("answers"), params.get("expected")
+                return _json(d.approve(sid, option, answers, expected, params.get("typed")))
             case "deny":
                 return _json(d.deny(sid, params.get("expected")))
             case "interrupt":  # protocol 6

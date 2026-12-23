@@ -20,6 +20,7 @@ import logging
 from typing import Any, cast
 
 from tracebloc.console.logger import say
+from tracebloc.training.image_size import input_size
 from tracebloc.training.plan_keys import unused_plan_keys
 from tracebloc.training.shape import (  # training/'s shared category lists
     _IMAGE_CATEGORIES,  # pyright: ignore[reportPrivateUsage]
@@ -243,6 +244,7 @@ class TrainingSummary(_FacadeCoordinator):
             "epochs": self._f.plan._epochs,
             "batch_size": self._f.batch_size,
             "sizing": self._sizing_read(),
+            "input_size": input_size(self._f.category, self._f.shape_cfg._data_shape),
             "eligible": bool(self._f.eligibility_passed),
             "errors": [
                 {"method": key, "message": text.get(key, "").strip()}

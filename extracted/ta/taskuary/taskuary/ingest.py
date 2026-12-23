@@ -6,6 +6,7 @@ Pipeline per message: dedup -> deterministic policy -> route to a task -> intent
 answering is the responder's job (reply_only), doing is the coding agent's.
 """
 import contextlib, contextvars, hashlib, json, re, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from .say import said as _said            # a failure written to the chat is said in his words (say.py)
 from datetime import datetime, timedelta
 from loguru import logger
@@ -3095,13 +3096,18 @@ def notes_for(store, msg: dict, cap: int = NOTE_CAP, budget: int = NOTE_BUDGET) 
                           subject=msg.get('subject') or '', source=msg.get('source_name') or '')[0]
 
 
-def task_from_message(store, mid: int, actor: str = 'owner', kind: str = 'coding', assignee: str = None) -> int:
+def kept_closed(store, m: dict) -> bool:
+    "Is this a line filed onto a task that is closed - an FYI of its own on the rail (processing_unread.filed_news)?"
+    return m.get('Status') == 'filed' and bool(m.get('TaskId')) and (store.get_task(m['TaskId']) or {}).get('Status') in ('done', 'dropped')
+
+
+def task_from_message(store, mid: int, actor: str = 'owner', kind: str = 'coding', assignee: str = None, anew: bool = False) -> int:
     """Promote a filed/ignored/report message into a real task: to hand to an agent, or - with
     `assignee` - to keep on your own list, because plenty of work is real work no agent can do
-    (go into some web app and click the thing). Already-routed messages keep the task they are on."""
+    (go into some web app and click the thing). Already-routed messages keep the task they are on, save `anew`."""
     m = store.get_message(mid)
     if not m: raise ValueError(f'no message {mid}')
-    if m.get('TaskId'):
+    if m.get('TaskId') and not anew:
         # "Already-routed messages keep the task they are on" - but the assistant's "put it on my
         # list" arrives here too, and on a task that already exists that made it a no-op: the kind
         # stayed whatever triage said and nothing was taught. Promoting an existing task IS the
@@ -3373,7 +3379,7 @@ def hand_unheard(store, tid, actor: str = 'router') -> str:
     return 'handed' if worked and general.waiting_lines(store, tid) and waitroom.hand(store, tid) else ''
 
 
-def _start_general(store, tid, brief: str = None) -> bool | None:
+def _start_general(store, tid, brief: str = None, *, queued=None) -> bool | None:
     """Put the task to its assistant - once. A fresh conversation is opened on its first ask; a worked one is handed what it has not
     heard (hand_unheard), and with nothing unheard nothing is opened or said (None: no start was owed). A failure is written on
     the task as a failure, never left looking like nobody got round to it (PW-073), counted on the retry
@@ -3397,7 +3403,10 @@ def _start_general(store, tid, brief: str = None) -> bool | None:
         if isinstance(e, general.Stopped): return True         # the owner stopped it: nothing failed, and nothing starts it again
         logger.warning(f'assistant auto-start failed for task {tid}: {e}')
         from . import blackboard as bb
-        bb.record_failure(store, tid, e, 'assistant', label='The assistant')
+        # A late failure belongs only to the queued start that launched it.
+        with store.lock:
+            if queued is None or store.get_dispatch(tid) == queued:
+                bb.record_failure(store, tid, e, 'assistant', label='The assistant')
         return False
     finally: turnend.unstart(store, tid)
 
@@ -3432,9 +3441,10 @@ def _fields(msg, task_id):
             'TriageTitle': (msg.get('_title') or None)}
 
 
-# HOW MANY OF THE STRANDED ROWS ONE SYNC WILL TRY. The sweep stops at the first failure anyway, so
-# this only caps a genuine backlog: 25 messages is one bad hour of mail, and a cycle is minutes away.
-RETRY_SWEEP = 25
+# HOW MANY OF THE STRANDED ROWS ONE SYNC WILL TRY. A dead brain ends the sweep at its first call anyway, so this only caps a
+# genuine backlog. It was 25, one at a time: a first import that lost a hundred to a busy gateway said "I'm catching up" for
+# over an hour, ten minutes a page (2026-12-22)
+RETRY_SWEEP = 200
 # ...and how many times ONE row is retried before it is left to the owner's own button. An outage is
 # over in one or two cycles; a row that keeps failing after this is failing for its own reasons, and
 # retrying it every cycle forever would spend a call each time to learn the same thing.
@@ -3457,8 +3467,10 @@ def retry_failed_triage(store, llm=None, limit: int = RETRY_SWEEP, hours: int = 
     2026-09-15: "we should also retry the ones that triage failed if it becomes available on next
     sync no?").
 
-    Cheap when the brain is still down: the FIRST failure ends the sweep, so a dead endpoint costs
-    one call a cycle rather than one per stranded row. Oldest first, because that is the order the
+    Cheap when the brain is still down: the first row is tried alone and its failure ends the sweep, so a dead endpoint costs
+    one call a cycle rather than one per stranded row. Once it answers, triage_lanes conversations go at once; a call that fails
+    then halves them, and one failing alone ends it. An answer nobody could READ is that row's own trouble, never the brain's: it
+    used to end the sweep too, so one such mail at the head held every row behind it until its tries were spent. Oldest first, because that is the order the
     Timeline reads and the order the owner would have clicked. claim_retriage is the same
     compare-and-set the button uses, so a sweep and a click cannot both triage one message.
 
@@ -3518,16 +3530,15 @@ def _sweep(store, llm, limit, hours, tries) -> int:
     if tries and since: give_up(store, since, after, tries)
     # spent and given-up rows are left out by the query itself, ahead of its LIMIT
     stranded = store.stranded_triage_failures(limit, since=since, tries_after=after, tries=tries)
-    done = 0
-    for row in stranded:
-        mid = row['MessageId']
+    def one(mid) -> tuple:
+        "(judged, did the brain answer) for one row. None means we skipped it."
         m = store.get_message(mid)
-        if not m or not store.claim_retriage(mid): continue
+        if not m or not store.claim_retriage(mid): return 0, None
         try:
             out = ingest_message(store, {**_from_row(m, store), '_mid': mid}, actor='retry-sweep', llm=llm)
         except Exception as e:
             now = store.get_message(mid) or {}
-            if _judged_then_failed(store, mid, m.get('TaskId'), now.get('TaskId'), e): continue
+            if _judged_then_failed(store, mid, m.get('TaskId'), now.get('TaskId'), e): return 0, True
             # the pipeline itself broke rather than the AI: put the row back where it was, with the
             # reason on it, exactly as the button's endpoint does
             store.arrive(mid, now.get('TaskId'), 'error', decided=True)
@@ -3535,13 +3546,24 @@ def _sweep(store, llm, limit, hours, tries) -> int:
                             f'triage retry failed ({str(e)[:200]}) - unclassified; retry available', [],
                             'triage', parse_error=str(e)[:1000])
             logger.warning(f'retry sweep: message {mid} - {e}')
-            return done
-        # ingest_message records an AI failure as an error rather than raising, so the STATUS is what
-        # says whether the brain answered. Still down: stop, and leave the rest for the next cycle.
-        if out.get('status') == 'error':
-            logger.info(f'retry sweep: triage is still failing - {len(stranded) - done} row(s) left for next sync')
-            return done
-        done += 1
+            return 0, False
+        # ingest_message records an AI failure as an error rather than raising; the route it just wrote says which of the two it was
+        if out.get('status') != 'error': return 1, True
+        return 0, str((store.message_routes(mid) or [{}])[-1].get('Reason') or '').startswith('AI triage returned an answer')
+    rest, done, width = [r['MessageId'] for r in stranded], 0, 1
+    conv = {mid: _conv_key(store.get_message(mid) or {'MessageId': mid}) for mid in rest}
+    with ThreadPoolExecutor(triage_lanes(store), thread_name_prefix='taskuary-retry') as pool:
+        while rest and width:
+            batch = {}                                       # ...one row of a conversation at a time, oldest first, as drain judges them
+            for mid in rest:
+                if len(batch) < width: batch.setdefault(conv[mid], mid)
+            got = [f.result() for f in [pool.submit(contextvars.copy_context().run, one, mid) for mid in batch.values()]]
+            rest = [mid for mid in rest if mid not in batch.values()]
+            done += sum(n for n, _ in got)
+            answers = [ok for _, ok in got if ok is not None]
+            if answers:
+                width = triage_lanes(store) if all(answers) else width // 2
+    if rest: logger.info(f'retry sweep: triage is still failing - {len(rest)} row(s) left for next sync')
     if done: logger.info(f'retry sweep: {done} stranded row(s) judged')
     return done
 

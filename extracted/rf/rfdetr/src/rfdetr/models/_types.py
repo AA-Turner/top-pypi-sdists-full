@@ -25,9 +25,9 @@ class BuilderArgs(Protocol):
     ``build_namespace()`` hardcoded defaults are included.
 
     Note:
-        Python 3.10/3.11 runtime ``isinstance()`` checks with ``@runtime_checkable`` only verify callable (method)
-        presence, not data-attribute presence.  Full structural enforcement requires Python
-        3.12+ or a static type checker (mypy / pyright).
+        Runtime ``isinstance()`` checks with ``@runtime_checkable`` verify that every member, data attributes
+        included, is present, not that it has the annotated type.  Type enforcement requires a static type checker
+        (mypy / pyright).
     """
 
     # --- Architecture ---
@@ -59,10 +59,10 @@ class BuilderArgs(Protocol):
     num_classes: int
     pretrain_weights: str | None
     device: str
-    resolution: int
+    resolution: int | tuple[int, int]
     group_detr: int
     gradient_checkpointing: bool
-    positional_encoding_size: int
+    positional_encoding_size: int | tuple[int, int]
     ia_bce_loss: bool
     cls_loss_coef: float
     segmentation_head: bool

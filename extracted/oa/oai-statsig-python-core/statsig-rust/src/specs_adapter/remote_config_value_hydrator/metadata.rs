@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -375,17 +374,14 @@ pub(super) fn resolve_and_validate_download_url(
     Ok(url)
 }
 
-pub(super) fn hydrated_value<'a>(
-    hydrated: &'a HashMap<String, Arc<Vec<u8>>>,
+pub(super) fn hydrated_value<'a, T>(
+    hydrated: &'a HashMap<String, T>,
     sha256: &str,
-) -> Result<&'a [u8], StatsigErr> {
-    hydrated
-        .get(sha256)
-        .map(|value| value.as_slice())
-        .ok_or_else(|| {
-            hydration_error(
-                HydrationFailureReason::MissingHydratedValue,
-                &format!("remote value {sha256} was not downloaded"),
-            )
-        })
+) -> Result<&'a T, StatsigErr> {
+    hydrated.get(sha256).ok_or_else(|| {
+        hydration_error(
+            HydrationFailureReason::MissingHydratedValue,
+            &format!("remote value {sha256} was not downloaded"),
+        )
+    })
 }

@@ -59,6 +59,7 @@ pub mod fuzz_support {
 // `Session` impl is split by concern into `pump`, `actions`, `navigate`,
 // and `status_row`.
 mod actions;
+mod lifecycle;
 mod navigate;
 mod panels;
 mod picker;
@@ -114,10 +115,10 @@ pub fn run_with_mode(options: &AttachOptions, mode: AttachMode) -> ExitCode {
         Ok(client) => client,
         Err(err) => return report_attach_error(err),
     };
-    match mode {
+    lifecycle::supervise(|| match mode {
         AttachMode::Passthrough => run_passthrough(options, &client),
         AttachMode::Render => render::run_render_session(options, &client),
-    }
+    })
 }
 
 /// The attach client's resolved configuration: the parsed config file
@@ -300,7 +301,13 @@ fn run_inner(
         Some(err) => AttachError::Handshake(std::io::Error::other(err)),
         None => AttachError::NoDaemon(path.clone()),
     })?;
-    let conn = conn::AttachConn::connect(&path).map_err(|_| AttachError::NoDaemon(path.clone()))?;
+    let conn = conn::AttachConn::connect(&path).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::TimedOut {
+            AttachError::Handshake(err)
+        } else {
+            AttachError::NoDaemon(path.clone())
+        }
+    })?;
 
     // Client-contract warnings: stamp mismatch (warn-only). Written BEFORE
     // raw mode so they render as ordinary terminal lines.
@@ -432,8 +439,13 @@ struct Session {
     /// The replay fence (card 01a20644): the damage generation the last
     /// [`Session::resync`] replay covered (`gen=<N>` on the reply's
     /// closing flag). `%output` chunks stamped at or before it are
-    /// dropped; cleared by an unfenced replay and by `%pane-respawned`.
+    /// dropped; cleared by an unfenced replay, `%pane-exited` and
+    /// `%pane-respawned`.
     output_fence: Option<u64>,
+    /// Panes whose history is already in the host's scrollback.
+    history_shown: std::collections::HashSet<String>,
+    /// The `%pane-exited` of the shown pane already reset the host.
+    dead_reset: bool,
     border_queries: pump::BorderQueryFilter,
     /// The detach prefix byte.
     prefix: u8,
@@ -572,6 +584,8 @@ impl Session {
             flash: None,
             paste: PasteTracker::default(),
             output_fence: None,
+            history_shown: Default::default(),
+            dead_reset: false,
             border_queries: Default::default(),
         };
         session.resync();
@@ -592,6 +606,7 @@ impl Session {
                     return true;
                 }
                 self.emulator.feed(data);
+                self.note_host_tabs();
                 let mut stdout = std::io::stdout().lock();
                 let filtered;
                 let data = if self
@@ -618,13 +633,32 @@ impl Session {
             TmuxNotification::Exit => return false,
             TmuxNotification::PaneExited { pane_id, exit_code } if *pane_id == self.pane => {
                 self.exited = Some(*exit_code);
+                // Whatever arrives next is a replacement's, with its own
+                // generation chain: under the old fence it would be
+                // dropped, keyboard requests and all, which no replay
+                // carries.
+                self.output_fence = None;
+                self.reset_dead_process();
+                self.dead_reset = true;
                 status_dirty.mark();
             }
             TmuxNotification::PaneRespawned { pane_id } if *pane_id == self.pane => {
+                // A respawn of a running pane (`-k`) has no `%pane-exited`.
+                if !std::mem::take(&mut self.dead_reset) {
+                    self.reset_dead_process();
+                }
                 self.exited = None;
                 self.output_fence = None;
                 self.border_queries = Default::default();
+                // The replacement may have printed before this line, under
+                // the old fence; the replay puts that on the screen.
+                self.history_shown.remove(pane_id);
+                self.resync();
                 status_dirty.mark();
+            }
+            // Its history starts over, whenever it is next shown.
+            TmuxNotification::PaneRespawned { pane_id } => {
+                self.history_shown.remove(pane_id);
             }
             TmuxNotification::PaneTitleChanged { pane_id, title } if *pane_id == self.pane => {
                 self.pane_title = title.clone();
@@ -652,6 +686,14 @@ impl Session {
             _ => {}
         }
         true
+    }
+
+    /// Turn off on the host what the shown pane's finished process turned on.
+    fn reset_dead_process(&self) {
+        let reset = dead_process_reset(self.emulator.terminal().is_alt_screen_active());
+        let mut stdout = std::io::stdout().lock();
+        let _ = write_all_blocking(&mut stdout, &reset);
+        let _ = stdout.flush();
     }
 
     /// Route one stdin burst through the prefix scanner and the chunked
@@ -1262,12 +1304,59 @@ pub(crate) fn write_all_blocking<W: std::io::Write>(
     Ok(())
 }
 
-/// Host terminal state a pane app (or a killed session) may have left
-/// borrowed: scroll region, origin mode, SGR attributes, cursor visibility,
-/// autowrap. A DECSTBM sized for a pre-restart screen survives `ESC[2J` and
-/// displaces everything later drawn, scrolled, or wrapped inside it, so
-/// every clear this client writes is prefixed with the reset.
-pub(crate) const HOST_TERMINAL_RESET: &[u8] = b"\x1b[r\x1b[?6l\x1b[0m\x1b[?25h\x1b[?7h";
+pub(crate) use crate::mux::host_reset::{
+    dead_process_reset, passthrough_exit_reset, passthrough_host_reset, without_history,
+    HOST_TERMINAL_RESET,
+};
+
+/// Raised once a pane shown in passthrough has moved the host's tab stops;
+/// [`TerminalGuard`] reads it, since a panic skips the session's own restore.
+pub(crate) static HOST_TABS_CHANGED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether `term` holds tab stops other than one every eight columns.
+pub(crate) fn has_custom_tab_stops(term: &par_term_emu_core::terminal::Terminal) -> bool {
+    term.get_tab_stops() != (0..term.size().0).step_by(8).collect::<Vec<_>>()
+}
+
+/// Raised once passthrough mode has let a pane's bytes reach the host.
+pub(crate) static HOST_SHARED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The bytes a passthrough replay writes to a host `cols` wide, whose rows
+/// past `pane_rows` are not the pane's.
+pub(crate) fn passthrough_replay(
+    body: &[String],
+    cols: u16,
+    pane_rows: u16,
+    reset_tabs: bool,
+) -> Vec<u8> {
+    let mut out = passthrough_host_reset(cols, reset_tabs);
+    // The replay scrolls its history away from the pane's last row, so that
+    // row has to be the bottom of the scroll region. No final newline: on
+    // that row it would scroll the screen by a line.
+    out.extend_from_slice(format!("\x1b[2J\x1b[1;{pane_rows}r\x1b[H").as_bytes());
+    out.extend_from_slice(body.join("\n").as_bytes());
+    out
+}
+
+/// The keyboard reporting `old` had, to set again after a redraw: leaving
+/// the alternate screen can drop it, and a replay does not carry it.
+pub(crate) fn keyboard_restore(
+    old: &par_term_emu_core::terminal::Terminal,
+    new: &par_term_emu_core::terminal::Terminal,
+) -> Vec<u8> {
+    let mut out = String::new();
+    if old.is_alt_screen_active() == new.is_alt_screen_active() {
+        if old.keyboard_flags() != 0 {
+            out.push_str(&format!("\x1b[={};1u", old.keyboard_flags()));
+        }
+        if old.modify_other_keys_mode() != 0 {
+            out.push_str(&format!("\x1b[>4;{}m", old.modify_other_keys_mode()));
+        }
+    }
+    out.into_bytes()
+}
 
 /// RAII raw-mode guard: enters raw mode on construction, restores on drop —
 /// including on error/panic unwind, so a failed attach never leaves the
@@ -1316,7 +1405,15 @@ impl Drop for TerminalGuard {
     fn drop(&mut self) {
         if self.entered {
             let mut stdout = std::io::stdout().lock();
-            let _ = write_all_blocking(&mut stdout, HOST_TERMINAL_RESET);
+            use std::sync::atomic::Ordering::Relaxed;
+            // The render client never lets a pane's bytes through, so it
+            // leaves the host's keyboard state as it found it.
+            let reset = if HOST_SHARED.load(Relaxed) {
+                passthrough_exit_reset(conn::terminal_grid().0, HOST_TABS_CHANGED.load(Relaxed))
+            } else {
+                HOST_TERMINAL_RESET.to_vec()
+            };
+            let _ = write_all_blocking(&mut stdout, &reset);
             let _ = write_all_blocking(&mut stdout, b"\x1b[2J\x1b[H");
             let _ = stdout.flush();
             let _ = crossterm::terminal::disable_raw_mode();

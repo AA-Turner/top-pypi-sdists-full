@@ -31,6 +31,8 @@ from .type_defs import (
     AcceptPrimaryEmailUpdateRequestTypeDef,
     AcceptPrimaryEmailUpdateResponseTypeDef,
     DeleteAlternateContactRequestTypeDef,
+    DeleteMpaConfigurationRequestTypeDef,
+    DeleteMpaConfigurationResponseTypeDef,
     DisableRegionRequestTypeDef,
     EmptyResponseMetadataTypeDef,
     EnableRegionRequestTypeDef,
@@ -42,6 +44,7 @@ from .type_defs import (
     GetContactInformationResponseTypeDef,
     GetGovCloudAccountInformationRequestTypeDef,
     GetGovCloudAccountInformationResponseTypeDef,
+    GetMpaConfigurationResponseTypeDef,
     GetPrimaryEmailRequestTypeDef,
     GetPrimaryEmailResponseTypeDef,
     GetPrimaryEmailUpdateStatusRequestTypeDef,
@@ -53,6 +56,8 @@ from .type_defs import (
     PutAccountNameRequestTypeDef,
     PutAlternateContactRequestTypeDef,
     PutContactInformationRequestTypeDef,
+    PutMpaConfigurationRequestTypeDef,
+    PutMpaConfigurationResponseTypeDef,
     SendPhoneNumberVerificationRequestTypeDef,
     SendPhoneNumberVerificationResponseTypeDef,
     StartPrimaryEmailUpdateRequestTypeDef,
@@ -138,6 +143,16 @@ class AccountClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_account/client/#delete_alternate_contact)
         """
 
+    def delete_mpa_configuration(
+        self, **kwargs: Unpack[DeleteMpaConfigurationRequestTypeDef]
+    ) -> DeleteMpaConfigurationResponseTypeDef:
+        """
+        Removes multi-party approval from the calling management account.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/account/client/delete_mpa_configuration.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_account/client/#delete_mpa_configuration)
+        """
+
     def disable_region(
         self, **kwargs: Unpack[DisableRegionRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
@@ -199,6 +214,15 @@ class AccountClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/account/client/get_gov_cloud_account_information.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_account/client/#get_gov_cloud_account_information)
+        """
+
+    def get_mpa_configuration(self) -> GetMpaConfigurationResponseTypeDef:
+        """
+        Returns the multi-party approval configuration of the calling account, which
+        must be the management account of an organization.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/account/client/get_mpa_configuration.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_account/client/#get_mpa_configuration)
         """
 
     def get_primary_email(
@@ -273,12 +297,24 @@ class AccountClient(BaseClient):
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_account/client/#put_contact_information)
         """
 
+    def put_mpa_configuration(
+        self, **kwargs: Unpack[PutMpaConfigurationRequestTypeDef]
+    ) -> PutMpaConfigurationResponseTypeDef:
+        """
+        Enables multi-party approval for the calling management account, or changes its
+        approval team.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/account/client/put_mpa_configuration.html)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_account/client/#put_mpa_configuration)
+        """
+
     def send_phone_number_verification(
         self, **kwargs: Unpack[SendPhoneNumberVerificationRequestTypeDef]
     ) -> SendPhoneNumberVerificationResponseTypeDef:
         """
-        Sends a one-time passcode to the phone number in the primary contact
-        information of an Amazon Web Services account.
+        Sends a one-time passcode (OTP) by SMS to the primary contact phone number that
+        is currently associated with the specified Amazon Web Services account, to
+        begin verifying that phone number.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/account/client/send_phone_number_verification.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_account/client/#send_phone_number_verification)
@@ -299,9 +335,9 @@ class AccountClient(BaseClient):
         self, **kwargs: Unpack[VerifyPhoneNumberRequestTypeDef]
     ) -> VerifyPhoneNumberResponseTypeDef:
         """
-        Verifies the phone number in the primary contact information of an Amazon Web
-        Services account by submitting the one-time passcode that
-        <a>SendPhoneNumberVerification</a> sent to that phone number.
+        Completes verification of the primary contact phone number for the specified
+        Amazon Web Services account by submitting the one-time passcode (OTP) that was
+        delivered by <a>SendPhoneNumberVerification</a>.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/account/client/verify_phone_number.html)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_account/client/#verify_phone_number)

@@ -404,12 +404,14 @@ const Type& EnumType::fromSyntax(Compilation& comp, const EnumTypeSyntax& syntax
         }
 
         ev.getValue();
-        if (!initExpr->getConstant())
+        // Failed evaluation can cache ConstantValue::Invalid on the initializer.
+        auto constant = initExpr->getConstant();
+        if (!constant || !constant->isInteger())
             return;
 
         // An enumerated name with x or z assignments assigned to an enum with no explicit data type
         // or an explicit 2-state declaration shall be a syntax error.
-        auto& value = initExpr->getConstant()->integer();
+        auto& value = constant->integer();
         if (!base->isFourState() && value.hasUnknown()) {
             context.addDiag(diag::EnumValueUnknownBits, previousRange) << value << *base;
             return;
@@ -419,11 +421,12 @@ const Type& EnumType::fromSyntax(Compilation& comp, const EnumTypeSyntax& syntax
         // type shall be an error. For an unsigned base type, this occurs if the cast truncates the
         // value and any of the discarded bits are nonzero. For a signed base type, this occurs if
         // the cast truncates the value and any of the discarded bits are not equal to the sign bit
-        // of the result.
+        // of the result. Discarded bits that are uniformly X or Z are also allowed for
+        // unsigned types, since that is how an unsized literal like 'hx gets extended.
         if (value.getBitWidth() > bitWidth) {
             bool good = true;
             if (!base->isSigned()) {
-                good = exactlyEqual(value[int32_t(bitWidth)], logic_t(false)) &&
+                good = !exactlyEqual(value[int32_t(bitWidth)], logic_t(true)) &&
                        value.isSignExtendedFrom(bitWidth);
             }
             else {

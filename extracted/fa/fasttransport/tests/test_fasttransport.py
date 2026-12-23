@@ -83,6 +83,9 @@ def test_errors_and_events():
     ant_resp = httpx2.Response(429, json=ant.json(), headers={"request-id": "req_1"}, request=req)
     ae = httpx2.HTTPStatusError("429", request=req, response=ant_resp).api_error(provider="anthropic")
     assert ae.retryable and ae.request_id == "req_1" and ae.endpoint == "POST /v1/messages" and ae.response is ant_resp
+    for hint, seconds in [('0', 0), ('2.5', 2.5), ('Tue, 14 Nov 2023 22:13:32 GMT', 12), ('-1', None), ('nan', None), ('inf', None), ('bad', None)]:
+        ant_resp.headers['Retry-After'] = hint
+        assert ae.retry_after(now=1700000000) == seconds
 
     ce = httpx2.ConnectError("refused", request=req).api_error(provider="openai")
     assert ce.retryable and ce.error_type == "ConnectError" and ce.endpoint == "POST /v1/messages"

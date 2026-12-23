@@ -404,7 +404,6 @@ static PyMethodDef module_functions[] = {
 
 
 // The module entry point.
-#if PY_MAJOR_VERSION >= 3
 PyMODINIT_FUNC PyInit_pyqt5()
 {
     static PyModuleDef module_def = {
@@ -421,13 +420,3 @@ PyMODINIT_FUNC PyInit_pyqt5()
 
     return PyModule_Create(&module_def);
 }
-#else
-PyMODINIT_FUNC initpyqt5()
-{
-    // Import the generic part of the Python DBus bindings.
-    if (import_dbus_bindings("dbus.mainloop.pyqt5") < 0)
-        return;
-
-    Py_InitModule("pyqt5", module_functions);
-}
-#endif

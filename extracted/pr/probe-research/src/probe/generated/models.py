@@ -197,6 +197,7 @@ from .enums import (  # noqa: F401 - re-exported
     ListOrder,
     LiveError,
     LiveState,
+    LivenessProtocol,
     LockReason,
     LogSource,
     LogSourceKind,
@@ -295,6 +296,8 @@ from .enums import (  # noqa: F401 - re-exported
     ReadmeState,
     ReadmeUnavailableReason,
     RecordKind,
+    RecordSection,
+    RecordWriter,
     Fn2,
     Reducer,
     RefType,
@@ -312,6 +315,7 @@ from .enums import (  # noqa: F401 - re-exported
     Pick,
     Result,
     RollupSource,
+    RowUnit,
     ActionKind1,
     TriggerId,
     TriggerOption,
@@ -320,7 +324,7 @@ from .enums import (  # noqa: F401 - re-exported
     RunClaimOutcome,
     RunCodeState,
     RunCompareState,
-    LivenessProtocolEnum,
+    LivenessProtocol1Enum,
     RunListOrder,
     RunListView,
     RunStatus,
@@ -1292,6 +1296,18 @@ class ChangeIn(BaseModel):
     stats: dict[str, int] | None = Field(None, title='Stats')
 
 
+class ChangedFileOut(BaseModel):
+    """
+    One file that differed from the commit, as the snapshot listed it.
+    """
+
+    not_saved: str | None = Field(None, title='Not Saved')
+    old_path: str | None = Field(None, title='Old Path')
+    path: str = Field(..., title='Path')
+    size_bytes: int | None = Field(None, title='Size Bytes')
+    status: str | None = Field('modified', title='Status')
+
+
 class ChartSettingsDelete(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1528,6 +1544,56 @@ class ClusterRef(BaseModel):
     name: str | None = Field(..., title='Name')
 
 
+class CodeDiffOut(BaseModel):
+    """
+    One stored diff, and where to apply it.
+    """
+
+    apply_in: str | None = Field('.', title='Apply In')
+    content_hash: str | None = Field(None, title='Content Hash')
+    content_type: str | None = Field(None, title='Content Type')
+    created_at: AwareDatetime = Field(..., title='Created At')
+    credential_findings: list[str] | None = Field(None, title='Credential Findings')
+    customer_id: str = Field(..., title='Customer Id')
+    dims_hash: str | None = Field(None, title='Dims Hash')
+    display_name: str | None = Field(None, title='Display Name')
+    experiment_id: UUID | None = Field(None, title='Experiment Id')
+    file_path: str | None = Field(None, title='File Path')
+    id: UUID = Field(..., title='Id')
+    is_reference: bool = Field(..., title='Is Reference')
+    kind: str = Field(..., title='Kind')
+    meta: dict[str, Any] | None = Field(None, title='Meta')
+    name: str = Field(..., title='Name')
+    paper_id: UUID | None = Field(None, title='Paper Id')
+    path: str | None = Field('', title='Path')
+    project_id: UUID | None = Field(None, title='Project Id')
+    redacted_at: AwareDatetime | None = Field(None, title='Redacted At')
+    redacted_spans: int | None = Field(None, title='Redacted Spans')
+    run_id: UUID | None = Field(None, title='Run Id')
+    shared_folder_id: UUID | None = Field(None, title='Shared Folder Id')
+    size_bytes: int | None = Field(None, title='Size Bytes')
+    source_level: str | None = Field(None, title='Source Level')
+    span_id: UUID | None = Field(None, title='Span Id')
+    status: str | None = Field('complete', title='Status')
+    step_index: int | None = Field(None, title='Step Index')
+    uri: str | None = Field(None, title='Uri')
+    workspace_id: UUID | None = Field(None, title='Workspace Id')
+
+
+class CodePatchOut(BaseModel):
+    """
+    One stored diff, unpacked for reading. The file itself downloads as any artifact does.
+    """
+
+    artifact_id: UUID = Field(..., title='Artifact Id')
+    is_cut: bool | None = Field(False, title='Is Cut')
+    omitted_reason: str | None = Field(None, title='Omitted Reason')
+    path: str | None = Field(None, title='Path')
+    size_bytes: int | None = Field(None, title='Size Bytes')
+    submodule_path: str | None = Field(None, title='Submodule Path')
+    text: str | None = Field('', title='Text')
+
+
 class Reason1(RootModel[str]):
     root: str = Field(..., max_length=500, title='Reason')
 
@@ -1553,6 +1619,30 @@ class CodeSourcePatch(BaseModel):
     ref: Ref | None = Field(None, title='Ref')
     start_at: AwareDatetime | None = Field(None, title='Start At')
     start_sha: StartSha1 | None = Field(None, title='Start Sha')
+
+
+class CodeStateOut(BaseModel):
+    """
+    Whether a run's code can be rebuilt from git (agent feedback D77), as its snapshot recorded it.
+    """
+
+    checked: bool | None = Field(None, title='Checked')
+    fix: str | None = Field(None, title='Fix')
+    is_warning: bool | None = Field(False, title='Is Warning')
+    reason: str | None = Field(None, title='Reason')
+    state: str = Field(..., title='State')
+    text: str = Field(..., title='Text')
+
+
+class CodeSubmoduleOut(BaseModel):
+    """
+    One submodule's own commit; its diff is in `patches`.
+    """
+
+    commit: str | None = Field(None, title='Commit')
+    commit_url: str | None = Field(None, title='Commit Url')
+    path: str = Field(..., title='Path')
+    repo: str | None = Field(None, title='Repo')
 
 
 class Reason2(RootModel[str]):
@@ -3864,10 +3954,12 @@ class HostedUploadsOut(BaseModel):
 
 class IdleActionOut(BaseModel):
     """
-    The team's choice: `email` (the default) or `off`.
+    The team's choice: `email` (the default) or `off`, and the dashboard page where its owners and admins
+    change it.
     """
 
     action: IdleActionKind
+    settings_url: str = Field(..., title='Settings Url')
 
 
 class IdleScanAck(BaseModel):
@@ -3987,7 +4079,7 @@ class InheritedFileOut(BaseModel):
     )
     id: UUID = Field(
         ...,
-        description="The SOURCE run's file id: `probe file get` reads it as is.",
+        description="The SOURCE run's file id: `probe artifact download` takes it as is.",
         title='Id',
     )
     kind: str = Field(..., title='Kind')
@@ -6072,10 +6164,16 @@ class Stage(RootModel[str]):
     )
 
 
+class PlanProjectOut(BaseModel):
+    id: UUID = Field(..., title='Id')
+    name: str = Field(..., title='Name')
+    slug: str = Field(..., title='Slug')
+
+
 class Body1(RootModel[str]):
     root: str = Field(
         ...,
-        description='Verbatim UTF-8 Markdown, up to 128 KiB; its digest must match source.sha256.',
+        description='Verbatim UTF-8 Markdown, up to 128 KiB; its digest as sent must match source.sha256.',
         max_length=131072,
         min_length=1,
         title='Body',
@@ -7906,6 +8004,26 @@ class RunKey(RootModel[str]):
     root: str = Field(..., pattern='^[0-9a-f]{64}$', title='Run Key')
 
 
+class RunCodeSnapshotOut(BaseModel):
+    """
+    The code a run ran with: its commit, what differed from it, and whether git can rebuild it.
+    """
+
+    branch: str | None = Field(None, title='Branch')
+    changed_file_count: int | None = Field(0, title='Changed File Count')
+    changed_files: list[ChangedFileOut] | None = Field(None, title='Changed Files')
+    code_state: CodeStateOut | None = None
+    commit: str | None = Field(None, title='Commit')
+    commit_url: str | None = Field(None, title='Commit Url')
+    diff_state: str | None = Field(None, title='Diff State')
+    folder: str | None = Field(None, title='Folder')
+    patch_count: int | None = Field(0, title='Patch Count')
+    patches: list[CodePatchOut] | None = Field(None, title='Patches')
+    repo: str | None = Field(None, title='Repo')
+    snapshot_id: str | None = Field(None, title='Snapshot Id')
+    submodules: list[CodeSubmoduleOut] | None = Field(None, title='Submodules')
+
+
 class Note4(RootModel[str]):
     root: str = Field(..., max_length=256, title='Note')
 
@@ -7971,8 +8089,8 @@ class LabeledPointBudget(RootModel[int]):
     root: int = Field(..., ge=1, le=100000000, title='Labeled Point Budget')
 
 
-class LivenessProtocol(RootModel[LivenessProtocolEnum | None]):
-    root: LivenessProtocolEnum | None = Field(None, title='Liveness Protocol')
+class LivenessProtocol1(RootModel[LivenessProtocol1Enum | None]):
+    root: LivenessProtocol1Enum | None = Field(None, title='Liveness Protocol')
 
 
 class Name13(RootModel[str]):
@@ -8027,6 +8145,10 @@ class RunEndOut(BaseModel):
     scheduler_state: str | None = Field(None, title='Scheduler State')
 
 
+class Sections(RootModel[list[RecordSection]]):
+    root: list[RecordSection] = Field(..., min_length=1, title='Sections')
+
+
 class RunExecutionRecordCreate(BaseModel):
     """
     `POST /v1/runs/{run}/execution-record`: the record, and whether it only fills a run with no env_ref.
@@ -8038,7 +8160,9 @@ class RunExecutionRecordCreate(BaseModel):
     is_fallback: bool | None = Field(False, title='Is Fallback')
     paths: dict[str, Any] | None = Field(None, title='Paths')
     recorded_at: AwareDatetime | None = Field(None, title='Recorded At')
+    sections: Sections | None = Field(None, title='Sections')
     settings: dict[str, Any] | None = Field(None, title='Settings')
+    writer: RecordWriter | None = None
 
 
 class RunFileOut(BaseModel):
@@ -15124,6 +15248,26 @@ class PlanLinkPut(BaseModel):
     )
 
 
+class PlanListItem(BaseModel):
+    """
+    One project's plan in the list; its stages are read from the project's plan.
+    """
+
+    approved_at: AwareDatetime | None = Field(..., title='Approved At')
+    id: UUID = Field(..., title='Id')
+    project: PlanProjectOut
+    revision: int = Field(..., title='Revision')
+    source: PlanSource
+    stage_count: int = Field(..., title='Stage Count')
+    stage_status_counts: dict[str, int] = Field(
+        ...,
+        description="The plan's stages per status; a status no stage has is left out.",
+        title='Stage Status Counts',
+    )
+    state: PlanState
+    updated_at: AwareDatetime = Field(..., title='Updated At')
+
+
 class PlanMetaOut(BaseModel):
     approved_at: AwareDatetime | None = Field(..., title='Approved At')
     approved_revision: int | None = Field(..., title='Approved Revision')
@@ -15132,10 +15276,20 @@ class PlanMetaOut(BaseModel):
         description='The saved Markdown, when requested and available for this revision.',
         title='Body',
     )
+    body_redacted: bool | None = Field(
+        False,
+        description='True when the saved Markdown hides values that looked like secrets; left out otherwise.',
+        title='Body Redacted',
+    )
     revision: int = Field(..., title='Revision')
     source: PlanSource
     state: PlanState
     updated_at: AwareDatetime = Field(..., title='Updated At')
+
+
+class PlanPage(BaseModel):
+    next_cursor: str | None = Field(..., title='Next Cursor')
+    plans: list[PlanListItem] = Field(..., title='Plans')
 
 
 class PlanRecordOut(BaseModel):
@@ -15175,7 +15329,7 @@ class PlanSave(BaseModel):
     )
     body: Body1 | None = Field(
         None,
-        description='Verbatim UTF-8 Markdown, up to 128 KiB; its digest must match source.sha256.',
+        description='Verbatim UTF-8 Markdown, up to 128 KiB; its digest as sent must match source.sha256.',
         title='Body',
     )
     replace: bool | None = Field(
@@ -15940,6 +16094,7 @@ class RunCreatedOut(BaseModel):
     alive: bool | None = Field(False, title='Alive')
     attached_at: AwareDatetime | None = Field(None, title='Attached At')
     closing_status: str | None = Field(None, title='Closing Status')
+    code_state: CodeStateOut | None = None
     config: dict[str, Any] | None = Field(None, title='Config')
     counts: RunCounts | None = None
     created_at: AwareDatetime = Field(..., title='Created At')
@@ -15981,6 +16136,7 @@ class RunCreatedOut(BaseModel):
     pod_credential: PodCredential | None = None
     project_id: UUID = Field(..., title='Project Id')
     run_type: RunType | None = 'general'
+    sdk_version: str | None = Field(None, title='Sdk Version')
     slug: str | None = Field(None, title='Slug')
     source: str = Field(..., title='Source')
     spill_url: str | None = Field(None, title='Spill Url')
@@ -16010,6 +16166,7 @@ class RunDetailOut(BaseModel):
     alive: bool | None = Field(False, title='Alive')
     attached_at: AwareDatetime | None = Field(None, title='Attached At')
     closing_status: str | None = Field(None, title='Closing Status')
+    code_state: CodeStateOut | None = None
     config: dict[str, Any] | None = Field(None, title='Config')
     counts: RunCounts | None = None
     created_at: AwareDatetime = Field(..., title='Created At')
@@ -16032,6 +16189,7 @@ class RunDetailOut(BaseModel):
     labeled_point_count: int | None = Field(0, title='Labeled Point Count')
     last_heartbeat_at: AwareDatetime | None = Field(None, title='Last Heartbeat At')
     liveness_mode: str | None = Field(None, title='Liveness Mode')
+    liveness_protocol: LivenessProtocol | None = None
     metadata: dict[str, Any] | None = Field(None, title='Metadata')
     mirror_state: str | None = Field(None, title='Mirror State')
     name: str = Field(..., title='Name')
@@ -16051,6 +16209,7 @@ class RunDetailOut(BaseModel):
     pod_credential: PodCredential | None = None
     project_id: UUID = Field(..., title='Project Id')
     run_type: RunType | None = 'general'
+    sdk_version: str | None = Field(None, title='Sdk Version')
     slug: str | None = Field(None, title='Slug')
     source: str = Field(..., title='Source')
     started_at: AwareDatetime | None = Field(None, title='Started At')
@@ -16176,6 +16335,7 @@ class RunLineageNodeOut(BaseModel):
     alive: bool | None = Field(False, title='Alive')
     attached_at: AwareDatetime | None = Field(None, title='Attached At')
     closing_status: str | None = Field(None, title='Closing Status')
+    code_state: CodeStateOut | None = None
     config: dict[str, Any] | None = Field(None, title='Config')
     counts: RunCounts | None = None
     created_at: AwareDatetime = Field(..., title='Created At')
@@ -16219,6 +16379,7 @@ class RunLineageNodeOut(BaseModel):
     pod_credential: PodCredential | None = None
     project_id: UUID = Field(..., title='Project Id')
     run_type: RunType | None = 'general'
+    sdk_version: str | None = Field(None, title='Sdk Version')
     slug: str | None = Field(None, title='Slug')
     source: str = Field(..., title='Source')
     started_at: AwareDatetime | None = Field(None, title='Started At')
@@ -16324,6 +16485,7 @@ class RunListRowOut(BaseModel):
     alive: bool | None = Field(False, title='Alive')
     attached_at: AwareDatetime | None = Field(None, title='Attached At')
     closing_status: str | None = Field(None, title='Closing Status')
+    code_state: CodeStateOut | None = None
     config: dict[str, Any] | None = Field(None, title='Config')
     counts: RunCounts | None = None
     created_at: AwareDatetime = Field(..., title='Created At')
@@ -16371,6 +16533,7 @@ class RunListRowOut(BaseModel):
     pod_credential: PodCredential | None = None
     project_id: UUID = Field(..., title='Project Id')
     run_type: RunType | None = 'general'
+    sdk_version: str | None = Field(None, title='Sdk Version')
     slug: str | None = Field(None, title='Slug')
     source: str = Field(..., title='Source')
     started_at: AwareDatetime | None = Field(None, title='Started At')
@@ -16499,8 +16662,11 @@ class RunReopenReceipt(BaseModel):
     opens (1 = the original execution) and fences older writers since 0185: carry it on every write.
     `rewound_to` echoes an honored `rewind_to_step` (the SDK requires it: a backend predating rewind ignores the
     field); `deleted_points`/`deleted_spans` say what the rewind hid (0 on an idempotent replay).
+    `continued_after_last` echoes an honored `continue_after_last`: `last_step` then counts samples, step spans and
+    checkpoints too, and a replay repeats the first answer's.
     """
 
+    continued_after_last: bool | None = Field(None, title='Continued After Last')
     deleted_points: int | None = Field(None, title='Deleted Points')
     deleted_spans: int | None = Field(None, title='Deleted Spans')
     edit_id: UUID | None = Field(None, title='Edit Id')
@@ -16516,6 +16682,7 @@ class RunReproduce(BaseModel):
     """
 
     code: RunCodeOut | None = None
+    code_diffs: list[CodeDiffOut] | None = Field(None, title='Code Diffs')
     code_snapshot: ArtifactOut | None = None
     completeness: ReproduceCompleteness
     config_file: ArtifactOut | None = None
@@ -19054,7 +19221,7 @@ class RunCreate(BaseModel):
     )
     launcher: bool | None = Field(False, title='Launcher')
     liveness_mode: str | None = Field(None, title='Liveness Mode')
-    liveness_protocol: LivenessProtocol | None = Field(None, title='Liveness Protocol')
+    liveness_protocol: LivenessProtocol1 | None = Field(None, title='Liveness Protocol')
     metadata: dict[str, Any] | None = Field(None, title='Metadata')
     name: Name13 | None = Field(None, title='Name')
     notes: Notes1 | None = Field(None, title='Notes')
@@ -19115,6 +19282,7 @@ class RunPageDetailOut(BaseModel):
     alive: bool | None = Field(False, title='Alive')
     attached_at: AwareDatetime | None = Field(None, title='Attached At')
     closing_status: str | None = Field(None, title='Closing Status')
+    code_state: CodeStateOut | None = None
     config: dict[str, Any] | None = Field(None, title='Config')
     counts: RunCounts | None = None
     created_at: AwareDatetime = Field(..., title='Created At')
@@ -19162,6 +19330,7 @@ class RunPageDetailOut(BaseModel):
     project_id: UUID = Field(..., title='Project Id')
     repo: str | None = Field(None, title='Repo')
     run_type: RunType | None = 'general'
+    sdk_version: str | None = Field(None, title='Sdk Version')
     slug: str | None = Field(None, title='Slug')
     source: str = Field(..., title='Source')
     started_at: AwareDatetime | None = Field(None, title='Started At')
@@ -19201,6 +19370,7 @@ class RunReopen(BaseModel):
     to demand from a plain resume.
     """
 
+    continue_after_last: bool | None = Field(False, title='Continue After Last')
     expected_write_epoch: ExpectedWriteEpoch | None = Field(
         None, title='Expected Write Epoch'
     )

@@ -263,9 +263,8 @@ class VehicleRoutePlan:
 def calculate_score(plan: VehicleRoutePlan) -> Score:
     """Recompute the derived fields and the score (also stores plan.score).
 
-    The score is the one solve(plan) stores: the four core constraints, or the default
-    constraints when the plan has a group of two or more visits, a profile visit list, a
-    visit with several time windows, a break or an extra capacity dimension.
+    The score is the one solve(plan) stores: the default constraints
+    (optimaru.vehicle_routing.constraints.get_constraints()).
     """
 
 class SolverConfig:
@@ -363,6 +362,7 @@ class SolverConfig:
         iterated_local_search_max_ruin: int
         iterated_local_search_max_segment: int
         iterated_local_search_max_evaluations: int
+        iterated_local_search_near: bool
 
     strategies: Strategies
     """A step's move: built-in strategies, each with its weight as its share of steps."""
@@ -387,6 +387,8 @@ class SolverConfig:
         driving_time_nearby: bool
         driving_time_nearby_size: int
         driving_time_nearby_probability: float
+        driving_time_nearby_wait_weight: float
+        driving_time_nearby_late_weight: float
 
     selection: Selection
     """What a small move moves: nearby candidates and this use case's hints."""
@@ -471,9 +473,10 @@ class SolverConfig:
         move (a debugging aid; much slower)."""
         on_new_best: Callable[[int, Score], None] | None
         """Progress callback (steps, best score). The score has the same three
-        levels as the final plan.score: with solve_with_constraints both come
-        from the chosen constraints' hard / medium / soft totals, so a soft total
-        of 10^9 or more stays on soft instead of spilling into medium."""
+        levels as the final plan.score: both come from the hard / medium / soft
+        totals of the constraints the solve scores (the default ones for solve,
+        the chosen ones for solve_with_constraints), so a soft total of 10^9 or
+        more stays on soft instead of spilling into medium."""
 
     run: Run
     """Seeds, parallel starts and debugging aids."""
@@ -484,13 +487,10 @@ class Solver:
     pool, the derived fields and plan.score."""
     def __init__(self, config: SolverConfig = ...) -> None: ...
     def solve(self, plan: VehicleRoutePlan) -> None:
-        """Solve on the four core constraints, which do not include the vehicle limits: for a
-        plan that sets one, call solve_with_constraints. A plan with a group of two
-        visits or more (Visit.group_index), a profile visit list (profile_visits), a visit
-        with several time windows (Visit.time_windows), a break (Vehicle.breaks) or an
-        extra capacity dimension (Vehicle.capacities) is the exception: it is scored with
-        the default constraints, which price all of them, every parallel start on a set of
-        its own."""
+        """Solve on the default constraints (optimaru.vehicle_routing.constraints.
+        get_constraints()), which price every vehicle limit, visit group, profile visit
+        list, time window, break and capacity dimension the plan sets. Every parallel
+        start scores on a set of its own."""
     def solve_with_constraints(self, plan: VehicleRoutePlan, constraints: Iterable[Any] | None = ...) -> None:
         """Score the same solve with a caller-chosen constraint set
         (see optimaru.vehicle_routing.constraints). The given list replaces the default set;

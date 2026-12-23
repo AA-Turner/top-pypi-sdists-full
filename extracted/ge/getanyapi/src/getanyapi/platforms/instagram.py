@@ -182,9 +182,9 @@ class InstagramFollowersInput(TypedDict, total=False):
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
     cursor: NotRequired[str]
-    """Opaque pagination cursor from a previous response's nextCursor. Without fullCoverage, every source returns a single page of about 50 followers and nextCursor comes back empty. With fullCoverage:true, nextCursor can lead to one more page; send fullCoverage:true again with the cursor, or the page is refused as invalid input with no charge."""
+    """Opaque pagination cursor from a previous response's nextCursor. Omit it for the first page. A page holds up to 200 followers, depending on the source. Verified accounts usually have only one page. With fullCoverage:true, send fullCoverage:true again with the cursor, or the page is refused as invalid input with no charge."""
     fullCoverage: NotRequired[bool]
-    """Ask for more of the follower list. In tests the first page returned about 80 to 100 followers instead of about 50, and nextCursor sometimes led to one more short page; Instagram limits how far any follower list goes, so this never returns the whole list. Each page is billed separately, at a higher price than a request without fullCoverage. Send it on every page of a walk, including cursor pages. Default: false."""
+    """Ask for more followers of an account whose list stops after one page of about 50, as it usually does for verified accounts. In tests the first page returned about 80 to 100 followers instead, and nextCursor sometimes led to one more short page; this never returns the whole list. For other accounts, leave it off and page with nextCursor, which costs less and goes further. Each page is billed separately, at a higher price than a request without fullCoverage. Send it on every page of a walk, including cursor pages. Default: false."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     pages: NotRequired[int]
@@ -207,7 +207,7 @@ class InstagramFollowingInput(TypedDict, total=False):
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
     cursor: NotRequired[str]
-    """Opaque pagination cursor from a previous response's nextCursor. Today every source behind this endpoint returns a single page of about 50 accounts and no continuation cursor, so nextCursor comes back empty and there is no further page to request; this parameter is accepted but has nothing to resume from."""
+    """Opaque pagination cursor from a previous response's nextCursor. Omit it for the first page. A page holds up to 200 accounts, depending on the source."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     pages: NotRequired[int]
@@ -397,7 +397,7 @@ class InstagramPostInput(TypedDict, total=False):
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
     hostVideo: NotRequired[bool]
-    """Set true to also get the post's video on a hosted MP4 link that plays without an Instagram session. The file is downloaded and stored for you, and the response adds `hostedUrl`, `expiresUtc` and `bytes`. It is charged as an extra on top of the price, and it never changes which source serves you: every source offers it at the same price. A post with no video, or a post that does not exist, is refused with no charge rather than billed for a file that cannot exist. Omit it and nothing is downloaded, nothing is stored, and nothing extra is charged. Default: false."""
+    """Set true to also get the post's video on a hosted MP4 link that plays without an Instagram session. The file is downloaded and stored for you, and the response adds `hostedUrl`, `expiresUtc` and `bytes`. It is charged as an extra on top of the price, the same on every source that offers it. Only some sources do, so asking for it can change which source serves you and the price of the call. A post with no video, or a post that does not exist, is refused with no charge rather than billed for a file that cannot exist. Omit it and nothing is downloaded, nothing is stored, and nothing extra is charged. Default: false."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
@@ -677,11 +677,11 @@ class InstagramSearchFollowersInput(TypedDict, total=False):
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     query: Required[str]
-    """Name or username text to look for among this account's followers (e.g. john). Instagram matches loosely, and on large accounts it does not search followers at all, so the most recent followers come back instead."""
+    """Name or username text to look for among this account's followers (e.g. museum). Instagram matches loosely, and on large accounts it does not search followers at all, so the most recent followers come back instead."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
     username: Required[str]
-    """The Instagram username whose followers to search, without the leading @ (e.g. milada2788)."""
+    """The Instagram username whose followers to search, without the leading @ (e.g. nysmuseums)."""
 
 
 class InstagramSearchFollowingInput(TypedDict, total=False):
@@ -788,7 +788,7 @@ class InstagramSearchProfilesContactInput(TypedDict, total=False):
     preferQuality: NotRequired[Literal["best_value", "best_quality"]]
     """Optional; omit it and routing is unchanged, with the cheapest source serving. Choose `best_value` to prefer the source with the lowest price per quality-weighted benchmark score, or `best_quality` to prefer the source with the highest published benchmark score, which may choose a dearer source even for a small score difference. This can raise your price: when a dearer source scores better, you are quoted and charged its price. Sources without a current benchmark are tried last, and the request is never refused for lacking one. Cannot be combined with `preferLatencyUnderMs`. Has no effect on an API without a benchmark, and on a paginated walk applies to the first page only: later pages stay with the source that page chose, at the price it was quoted."""
     query: Required[str]
-    """Bio or caption keyword/phrase to search for."""
+    """Keyword or phrase, matched against usernames and display names."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
 
@@ -1194,11 +1194,13 @@ class InstagramAudioReelsReel(BaseModel):
     )
     caption: str | None = Field(default=None, description="Reel caption text.")
     code: str
-    comments: int
+    comments: int = Field(
+        description="Instagram comments on the reel, excluding the Facebook comments of a reel shared to Facebook."
+    )
     created_utc: float | None = Field(
         default=None,
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the reel was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
     )
     display_name: str | None = Field(
         default=None,
@@ -1468,12 +1470,12 @@ class InstagramFollowersData(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     items: list[InstagramFollowersItem] = Field(
-        description="Follower records for the target account. About the first 50, in the order the source returns them, not the account's full follower list - see nextCursor. Populated whenever the provider has data for the entity."
+        description="One page of follower records for the target account, up to 200 depending on the source, in the order the source returns them. See nextCursor for the rest. Populated whenever the provider has data for the entity."
     )
     next_cursor: str | None = Field(
         default=None,
         alias="nextCursor",
-        description="Opaque cursor for the next page of followers, or null/empty when there are no more. Some sources return a single page of about 50 followers and no continuation, so it is empty there. Pass it back as cursor whenever it is non-empty.",
+        description="Opaque cursor for the next page of followers; pass it back as cursor. Null or empty when the source has no more followers to give: usually after one page of about 50 for verified accounts, and sometimes before the count shown on the profile.",
     )
 
 
@@ -1510,12 +1512,12 @@ class InstagramFollowingData(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     items: list[InstagramFollowingItem] = Field(
-        description="Records for the accounts the target user follows. About the first 50, in the order the source returns them, not the user's full following list - see nextCursor. Populated whenever the provider has data for the entity."
+        description="One page of the accounts the target user follows, up to 200 depending on the source, in the order the source returns them. See nextCursor for the rest. Populated whenever the provider has data for the entity."
     )
     next_cursor: str | None = Field(
         default=None,
         alias="nextCursor",
-        description="Opaque cursor for the next page of results, or null/empty when there are no more. Some sources return a single page of about 50 accounts and no continuation, so it is empty there. Pass it back as cursor whenever it is non-empty.",
+        description="Opaque cursor for the next page of results; pass it back as cursor. Null or empty when the source has no more accounts to give, which can be before the count shown on the profile.",
     )
 
 
@@ -1606,7 +1608,8 @@ class InstagramHashtagRecentPostsPost(BaseModel):
         description="Number of items in the carousel. Absent on a single-image post.",
     )
     comments: int | None = Field(
-        default=None, description="Comment count. Usually zero on a post this new."
+        default=None,
+        description="Instagram comments on the post, excluding the Facebook comments of a post shared to Facebook, except from a source whose capabilities.fieldMeanings declares comments as includes_facebook: that source's count also includes them, because its data does not separate them. Usually zero on a post this new.",
     )
     counts_hidden: bool | None = Field(
         default=None,
@@ -1616,7 +1619,7 @@ class InstagramHashtagRecentPostsPost(BaseModel):
     created_utc: float | None = Field(
         default=None,
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="When Instagram says the post was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     display_name: str | None = Field(
         default=None, alias="displayName", description="Display name of the author."
@@ -1744,11 +1747,24 @@ class InstagramHashtagTopPostsPost(BaseModel):
         default=None,
         description="Accounts listed as coauthors of the post. Null when this source does not report it.",
     )
-    comments: int | None = Field(default=None, description="Comment count.")
+    comments: int | None = Field(
+        default=None,
+        description="Instagram comments on the post, excluding the Facebook comments of a post shared to Facebook, except from a source whose capabilities.fieldMeanings declares comments as includes_facebook: that source's count also includes them, because its data does not separate them.",
+    )
+    counts_hidden: bool | None = Field(
+        default=None,
+        alias="countsHidden",
+        description="Whether the author has hidden the like and view counts. Absent or null when the serving source does not report it.",
+    )
     created_utc: float | None = Field(
         default=None,
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the post was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
+    )
+    display_name: str | None = Field(
+        default=None,
+        alias="displayName",
+        description="Display name of the posting account. Absent or null when the serving source does not report it.",
     )
     duration_seconds: float | None = Field(
         default=None,
@@ -1837,6 +1853,11 @@ class InstagramHashtagTopPostsPost(BaseModel):
     url: str = Field(
         description="Canonical permalink to the post. Populated whenever the provider has data for the entity."
     )
+    user_id: str | None = Field(
+        default=None,
+        alias="userId",
+        description="Instagram user id of the posting account. Absent or null when the serving source does not report it.",
+    )
     username: str = Field(
         description="Username of the account that posted. Populated whenever the provider has data for the entity."
     )
@@ -1845,7 +1866,7 @@ class InstagramHashtagTopPostsPost(BaseModel):
     )
     views: int | None = Field(
         default=None,
-        description="Instagram's own play count for the post, without the Facebook plays of a cross-posted reel. This is not the view count Instagram's app shows, which can be much smaller; instagram.post returns that figure as displayedViews. Present on video posts.",
+        description="Instagram's own play count for the post, without the Facebook plays of a cross-posted reel. On a few reels it can be higher than Instagram's own count, because some sources give only a total here; instagram.post returns the exact count as plays. This is not the view count Instagram's app shows, which can be much smaller; instagram.post returns that figure as displayedViews. Present on video posts.",
     )
 
 
@@ -1868,12 +1889,25 @@ class InstagramHashtagTopPostsCoauthor(BaseModel):
 class InstagramHashtagTopPostsMedia(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    duration_seconds: float | None = Field(
+        default=None,
+        alias="durationSeconds",
+        description="Video duration of this item in seconds. Absent or null on photos, or when the serving source does not report it.",
+    )
+    height: int | None = Field(
+        default=None,
+        description="Pixel height of the media item. Absent or null when the serving source does not report it.",
+    )
     type_: str = Field(alias="type", description="One of photo or video.")
     url: str = Field(description="Image URL. For a video this is the cover frame.")
     video_url: str | None = Field(
         default=None,
         alias="videoUrl",
         description="Playable video file URL. Present only for video items.",
+    )
+    width: int | None = Field(
+        default=None,
+        description="Pixel width of the media item. Absent or null when the serving source does not report it.",
     )
 
 
@@ -2107,7 +2141,9 @@ class InstagramLocationPostsPost(BaseModel):
     coauthors: list[InstagramLocationPostsCoauthor] | None = Field(
         default=None, description="Accounts listed as coauthors of the post."
     )
-    comments: int = Field(description="Number of comments on the post.")
+    comments: int = Field(
+        description="Instagram comments on the post, excluding the Facebook comments of a post shared to Facebook, except from a source whose capabilities.fieldMeanings declares comments as includes_facebook: that source's count also includes them, because its data does not separate them."
+    )
     counts_hidden: bool | None = Field(
         default=None,
         alias="countsHidden",
@@ -2115,7 +2151,7 @@ class InstagramLocationPostsPost(BaseModel):
     )
     created_utc: float = Field(
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the post was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
     )
     has_audio: bool | None = Field(
         default=None,
@@ -2293,7 +2329,8 @@ class InstagramPostData(BaseModel):
         description="Accounts listed as coauthors of the post. Null when the serving source does not report it.",
     )
     comments: int | None = Field(
-        default=None, description="Number of comments on the post."
+        default=None,
+        description="Instagram comments on the post, excluding the Facebook comments of a post shared to Facebook.",
     )
     counts_hidden: bool | None = Field(
         default=None,
@@ -2303,7 +2340,7 @@ class InstagramPostData(BaseModel):
     created_utc: float | None = Field(
         default=None,
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the post was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
     )
     display_name: str | None = Field(
         default=None,
@@ -2328,6 +2365,11 @@ class InstagramPostData(BaseModel):
         default=None,
         alias="expiresUtc",
         description="When `hostedUrl` stops working, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Present only when the request set `hostVideo` to true.",
+    )
+    facebook_comments: int | None = Field(
+        default=None,
+        alias="facebookComments",
+        description="Comments on the reel on Facebook when it is cross-posted there. Absent or null when it is not cross-posted to Facebook or the serving source does not report it.",
     )
     facebook_likes: int | None = Field(
         default=None,
@@ -2436,6 +2478,10 @@ class InstagramPostData(BaseModel):
         description="Accounts tagged in the media. Null when the serving source does not report it.",
     )
     type_: str = Field(alias="type")
+    url: str | None = Field(
+        default=None,
+        description="Canonical permalink to the post. Absent or null when the serving source does not report it.",
+    )
     user_id: str | None = Field(
         default=None,
         alias="userId",
@@ -2679,6 +2725,11 @@ class InstagramProfileBioLink(BaseModel):
 class InstagramProfileLatestPost(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    alt_text: str | None = Field(
+        default=None,
+        alias="altText",
+        description="Instagram's generated accessibility description of the media. Absent or null when the serving source does not report it.",
+    )
     audio_id: str | None = Field(
         default=None,
         alias="audioId",
@@ -2699,7 +2750,10 @@ class InstagramProfileLatestPost(BaseModel):
         default=None,
         description="Accounts listed as coauthors of the post. Null when the serving source does not report it.",
     )
-    comments: int | None = None
+    comments: int | None = Field(
+        default=None,
+        description="Instagram comments on the post, excluding the Facebook comments of a post shared to Facebook.",
+    )
     counts_hidden: bool | None = Field(
         default=None,
         alias="countsHidden",
@@ -2708,7 +2762,7 @@ class InstagramProfileLatestPost(BaseModel):
     created_utc: float | None = Field(
         default=None,
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the post was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
     )
     display_name: str | None = Field(
         default=None,
@@ -2788,6 +2842,10 @@ class InstagramProfileLatestPost(BaseModel):
         default=None,
         description="Number of times the post has been reshared, when Instagram reports it. Null when the serving source does not report it.",
     )
+    shortcode: str | None = Field(
+        default=None,
+        description="Instagram's short code of the post, the last part of its url. Absent or null when the serving source does not report it.",
+    )
     sound_author: str | None = Field(
         default=None,
         alias="soundAuthor",
@@ -2847,6 +2905,11 @@ class InstagramProfileCoauthor(BaseModel):
 class InstagramProfileMedia(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    duration_seconds: float | None = Field(
+        default=None,
+        alias="durationSeconds",
+        description="Video duration of this item in seconds. Absent or null on photos, or when the serving source does not report it.",
+    )
     height: int | None = Field(
         default=None,
         description="Pixel height of the media item, when the lane reports it.",
@@ -2878,6 +2941,10 @@ class InstagramProfileTaggedUser(BaseModel):
         description="Instagram's numeric account id, as a string.",
     )
     username: str = Field(description="Instagram username without the leading @.")
+    verified: bool | None = Field(
+        default=None,
+        description="Whether the account carries Instagram's verified badge. Absent or null when the serving source does not report it.",
+    )
 
 
 class InstagramProfileContactData(BaseModel):
@@ -3123,7 +3190,7 @@ class InstagramReelsSearchReel(BaseModel):
     )
     created_utc: float = Field(
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the reel was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
     )
     display_name: str | None = Field(
         default=None, alias="displayName", description="Display name of the author."
@@ -3229,7 +3296,7 @@ class InstagramReelsSearchReel(BaseModel):
     )
     views: int | None = Field(
         default=None,
-        description="Instagram's own play count for the reel, without the Facebook plays of a cross-posted reel. This is not the view count Instagram's app shows, which can be much smaller; instagram.post returns that figure as displayedViews.",
+        description="Instagram's own play count for the reel, without the Facebook plays of a cross-posted reel. On a few reels it can be higher than Instagram's own count, because some sources give only a total here; instagram.post returns the exact count as plays. This is not the view count Instagram's app shows, which can be much smaller; instagram.post returns that figure as displayedViews.",
     )
 
 
@@ -3398,11 +3465,14 @@ class InstagramSearchHashtagPost(BaseModel):
         description="Profile picture URL of the posting account.",
     )
     caption: str = Field(description="Post caption text, including its hashtags.")
-    comments: int | None = Field(default=None, description="Comment count.")
+    comments: int | None = Field(
+        default=None,
+        description="Instagram comments on the post, excluding the Facebook comments of a post shared to Facebook.",
+    )
     created_utc: float | None = Field(
         default=None,
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the post was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
     )
     display_name: str | None = Field(
         default=None,
@@ -3667,7 +3737,7 @@ class InstagramSearchProfilesContactProfile(BaseModel):
         description="Profile picture URL. Populated whenever the provider has data for the entity.",
     )
     bio: str = Field(
-        description="Profile bio text. Populated whenever the provider has data for the entity."
+        description="Profile bio text. Empty when the search did not return it, which is usual at present. Use instagram.profile with the handle."
     )
     country: str | None = Field(
         default=None,
@@ -3687,9 +3757,11 @@ class InstagramSearchProfilesContactProfile(BaseModel):
         description="External link the account lists in its bio.",
     )
     followers: int = Field(
-        description="Follower count, or 0 when Instagram did not report it."
+        description="Follower count. 0 usually means the search did not report it, not that the account has no followers. Use instagram.profile with the handle."
     )
-    following: int = Field(description="Number of accounts this profile follows.")
+    following: int = Field(
+        description="Number of accounts this profile follows. 0 usually means the search did not report it."
+    )
     handle: str = Field(
         description="Instagram username, without the @. Populated whenever the provider has data for the entity."
     )
@@ -4095,7 +4167,9 @@ class InstagramTaggedPostsPost(BaseModel):
         alias="carouselCount",
         description="Number of slides, present on carousel posts only. Null when the serving source does not report it.",
     )
-    comments: int = Field(description="Number of comments on the post.")
+    comments: int = Field(
+        description="Instagram comments on the post, excluding the Facebook comments of a post shared to Facebook."
+    )
     counts_hidden: bool | None = Field(
         default=None,
         alias="countsHidden",
@@ -4103,7 +4177,7 @@ class InstagramTaggedPostsPost(BaseModel):
     )
     created_utc: float = Field(
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the post was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
     )
     display_name: str | None = Field(
         default=None,
@@ -4297,11 +4371,13 @@ class InstagramTrendingReelsReel(BaseModel):
         description="Profile picture URL of the author.",
     )
     caption: str
-    comments: int
+    comments: int = Field(
+        description="Instagram comments on the reel, excluding the Facebook comments of a reel shared to Facebook."
+    )
     created_utc: float | None = Field(
         default=None,
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the reel was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
     )
     handle: str = Field(
         description="Populated whenever the provider has data for the entity."
@@ -4413,6 +4489,11 @@ class InstagramUserPostsData(BaseModel):
 class InstagramUserPostsPost(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    alt_text: str | None = Field(
+        default=None,
+        alias="altText",
+        description="Instagram's generated accessibility description of the media. Absent or null when the serving source does not report it.",
+    )
     audio_id: str | None = Field(
         default=None,
         alias="audioId",
@@ -4435,7 +4516,9 @@ class InstagramUserPostsPost(BaseModel):
         default=None,
         description="Accounts listed as coauthors of the post. Null when the serving source does not report it.",
     )
-    comments: int
+    comments: int = Field(
+        description="Instagram comments on the post, excluding the Facebook comments of a post shared to Facebook."
+    )
     counts_hidden: bool | None = Field(
         default=None,
         alias="countsHidden",
@@ -4443,7 +4526,7 @@ class InstagramUserPostsPost(BaseModel):
     )
     created_utc: float = Field(
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the post was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
     )
     display_name: str | None = Field(
         default=None,
@@ -4525,6 +4608,10 @@ class InstagramUserPostsPost(BaseModel):
         default=None,
         description="Number of times the post has been reshared, when Instagram reports it. Null when the serving source does not report it.",
     )
+    shortcode: str | None = Field(
+        default=None,
+        description="Instagram's short code of the post, the last part of its url. Absent or null when the serving source does not report it.",
+    )
     sound_author: str | None = Field(
         default=None,
         alias="soundAuthor",
@@ -4584,6 +4671,11 @@ class InstagramUserPostsCoauthor(BaseModel):
 class InstagramUserPostsMedia(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    duration_seconds: float | None = Field(
+        default=None,
+        alias="durationSeconds",
+        description="Video duration of this item in seconds. Absent or null on photos, or when the serving source does not report it.",
+    )
     height: int | None = Field(
         default=None,
         description="Pixel height of the media item, when the lane reports it.",
@@ -4615,6 +4707,10 @@ class InstagramUserPostsTaggedUser(BaseModel):
         description="Instagram's numeric account id, as a string.",
     )
     username: str = Field(description="Instagram username without the leading @.")
+    verified: bool | None = Field(
+        default=None,
+        description="Whether the account carries Instagram's verified badge. Absent or null when the serving source does not report it.",
+    )
 
 
 class InstagramUserReelsData(BaseModel):
@@ -4632,6 +4728,11 @@ class InstagramUserReelsData(BaseModel):
 class InstagramUserReelsReel(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    audio_id: str | None = Field(
+        default=None,
+        alias="audioId",
+        description="Instagram audio id of the reel's sound, licensed track or original audio, the audioId instagram.audio_reels takes to list other reels using it. Absent or null when the reel has no sound or the serving source does not report it.",
+    )
     avatar_url: str | None = Field(
         default=None,
         alias="avatarUrl",
@@ -4644,7 +4745,9 @@ class InstagramUserReelsReel(BaseModel):
         default=None,
         description="Accounts listed as coauthors of the post. Null when the serving source does not report it.",
     )
-    comments: int
+    comments: int = Field(
+        description="Instagram comments on the reel, excluding the Facebook comments of a reel shared to Facebook."
+    )
     counts_hidden: bool | None = Field(
         default=None,
         alias="countsHidden",
@@ -4652,7 +4755,7 @@ class InstagramUserReelsReel(BaseModel):
     )
     created_utc: float = Field(
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the reel was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
     )
     display_name: str | None = Field(
         default=None,
@@ -4765,6 +4868,10 @@ class InstagramUserReelsReel(BaseModel):
         alias="taggedUsers",
         description="Accounts tagged in the media. Null when the serving source does not report it.",
     )
+    url: str | None = Field(
+        default=None,
+        description="Canonical permalink to the reel. Absent or null when the serving source does not report it.",
+    )
     user_id: str | None = Field(
         default=None,
         alias="userId",
@@ -4836,6 +4943,10 @@ class InstagramUserReelsTaggedUser(BaseModel):
         description="Instagram's numeric account id, as a string.",
     )
     username: str = Field(description="Instagram username without the leading @.")
+    verified: bool | None = Field(
+        default=None,
+        description="Whether the account carries Instagram's verified badge. Absent or null when the serving source does not report it.",
+    )
 
 
 class InstagramUserReelsLoggedInData(BaseModel):
@@ -4880,7 +4991,7 @@ class InstagramUserReelsLoggedInReel(BaseModel):
     )
     created_utc: float = Field(
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the reel was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
     )
     display_name: str | None = Field(
         default=None,
@@ -5136,7 +5247,7 @@ class InstagramUserRepostsPost(BaseModel):
     )
     created_utc: float = Field(
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the post was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
     )
     facebook_likes: int | None = Field(
         default=None,
@@ -5292,10 +5403,12 @@ class InstagramWebReelsSearchReel(BaseModel):
     caption: str = Field(
         description="Reel caption text. Populated whenever the provider has data for the entity."
     )
-    comments: int = Field(description="Number of comments on the reel.")
+    comments: int = Field(
+        description="Instagram comments on the reel, excluding the Facebook comments of a reel shared to Facebook."
+    )
     created_utc: float = Field(
         alias="createdUtc",
-        description="UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds.",
+        description="When Instagram says the reel was published, as a UTC epoch timestamp in seconds (Unix time). Multiply by 1000 for a JS Date in milliseconds. Instagram holds two dates for some reels, the day the reel first appeared and a later one, and a source can return either.",
     )
     duration_seconds: float | None = Field(
         alias="durationSeconds",
@@ -5571,10 +5684,12 @@ class InstagramNamespace:
     ) -> RunResult[InstagramFollowersData]:
         """Instagram Followers
 
-        List about the first 50 followers of any public Instagram account by
-        username: follower usernames, names, and profile details. Set fullCoverage
-        for more per page (about 80 to 100 in tests), billed per page at a higher
-        price. Instagram caps follower lists, so this never returns the whole list.
+        List the followers of any public Instagram account by username: follower
+        usernames, names, and profile details. Pass nextCursor back as cursor to
+        page through the list. Verified accounts usually return only one page of
+        about 50; set fullCoverage to get more of them (about 80 to 100 in tests),
+        billed per page at a higher price. A long list can end before the count
+        shown on the profile.
 
         Example:
             res = client.instagram.followers(username="nasa")
@@ -5615,9 +5730,9 @@ class InstagramNamespace:
     ) -> RunResult[InstagramFollowingData]:
         """Instagram Following
 
-        List about the first 50 accounts a public Instagram user follows: usernames,
-        names, and profile details. Instagram caps these lists, so this returns one
-        page, not the whole list.
+        List the accounts a public Instagram user follows: usernames, names, and
+        profile details. Pass nextCursor back as cursor to page through the list. A
+        long list can end before the count shown on the profile.
 
         Example:
             res = client.instagram.following(username="nasa")
@@ -5995,7 +6110,7 @@ class InstagramNamespace:
         /tv/ URL or an Instagram CDN media URL you already hold. A video post is
         transcribed exactly like a reel. A photo post comes back found with its
         record and an empty transcript, charged the request price only.
-        Transcription runs on MAI-Transcribe-2, chosen for its accuracy and its
+        Transcription runs on MAI-Transcribe-2.5, chosen for its accuracy and its
         speaker labels. Turn on hostVideo to also get the MP4 on a hosted link that
         plays without an Instagram session. If you only want the text,
         instagram.media_transcript is the cheaper transcript-only option; if you
@@ -6107,7 +6222,7 @@ class InstagramNamespace:
         usernames, names, and profile details.
 
         Example:
-            res = client.instagram.search_followers(query="john", username="milada2788")
+            res = client.instagram.search_followers(query="museum", username="nysmuseums")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_followers", dict(input), options
@@ -6253,9 +6368,10 @@ class InstagramNamespace:
     ) -> RunResult[InstagramSearchProfilesContactData]:
         """Instagram Profile Search with Contact
 
-        Search public Instagram profiles by a bio or caption keyword and get each
-        account's country, the month it joined, and the public email and phone
-        number it lists. Charged per profile that comes back with those details.
+        Search public Instagram profiles by a word in their username or display name
+        and get each account's country, the month it joined, and the public email
+        and phone number it lists. Charged per profile that comes back with those
+        details.
 
         Example:
             res = client.instagram.search_profiles_contact(query="skincare")
@@ -6900,10 +7016,12 @@ class AsyncInstagramNamespace:
     ) -> RunResult[InstagramFollowersData]:
         """Instagram Followers
 
-        List about the first 50 followers of any public Instagram account by
-        username: follower usernames, names, and profile details. Set fullCoverage
-        for more per page (about 80 to 100 in tests), billed per page at a higher
-        price. Instagram caps follower lists, so this never returns the whole list.
+        List the followers of any public Instagram account by username: follower
+        usernames, names, and profile details. Pass nextCursor back as cursor to
+        page through the list. Verified accounts usually return only one page of
+        about 50; set fullCoverage to get more of them (about 80 to 100 in tests),
+        billed per page at a higher price. A long list can end before the count
+        shown on the profile.
 
         Example:
             res = client.instagram.followers(username="nasa")
@@ -6944,9 +7062,9 @@ class AsyncInstagramNamespace:
     ) -> RunResult[InstagramFollowingData]:
         """Instagram Following
 
-        List about the first 50 accounts a public Instagram user follows: usernames,
-        names, and profile details. Instagram caps these lists, so this returns one
-        page, not the whole list.
+        List the accounts a public Instagram user follows: usernames, names, and
+        profile details. Pass nextCursor back as cursor to page through the list. A
+        long list can end before the count shown on the profile.
 
         Example:
             res = client.instagram.following(username="nasa")
@@ -7326,7 +7444,7 @@ class AsyncInstagramNamespace:
         /tv/ URL or an Instagram CDN media URL you already hold. A video post is
         transcribed exactly like a reel. A photo post comes back found with its
         record and an empty transcript, charged the request price only.
-        Transcription runs on MAI-Transcribe-2, chosen for its accuracy and its
+        Transcription runs on MAI-Transcribe-2.5, chosen for its accuracy and its
         speaker labels. Turn on hostVideo to also get the MP4 on a hosted link that
         plays without an Instagram session. If you only want the text,
         instagram.media_transcript is the cheaper transcript-only option; if you
@@ -7438,7 +7556,7 @@ class AsyncInstagramNamespace:
         usernames, names, and profile details.
 
         Example:
-            res = client.instagram.search_followers(query="john", username="milada2788")
+            res = client.instagram.search_followers(query="museum", username="nysmuseums")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "instagram.search_followers", dict(input), options
@@ -7584,9 +7702,10 @@ class AsyncInstagramNamespace:
     ) -> RunResult[InstagramSearchProfilesContactData]:
         """Instagram Profile Search with Contact
 
-        Search public Instagram profiles by a bio or caption keyword and get each
-        account's country, the month it joined, and the public email and phone
-        number it lists. Charged per profile that comes back with those details.
+        Search public Instagram profiles by a word in their username or display name
+        and get each account's country, the month it joined, and the public email
+        and phone number it lists. Charged per profile that comes back with those
+        details.
 
         Example:
             res = client.instagram.search_profiles_contact(query="skincare")

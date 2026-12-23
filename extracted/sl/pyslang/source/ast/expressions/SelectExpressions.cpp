@@ -35,7 +35,12 @@ static const Type& getIndexedType(TTypeProvider& typeProvider, const ASTContext&
                                   const Type& valueType, SourceRange exprRange,
                                   SourceRange valueRange, bool isRangeSelect) {
     const Type& ct = valueType.getCanonicalType();
-    if (ct.isArray()) {
+    if (ct.isUntypedType()) {
+        // Selects of an interconnect net (which can have packed dimensions)
+        // are also untyped; their type comes from what they connect to.
+        return valueType;
+    }
+    else if (ct.isArray()) {
         auto& elemType = *ct.getArrayElementType();
         if (ct.kind == SymbolKind::PackedArrayType && ct.isSigned())
             return elemType.makeUnsigned(typeProvider);
@@ -80,6 +85,38 @@ static void checkForVectoredSelect(const Expression& value, SourceRange range,
     }
 }
 
+// Returns true if the given select operand refers to one of the unpacked
+// dimensions of an array of nets, as opposed to the data type of the nettype.
+static bool isSelectOfNetArray(const Expression& val, const NetSymbol& net) {
+    // Count how many of the net's unpacked dimensions are already consumed by
+    // element selects. Range selects don't consume a dimension.
+    uint32_t depth = 0;
+    for (auto curr = &val;;) {
+        if (curr->kind == ExpressionKind::ElementSelect) {
+            depth++;
+            curr = &curr->as<ElementSelectExpression>().value();
+        }
+        else if (curr->kind == ExpressionKind::RangeSelect) {
+            curr = &curr->as<RangeSelectExpression>().value();
+        }
+        else {
+            break;
+        }
+    }
+
+    // Count the unpacked dimensions of the net array itself, which wrap the
+    // data type of the nettype.
+    auto& dataType = net.netType.getDataType();
+    auto type = &net.getType();
+    uint32_t arrayDims = 0;
+    while (!type->isMatching(dataType) && type->isUnpackedArray()) {
+        arrayDims++;
+        type = type->getArrayElementType();
+    }
+
+    return depth < arrayDims;
+}
+
 template<typename T>
 bool requireLValueHelper(const T& expr, const ASTContext& context, SourceLocation location,
                          bitmask<AssignFlags> flags) {
@@ -95,8 +132,10 @@ bool requireLValueHelper(const T& expr, const ASTContext& context, SourceLocatio
     }
 
     if (auto sym = val.getSymbolReference(); sym && sym->isValue()) {
+        // Selecting a whole net from an array of nets of a user-defined nettype
+        // is fine, but selects into the nettype's data type are not [10.3.2].
         if (auto net = sym->template as_if<NetSymbol>();
-            net && net->netType.netKind == NetType::UserDefined) {
+            net && net->netType.netKind == NetType::UserDefined && !isSelectOfNetArray(val, *net)) {
             context.addDiag(diag::UserDefPartialDriver, expr.sourceRange) << sym->name;
             return false;
         }
@@ -184,7 +223,7 @@ Expression& ElementSelectExpression::fromSyntax(Compilation& compilation, Expres
             }
         }
     }
-    else if (context.flags.has(ASTFlags::NonProcedural)) {
+    else if (context.flags.has(ASTFlags::NonProcedural) && !valueType.isUntypedType()) {
         context.addDiag(diag::DynamicNotProcedural, fullRange);
     }
 
@@ -469,6 +508,11 @@ Expression& RangeSelectExpression::fromSyntax(Compilation& comp, Expression& val
                                              value.sourceRange, true);
     if (elementType.isError())
         return badExpr(comp, result);
+
+    if (elementType.isUntypedType()) {
+        result->type = &elementType;
+        return *result;
+    }
 
     // Selects of vectored nets are disallowed.
     checkForVectoredSelect(value, fullRange, context);
@@ -1085,6 +1129,21 @@ Expression& MemberAccessExpression::fromSyntax(
     selector.name = name;
     selector.dotLocation = syntax.dot.location();
     selector.nameRange = syntax.name.range();
+
+    // A member select on an expression of virtual interface type (such as a call that
+    // returns one) looks up the member in the interface, the same as a select on a
+    // virtual interface variable does.
+    if (lhs.type->isVirtualInterface()) {
+        LookupResult::Selector selectors[] = {selector};
+        LookupResult result;
+        Lookup::selectChild(*lhs.type, lhs.sourceRange, selectors, context, result);
+
+        result.reportDiags(context);
+        if (!result.found)
+            return badExpr(compilation, &lhs);
+
+        return bindLookupResult(compilation, result, invocation, withClause, context, &lhs);
+    }
 
     auto& result = fromSelector(compilation, lhs, selector, invocation, withClause, context,
                                 /* isFromLookupChain */ false, /* isDottedAccess */ false);

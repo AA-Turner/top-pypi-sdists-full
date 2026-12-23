@@ -216,6 +216,7 @@ class TakeoverMixin:
         wait: bool = False,
         is_token_alone: bool = False,
         resolve_rewind: Callable[[], int] | None = None,
+        should_continue_after_last: bool = False,
     ) -> dict:
         """``POST /v1/runs/{id}/reopen`` — flip a dead run back to running.
 
@@ -251,7 +252,15 @@ class TakeoverMixin:
 
         ``is_token_alone`` (D15): this process holds the run's per-run token and no PROBE_RUN_ID from its launcher.
         The server then refuses (409 ``TOKEN_LEFT_OVER``) a run an attempt already ran in; an older server ignores
-        it."""
+        it.
+
+        ``should_continue_after_last`` (D51): continue a completed run after its last step of any kind, nothing hidden
+        (409 while its data is still arriving). An older server drops the field and refuses a completed run, so
+        check ``supports_feature("run_reopen_continue_after_last")`` first. Not with ``wait``, ``keep_epoch`` or a
+        rewind, nor ``expected_write_epoch`` on a completed run (409 ``changed``)."""
+        if should_continue_after_last and (wait or keep_epoch or rewind_to_step is not None):
+            raise errors.ValidationError("should_continue_after_last hides nothing, takes nothing over and starts a "
+                                         "new epoch: drop wait, rewind_to_step and keep_epoch")
         if resolve_rewind is not None and (not wait or rewind_to_step is not None):
             raise errors.ValidationError("resolve_rewind goes with wait=True and no rewind_to_step")
         if wait:
@@ -281,6 +290,8 @@ class TakeoverMixin:
             body: dict = {"session_id": session_id}
             if rewind_to_step is not None:
                 body["rewind_to_step"] = rewind_to_step
+            if should_continue_after_last:
+                body["continue_after_last"] = True
             if keep_epoch:
                 body["keep_epoch"] = True
                 body["expected_write_epoch"] = expected_write_epoch
@@ -367,12 +378,13 @@ class TakeoverMixin:
         run_id = data["id"]
         from .....run.resume.commands import get_fresh_token_command, get_hint_ref
 
+        continue_command = get_fresh_token_command(get_hint_ref(data.get("slug"), run_id))
         chosen = errors.ConflictError(
             f"run {data.get('slug') or run_id} is {status!r} and will not be "
             f"reopened by attach (ended {data.get('ended_at')!r}). Something "
             "chose that ending. If PROBE_RUN_ID is left over from an earlier "
             "job, clear it; to deliberately continue this run, "
-            f"`{get_fresh_token_command(get_hint_ref(data.get('slug'), run_id))}` "
+            f"`{continue_command}` "
             "reopens it and prints the job's PROBE_RUN_ID and PROBE_RUN_EPOCH "
             f"(`--checkpoint latest` restarts it from a checkpoint). {_STALE_SECRET_HINT}"
         )
@@ -386,7 +398,8 @@ class TakeoverMixin:
                 f"run {data.get('slug') or run_id} ended at {ended_at}, past the "
                 f"{self._describe_reopen_window(data)} attach will adopt. "
                 "A run id this old in the environment is far more likely to be "
-                f"stale than intended; clear PROBE_RUN_ID or reopen explicitly. {_STALE_SECRET_HINT}"
+                "stale than intended: clear PROBE_RUN_ID. To deliberately continue this run, "
+                f"`{continue_command}` reopens it and prints what the job needs. {_STALE_SECRET_HINT}"
             )
         if status in self._UNSTARTED_ON_ATTACH:
             # 'created' / 'pending' is not a DEAD run, so /reopen refuses it (its reopenable

@@ -257,48 +257,56 @@ def _holds_no_receipt_work(receipts: Path) -> bool:
 def _is_proven_dead(folder: Path) -> bool:
     """Whether the credential queue ``folder``'s key was refused itself (a 401, or a 403 saying it was revoked or
     expired: `op_shows_dead_credential`), as a pass recorded (`refused_fingerprints`) and a queued write of it shows,
-    in the queue or its receipt namespace (a queue of receipts alone records its refusal there). One read of
-    status.json per namespace for a queue never refused."""
+    in the queue or its receipt namespace (a queue of receipts alone records its refusal there); or its run token
+    ended (`run_token_ended` on a queued write). Reads at most `_DEAD_LOOK_LIMIT` writes per namespace."""
     from probe.sdk.delivery.ops.ops import DELIVERY_NAMESPACE
 
     return any(_has_dead_key(namespace) for namespace in (folder, folder / DELIVERY_NAMESPACE))
 
 
 def _has_dead_key(namespace: Path) -> bool:
-    """`_is_proven_dead` for one namespace of a credential queue: its status.json and its first queued writes."""
+    """`_is_proven_dead` for one namespace of a credential queue: its status.json and its first queued writes. An ended
+    run token never works again (Probe only moves a run's token generation forward), so a write marked with it needs
+    no refusal on record: `probe outbox retry` cleared that, and this key would send the write straight back."""
+    from probe.sdk.delivery.ops.ops import RUN_TOKEN_ENDED_KEY
     from probe.sdk.delivery.outbox.drain.adoption import op_shows_dead_credential
-    from probe.sdk.delivery.status_fields import StatusField
 
-    try:
-        status = json.loads((namespace / "status.json").read_text())
-    except (OSError, ValueError):
-        return False
-    if not isinstance(status, dict) or not (
-        status.get(StatusField.REFUSED_FINGERPRINTS) or status.get(StatusField.AUTH_BLOCKED_SINCE)
-    ):
-        return False
+    was_refused = _was_refused(namespace)
     try:
         names = sorted(name for name in os.listdir(namespace / "ops") if name.endswith(".json"))
     except OSError:
         return False
     for name in names[:_DEAD_LOOK_LIMIT]:
         try:
-            if op_shows_dead_credential(json.loads((namespace / "ops" / name).read_text())):
-                return True
+            op = json.loads((namespace / "ops" / name).read_text())
         except (OSError, ValueError):
             continue
+        if isinstance(op, dict) and (op.get(RUN_TOKEN_ENDED_KEY) or (was_refused and op_shows_dead_credential(op))):
+            return True
     return False
 
 
-def _get_stored_tokens() -> set | None:
+def _was_refused(namespace: Path) -> bool:
+    """Whether ``namespace``'s status.json records a refused credential."""
+    from probe.sdk.delivery.status_fields import StatusField
+
+    try:
+        status = json.loads((namespace / "status.json").read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(status, dict) and bool(
+        status.get(StatusField.REFUSED_FINGERPRINTS) or status.get(StatusField.AUTH_BLOCKED_SINCE))
+
+
+def _get_stored_tokens(*, is_strict: bool = False) -> set | None:
     """Every token a login stored on this computer holds (each context's): a kept key never copies one, so none
-    outlives its `probe logout`. None when the config cannot be read."""
+    outlives its `probe logout`. None when the config cannot be read (``is_strict``: a corrupt one too, else empty)."""
     from probe.sdk.settings.settings import (
         CONTEXTS_KEY, INGEST_TOKEN_KEY, MCP_TOKEN_KEY, SERVICE_TOKEN_KEY, TOKEN_KEY, load_file,
     )
 
     try:
-        contexts = load_file().get(CONTEXTS_KEY)
+        contexts = load_file(strict=is_strict).get(CONTEXTS_KEY)
     except Exception:  # noqa: BLE001 -- an unreadable config: `keep_key_while_queued` keeps no key
         return None
     from probe.foundation.machine_slot import MACHINES_KEY
@@ -388,6 +396,34 @@ def use_kept_key(journal: Any) -> Iterator[bool]:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
+
+
+def has_possible_key(queue_dir: str | Path, op: dict) -> bool:
+    """Whether a key saved on this machine may still send ``op``, queued in ``queue_dir``: its credential queue's kept
+    one, usable or not, or any stored login's with its fingerprint. True when that cannot be told: a caller giving a
+    write up needs a sure no."""
+    from probe.foundation.durable.home_look import run_home_look
+    from probe.sdk.delivery.ops.ops import CREDENTIAL_NAMESPACE
+    from probe.sdk.delivery.outbox.drain.credentials import credential_fingerprint, op_credential
+    from probe.sdk.settings.settings import config_path
+
+    wanted, _ = op_credential(op)
+    if not wanted:
+        return True
+    own = KeptKey.find(queue_dir)
+    root = Path(queue_dir) if own is None else own.folder.parent.parent
+    for folder in {root / CREDENTIAL_NAMESPACE / wanted, *([] if own is None else [own.folder])}:
+        try:
+            os.lstat(folder / KEY_FILE)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            pass
+        return True
+    # On the home's helper: a home that does not answer says nothing.
+    tokens = run_home_look(lambda: _get_stored_tokens(is_strict=True), None, config_path().parent)
+    return tokens is None or any(
+        wanted in (credential_fingerprint(token, None), credential_fingerprint(None, token)) for token in tokens)
 
 
 def list_kept_key_queues(root: str | Path) -> list[Path]:

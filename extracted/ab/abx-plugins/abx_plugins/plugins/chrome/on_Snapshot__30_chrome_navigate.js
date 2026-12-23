@@ -79,18 +79,18 @@ function parseHttpDate(value) {
   return format < 0 ? NaN : Date.parse(format === 2 ? `${value} GMT` : value);
 }
 
-function retryDelayMs(headers) {
+function retryDelayMs(headers, now) {
   const value = String(headers["retry-after"] || "").trim();
-  if (/^\d+$/.test(value)) return Math.max(1000, Number(value) * 1000);
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
   // Date.parse accepts strings such as "1.5" as calendar dates, but those are
   // not HTTP dates or valid delay-seconds. Malformed hints use the default.
   const retryAt = parseHttpDate(value);
   if (Number.isFinite(retryAt)) {
     const serverDate = parseHttpDate(headers.date || "");
     // Do not retry early when the local clock is ahead of the server's clock.
-    return Math.max(1000, retryAt - Date.now(), Number.isFinite(serverDate) ? retryAt - serverDate : 0);
+    return Math.max(0, retryAt - now, Number.isFinite(serverDate) ? retryAt - serverDate : 0);
   }
-  return TRANSIENT_RETRY_DELAY_MS;
+  return null;
 }
 
 // Cloudflare Turnstile interstitials answer the real URL with a challenge page
@@ -229,6 +229,7 @@ async function navigate(url) {
   let challenge = null;
   let attempts = 0;
   let retryAfterMs = null;
+  let retryAt = null;
   const navStartTime = Date.now();
 
   try {
@@ -283,6 +284,7 @@ async function navigate(url) {
       if (requestId === mainRequestId) {
         mainDocumentResponse = {
           loaderId,
+          received: Date.now(),
           status: response.status,
           headers: Object.fromEntries(Object.entries(response.headers || {}).map(([name, value]) => [name.toLowerCase(), value])),
         };
@@ -357,7 +359,15 @@ async function navigate(url) {
       if (status !== 429 && status !== 503) break;
       // Do not resubmit a form, or turn an access challenge into retry traffic.
       if (mainRequestMethod !== "GET" || challenge) break;
-      retryAfterMs = retryDelayMs(responseHeaders);
+      const received = mainDocumentResponse.received;
+      const delay = retryDelayMs(responseHeaders, received);
+      retryAfterMs = Math.max(1000, delay ?? TRANSIENT_RETRY_DELAY_MS);
+      // ArchiveBox can release this tab and queue another attempt. Use the
+      // response clock so a slow document doesn't add a second cooldown.
+      if (delay !== null && getEnv("ABX_RUNTIME") === "archivebox" && received + delay + 2000 < Date.parse("9999-12-31T00:00:00Z")) {
+        retryAt = new Date(received + delay + 2000).toISOString();
+        break;
+      }
       if (attempts >= MAX_NAVIGATION_ATTEMPTS) {
         error = `HTTP ${status}: stopped after one delayed retry`;
         break;
@@ -407,11 +417,22 @@ async function navigate(url) {
         // must still settle, and an initial download still fails navigation.
         const documentResponse = (mainDocumentResponse || mainRequestAborted) ? lastDocument : null;
         const { frameTree: currentTree } = await network.send("Page.getFrameTree");
-        const state = await page.evaluate(() => ({
-          url: location.href,
-          readyState: document.readyState,
-          contentType: document.contentType,
-        })).catch(() => null);
+        if (currentTree.frame.unreachableUrl || currentTree.frame.url.startsWith("chrome-error:")) {
+          throw new Error("Navigation committed an unreachable error page");
+        }
+        const state = await page.evaluate(() => {
+          // Chrome schedules an immediate meta refresh after load. Even a
+          // complete document can still be the redirect page at this point.
+          const refresh = document.querySelector('meta[http-equiv="refresh" i]');
+          const target = refresh?.content.match(/^\s*0+(?:\.0*)?\s*[;,]\s*(?:url\s*=\s*)?["']?(.+?)["']?\s*$/i)?.[1];
+          const next = target && URL.parse(target, document.baseURI);
+          return {
+            url: location.href,
+            readyState: document.readyState,
+            contentType: document.contentType,
+            redirecting: next && /^https?:$/.test(next.protocol) && next.href !== location.href,
+          };
+        }).catch(() => null);
         // history.back() can restore this tab's initial about:blank after
         // the HTTP document loads. That committed loader has no network
         // response to wait for. A pending HTTP replacement clears
@@ -422,7 +443,7 @@ async function navigate(url) {
             state.readyState === "complete") {
           throw new Error("Navigation returned to about:blank");
         }
-        if (requestId === mainRequestId && readyStates.includes(state?.readyState) &&
+        if (requestId === mainRequestId && readyStates.includes(state?.readyState) && (!state.redirecting || mainRequestAborted) &&
             (!requestId || (documentResponse && documentResponse.loaderId === currentTree.frame.loaderId))) {
           return { ...state, status: documentResponse?.status || null };
         }
@@ -443,7 +464,7 @@ async function navigate(url) {
 
     browser.disconnect();
 
-    return { success: !error, error, finalUrl, status, waitUntil, elapsed, challenge, contentType, attempts, retryAfterMs };
+    return { success: !error, error, finalUrl, status, waitUntil, elapsed, challenge, contentType, attempts, retryAfterMs, retryAt };
   } catch (e) {
     // Chrome can abort Page.navigate before Puppeteer receives the close
     // event. Check the original session before reporting a surviving page:
@@ -531,7 +552,11 @@ async function main() {
   }
 
   // Output clean JSONL (no RESULT_JSON= prefix)
-  emitArchiveResultRecord(status, output || error || "");
+  emitArchiveResultRecord(status, output || error || "",
+    result.retryAt && [429, 503].includes(result.status)
+      ? { output_json: { status: result.status, retry_at: result.retryAt } }
+      : {}
+  );
 
   process.exit(status === "succeeded" ? 0 : 1);
 }

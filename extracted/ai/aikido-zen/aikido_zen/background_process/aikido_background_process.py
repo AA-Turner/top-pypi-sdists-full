@@ -10,7 +10,7 @@ import sched
 import traceback
 import sys
 import platform
-from threading import Thread
+from threading import Event, Thread
 from queue import Queue
 from aikido_zen.helpers.get_agent_session_id import set_agent_session_id
 from aikido_zen.helpers.logging import logger
@@ -21,16 +21,35 @@ from aikido_zen.helpers.check_env_for_blocking import check_env_for_blocking
 from aikido_zen.helpers.token import get_token_from_env
 from aikido_zen.background_process.api.http_api import ReportingApiHTTP
 from aikido_zen.helpers.urls.get_api_url import get_api_url
-from .commands import process_incoming_command
+from .commands import process_incoming_command, subscribe_config
 
 EMPTY_QUEUE_INTERVAL = 5  # 5 seconds
 
 
+class ReportingScheduler:
+    """Wake the reporting thread when the SSE listener queues a config update."""
+
+    def __init__(self):
+        self._wakeup = Event()
+        self.scheduler = sched.scheduler(delayfunc=self._wait)
+
+    def enter(self, *args, **kwargs):
+        event = self.scheduler.enter(*args, **kwargs)
+        self._wakeup.set()
+        return event
+
+    def run(self):
+        self.scheduler.run()
+
+    def _wait(self, seconds):
+        self._wakeup.wait(seconds)
+        self._wakeup.clear()
+
+
 class AikidoBackgroundProcess:
     """
-    Aikido's background process consists of 2 threads :
-    - (main) Listening thread which listens on an IPC socket for incoming data
-    - (spawned) reporting thread which collects IPC data and send it to a CloudConnectionManager
+    The IPC listener hands subscriptions to their own writers so a slow worker
+    cannot block other commands or cloud reporting.
     """
 
     def __init__(self, address, key, session_id):
@@ -53,26 +72,25 @@ class AikidoBackgroundProcess:
         add_exit_handlers()
 
         while True:
-            with listener.accept() as conn:
-                try:
-                    data = json.loads(conn.recv_bytes())
-                    logger.debug("Incoming IPC command: %s", data[0])
-                    process_incoming_command(
-                        connection_manager=self.connection_manager,
-                        obj=data,
-                        conn=conn,
-                        queue=self.queue,
-                    )
-                except Exception as e:
-                    logger.error("Exception occurred in server thread : %s", e)
-                    logger.debug("Trace \n %s", traceback.format_exc())
+            conn = listener.accept()
+            try:
+                data = json.loads(conn.recv_bytes())
+                logger.debug("Incoming IPC command: %s", data[0])
+                if data[0] == subscribe_config.IDENTIFIER:
+                    self.connection_manager.subscriptions.subscribe(conn)
+                    continue
+                process_incoming_command(
+                    self.connection_manager, data, conn, self.queue
+                )
+            except Exception as e:
+                logger.error("Exception occurred in server thread : %s", e)
+                logger.debug("Trace \n %s", traceback.format_exc())
+            conn.close()
 
     def reporting_thread(self):
         """Reporting thread"""
         logger.debug("Started reporting thread")
-        event_scheduler = sched.scheduler(
-            time.monotonic, time.sleep
-        )  # Create an event scheduler
+        event_scheduler = ReportingScheduler()
 
         api = ReportingApiHTTP(reporting_url=get_api_url())
         # We need to pass along the scheduler so that the heartbeat also gets sent

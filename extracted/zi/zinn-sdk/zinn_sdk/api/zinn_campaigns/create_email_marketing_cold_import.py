@@ -112,7 +112,9 @@ def sync_detailed(
     `country` column or else the country-code domain, business addresses, the organisation's suppression
     list and the platform complaint list, then MX). Read `GET imports/{id}` for progress and the verdict
     of every refused row. At most `max_import_rows` rows per request: send a bigger file as several
-    imports. `404` (`refusal.campaigns.gone`) when the caller has no acting organisation.
+    imports. Callable from the public API with a per-organisation API key that holds
+    `email_marketing.manage`; the attestation is then recorded as `api_key:<prefix>`. `404`
+    (`refusal.campaigns.gone`) when the caller has no acting organisation.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -154,7 +156,9 @@ def sync(
     `country` column or else the country-code domain, business addresses, the organisation's suppression
     list and the platform complaint list, then MX). Read `GET imports/{id}` for progress and the verdict
     of every refused row. At most `max_import_rows` rows per request: send a bigger file as several
-    imports. `404` (`refusal.campaigns.gone`) when the caller has no acting organisation.
+    imports. Callable from the public API with a per-organisation API key that holds
+    `email_marketing.manage`; the attestation is then recorded as `api_key:<prefix>`. `404`
+    (`refusal.campaigns.gone`) when the caller has no acting organisation.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -191,7 +195,9 @@ async def asyncio_detailed(
     `country` column or else the country-code domain, business addresses, the organisation's suppression
     list and the platform complaint list, then MX). Read `GET imports/{id}` for progress and the verdict
     of every refused row. At most `max_import_rows` rows per request: send a bigger file as several
-    imports. `404` (`refusal.campaigns.gone`) when the caller has no acting organisation.
+    imports. Callable from the public API with a per-organisation API key that holds
+    `email_marketing.manage`; the attestation is then recorded as `api_key:<prefix>`. `404`
+    (`refusal.campaigns.gone`) when the caller has no acting organisation.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:
@@ -231,7 +237,9 @@ async def asyncio(
     `country` column or else the country-code domain, business addresses, the organisation's suppression
     list and the platform complaint list, then MX). Read `GET imports/{id}` for progress and the verdict
     of every refused row. At most `max_import_rows` rows per request: send a bigger file as several
-    imports. `404` (`refusal.campaigns.gone`) when the caller has no acting organisation.
+    imports. Callable from the public API with a per-organisation API key that holds
+    `email_marketing.manage`; the attestation is then recorded as `api_key:<prefix>`. `404`
+    (`refusal.campaigns.gone`) when the caller has no acting organisation.
 
     Args:
         org_id (UUID | Unset): UUIDv7 identifier — sortable by creation time. Example:

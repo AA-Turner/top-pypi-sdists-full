@@ -114,8 +114,9 @@ TOOLS = {
     'owner_memory': ('read', "Look up the owner's memory: what they said (their rules, their hours, who handles what - each with the subject "
                              "it is kept under), the facts about their people, and what was learned from what they did that they confirmed. "
                              "`about`: one person (a name or address) narrows it to them. What bears on this task is in your brief already. "
+                             "`changes` alone: the last N updates of LEARNED.md, within 30 days. "
                              "Read-only: a fact they tell you is kept with `remember`.",
-                     _S({'about': _STR}), ('GET', '/api/agent/memory')),
+                     _S({'about': _STR, 'changes': {'type': 'integer', 'minimum': 1, 'maximum': 100}}), ('GET', '/api/agent/memory')),
     # WHAT THE OWNER TELLS ONE AGENT, EVERY READER KNOWS (the owner, 2026-11-14: "if the user tells you something, they should not have to say
     # it again"): kept in his words in the memory's store of what he said (memory.remember), in use at once for triage, every agent and the
     # Assistant, and never drawn
@@ -153,7 +154,7 @@ TOOLS = {
              _S({'title': _STR, 'id': {**_STR, 'description': 'shown again under it, redrawn in place'},
                  **__import__('taskuary.viewspec', fromlist=['x']).element_fields(),
                  'elements': __import__('taskuary.viewspec', fromlist=['x']).elements_schema(),
-                 'state': {'type': 'object', 'description': 'values controls move ({"$expr": "a * 2"})'},
+                 'state': {'type': 'object', 'description': 'values controls move ({"$expr": "a * 2"}); a select\'s column filters the rows'},
                  'files': {'type': 'array', 'description': 'full paths, or {path, title}'}}),
              ('GET', '/api/tasks/1')),
     # ...and A PICTURE, drawn by the owner's image model (images.pick: an image card, or an AI card whose models include one) - the one road to
@@ -344,6 +345,7 @@ TOOLS = {
                     'only': {'type': 'boolean', 'description': 'email reply to a group: true - the reply target and any `cc` only; false - everyone on it (Reply all). A group reply names one.'},
                     'from': {'type': 'string', 'description': 'email: a connected mailbox'},
                     'guessed': {'type': 'array', 'items': _STR, 'description': 'addresses you guessed'},
+                    'poll': {'type': 'object', 'description': 'linkedin: a native poll, no media - question, options (2-4), duration'},
                     'networks': {'type': 'array', 'items': {'type': 'object', 'properties': {'network': {'type': 'string', 'enum': list(NETWORKS)}}},
                                  'description': 'One post across destinations. Share text and media at the top level. Each {network} gets a tab and separate approval. Override text, media, subreddit or title only to adapt the same story. Propose unrelated posts in separate calls.'},
                     'media': {'type': 'string', 'description': 'post: a picture or video by path, wherever you may read it'}, 'link': _STR,
@@ -1229,6 +1231,13 @@ def raised_says(store, out, rids=()) -> str:
 # NOT stopped, since what it does may yet land - so it is said as running, never as not done, and the way to see what came of it
 import contextvars as _cv
 SID = _cv.ContextVar('tool_sid', default='')     # ...the session a call runs for, where its road names it
+
+
+def _browser_sid(tid):
+    from . import workerstate
+    return SID.get() or (getattr(workerstate._live(int(tid)), 'sid', '') if tid else '') or ''
+
+
 DEADLINE_ANY = 120.0
 DEADLINE = {'browser': 150.0, 'ask_stronger': 360.0, 'request_review': 360.0, 'run_system': 300.0, 'set_up_meeting': 180.0}
 def within(go, secs: float):
@@ -1947,6 +1956,8 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
                       next='other words, or search_messages and the web' + (' - or his Connect on that card' if gap else ''))
     if name == 'owner_memory':
         from . import memory
+        if a.get('changes') is not None:
+            return _out(memory.agent_changes(store, tid, a['changes'], str(a.get('about') or '')))
         return _out(memory.lookup(store, str(a.get('about') or ''), target=f'task:{tid}'))
     if name == 'calendar':
         from .calendar import reachable, read as cal_read
@@ -1986,6 +1997,9 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
                                      NOT_LISTED) if x)
     if name == 'guide':
         from . import guides
+        if str(a.get('topic') or '').strip().lower() == 'browser':
+            from . import browserview
+            return _out(browserview.guide(_browser_sid(tid)))
         # ...a how-to it does not have is a lookup that found nothing, never a refusal (the Codex walk, 2026-12-06: end_turn listed `guide
         # "post"` as "refused in this turn and not done since")
         try: return _out(guides.read(a.get('topic')))
@@ -2125,10 +2139,11 @@ def _call(store, tid: int, name: str, args: dict, doors: dict, skip=()) -> str:
     if name == 'withdraw_draft': return _j(doors['withdraw'](tid, str(a.get('why') or ''), str(a.get('card') or '')))
     if name == 'browser':
         from . import webtools
-        out = webtools.browse(store, tid, {k: v for k, v in a.items() if k != TOOK}, SID.get() or None)
+        sid = _browser_sid(tid)
+        out = webtools.browse(store, tid, {k: v for k, v in a.items() if k != TOOK}, sid or None)
         # ...and whether its page is on his screen, as his view draws it now (browserview.pane) - a fact of every answer, never a claim of the tool's
         from . import browserview
-        out = '\n'.join(x for x in (out, browserview.stands(store, tid, SID.get() or '')) if x)
+        out = '\n'.join(x for x in (out, browserview.stands(store, tid, sid), browserview.download_info(sid)) if x)
         return f'{out}\n({a[TOOK]}.)' if a.get(TOOK) else out
     if name == 'hand_over':
         from . import browserview

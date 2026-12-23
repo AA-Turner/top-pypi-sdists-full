@@ -492,14 +492,27 @@ def _make_namespace(client: api_client.ApiClient, endpoint: str) -> dict[str, An
         """List deployments as a table (Docker ``ps``-style)."""
         commands.top.cmd_ps(client, _args(status=status, limit=limit))
 
+    def checkout(program: str) -> dict[str, Any]:
+        """Check out the latest accepted program source locally."""
+        from . import git_source
+
+        return git_source.checkout(client, program)
+
     def deploy(
         source: str,
         entrypoint: str = "program",
         source_root: str | None = None,
         include: list[str] | None = None,
         program: str | None = None,
-    ) -> Deployment:
-        """Deploy authored Python from a file or ``"-"`` for stdin.
+        *,
+        frontend: bool = False,
+        dry_run: bool = False,
+        yes: bool = False,
+    ) -> Deployment | dict[str, Any]:
+        """Deploy a program directory, a Python file or ``"-"`` for stdin.
+
+        A directory returns the Git review or publication record. Pass
+        ``dry_run=True`` to review it without sharing history.
 
         ``program`` is the program name of the deployment. The platform makes the
         program the first time your organization uses the program name. A fresh
@@ -511,6 +524,19 @@ def _make_namespace(client: api_client.ApiClient, endpoint: str) -> dict[str, An
         """
         from .. import authored, deployment
 
+        if source and Path(source).expanduser().is_dir():
+            from . import git_source
+
+            if entrypoint != "program" or source_root or include:
+                raise api_client.CliError("Directory deploys use the settings and files in the reviewed Git tree.")
+            result = git_source.deploy(
+                client, Path(source).expanduser(), program, frontend=frontend, dry_run=dry_run, yes=yes
+            )
+            if not dry_run:
+                deps.refresh()
+            return result
+        if frontend or dry_run or yes:
+            raise api_client.CliError("frontend, dry_run and yes require a program directory.")
         program_name = commands.top._program_args(_args(program_name=program), "deploy")
         if source in ("-", None):
             prepared = authored.prepare_stdin(
@@ -626,6 +652,7 @@ def _make_namespace(client: api_client.ApiClient, endpoint: str) -> dict[str, An
     namespace: dict[str, object] = {
         "deps": deps,
         "ps": ps,
+        "checkout": checkout,
         "deploy": deploy,
         "whoami": whoami,
         "tips_off": tips_off,

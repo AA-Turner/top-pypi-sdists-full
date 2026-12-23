@@ -71,6 +71,11 @@ DEFAULT_LOG_FILTERS: Dict[str, str] = {
     # Agents and the orchestrator quoting the incident they are working on
     "mission_echo": (r"LOKI_TELEMETRY-|INC-CNN-|Error Signature|Detected Bottlenecks|mission_board|sub_objective"
                      r"|Operator instruction"),
+    # A call that was cut off or never reached the other end, as happens while that is being replaced
+    "interrupted": (r"(?i)connect(ion)?\s?(error|refused|reset|closed|failed|call failed|attempts failed|timeout)"
+                    r"|failed to connect|can.?t (reach|connect)|cannot connect|unreachable|refused|broken pipe|timed? ?out"
+                    r"|disconnected|connection.{0,30}(closed|lost|terminated)|service (unavailable|restart)"
+                    r"|\b50[234]\b|bad gateway|shutting down|no route to host|unexpected eof"),
     # A dependency's lines that can explain a caller's error at the same second
     "dependency_error": r"(?i)error|fatal|panic|refused|timeout|terminat|reset|unavailable|too many|shutting down",
 }
@@ -79,6 +84,33 @@ DEFAULT_LOG_FILTERS: Dict[str, str] = {
 class LogSettings(BaseModel):
     source: str = "loki"  # where workloads' logs are read from; names a reader in guardianhub.clients.log_reader
     filters: Dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_LOG_FILTERS))
+
+
+# Where rollouts are read (guardianhub.clients.rollouts): Prometheus queries over kube-state-metrics, $placeholders.
+# Another cluster's names for the same facts go in GH_ROLLOUTS__QUERIES (JSON; merged over these by name).
+DEFAULT_ROLLOUT_QUERIES: Dict[str, str] = {
+    # the pods' addresses behind a Service lately (a pod being replaced has none at that moment): label ip
+    "addresses": 'max by (ip) (last_over_time(kube_endpoint_address{namespace="$namespace", endpoint="$service"}[2h]))',
+    # the Service that has a cluster IP: labels namespace, service
+    "cluster_ip": 'max by (namespace, service) (last_over_time(kube_service_info{cluster_ip="$ip"}[10m]))',
+    # the ReplicaSet of the pods that had these addresses: labels namespace, created_by_name
+    "pods": ('max by (namespace, created_by_name) (last_over_time(kube_pod_info{created_by_kind="ReplicaSet", '
+             'pod_ip=~"$ips"}[2h]))'),
+    # when each version of a deployment was made (a rollout or a requested restart makes one): value = epoch seconds
+    "created": 'max by (replicaset) (last_over_time(kube_replicaset_created{namespace="$namespace", '
+               'replicaset=~"$workload-[a-z0-9]+"}[$window]))',
+    # how many replicas are not available
+    "unavailable": 'max(kube_deployment_status_replicas_unavailable{namespace="$namespace", deployment="$workload"})',
+}
+
+
+class RolloutSettings(BaseModel):
+    enabled: bool = True
+    url: str = "http://kube-prometheus-kube-prome-prometheus.monitoring.svc.cluster.local:9090"  # endpoints.PROMETHEUS_URL wins
+    queries: Dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_ROLLOUT_QUERIES))
+    max_minutes: float = 15     # a rollout that takes longer excuses nothing: it is a fault itself
+    grace_s: float = 45         # the old pod's last calls end after the new one is ready
+    after_minutes: float = 20   # an error that starts within this time after a rollout may come from the new version
 
 
 class ServiceInfo(BaseModel):
@@ -240,6 +272,7 @@ class CoreSettings(BaseSettings):
     db: DBSettings = Field(default_factory=DBSettings)
     redis: RedisSettings = Field(default_factory=RedisSettings)
     logs: LogSettings = Field(default_factory=LogSettings)
+    rollouts: RolloutSettings = Field(default_factory=RolloutSettings)
 
     @model_validator(mode="before")
     @classmethod

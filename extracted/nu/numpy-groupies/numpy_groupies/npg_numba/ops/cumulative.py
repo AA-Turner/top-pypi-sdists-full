@@ -1,9 +1,6 @@
-"""Cumulative (N-to-N) operations: every input position gets an output.
-
-``running`` accumulates per group, ``record`` copies it to the output position
-of the value that just arrived - one pass in input order, hence order-sensitive
-(unlike the reductions).
-"""
+"""Cumulative (N-to-N) operations: ``running`` accumulates per group and
+``build_kernel`` writes it to the position of the value that arrived
+(range-checked into a narrower integer dtype); order-sensitive."""
 
 from typing import NamedTuple
 
@@ -11,20 +8,29 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
+from numpy_groupies.npg_numba.arithmetic import multiply
 from numpy_groupies.npg_numba.kernel.build import build_kernel
 from numpy_groupies.npg_numba.kernel.rules import rule_same, rule_widen_int
 from numpy_groupies.npg_numba.ordering import is_less
 
 
 class CumulativeState(NamedTuple):
-    """``running`` accumulates per group, ``out`` records it at every input position."""
+    """``running``: the accumulator per group (aux dtype); ``out``: its value
+    at every input position (out dtype); ``pending``: the groups without a
+    value yet.
+
+    The first value of a group is stored as is: a running extreme has no
+    seed, and 1 is no identity of the complex product (``(1+0j)*(inf+infj)``
+    is ``nan+nanj``).  The nan forms keep a group pending through its nans.
+    """
 
     running: npt.NDArray[np.number]
     out: npt.NDArray[np.number]
+    pending: npt.NDArray[np.bool_]
 
 
 def _cumsum_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -32,8 +38,13 @@ def _cumsum_init(
     fill_value: float,
     forced_fill: float,
 ) -> CumulativeState:
-    # every position of out is written in the same pass that fills running
-    return CumulativeState(np.zeros(size, out_dtype), np.full(n_input, fill_value, out_dtype))
+    # starts at -0.0, the identity of the addition (keeps the sign of a
+    # zero), so no pending flag is needed
+    return CumulativeState(
+        -np.zeros(n_groups, aux_dtype),
+        np.full(n_input, fill_value, out_dtype),
+        np.zeros(0, np.bool_),
+    )
 
 
 def _cumsum_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
@@ -41,18 +52,14 @@ def _cumsum_update(st: CumulativeState, ri: int, i: int, val: float, fill_value:
 
 
 def _cumsum_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    # select-form twin of _cumsum_update - a nan leaves the running value
-    # unchanged, the position still records it; integer input has no nan and
-    # keeps the plain path (a literal 0 would unify uint64 and int64 into float64)
+    # select form: a nan counts as 0, as in nancumsum; no literal 0 for
+    # integers (it would unify uint64 and int64 into float64); the 0 of the
+    # type of the value, see reductions._sum_update_nan
     if isinstance(val, (float, complex, np.float32, np.complex64)):
-        st.running[ri] += val if val == val else 0.0
+        st.running[ri] += val if val == val else type(val)(0)
     else:
         # integer and bool input have no nan, see _sum_update_nan
         st.running[ri] += val
-
-
-def _cumsum_record(st: CumulativeState, ri: int, i: int) -> None:
-    st.out[i] = st.running[ri]
 
 
 cumsum_k = build_kernel(
@@ -60,7 +67,6 @@ cumsum_k = build_kernel(
     init=_cumsum_init,
     update=_cumsum_update,
     update_nan=_cumsum_update_nan,
-    record=_cumsum_record,
     rule=rule_widen_int,
     fill_default=0,
     nton=True,
@@ -69,7 +75,7 @@ cumsum_k = build_kernel(
 
 
 def _cumprod_init(
-    size: int,
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
@@ -77,23 +83,41 @@ def _cumprod_init(
     fill_value: float,
     forced_fill: float,
 ) -> CumulativeState:
-    return CumulativeState(np.ones(size, out_dtype), np.full(n_input, fill_value, out_dtype))
+    # the rows of the nan form before the first value of a group hold the 1
+    return CumulativeState(
+        np.ones(n_groups, aux_dtype), np.full(n_input, fill_value, out_dtype), np.ones(n_groups, np.bool_)
+    )
 
 
 def _cumprod_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    st.running[ri] *= val
-
-
-def _cumprod_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    if isinstance(val, (float, complex, np.float32, np.complex64)):
-        st.running[ri] *= val if val == val else 1.0
+    cur = st.running[ri]
+    if isinstance(cur, (complex, np.complex64)):
+        # complex: the first value is stored as is (1 is no identity: it
+        # loses -0 and turns inf into nan); select form, since the pending
+        # flag of many small groups mispredicts
+        first = st.pending[ri]
+        st.pending[ri] = False
+        product = multiply(cur, val)
+        st.running[ri] = val if first else product
     else:
-        # integer and bool input have no nan, see _sum_update_nan
+        # real: 1 times a value is that value
         st.running[ri] *= val
 
 
-def _cumprod_record(st: CumulativeState, ri: int, i: int) -> None:
-    st.out[i] = st.running[ri]
+def _cumprod_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+    # a nan is in no product: it leaves the product and the group pending
+    cur = st.running[ri]
+    if isinstance(cur, (complex, np.complex64)):
+        valid = val == val
+        first = st.pending[ri]
+        st.pending[ri] = first & (val != val)
+        product = multiply(cur, val)
+        st.running[ri] = (val if first else product) if valid else cur
+    elif isinstance(val, (float, np.float32)):
+        st.running[ri] *= val if val == val else type(val)(1)
+    else:
+        # integer and bool input have no nan, see _sum_update_nan
+        st.running[ri] *= val
 
 
 cumprod_k = build_kernel(
@@ -101,7 +125,6 @@ cumprod_k = build_kernel(
     init=_cumprod_init,
     update=_cumprod_update,
     update_nan=_cumprod_update_nan,
-    record=_cumprod_record,
     rule=rule_widen_int,
     fill_default=0,
     nton=True,
@@ -109,73 +132,48 @@ cumprod_k = build_kernel(
 )
 
 
-class CumExtremaState(NamedTuple):
-    """The running extrema: ``running`` the best value seen so far per group,
-    ``out`` its record at every input position, ``pending`` the groups that have
-    not seen a value yet (their first value always wins, a nan poisons the
-    group).  Flat, not extending ``CumulativeState`` - numba cannot type
-    inherited NamedTuples."""
-
-    running: npt.NDArray[np.number]
-    out: npt.NDArray[np.number]
-    pending: npt.NDArray[np.bool_]
-
-
-def _cummax_init(
-    size: int,
+def _running_extreme_init(
+    n_groups: int,
     n_input: int,
     out_dtype: np.dtype,
     aux_dtype: np.dtype,
     in_dtype: np.dtype,
     fill_value: float,
     forced_fill: float,
-) -> CumExtremaState:
-    return CumExtremaState(
-        np.full(size, fill_value, out_dtype),
+) -> CumulativeState:
+    return CumulativeState(
+        np.full(n_groups, fill_value, aux_dtype),
         np.full(n_input, fill_value, out_dtype),
-        np.ones(size, np.bool_),
+        np.ones(n_groups, np.bool_),
     )
 
 
-def _cummax_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    # select-form on purpose, see reductions._max_update
+def _cummax_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+    # select form (see reductions._max_update); a NaT poisons the rest of the
+    # group, so best needs ``cur == cur``; no short circuit: a branch a fifth
+    # of the values take mispredicts
     first = st.pending[ri]
     st.pending[ri] = False
     cur = st.running[ri]
-    # the comparison is resolved into a local before the select expression -
-    # reaching it as a call defeats the branchless form (2.5ms vs 0.8ms per 500k)
     best = is_less(cur, val)
-    # temporal input: a NaT poisons the rest of its group (numpy carries it
-    # through the running maximum) - the comparison alone would order NaT as
-    # the smallest tick and let the next value win; a NaT is the value not
-    # equal to itself
-    # no short circuit: python's or is a branch, and a branch a fifth of the
-    # values take mispredicts (temporal NaTs sit at random places)
     st.running[ri] = val if (first | (val != val) | (best & (cur == cur))) else cur
 
 
-def _cummax_update_nan(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    # select-form twin of _cummax_update - nans neither win nor clear pending
+def _cummax_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+    # nans neither win nor clear pending
     valid = val == val
     first = st.pending[ri]
     st.pending[ri] = first & (val != val)
     cur = st.running[ri]
-    # the comparison is resolved into a local before the select expression -
-    # reaching it as a call defeats the branchless form (2.5ms vs 0.8ms per 500k)
     best = is_less(cur, val)
     st.running[ri] = val if (valid & (first | best)) else cur
 
 
-def _cummax_record(st: CumExtremaState, ri: int, i: int) -> None:
-    st.out[i] = st.running[ri]
-
-
 cummax_k = build_kernel(
     "cummax",
-    init=_cummax_init,
+    init=_running_extreme_init,
     update=_cummax_update,
     update_nan=_cummax_update_nan,
-    record=_cummax_record,
     rule=rule_same,
     fill_default=0,
     nton=True,
@@ -183,57 +181,32 @@ cummax_k = build_kernel(
 )
 
 
-def _cummin_init(
-    size: int,
-    n_input: int,
-    out_dtype: np.dtype,
-    aux_dtype: np.dtype,
-    in_dtype: np.dtype,
-    fill_value: float,
-    forced_fill: float,
-) -> CumExtremaState:
-    return CumExtremaState(
-        np.full(size, fill_value, out_dtype),
-        np.full(n_input, fill_value, out_dtype),
-        np.ones(size, np.bool_),
-    )
-
-
-def _cummin_update(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
-    # select-form on purpose, see reductions._min_update
+def _cummin_update(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+    # select form, see reductions._max_update; a NaT, the smallest tick,
+    # keeps its group without a guard.  Unlike cummax the short circuit stays:
+    # without it this kernel is a third slower (3.0 against 2.0 ms per
+    # million values)
     first = st.pending[ri]
     st.pending[ri] = False
     cur = st.running[ri]
-    # the comparison is resolved into a local before the select expression -
-    # reaching it as a call defeats the branchless form (2.5ms vs 0.8ms per 500k)
     best = is_less(val, cur)
-    # the short circuit stays: without it this kernel is a third slower
-    # (2.0ms vs 3.0ms per million values) - it saves the comparison branch of
-    # a value that does not win the group
     st.running[ri] = val if (first or val != val or best) else cur
 
 
-def _cummin_update_nan(st: CumExtremaState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
+def _cummin_update_nan(st: CumulativeState, ri: int, i: int, val: float, fill_value: float, extra: ExtraSlot) -> None:
     valid = val == val
     first = st.pending[ri]
     st.pending[ri] = first & (val != val)
     cur = st.running[ri]
-    # the comparison is resolved into a local before the select expression -
-    # reaching it as a call defeats the branchless form (2.5ms vs 0.8ms per 500k)
     best = is_less(val, cur)
     st.running[ri] = val if (valid & (first | best)) else cur
 
 
-def _cummin_record(st: CumExtremaState, ri: int, i: int) -> None:
-    st.out[i] = st.running[ri]
-
-
 cummin_k = build_kernel(
     "cummin",
-    init=_cummin_init,
+    init=_running_extreme_init,
     update=_cummin_update,
     update_nan=_cummin_update_nan,
-    record=_cummin_record,
     rule=rule_same,
     fill_default=0,
     nton=True,
@@ -241,8 +214,6 @@ cummin_k = build_kernel(
 )
 
 
-# the kernels of the module by the name of their function: the table the
-# backend is put together from
 KERNELS = {
     "cumsum": cumsum_k,
     "cumprod": cumprod_k,

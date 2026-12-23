@@ -2314,6 +2314,20 @@ def _process_class(
         for name in cls.__annotations__
     )
     for f in tuple(cls_fields):
+        if f.immutable and (f.primary or f.is_feature_time):
+            feature_kind = "primary key" if f.primary else "feature time"
+            error_builder.add_diagnostic(
+                message=(
+                    f"Feature '{f.fqn}' is a {feature_kind} and cannot be marked immutable. "
+                    "Remove `immutable=True` from its declaration."
+                ),
+                label=f"immutable {feature_kind}",
+                range=error_builder.property_value_kwarg_range(f.attribute_name, kwarg="immutable")
+                or error_builder.property_range(f.attribute_name),
+                raise_error=ValueError,
+                code="165",
+            )
+
         if singleton and f.primary and f.name != "__chalk_singleton_id__":
             error_builder.add_diagnostic(
                 message=(

@@ -3,7 +3,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenRefreshView, TokenBlacklistView
 
-from .serializers.session import SessionBoundRefreshSerializer
+from .serializers.session import SessionBlacklistSerializer, SessionBoundRefreshSerializer, SignOutOthersSerializer
 from .views import OTPViewSet, PasswordLoginView
 from .views.oauth import (
     LINK_VIEWS,
@@ -51,11 +51,24 @@ class CustomTokenBlacklistView(TokenBlacklistView):
     other devices refresh their own tokens and reconnect, this one stays out.
     """
 
+    serializer_class = SessionBlacklistSerializer
+
     def post(self, request, *args, **kwargs):
         response = super().post(request, *args, **kwargs)
         if response.status_code == 200:
             _announce_logout(request.data.get("refresh"))
         return response
+
+
+@extend_schema(tags=["cfg_accounts_auth"])
+class SignOutOthersView(TokenRefreshView):
+    """Sign out on every other device.
+
+    Takes this device's refresh token and answers with a new pair for it. Every other refresh and access token of the person,
+    connected MCP clients and, for staff, admin sessions end. API keys stay.
+    """
+
+    serializer_class = SignOutOthersSerializer
 
 
 def _announce_logout(raw) -> None:
@@ -78,6 +91,7 @@ token_patterns = [
     path('', PasswordLoginView.as_view(), name='token_obtain_pair'),
     path('refresh/', CustomTokenRefreshView.as_view(), name='token_refresh'),
     path('blacklist/', CustomTokenBlacklistView.as_view(), name='token_blacklist'),
+    path('sign-out-others/', SignOutOthersView.as_view(), name='token_sign_out_others'),
 ]
 
 # Profile-related URLs

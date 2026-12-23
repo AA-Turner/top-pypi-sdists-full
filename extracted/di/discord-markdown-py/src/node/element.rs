@@ -3,7 +3,7 @@ use std::{borrow::Cow, mem::take};
 use derive_where::derive_where;
 
 use crate::{
-	lossless::{LinkKind, QuoteKind},
+	lossless::QuoteKind,
 	range::{Content, delim::Delim},
 	span::{Span, Spanned},
 };
@@ -27,7 +27,7 @@ pub enum Element<'data, S: Span> {
 	Emoji(Emoji<'data>),
 	Timestamp(Timestamp),
 	Mention(Mention),
-	Link(LinkKind, Link<S, Element<'data, S>>),
+	Link(Link<S, Element<'data, S>>),
 	Code(Cow<'data, str>),
 	CodeBlock(CodeBlock<'data>),
 	Text(Cow<'data, str>),
@@ -57,12 +57,9 @@ impl<S: Span> Element<'_, S> {
 			Self::Code(code) => code.clone().into_owned(),
 			Self::CodeBlock(CodeBlock { content, .. }) => content.clone(),
 			Self::Emoji(Emoji::Unicode(code_point)) => code_point.to_string(),
-			Self::Link(
-				_,
-				Link {
-					text: None, url, ..
-				},
-			) => url.to_string(),
+			Self::Link(Link {
+				text: None, url, ..
+			}) => url.to_string(),
 			Self::Mention(mention) => mention.to_string(),
 			Self::Text(text) => text.clone().into_owned(),
 			Self::Delim(_)
@@ -74,7 +71,7 @@ impl<S: Span> Element<'_, S> {
 			| Self::Subtext(_)
 			| Self::Empty
 			| Self::Emoji(Emoji::Custom(_))
-			| Self::Link(_, Link { text: Some(_), .. }) => return None,
+			| Self::Link(Link { text: Some(_), .. }) => return None,
 		})
 	}
 

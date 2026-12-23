@@ -12,7 +12,15 @@ from __future__ import annotations
 
 from typing import Any, Generic, Literal, TypeVar, cast
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializeAsAny,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
 from typing_extensions import TypedDict
 
 from ._errors import AnyAPIError, ResultNotFoundError
@@ -147,6 +155,11 @@ def _reject_unretained_output(data: Any) -> Any:
     return data
 
 
+def _is_summary(output: object) -> bool:
+    """Whether ``output`` is the outline a ``summary: true`` call answers with."""
+    return isinstance(output, dict) and "_summary" in output
+
+
 class RunResult(BaseModel, Generic[T]):
     """The normalized run envelope returned by ``POST /v1/run/{slug}``.
 
@@ -166,11 +179,18 @@ class RunResult(BaseModel, Generic[T]):
     ``items`` is REQUIRED: the gateway sends it on every success envelope (its Go
     struct tag carries no ``omitempty``), including a metadata-only replay and the
     free re-read of a cached result.
+
+    With ``options={"summary": True}`` the gateway answers with an outline in place
+    of the found-data wrapper, and ``output`` is that plain dict, as sent:
+    ``{"_summary": {...}}``. :func:`unwrap` returns it.
     """
 
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
-    output: OutputFound[T] | OutputNotFound = Field(discriminator="found")
+    # SerializeAsAny: an outline is written out as the plain dict it is.
+    output: SerializeAsAny[OutputFound[T] | OutputNotFound] = Field(
+        discriminator="found"
+    )
     provider: Literal["AnyAPI"]
     cost_usd: float = Field(alias="costUsd")
     items: int
@@ -183,6 +203,12 @@ class RunResult(BaseModel, Generic[T]):
     @classmethod
     def _guard_unretained_output(cls, data: Any) -> Any:
         return _reject_unretained_output(data)
+
+    @field_validator("output", mode="wrap")
+    @classmethod
+    def _keep_summary(cls, value: Any, parse: ValidatorFunctionWrapHandler) -> Any:
+        # An outline has no ``found`` to choose a branch by.
+        return value if _is_summary(value) else parse(value)
 
 
 class RequestSnapshot(BaseModel, Generic[T]):
@@ -232,7 +258,8 @@ def unwrap(result: RunResult[T] | BareRunResult[T]) -> T:
 
     For a found-data ``RunResult`` this narrows ``Output[T]`` to ``T`` and raises
     when ``found`` is false. For a ``BareRunResult`` the output IS the data, so it
-    is returned directly.
+    is returned directly. The outline of a ``summary: true`` call is returned as the
+    dict it is.
 
     Either shape raises :class:`AnyAPIError` when ``output`` is None: an idempotent
     replay can outlive its stored payload, and the caller must never receive None
@@ -250,6 +277,8 @@ def unwrap(result: RunResult[T] | BareRunResult[T]) -> T:
         raise AnyAPIError(_OUTPUT_NOT_RETAINED, status=200)
     if isinstance(result, BareRunResult):
         return result.output
+    if _is_summary(payload):
+        return cast("T", payload)
     output = result.output
     if isinstance(output, OutputFound):
         return output.data
@@ -278,7 +307,9 @@ class RequestOptions(TypedDict, total=False):
     """Per-call response shaping and transport overrides (SPEC 3.7).
 
     ``fields``, ``max_items``, and ``summary`` shape the response and do NOT
-    change cost. ``timeout`` overrides the client per-request timeout (seconds).
+    change cost. ``summary`` returns an outline instead of the data (see
+    :class:`RunResult`) and wins over the other two.
+    ``timeout`` overrides the client per-request timeout (seconds).
     ``max_retries`` overrides the client retry cap for this call.
     ``max_in_progress_wait`` overrides the client's whole-call budget (seconds)
     for waiting out a 409 ``idempotency_in_progress``; 0 surfaces that 409

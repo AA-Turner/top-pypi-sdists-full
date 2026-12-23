@@ -21,7 +21,7 @@ from . import mailfiles
 from .mailfiles import att_row as _att_row, att_type as _att_type, attachment_path as _attachment_path, served_type
 from . import store as store_mod
 from .store import SQLiteStore, by_sentence, is_goal, request_reads, task_ref
-from .ingest import ingest_message, split_message, task_from_message
+from .ingest import ingest_message, kept_closed, split_message, task_from_message
 from .reports import (PLANNED, REGISTRY, note_app_up, pair, ran as system_ran, render_report, resolve_cfg, run_due_reports, run_one)
 from . import agents as hub_agents
 from . import workstreams as hub_ws
@@ -2090,6 +2090,7 @@ def _run_kind(op: dict, background: BackgroundTasks):
     if kind == 'review.reject': return decide(tid, DecideBody(verb='reject'))
     if kind == 'hub.publish':
         from . import handbook
+        _require_hub_enabled()
         return handbook.post(store, str(p.get('title') or ''), str(p.get('body') or ''), str(p.get('topic') or ''),
                              str(p.get('kind') or 'new_idea'), 'assistant', None, clip=True, why_earned=str(p.get('why_earned') or ''))
     if kind == 'task.watch':
@@ -2337,6 +2338,7 @@ def _run_kind(op: dict, background: BackgroundTasks):
     if kind == 'deleted.restore': return deleted_restore(int(op['target']))
     if kind in ('hub.comment', 'hub.vote'):
         from . import handbook as hub
+        _require_hub_enabled()
         lid = int(op['target'])
         if not store.lore_get(lid): raise HTTPException(404, 'no such entry')
         if kind == 'hub.vote': return hub.vote(store, lid, 1 if p.get('up', True) else -1, ACTOR)
@@ -3350,13 +3352,14 @@ def waiting_now(task_id: int):
     return {'ok': bool(out.get('delivered')), **out, **({} if out.get('delivered') else {'why': out.get('why') or 'the agent could not take it this moment - it goes in when its step ends'})}
 
 class ViaBrowserBody(BaseModel):
+    shown: dict | None = None
     final_text: str | None = None
     fields: dict | None = None       # the lines he changed on the card (a title), as the press carries them: connectorcatalog.owner_edits
 @app.post('/api/reviews/{rid}/via-browser')
 def post_via_browser(rid: int, body: ViaBrowserBody):
     "A post card's Post via the browser: proposals.via_browser - with the card's view as it now stands (card.view)."
     from . import card, chatlog, proposals
-    out = proposals.via_browser(store, rid, body.final_text, ACTOR, body.fields)
+    out = proposals.via_browser(store, rid, body.final_text, ACTOR, body.fields, shown=body.shown)
     if isinstance(out, dict) and (rv := store.get_review(rid)): out['view'] = card.view(store, rv); out['row'] = chatlog.pressed_row(store, rv, out['view'])
     return out
 
@@ -5022,11 +5025,13 @@ def open_reply(mid: int, body: OpenReplyBody = None):
     # ...nor did a person send a machine's notice (the owner, 2026-11-10: "reply by itself makes no sense on github")
     from .categories import automated
     from . import concierge, general
+    # ...but HIS OWN BOX on an FYI is his to send whoever wrote it (concierge.own_box) - and on one kept on a closed task it is a letter, never that
+    # task opened again
+    body = body or OpenReplyBody()
+    if body.write and body.own: return _own_reply(m, body.text)
     if automated(m): raise HTTPException(422, concierge.cannot({'mid': mid, 'title': m.get('Subject') or 'this message'}, 'reply', store))
     # THE OWNER'S OWN MAIL A PROMISE WAS MADE IN is answered on the promise's task (store.promised_in)
     promise = store.promise_task(mid) if (m.get('Status') == 'context' or m.get('Direction') == 'out') else None
-    body = body or OpenReplyBody()
-    if body.write and body.own and not (promise or m.get('TaskId')): return _own_reply(m, body.text)
     if not body.write: return _ask_reply(m, mid, promise, body)
     with store.one_write():
         tid = promise['TaskId'] if promise else m.get('TaskId') or task_from_message(store, mid, ACTOR, 'general')
@@ -5063,7 +5068,9 @@ def _own_reply(m: dict, text: str | None) -> dict:
     from . import verdicts
     env = outbound.reply_envelope(store, m) or {}
     # ...a chat line with no address is answered on its conversation: its To is the person who wrote it, never a blank
-    shown = {'to': env.get('to') or [x for x in (m.get('FromEmail') or m.get('FromName'),) if x], 'cc': env.get('cc') or [], 'subject': outbound.re_subject(m.get('Subject') or ''), 'taskId': None}
+    from .categories import automated
+    shown = {'to': env.get('to') or [x for x in (m.get('FromEmail') or m.get('FromName'),) if x], 'cc': env.get('cc') or [], 'subject': outbound.re_subject(m.get('Subject') or ''), 'taskId': None,
+             **({'note': 'An automated sender wrote this - your reply may not be read.'} if automated(m) else {})}
     if not (text := str(text or '').strip()): return shown
     rid = store.add_review({'MessageId': m['MessageId'], 'Kind': 'draft', 'Status': 'pending', 'Reason': 'your own reply'})
     if env: store.set_review_envelope(rid, env)
@@ -5698,7 +5705,14 @@ def mine_message(mid: int, body: MineBody = None, background: BackgroundTasks = 
     # A message that ALREADY has a task short-circuits task_from_message, so "this one is mine"
     # on anything triage had already opened changed nothing and taught nothing - it claimed the
     # task and left the kind exactly as the verdict it was overturning (the audit, 2026-09-11).
-    tid = m.get('TaskId') or task_from_message(store, mid, ACTOR, want, ACTOR)
+    # ...and an FYI kept on a CLOSED task is a task of its own: claiming the closed one said "on your list" with nothing on it (2026-12-22)
+    # A concurrent press may already have moved it. Decide and link in the same transaction.
+    with store.one_write():
+        current = store.get_message(mid)
+        if not current: raise HTTPException(404, 'message not found')
+        anew = kept_closed(store, current)
+        # ...a task it already has changes kind by _reclassify alone, the road that teaches what the button does (2026-12-22)
+        tid = current['TaskId'] if current.get('TaskId') and not anew else task_from_message(store, mid, ACTOR, want, ACTOR, anew=anew)
     _reclassify(tid, want, background)
     from . import selfclose
     selfclose.claim(store, tid, ACTOR)
@@ -6042,7 +6056,8 @@ def press_review(st, rid: int, body: DecideBody):
     if body.approve_system:
         if body.verb != 'approve' or body.always or not body.shown or body.fields or body.final_text or demo.enabled():
             raise HTTPException(409, 'Show the current system and command before approving')
-        from . import systemaccess
+    # Approve once carries the same displayed commands as a reusable approval.
+    if body.approve_system or (body.verb == 'approve' and body.shown_steps):
         selected = {rid: body.shown}
         for step in body.steps or []:
             if step == rid: continue
@@ -6050,8 +6065,10 @@ def press_review(st, rid: int, body: DecideBody):
             if not drawn or unlike_shown(st.get_review(step), drawn, 'approve', st):
                 raise HTTPException(409, 'One of the steps changed')
             selected[step] = drawn
-        with systemaccess.choice(selected):
-            return press_review(st, rid, body.model_copy(update={'approve_system': False}))
+        if body.approve_system:
+            from . import systemaccess
+            with systemaccess.choice(selected):
+                return press_review(st, rid, body.model_copy(update={'approve_system': False, 'shown_steps': {}}))
     if body.steps:
         from . import shellgate
         if body.verb not in ('approve', 'reject'): raise HTTPException(422, 'held steps are approved or dismissed')
@@ -6325,9 +6342,22 @@ from functools import partial
 _HOOK_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix='cli-hook')
 
 
-# A permit can wait days for the owner, so it gets its OWN threads: on anyio's shared pool of 40, forty waiting strangers
-# would starve every other sync route.
-_PERMIT_POOL = ThreadPoolExecutor(max_workers=64, thread_name_prefix='permit')
+# A permit can wait days for the owner, so EACH WAIT HAS A THREAD OF ITS OWN, never a place in a pool: on anyio's shared 40, forty waiting
+# strangers would starve every other sync route, and on a pool of 64 the next agent's call behind 64 waiting cards never ran, its card never
+# raised and nothing said (2026-12-22, the shape clipool's six had). A waiting thread costs a stack; how many agents work is ingest.has_room's
+class _Waits:
+    "An executor (submit) with no limit: a daemon thread for each call, gone when it ends."
+    def submit(self, f, *a, **k):
+        from concurrent.futures import Future
+        fut = Future()
+        def run():
+            if not fut.set_running_or_notify_cancel(): return
+            try: out = f(*a, **k)
+            except BaseException as e: fut.set_exception(e)
+            else: fut.set_result(out)
+        threading.Thread(target=run, daemon=True, name='permit').start()
+        return fut
+_PERMIT_POOL = _Waits()
 # ...AND THE GATE JUDGES ON THREADS NO WAIT CAN TAKE (red team round 6: waits parked on the one pool filled it, the gate's judging queued
 # behind them until the hook's curl gave up - and the command ran). A wait parks on the permits' threads, at most PARK_MAX to a task; a
 # judging runs on the gate's, and one with no answer in time is a refusal, never a let-through (_judged)
@@ -6339,10 +6369,7 @@ PARK_MAX = 8
 _PARKED, _PARKED_LOCK = {}, threading.Lock()
 
 def _close_permits():
-    "Shutdown: a fresh pool takes the permits' place (one process may start the app again - tests do); each held one lets go at STOP (presswait.hold)."
-    global _PERMIT_POOL
-    _PERMIT_POOL.shutdown(wait=False, cancel_futures=True)
-    _PERMIT_POOL = ThreadPoolExecutor(max_workers=64, thread_name_prefix='permit')
+    "Shutdown: each held one lets go at STOP (presswait.hold); the count starts again (one process may start the app again - tests do)."
     with _PARKED_LOCK: _PARKED.clear()
 
 async def _parked(tid: int, go, full):
@@ -6416,8 +6443,14 @@ def _hub_actor(request: Request, claimed: str | None = None) -> str:
     if guard.scope_of(cfg['server'], request.headers) != guard.AGENT: return ACTOR
     return _session_actor(request, request.headers.get('X-Taskuary-Agent') or claimed)
 
+def _require_hub_enabled():
+    from . import handbook as hub
+    if not hub.enabled(store):
+        raise HTTPException(403, hub.OFF)
+
 def _require_hub_write(request: Request):
     from . import guard, scopes
+    _require_hub_enabled()
     if guard.scope_of(cfg['server'], request.headers) != guard.AGENT: return
     _as_stranger(request)
     conn = store.get_connector_by_type('handbook')
@@ -6479,6 +6512,8 @@ def hub_pack_in(body: HubPackBody, request: Request):
     import base64, binascii
     from . import hubpack
     _owner_only(request, "a Hub pack is the owner's to bring in")
+    if body.save:
+        _require_hub_enabled()
     try: data = base64.b64decode(re.sub(r'^data:[^,]*,', '', body.file.data.strip()), validate=True)
     except (binascii.Error, ValueError): raise HTTPException(422, 'the picked file was not valid base64')
     try:
@@ -6522,8 +6557,6 @@ def hub_post(body: HubPostBody, request: Request):
     for exactly that reason. Only AGENTS are measured against it - the owner writing on the Hub
     tab is the person the ladder exists to protect, not a caller to check."""
     from . import guard, handbook as hub
-    if not hub.enabled(store):
-        raise HTTPException(403, hub.OFF)
     _require_hub_write(request)
     if guard.scope_of(cfg['server'], request.headers) == guard.AGENT and len((body.why_earned or '').strip()) < 20:
         raise HTTPException(422, 'agent Hub posts need why_earned: the concrete investigation or reasoning that earned the post')
@@ -6535,8 +6568,8 @@ def hub_post(body: HubPostBody, request: Request):
 @app.post('/api/handbook/{lid}/restore')
 def hub_restore(lid: int, request: Request):
     """Back on the Hub - a removed entry that turned out to be right after all."""
-    if not store.lore_get(lid): raise HTTPException(404, 'no such entry')
     _require_hub_write(request)
+    if not store.lore_get(lid): raise HTTPException(404, 'no such entry')
     _hub_reader(request, lid)
     actor = _hub_actor(request)
     from . import recentlydeleted
@@ -6548,8 +6581,8 @@ def hub_restore(lid: int, request: Request):
 def hub_comment(lid: int, body: HubCommentBody, request: Request):
     """A comment is how a post gets corrected without being erased. An agent that finds an entry
     wrong says so here, and the next reader sees both."""
-    if not store.lore_get(lid): raise HTTPException(404, 'no such entry')
     _require_hub_write(request)
+    if not store.lore_get(lid): raise HTTPException(404, 'no such entry')
     _hub_reader(request, lid)
     text = ' '.join((body.body or '').split())[:4000]
     if not text: raise HTTPException(422, 'say something')
@@ -6573,8 +6606,8 @@ def hub_vote(lid: int, request: Request, up: bool = True, by: str = None):
 def hub_retire(lid: int, request: Request):
     """No longer true. Retired, not deleted: a Hub that silently loses entries is one you
     cannot tell the difference between right and empty in."""
-    if not store.lore_get(lid): raise HTTPException(404, 'no such entry')
     _require_hub_write(request)
+    if not store.lore_get(lid): raise HTTPException(404, 'no such entry')
     _hub_reader(request, lid)
     actor = _hub_actor(request)
     # ...and listed under Recently deleted beside the Hub's own removed shelf (the owner, 2026-11-02): Restore there, or "bring back
@@ -6731,12 +6764,17 @@ def agent_message(mid: str, request: Request, task_id: int):
     return m
 
 @app.get('/api/agent/memory')
-def agent_memory(request: Request, task_id: int, about: str = ''):
+def agent_memory(request: Request, task_id: int, about: str = '', changes: int | None = None):
     """`taskuary --memory [WHO]` (and the owner_memory tool): the owner's memory, looked up on demand (memory.lookup) - what bears on the
     task rides in its brief already. Never on a stranger's task: what the owner is like is not a stranger's to read."""
     from . import memory
     _owner_history(request, task_id)
-    text = memory.lookup(store, about, target=f'task:{task_id}')
+    if changes is not None:
+        from .redact import scrub
+        try: text = scrub(memory.agent_changes(store, task_id, changes, about))
+        except ValueError as e: raise HTTPException(422, str(e))
+    else:
+        text = memory.lookup(store, about, target=f'task:{task_id}')
     return {'text': text, 'says': text}
 
 # data is base64: the CLI reads the file, the server never opens a path it is handed - or `attachment`, a file on the task's own mail by its id
@@ -8866,6 +8904,7 @@ def deleted_restore(did: int):
     """Undo and Restore alike: what the Remove took, put back as it was."""
     from . import recentlydeleted
     try: out = recentlydeleted.restore(store, cfg, did)
+    except recentlydeleted.HubDisabled as e: raise HTTPException(403, str(e))
     except recentlydeleted.Gone as e: raise HTTPException(404, str(e))
     except recentlydeleted.Taken as e: raise HTTPException(409, str(e))
     store.audit('deleted', did, 'restored', ACTOR, detail=out)
@@ -9269,20 +9308,20 @@ def _video_card(cid: int):
 def video_tool_state(cid: int):
     "An agent tool card's state (remotemcp.state, videotools.state): which CLI has its MCP server, whether its skill is on disk, what is missing."
     vt, t = _video_card(cid)
-    return vt.state(store, t)
+    return vt.state(store, t, cid=cid)
 
 @app.post('/api/connectors/{cid}/tool')
 def video_tool_add(cid: int):
     "The card's Add / Install press - the owner's only (guard.DENIED): registers the server in the CLIs here and installs the skill."
     vt, t = _video_card(cid)
-    try: return vt.add(store, t, ACTOR)
+    try: return vt.add(store, t, ACTOR, cid=cid)
     except RuntimeError as e: raise HTTPException(422, str(e))
 
 @app.post('/api/connectors/{cid}/tool/sign-in')
 def video_tool_sign_in(cid: int):
     "The card's Sign in press - the owner's only (guard.DENIED): Taskuary, for every agent, and each CLI with the server sign in to it in the browser (remotemcp.sign_in)."
     vt, t = _video_card(cid)
-    try: return vt.sign_in(store, t, ACTOR, server=cfg['server'])
+    try: return vt.sign_in(store, t, ACTOR, server=cfg['server'], cid=cid)
     except RuntimeError as e: raise HTTPException(422, str(e))
 
 @app.post('/api/connectors/{cid}/test')

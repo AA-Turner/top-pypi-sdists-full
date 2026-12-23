@@ -1,37 +1,20 @@
-"""Mock matching: which recorded span occurrence serves which replayed call.
-
-Matching is a strategy with two responsibilities and one shared state shape:
-
-- ``build_index(root)`` turns the original trace's span tree into a lookup
-  the strategy understands (stored on the replay context as ``mock_tree``).
-- ``claim(replay_ctx, ...)`` is called once per replayed child-span
-  invocation and returns ``(call_index, entry)``: the occurrence index this
-  invocation owns (``None`` when nothing is claimable) and the recorded
-  entry to serve (``None`` on a miss). A claim MUST happen for every
-  invocation sharing a ``(trace_function_key, span_name)`` pair, mocked or
-  not, so later occurrences keep lining up.
-
-``PositionalMatcher`` is the only strategy today: recorded occurrences are
-numbered in original span-start order, replayed calls claim indexes in
-arrival order, and inputs are ignored. ``raw_args``/``raw_kwargs`` are part
-of the ``claim`` interface anyway so an input-aware strategy can slot in
-without touching call sites; this strategy does not read them.
-
-TODO(ankur): when a second strategy exists (input-fingerprint-first matching
-for concurrent same-name calls), promote MATCHER to a per-replay choice
-(a ``replay(match=...)`` kwarg over a small registry/factory). Deliberately
-not built while there is one strategy: keep this module the only place that
-knows how matching works, so the move is mechanical.
-"""
-
 from __future__ import annotations
 
+import asyncio
+import json
 import threading
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
+
+from bitfab.serialize import to_json_safe
 
 VariantChain = tuple[tuple[str, str], ...]
 
 KEY_PART_SEPARATOR = "\x1f"
+RAW_ARGUMENTS = "raw_arguments"
+ENCLOSING_TRACE_PARAMETERS = frozenset({"_arguments", "_args"})
+MAX_PARALLEL_INPUT_READS = 8
 
 
 def counter_key(
@@ -64,34 +47,53 @@ def _recorded_variant(node: dict[str, Any]) -> str | None:
     return variant if isinstance(variant, str) and variant else None
 
 
-class PositionalMatcher:
-    """Order-of-occurrence matching, per ``(trace_function_key, span_name)``."""
+def model_arguments(arguments: Any) -> Any:
+    if (
+        isinstance(arguments, dict)
+        and list(arguments) == [RAW_ARGUMENTS]
+        and isinstance(arguments[RAW_ARGUMENTS], dict)
+    ):
+        return arguments[RAW_ARGUMENTS]
+    return arguments
 
+
+def _recorded_model_arguments(recorded: Any) -> Any:
+    if isinstance(recorded, dict) and len(recorded) == 1:
+        ((name, value),) = recorded.items()
+        if name in ENCLOSING_TRACE_PARAMETERS and isinstance(value, dict):
+            return value
+    return recorded
+
+
+def _with_whole_floats_as_ints(value: Any) -> Any:
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {key: _with_whole_floats_as_ints(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_with_whole_floats_as_ints(item) for item in value]
+    return value
+
+
+def comparable_arguments(arguments: Any) -> str:
+    plain = _with_whole_floats_as_ints(to_json_safe(model_arguments(arguments)))
+    return json.dumps(plain, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def answers_from_recording(replay_ctx: dict[str, Any], mock_on_replay: bool) -> bool:
+    strategy = replay_ctx.get("mock_strategy")
+    return (
+        strategy == "all"
+        or (strategy == "marked" and mock_on_replay)
+        or bool(replay_ctx.get("mock_overrides"))
+    )
+
+
+class SpanMatcher:
     def __init__(self) -> None:
         self._lock = threading.Lock()
 
     def build_index(self, root: dict[str, Any]) -> dict[str, dict[str, Any]]:
-        """Walk the children of a root span tree node depth-first and build a
-        lookup keyed by ``f"{traceFunctionKey}:{spanName}:{call_index}"``.
-
-        The root node itself is excluded: at replay time the runtime root span
-        is ``is_root_span=True`` and never queries the mock tree.
-
-        The compound ``(key, name)`` match is what disambiguates same-key spans
-        that come from the fluent ``client.get_function(key).span(...)``
-        pattern: every wrapped callable shares ``trace_function_key`` but
-        differs in ``span_name``. The counter is per ``(key, name)`` pair so
-        repeated same-name calls (including recursion) still order by
-        occurrence.
-
-        ``spanId`` is copied so the lazy path can pull a payload-free
-        span's recorded output on demand. ``output``/``outputMeta`` are copied
-        ONLY when the node carried them inline (eager ``mock="all"`` tree, or
-        an older server that ignores ``includeOutputs`` and returns outputs
-        anyway): their absence, not a ``None`` value, is what signals the lazy
-        fetch. So the key presence is preserved verbatim rather than defaulted
-        to ``None``.
-        """
         spans: dict[str, dict[str, Any]] = {}
         counters: dict[str, int] = {}
 
@@ -152,6 +154,120 @@ class PositionalMatcher:
             self.matched_variant_chain(replay_ctx, variant_chain),
         )
 
+    def _recorded_entries(
+        self, replay_ctx: dict[str, Any], key: str
+    ) -> list[dict[str, Any]]:
+        tree = replay_ctx.get("mock_tree") or {}
+        entries: list[dict[str, Any]] = []
+        while f"{key}:{len(entries)}" in tree:
+            entries.append(tree[f"{key}:{len(entries)}"])
+        return entries
+
+    def _recorded_arguments_read(
+        self, replay_ctx: dict[str, Any], key: str
+    ) -> tuple[Future[list[str]] | None, Callable[[], None] | None]:
+        read_input = replay_ctx.get("fetch_span_input")
+        entries = self._recorded_entries(replay_ctx, key)
+        span_ids = [entry.get("spanId") for entry in entries]
+        if read_input is None or not span_ids or not all(span_ids):
+            return None, None
+        with self._lock:
+            reads = replay_ctx.setdefault("recorded_arguments", {})
+            if key in reads:
+                return reads[key], None
+            pending: Future[list[str]] = Future()
+            reads[key] = pending
+
+        def read() -> None:
+            try:
+                workers = min(MAX_PARALLEL_INPUT_READS, len(span_ids))
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    inputs = list(pool.map(read_input, span_ids))
+                pending.set_result(
+                    [
+                        comparable_arguments(_recorded_model_arguments(value))
+                        for value in inputs
+                    ]
+                )
+            except BaseException as error:
+                pending.set_exception(error)
+
+        return pending, read
+
+    def load_recorded_arguments(self, replay_ctx: dict[str, Any], key: str) -> None:
+        pending, read = self._recorded_arguments_read(replay_ctx, key)
+        if read is not None:
+            read()
+        if pending is not None:
+            pending.result()
+
+    async def load_recorded_arguments_async(
+        self, replay_ctx: dict[str, Any], key: str
+    ) -> None:
+        pending, read = self._recorded_arguments_read(replay_ctx, key)
+        if read is not None:
+            asyncio.get_running_loop().run_in_executor(None, read)
+        if pending is not None:
+            await asyncio.shield(asyncio.wrap_future(pending))
+
+    def _match_by_arguments(
+        self,
+        replay_ctx: dict[str, Any],
+        key: str,
+        recorded: list[str],
+        arguments: Any,
+        *,
+        take: bool,
+    ) -> int | None:
+        uses = replay_ctx.setdefault("recorded_answer_uses", {}).setdefault(
+            key, {"given": set(), "matched": set()}
+        )
+        wanted = comparable_arguments(arguments)
+        same = [index for index, value in enumerate(recorded) if value == wanted]
+        if same:
+            unmatched = [index for index in same if index not in uses["matched"]]
+            chosen = unmatched[0] if unmatched else same[-1]
+            if take:
+                uses["matched"].add(chosen)
+                uses["given"].add(chosen)
+            return chosen
+        left = [index for index in range(len(recorded)) if index not in uses["given"]]
+        if not left:
+            return None
+        if take:
+            uses["given"].add(left[0])
+        return left[0]
+
+    def _find(
+        self,
+        replay_ctx: dict[str, Any],
+        key: str,
+        *,
+        match_arguments: bool,
+        arguments: Any,
+        take: bool,
+    ) -> tuple[int, dict[str, Any] | None]:
+        with self._lock:
+            counters = replay_ctx.setdefault("call_counters", {})
+            call_index = counters.get(key, 0)
+            if take:
+                counters[key] = call_index + 1
+            read = replay_ctx.get("recorded_arguments", {}).get(key)
+            recorded_index: int | None = call_index
+            if match_arguments and read is not None and read.done():
+                recorded_index = self._match_by_arguments(
+                    replay_ctx, key, read.result(), arguments, take=take
+                )
+        entry = (replay_ctx.get("mock_tree") or {}).get(f"{key}:{recorded_index}")
+        return (call_index, entry)
+
+    def peek(
+        self, replay_ctx: dict[str, Any], key: str, arguments: Any
+    ) -> tuple[int, dict[str, Any] | None]:
+        return self._find(
+            replay_ctx, key, match_arguments=True, arguments=arguments, take=False
+        )
+
     def claim(
         self,
         replay_ctx: dict[str, Any] | None,
@@ -159,18 +275,10 @@ class PositionalMatcher:
         trace_function_key: str,
         span_name: str,
         is_root_span: bool,
-        raw_args: tuple[Any, ...] | None = None,
-        raw_kwargs: dict[str, Any] | None = None,
+        match_arguments: bool = False,
+        arguments: Any = None,
         variant_chain: VariantChain = (),
     ) -> tuple[int | None, dict[str, Any] | None]:
-        """Claim this invocation's occurrence index and look up its entry.
-
-        Returns ``(None, None)`` when there is nothing to claim: the root
-        span, no replay context, or a context with neither a mock tree nor
-        overrides. The counter advance is locked because replayed siblings
-        can claim concurrently (``asyncio.gather``, and thread pools under
-        ``trace_across_threads``).
-        """
         if is_root_span or not replay_ctx:
             return (None, None)
         if "mock_tree" not in replay_ctx and not replay_ctx.get("mock_overrides"):
@@ -181,14 +289,13 @@ class PositionalMatcher:
             span_name=span_name,
             variant_chain=variant_chain,
         )
-        with self._lock:
-            counters = replay_ctx.setdefault("call_counters", {})
-            call_index = counters.get(key, 0)
-            counters[key] = call_index + 1
-        entry = (replay_ctx.get("mock_tree") or {}).get(f"{key}:{call_index}")
-        return (call_index, entry)
+        return self._find(
+            replay_ctx,
+            key,
+            match_arguments=match_arguments,
+            arguments=arguments,
+            take=True,
+        )
 
 
-# TODO(ankur): single module-level instance until strategies become a
-# per-replay choice; see the module docstring for the intended factory shape.
-MATCHER = PositionalMatcher()
+MATCHER = SpanMatcher()

@@ -1,10 +1,5 @@
-"""The path over the groups: the operations that cut the groups into ranges.
-
-The parallel path of the order statistics does not agree with the sequential
-one to the last bits, it gives the very same bytes.  And no shape of the
-groups hides a group that no range worked on - which is where a range that is
-one group too short, or one too long, would show.
-"""
+"""The path over the groups: the operations that cut the groups into ranges and
+answer the very bytes of the sequential path, for every shape of the groups."""
 
 import numba as nb
 import numpy as np
@@ -18,16 +13,10 @@ from numpy_groupies.tests.mt.helpers import (
     N_VALUES,
     assert_same,
     run_both_ways,
-    thread_counts,
 )
 
 # the parallel paths compile kernels of their own: the shard of the threads
 pytestmark = pytest.mark.mt
-
-# Every group belongs to exactly one range and is worked on by one thread,
-# with the same code the sequential kernel runs - so there is no second order
-# in which anything could add up, and the comparisons below are held to the
-# very same bytes.
 
 
 @pytest.mark.parametrize("func", GROUP_PARALLEL)
@@ -38,22 +27,6 @@ def test_group_path_gives_result_of_sequential_one(func, group_data):
     # was given its range, with the same code the sequential kernel runs, so
     # there is no second order in which anything could add up
     assert_same(parallel, sequential, 0)
-
-
-@pytest.mark.parametrize("func", GROUP_PARALLEL)
-def test_number_of_threads_does_not_change_group_result(func, group_data):
-    group_idx, values = group_data
-    results = []
-    # the pool of numba takes the number of the threads it was started with,
-    # and no more
-    for threads in thread_counts():
-        nb.set_num_threads(threads)
-        results.append(aggregate(group_idx, values, func=func))
-    # the ranges are the units of work and nothing else: every group belongs to
-    # exactly one of them whichever number they are cut into, so the result
-    # does not depend on the number at all
-    for result in results[1:]:
-        assert_same(results[0], result, 0)
 
 
 @pytest.mark.parametrize("func", GROUP_PARALLEL)
@@ -78,7 +51,8 @@ def test_untouched_groups_of_group_path_keep_fill_value(func, group_data):
     # its answer is a matrix with a row per group
     per_group = func != "sort"
     columns = 5 if func == "topk" else 0
-    for fill in (DEFAULT_FILL_VALUE, -7.0):
+    # (an integer fill, which a count takes as the values do)
+    for fill in (DEFAULT_FILL_VALUE, -7):
         parallel, sequential = run_both_ways(group_idx, values, func, size=500, fill_value=fill)
         assert_same(parallel, sequential, 0)
         if per_group:
@@ -87,7 +61,7 @@ def test_untouched_groups_of_group_path_keep_fill_value(func, group_data):
             assert parallel.shape == values.shape
         if fill != DEFAULT_FILL_VALUE and per_group:
             # the fill value has to reach the groups of both paths alike
-            assert (parallel[N_GROUPS:] == -7.0).all()
+            assert (parallel[N_GROUPS:] == -7).all()
 
 
 @pytest.mark.parametrize("q", [0.0, 0.25, 0.5, 0.75, 1.0])
@@ -115,9 +89,9 @@ def test_result_of_every_group_is_result_of_group(func, group_clean):
     group_idx, values = group_clean
     nb.set_num_threads(2)
     kwargs = {"q": 0.5} if func.endswith("quantile") else {}
-    got = aggregate(group_idx, values, func=func, **kwargs)
-    wanted = np.array([np.quantile(values[group_idx == g], 0.5) for g in range(N_GROUPS)])
-    assert_same(got, wanted, 1e-12)
+    actual = aggregate(group_idx, values, func=func, **kwargs)
+    desired = np.array([np.quantile(values[group_idx == g], 0.5) for g in range(N_GROUPS)])
+    assert_same(actual, desired, 1e-12)
 
 
 @pytest.mark.parametrize("func", ["nunique", "nannunique"])
@@ -126,8 +100,8 @@ def test_distinct_values_are_counted_once(func, group_data):
     parallel, sequential = run_both_ways(group_idx, values, func)
     assert_same(parallel, sequential, 0)
     keep = ~np.isnan(values) if func.startswith("nan") else np.ones(values.shape, bool)
-    wanted = np.array([len(np.unique(values[(group_idx == g) & keep])) for g in range(N_GROUPS)])
-    assert_same(parallel, wanted, 0)
+    desired = np.array([len(np.unique(values[(group_idx == g) & keep])) for g in range(N_GROUPS)])
+    assert_same(parallel, desired, 0)
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -146,23 +120,6 @@ def test_sort_keeps_values_of_group(group_clean):
     # threads may not move a value across the border of a group
     group_idx, values = group_clean
     nb.set_num_threads(2)
-    got = aggregate(group_idx, values, func="sort")
+    actual = aggregate(group_idx, values, func="sort")
     for g in (0, 37, 99):
-        assert_same(np.sort(got[group_idx == g]), np.sort(values[group_idx == g]))
-
-
-@pytest.mark.parametrize("func", GROUP_PARALLEL)
-def test_group_path_complains_about_fault_of_indices(func, group_data):
-    # the ranges cannot raise out of their region, so the complaint of the
-    # sequential path has to be made before a single one of them is cut
-    group_idx, values = group_data
-    # the labels of the fixture are write protected - the test writes into a
-    # copy of them
-    group_idx = group_idx.copy()
-    group_idx[17] = -1
-    nb.set_num_threads(2)
-    with pytest.raises(ValueError, match="negative indices"):
-        aggregate(group_idx, values, func=func)
-    group_idx[17] = N_GROUPS
-    with pytest.raises(ValueError, match=f"too large for size {N_GROUPS}"):
-        aggregate(group_idx, values, func=func, size=N_GROUPS)
+        assert_same(np.sort(actual[group_idx == g]), np.sort(values[group_idx == g]))

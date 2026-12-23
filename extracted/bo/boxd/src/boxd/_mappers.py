@@ -266,6 +266,8 @@ def machine(msg, console_origin: str = "", region: str | None = None) -> Machine
         # has is Linux.
         os=msg.os or "linux",
         rdp=machine_rdp(msg),
+        # "" on the wire: not failed, no reason given, or an older server.
+        failure_reason=msg.failure_reason or None,
         delete_at=_epoch_ms(msg.delete_at_ms),
         delete_after_cron=msg.delete_after_cron or None,
         source=machine_source(msg),

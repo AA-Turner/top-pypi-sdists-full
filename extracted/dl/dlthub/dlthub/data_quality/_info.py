@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import datetime
 import functools
+import uuid
 from typing import Any, Callable, Dict, List, Optional, Sequence, cast
 
 import dlt
 from dlt.common.destination.exceptions import DestinationUndefinedEntity
 from dlt.common.exceptions import DltException, TerminalException
 from dlt.common.pipeline import LoadInfo
+from dlt.common.utils import without_none
 
 from dlthub.data_quality.checks._reader import select_check_results
 from dlthub.data_quality.metrics._reader import select_metric_values
 from dlthub.data_quality.storage import (
     CHECK_DESCRIPTION_COL,
     CHECK_OUTCOME_COL,
+    CHECK_SEVERITY_COL,
     CHECK_SUCCESS_COUNT_COL,
     CHECK_THRESHOLD_COL,
     CHECK_VALUE_COL,
@@ -27,6 +31,16 @@ from dlthub.data_quality.storage import (
     ROW_COUNT_COL,
     TABLE_NAME_COL,
     get_declared_column_names,
+)
+from dlthub.data_quality.typing import TCheckSeverity
+
+OPENLINEAGE_PRODUCER = "https://github.com/dlt-hub/dlthub"
+OPENLINEAGE_RUN_EVENT_SCHEMA_URL = (
+    "https://openlineage.io/spec/2-0-2/OpenLineage.json#/$defs/RunEvent"
+)
+OPENLINEAGE_ASSERTIONS_SCHEMA_URL = (
+    "https://openlineage.io/spec/facets/1-1-0/DataQualityAssertionsDatasetFacet.json"
+    "#/$defs/DataQualityAssertionsDatasetFacet"
 )
 
 
@@ -109,15 +123,20 @@ class DataQualityInfo:
 
     @property
     def failed_checks(self) -> List[Dict[str, Any]]:
-        """Results of failed checks."""
-        return [row for row in self._check_rows if row[CHECK_OUTCOME_COL] == "fail"]
+        """Results of failed checks of severity `error`."""
+        return [row for row in self._check_rows if get_failure_severity(row) == "error"]
+
+    @property
+    def warned_checks(self) -> List[Dict[str, Any]]:
+        """Results of failed checks of severity `warn`."""
+        return [row for row in self._check_rows if get_failure_severity(row) == "warn"]
 
     @property
     def has_failed_checks(self) -> bool:
         return len(self.failed_checks) > 0
 
     def raise_on_failed_checks(self) -> None:
-        """Raises `DataQualityChecksFailed` if any check failed."""
+        """Raises `DataQualityChecksFailed` if any check of severity `error` failed."""
         if self.has_failed_checks:
             raise DataQualityChecksFailed(self)
 
@@ -144,6 +163,8 @@ class DataQualityInfo:
             f"Data quality results of {len(self._check_rows)} check(s) in dataset"
             f" {self.dataset.dataset_name}, {len(self.failed_checks)} failed"
         )
+        if self.warned_checks:
+            msg += f", {len(self.warned_checks)} warned"
         if self._check_rows:
             msg += "\n" + self.checks_report(verbosity)
         if verbosity > 0:
@@ -152,6 +173,88 @@ class DataQualityInfo:
 
     def __str__(self) -> str:
         return self.asstr()
+
+    def to_openlineage_event(
+        self,
+        dataset: Optional[dlt.Dataset] = None,
+        job_namespace: Optional[str] = None,
+        job_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """OpenLineage run event of the run, with the check results of each checked table as its
+        `dataQualityAssertions` input facet.
+
+        Tables are named like in the dlt pipeline trace: the namespace is the data location of
+        the destination, or its name when the location is unknown, and the name is
+        `<physical dataset name>.<table name>`.
+
+        Args:
+            dataset (Optional[dlt.Dataset]): The checked dataset, by default the dataset where the
+                results are stored.
+            job_namespace (Optional[str]): Namespace of the job, by default the namespace of the
+                checked tables.
+            job_name (Optional[str]): Name of the job, by default
+                `data_quality.<physical dataset name>`.
+
+        Returns:
+            Dict[str, Any]: A `COMPLETE` run event, serializable to JSON.
+        """
+        dataset = dataset or self.dataset
+        try:
+            namespace = (
+                dataset.destination_client.config.data_location()
+                or dataset.destination.destination_name
+            )
+        except ValueError:
+            namespace = dataset.destination.destination_name
+        physical_dataset_name = dataset.sql_client.dataset_name
+        assertions_by_table: Dict[str, List[Dict[str, Any]]] = {}
+        for row in self._check_rows:
+            assertion = {
+                "assertion": row[QUALIFIED_CHECK_NAME_COL],
+                "name": row[QUALIFIED_CHECK_NAME_COL],
+                "success": row[CHECK_OUTCOME_COL] == "pass",
+                "severity": "warn" if row.get(CHECK_SEVERITY_COL) == "warn" else "error",
+                "expected": row[CHECK_THRESHOLD_COL],
+                "actual": row[CHECK_VALUE_COL],
+                "description": row[CHECK_DESCRIPTION_COL],
+            }
+            assertions_by_table.setdefault(row[TABLE_NAME_COL], []).append(
+                dict(without_none(assertion))
+            )
+        inputs = [
+            {
+                "namespace": namespace,
+                "name": f"{physical_dataset_name}.{table_name}",
+                "inputFacets": {
+                    "dataQualityAssertions": {
+                        "_producer": OPENLINEAGE_PRODUCER,
+                        "_schemaURL": OPENLINEAGE_ASSERTIONS_SCHEMA_URL,
+                        "assertions": assertions,
+                    }
+                },
+            }
+            for table_name, assertions in assertions_by_table.items()
+        ]
+        return {
+            "eventType": "COMPLETE",
+            "eventTime": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "producer": OPENLINEAGE_PRODUCER,
+            "schemaURL": OPENLINEAGE_RUN_EVENT_SCHEMA_URL,
+            # a run without loads gets a random id, not one shared by all such runs
+            "run": {
+                "runId": str(
+                    uuid.uuid5(uuid.NAMESPACE_URL, "|".join(self.load_ids))
+                    if self.load_ids
+                    else uuid.uuid4()
+                )
+            },
+            "job": {
+                "namespace": job_namespace or namespace,
+                "name": job_name or f"data_quality.{physical_dataset_name}",
+            },
+            "inputs": inputs,
+            "outputs": [],
+        }
 
 
 def _get_data_quality_load_ids(load_info: LoadInfo) -> List[str]:
@@ -174,12 +277,25 @@ def _fetch_rows(read: Callable[[], dlt.Relation]) -> List[Dict[str, Any]]:
         return []
 
 
+def get_failure_severity(row: Dict[str, Any]) -> Optional[TCheckSeverity]:
+    """Severity of a failed check result, `None` when the check passed. Any severity other than
+    `warn`, including none in results of older versions, counts as `error`."""
+    if row[CHECK_OUTCOME_COL] != "fail":
+        return None
+    return "warn" if row.get(CHECK_SEVERITY_COL) == "warn" else "error"
+
+
 def _format_check(row: Dict[str, Any], verbosity: int = 0) -> str:
-    line = f"[{row[CHECK_OUTCOME_COL]}] {row[TABLE_NAME_COL]}.{row[QUALIFIED_CHECK_NAME_COL]}: "
+    label = "warn" if get_failure_severity(row) == "warn" else row[CHECK_OUTCOME_COL]
+    line = f"[{label}] {row[TABLE_NAME_COL]}.{row[QUALIFIED_CHECK_NAME_COL]}: "
+    threshold = row[CHECK_THRESHOLD_COL]
     if row[CHECK_SUCCESS_COUNT_COL] is not None:
-        line += f"{row[CHECK_VALUE_COL]} of {row[ROW_COUNT_COL]} rows failed"
+        failed = row[ROW_COUNT_COL] - row[CHECK_SUCCESS_COUNT_COL]
+        line += f"{failed} of {row[ROW_COUNT_COL]} rows failed"
+        if threshold and float(threshold) > 0:
+            line += f", threshold {threshold}"
     else:
-        line += f"{row[CHECK_VALUE_COL]}, threshold {row[CHECK_THRESHOLD_COL]}"
+        line += f"{row[CHECK_VALUE_COL]}, threshold {threshold}"
     return _add_description(line, row[CHECK_DESCRIPTION_COL], verbosity)
 
 

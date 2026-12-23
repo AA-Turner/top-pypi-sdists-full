@@ -1,9 +1,10 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
-import type { SavedEvent } from "./chat";
+import type { SavedEvent, Usage } from "./chat";
 import type { ActionKind, PackageModules, RequestSeen, StepResult, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
 import { runAllowed } from "./runGate";
+import { apiFetch, SNAPSHOT } from "./snapshot";
 
 export type State = "fresh" | "stale" | "new" | "failed" | "error" | "queued" | "running";
 
@@ -884,6 +885,9 @@ function send(method: string, url: string, body?: unknown, accept?: string): Pro
 /** The `X-Exuvia-Origin` the workbench sends: revisions it saves say `ui`. */
 export const UI_ORIGIN = "ui";
 
+/** The hub's admin page (main.tsx): what it asks for, it asks as an admin. Everywhere else an admin has their own access, like anyone. */
+export const ADMIN_PAGE = typeof document !== "undefined" && document.querySelector('meta[name="exuvia-hub"]')?.getAttribute("content") === "admin";
+
 async function sendTo(
   method: string,
   url: string,
@@ -891,13 +895,15 @@ async function sendTo(
   accept?: string,
   auth?: string,
   origin?: string,
+  asAdmin = ADMIN_PAGE,
 ): Promise<Response> {
   const headers: Record<string, string> = {};
   if (accept) headers.Accept = accept;
   if (auth) headers.Authorization = `Bearer ${auth}`;
   if (origin) headers["X-Exuvia-Origin"] = origin;
+  if (asAdmin) headers["X-Exuvia-Admin"] = "*";
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const res = await apiFetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
   // A token being checked (the hub's token form) that is turned away is a wrong token, not a lapsed sign-in.
   if (!auth || res.ok) noteAnswer(res.status);
   if (!res.ok) {
@@ -954,7 +960,9 @@ async function nodeData(name: string, limit: number, part?: string, offset = 0, 
   const res = await send("GET", `/api/nodes/${name}/data?${q}`, undefined, `${ARROW_STREAM}, application/json`);
   if (!isArrow(res)) return res.json() as Promise<Preview>;
   const { arrowMeta, readArrow, toGrid } = await arrow();
-  const table = await readArrow(res);
+  const read = await readArrow(res);
+  // A published workbench's file has more rows than were asked for (snapshot.ts).
+  const table = SNAPSHOT ? read.slice(offset, offset + limit) : read;
   const meta = arrowMeta(table);
   return { kind: "table", total: meta.total ?? table.numRows, run_id: meta.run_id, ...toGrid(table) };
 }
@@ -1025,7 +1033,7 @@ async function projectPoll(
 ): Promise<{ changed: true; project: Project; etag: string | null } | { changed: false; etag: string | null }> {
   const headers: Record<string, string> = { "X-Exuvia-Origin": UI_ORIGIN };
   if (etag) headers["If-None-Match"] = etag;
-  const res = await fetch(apiUrl(`/api/project${paramsQuery(params)}`), { method: "GET", headers });
+  const res = await apiFetch(apiUrl(`/api/project${paramsQuery(params)}`), { method: "GET", headers });
   if (res.status === 304) {
     noteAnswer(200);
     return { changed: false, etag: res.headers.get("ETag") ?? etag ?? null };
@@ -1053,10 +1061,13 @@ export const api = {
   /** Rename the project (its display name; empty: its id). */
   rename: (name: string) => req<Project>("PATCH", "/api/project", { name }),
   view: (name: string) => req<ViewSources>("GET", `/api/views/${name}`),
-  /** Write one file of a view (`App.tsx`, `components/Chart.tsx`, `view.json`); answers the view as listed. */
+  /** Write one file of a view (`App.tsx`, `components/Chart.tsx`, `view.json`; a picture or font from its data: URL); answers the view as listed. */
   saveViewFile: (name: string, path: string, source: string) =>
     req<ProjectView>("PUT", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`, { source }),
-  /** The text of one file of a view; `path` is relative to the view's folder. */
+  /** Delete one file of a view; its saved versions stay in the history. */
+  deleteViewFile: (name: string, path: string) =>
+    req<ProjectView>("DELETE", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`),
+  /** The text of one file of a view (a picture's or font's data: URL); `path` is relative to the view's folder. */
   viewFile: async (name: string, path: string) =>
     (await req<{ source: string }>("GET", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`)).source,
   viewData,
@@ -1248,7 +1259,7 @@ export const api = {
     req<EnvState>("POST", `/api/env/changes/${encodeURIComponent(name)}`, { value }),
   /** Turn down a proposed change (the agent's request_env). */
   declineEnvChange: (name: string) => req<EnvState>("DELETE", `/api/env/changes/${encodeURIComponent(name)}`),
-  catalogs: () => req<{ catalogs: DataCatalog[] }>("GET", "/api/catalogs"),
+  catalogs: () => req<CatalogList>("GET", "/api/catalogs"),
   browseCatalog: (id: string, opts?: { schema?: string; table?: string; limit?: number }) => {
     const q = new URLSearchParams();
     if (opts?.schema) q.set("schema", opts.schema);
@@ -1258,9 +1269,22 @@ export const api = {
     return req<CatalogBrowseResult>("GET", `/api/catalogs/${encodeURIComponent(id)}/browse${qs ? `?${qs}` : ""}`);
   },
   installCatalog: (body: { manifest: Record<string, unknown> }) =>
-    req<{ installed: DataCatalog; catalogs: DataCatalog[] }>("POST", "/api/catalogs/install", body),
-  removeCatalog: (id: string) => req<{ catalogs: DataCatalog[] }>("DELETE", `/api/catalogs/${encodeURIComponent(id)}`),
+    req<CatalogList & { installed: DataCatalog }>("POST", "/api/catalogs/install", body),
+  removeCatalog: (id: string) => req<CatalogList>("DELETE", `/api/catalogs/${encodeURIComponent(id)}`),
 };
+
+/** A file in the project's `catalogs/` that is not a valid manifest, and why. */
+export interface InvalidCatalog {
+  file: string;
+  /** The catalog it means to define; the file's name when that cannot be read. */
+  id: string;
+  error: string;
+}
+
+export interface CatalogList {
+  catalogs: DataCatalog[];
+  invalid: InvalidCatalog[];
+}
 
 export interface CatalogBrowseResult {
   catalog: string;
@@ -1602,6 +1626,8 @@ export interface HubProject {
   description?: string;
   /** With sharing on: the caller's role, the owner, general access, and whether it is shared by name or link. */
   access?: Role;
+  /** Whether it is the caller's own or shared with them (by name, through its group or by a link); false: only open to everyone signed in. */
+  named?: boolean;
   owner?: Person | null;
   general?: GeneralAccess;
   shared?: boolean;
@@ -1679,6 +1705,8 @@ export interface Access {
   link?: boolean;
   owner?: Person | null;
   general?: GeneralAccess;
+  /** For an admin who doesn't own it: whether they are in it with their admin access, or only with the role they'd have anyway. */
+  admin?: "on" | "off";
   can_request?: boolean;
   requested?: { role: Role; message: string; created_at: number } | null;
   /** The group the project is in, and the caller's role on it (null: none). */
@@ -2160,9 +2188,11 @@ export const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /** The hub's own API (`/api/projects`), for the hub's home page at `/`. */
 export const hubApi = {
-  /** Every project and template; `token` checks a token before the browser keeps it. */
+  /** The projects the person can open, an admin too (their own access, on every page), and the templates; `token` checks a token before the browser keeps it. */
   projects: async (token?: string) =>
-    (await sendTo("GET", "/api/projects", undefined, undefined, token)).json() as Promise<HubListing>,
+    (await sendTo("GET", "/api/projects", undefined, undefined, token, undefined, false)).json() as Promise<HubListing>,
+  /** Every project and group on the hub, for the admin page. */
+  allProjects: async () => (await sendTo("GET", "/api/projects", undefined, undefined, undefined, undefined, true)).json() as Promise<HubListing>,
   /** The projects an outside agent is working in now, by id: cheap, for the home page to ask often. */
   working: async () => ((await sendTo("GET", "/api/working")).json() as Promise<{ working: Record<string, HubWorking> }>),
   /** `group`: a group the caller edits, to create the project in. */
@@ -2237,6 +2267,7 @@ export type AgentEvent =
   | { type: "tool_start"; id: string; name: string }
   | { type: "tool"; id: string; name: string; input: Record<string, unknown> }
   | { type: "tool_result"; id: string; name: string; ok: boolean; summary: string; node?: string }
+  | ({ type: "usage" } & Usage)
   | { type: "error"; error: string }
   | { type: "done" };
 
@@ -2246,7 +2277,7 @@ export async function streamAgent(
   onEvent: (e: AgentEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const res = await fetch(apiUrl("/api/agent"), {
+  const res = await apiFetch(apiUrl("/api/agent"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

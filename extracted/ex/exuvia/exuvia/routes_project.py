@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from . import __version__, auth, catalogs
 from .agent import TOOLS
 from .envvars import EnvError
+from .guide import TOPICS, topic_problem
 from .http_util import FastJSON, etag_matches, query_params, resolve_params, weak_etag
 from .npm import NpmError
 from .packages import PackagesError
@@ -155,13 +156,22 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         return {"started": started, "next": ctx.ws.next_fire_at()}
 
     @r.get("/guide")
-    def guide(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    def guide(topic: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """How to write this project's nodes: the built-in agent's own
         instructions (exuvia conventions, parameters, project notes) and its
         tool list, for an outside agent that edits the project over HTTP
-        (each tool runs at ``POST /tools/{name}``)."""
+        (each tool runs at ``POST /tools/{name}``). ``topic``: that part of
+        the instructions alone (``topics`` lists them, guide.py)."""
+        if topic is not None:
+            problem = topic_problem(topic)
+            if problem:
+                raise HTTPException(400, problem)
+            return {"topic": topic, "instructions": ctx.agent.topic(topic)}
         tools = [{"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]} for t in TOOLS]
-        return {"instructions": ctx.agent.instructions(), "tools": tools}
+        return {
+            "instructions": ctx.agent.instructions(), "brief": ctx.agent.brief(),
+            "topics": {name: about for name, (about, _, _) in TOPICS.items()}, "tools": tools,
+        }
 
     @r.post("/tools/{name}")
     async def tool_call(name: str, request: Request, args: Any = Body(default=None), ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -519,8 +529,15 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     @r.get("/catalogs")
     def catalogs_list(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Discovered data catalog plugins (bundled, package entry points, host,
-        and project-local ``catalogs/*.json``) with readiness status."""
-        return {"catalogs": catalogs.workspace_catalogs(ctx.ws)}
+        and project-local ``catalogs/*.json``) with readiness status, and
+        ``invalid``: the project's manifests that are not valid, and why."""
+        return catalog_list(ctx.ws)
+
+    def catalog_list(ws: Workspace) -> dict[str, Any]:
+        return {
+            "catalogs": catalogs.workspace_catalogs(ws),
+            "invalid": catalogs.invalid_project_catalogs(ws.project.root),
+        }
 
     @r.get("/catalogs/{cid}")
     def catalog_get(cid: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -565,10 +582,7 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
                 installed = catalogs.install_project_catalog(ctx.ws.project.root, body.manifest)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        return {
-            "installed": catalogs.workspace_catalog(ctx.ws, installed["id"]),
-            "catalogs": catalogs.workspace_catalogs(ctx.ws),
-        }
+        return {"installed": catalogs.workspace_catalog(ctx.ws, installed["id"]), **catalog_list(ctx.ws)}
 
     @r.delete("/catalogs/{cid}")
     def catalog_delete(cid: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -580,4 +594,4 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             raise HTTPException(400, str(e)) from e
         if not removed:
             raise HTTPException(404, f"No project-installed catalog named {cid!r}.")
-        return {"catalogs": catalogs.workspace_catalogs(ctx.ws)}
+        return catalog_list(ctx.ws)

@@ -7,6 +7,7 @@ import contextlib
 import io
 import os
 import sys
+import tempfile
 import textwrap
 from unittest.mock import Mock
 
@@ -176,7 +177,8 @@ def test_ignore_literals(sphinx_project):
     assert output_text is None
 
 
-def test_several_word_lists(sphinx_project):
+def test_several_word_lists(sphinx_project, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     srcdir, outdir = sphinx_project
     add_file(
         srcdir,
@@ -219,6 +221,9 @@ def test_several_word_lists(sphinx_project):
     assert "(txt)" not in output_text
     # But not this one
     assert "(tihs)" in output_text
+    assert not list(tmp_path.glob("*/spelling_wordlist.txt"))
+    assert srcdir.join("test_wordlist.txt").isfile()
+    assert srcdir.join("test_wordlist2.txt").isfile()
 
 
 def _wordlist_sphinx_project(tmpdir, conf_contents):
@@ -267,15 +272,16 @@ def test_one_word_list_str(tmpdir):
     assert os.path.basename(results[0]) == "test_wordlist.txt"
 
 
-def test_multiple_word_list_str(tmpdir):
+@pytest.mark.parametrize("separator", [",", ", ", " , "])
+def test_multiple_word_list_str(tmpdir, separator):
     # We don't expect anyone to set up their conf.py this way but it
     # simulates passing the configuration option from the command line
     # using -D.
     _srcdir, _outdir, _stdout, _stderr, app = _wordlist_sphinx_project(
         tmpdir,
-        """
+        f"""
         extensions = ['sphinxcontrib.spelling']
-        spelling_word_list_filename='test_wordlist.txt,test_wordlist2.txt'
+        spelling_word_list_filename='test_wordlist.txt{separator}test_wordlist2.txt'
         """,
     )
     results = app.builder.get_configured_wordlist_filenames()
@@ -795,13 +801,13 @@ def test_show_column_enabled(sphinx_project):
     Heading
     =======
 
-    This might not be useable yet.
+    This might not be mispeling yet.
     """,
     )
 
     _stdout, stderr, output_text = get_sphinx_output(srcdir, outdir, "contents")
     assert output_text is not None
-    assert "contents.rst:5:19: (useable)" in output_text
+    assert "contents.rst:5:19: (mispeling)" in output_text
     assert "contents.rst:5:19: : Spell check:" in stderr.getvalue()
 
 
@@ -814,13 +820,13 @@ def test_show_column_disabled_by_default(sphinx_project):
     Heading
     =======
 
-    This might not be useable yet.
+    This might not be mispeling yet.
     """,
     )
 
     _stdout, _stderr, output_text = get_sphinx_output(srcdir, outdir, "contents")
     assert output_text is not None
-    assert "contents.rst:5: (useable)" in output_text
+    assert "contents.rst:5: (mispeling)" in output_text
     assert "contents.rst:5:19:" not in output_text
 
 
@@ -832,7 +838,7 @@ def test_ignore_version_words_default(sphinx_project):
         """
     extensions = ['sphinxcontrib.spelling']
     version = '10.0.1'
-    release = '10.0.1.dev100+gf84df246'
+    release = '10.0.1.dev100+gffac84bfcdf246'
     """,
     )
     add_file(
@@ -864,9 +870,8 @@ def test_ignore_version_words_default(sphinx_project):
     assert "cannot cache unpickable" not in stderr.getvalue()
     assert output_text is not None
     assert "(mispeling)" in output_text
-    assert "(dev)" not in output_text
-    assert "(gf)" not in output_text
-    assert "(df)" not in output_text
+    assert "(gffac)" not in output_text
+    assert "(bfcdf)" not in output_text
     assert not os.path.exists(os.path.join(outdir, "other.spelling"))
 
 
@@ -878,7 +883,7 @@ def test_ignore_version_words_disabled(sphinx_project):
         """
     extensions = ['sphinxcontrib.spelling']
     version = '10.0.1'
-    release = '10.0.1.dev100+gf84df246'
+    release = '10.0.1.dev100+gffac84bfcdf246'
     spelling_ignore_version_words = False
     """,
     )
@@ -895,6 +900,5 @@ def test_ignore_version_words_disabled(sphinx_project):
 
     _stdout, _stderr, output_text = get_sphinx_output(srcdir, outdir, "contents")
     assert output_text is not None
-    assert "(dev)" in output_text
-    assert "(gf)" in output_text
-    assert "(df)" in output_text
+    assert "(gffac)" in output_text
+    assert "(bfcdf)" in output_text

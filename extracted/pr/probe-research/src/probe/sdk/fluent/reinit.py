@@ -109,19 +109,34 @@ def _count_reinit_drop() -> None:
             _reinit_dropped += 1
 
 
-def _replace_previous(reinit_mode: str, given: dict, open_new: "Callable[[], Run]") -> "Run":
+def _is_previous_returned(previous: "_Binding | None", reinit_mode: str) -> bool:
+    """Whether a second :func:`init` hands back ``previous`` (a joined run always) instead of opening a run."""
+    return previous is not None and (reinit_mode == "return_previous" or previous.attached)
+
+
+def _replace_previous(
+    reinit_mode: str, given: dict, open_new: "Callable[[], Run]", *, kept: "_Binding | None" = None
+) -> "Run":
     """:func:`init`'s reinit decision, then ``open_new()`` for the new run.
     ``given`` is every argument the caller passed, named when a returned run
-    ignores them."""
+    ignores them. ``kept``: the open run init already chose to hand back, whatever closed it since."""
     global _reinit_in_progress, _reinit_wait_until, _warned_reinit_drop
     global _reinit_dropped, _reinit_new_run
-    previous = _previous_in_scope()
-    if previous is not None and (reinit_mode == "return_previous" or previous.attached):
+    previous = kept or _previous_in_scope()
+    if kept is not None or _is_previous_returned(previous, reinit_mode):
         previous.nested_inits += 1
         ignored = sorted(k for k, v in given.items() if v is not None)
-        if ignored:
+        is_closed = not _is_open(previous)
+        if ignored or is_closed:
             label = previous.run.slug or previous.run.id
-            if previous.attached:
+            if is_closed:
+                message = (
+                    f"probe.init() returned the run that was open in this scope ({label}), but another thread just "
+                    "closed it, and no new run was opened"
+                    + (f"; ignored {', '.join(ignored)}" if ignored else "")
+                    + ". Call probe.init() again to get an open run."
+                )
+            elif previous.attached:
                 message = (
                     f"probe.init() returned the run already open in this scope ({label}) "
                     "because it joined PROBE_RUN_ID, whose launcher owns the run, and ignored "
@@ -306,6 +321,7 @@ def _close_binding(binding: _Binding, *, closed_by: str) -> None:
 from probe.sdk.fluent.bindings import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     _Binding,
     _default_lock,
+    _is_open,
     _mark_dropped,
     _open_binding,
     _previous_in_scope,

@@ -1,25 +1,8 @@
-"""The cache of the compiled kernels of the numba backend.
+"""The numba kernel cache: the sweeps of ``numpy_groupies.cache``, the locks of
+``_ProcessSafeCacheFile``, and the identity (``_uuid``) of a compiled dispatcher.
 
-The cache lives in a directory of its own - the one ``NUMBA_CACHE_DIR``
-names, or the user-wide cache directory of numba otherwise - and not next to
-the source of the kernels: the cache of numba is never cleaned up, and the one
-of an installed package would sit in the installation directory, where it
-survives the uninstallation and leaves a broken installation behind
-(numba #9312).
-
-``purge_cache()`` removes both that directory and the leftovers of the versions that
-cached next to their source.
-
-The module of the cache imports nothing but the standard library, and the root
-imports it on the module level: the sweep also answers where the backend whose
-files it cleans up after is gone - which is when it is asked for most.
-
-Every test that asks the sweep to remove something asks it of directories of
-its own under ``tmp_path``, which :func:`numpy_groupies.cache.purge_cache` takes
-as arguments: a sweep of the real ones would take the compiles of a run in
-flight away from under it - the cache directory is the one every worker of a
-parallel run writes into, and the tree of the package holds the files of that
-run.
+Every test that sweeps passes its own directories under ``tmp_path``: sweeping
+the real ones would delete compiles of a run in flight.
 """
 
 import dis
@@ -35,10 +18,10 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 import weakref
 from collections.abc import Callable, Sequence
-from inspect import signature
 from pathlib import Path
 from threading import Event, Thread
 from types import CodeType, ModuleType
@@ -51,7 +34,7 @@ from numba.core.serialize import dumps
 
 import numpy_groupies
 from numpy_groupies import cache as cache_module
-from numpy_groupies import npg_numba
+from numpy_groupies import npg_numba, validation
 from numpy_groupies.cache import (
     numba_cache_dir,
     package_dir,
@@ -63,6 +46,7 @@ from numpy_groupies.cache import (
 )
 from numpy_groupies.npg_numba import jit
 from numpy_groupies.npg_numba.jit import _OVERLOADS, _ProcessSafeCacheFile, cache_revision, njit_stable
+from numpy_groupies.npg_numba.kernel import checks
 from numpy_groupies.npg_numba.ops import averaging
 from numpy_groupies.tests.helpers import compose_import_blocker
 
@@ -140,32 +124,25 @@ def test_package_hands_out_purge_cache():
     assert numpy_groupies.purge_cache is purge_cache
     # the two directories the sweep removes are the ones of the package, unless
     # the caller names others
-    parameters = signature(purge_cache).parameters
+    parameters = inspect.signature(purge_cache).parameters
     assert parameters["cache_dir"].default is None
     assert parameters["source_tree"].default is None
 
 
-def test_sweep_answers_where_backend_is_gone(tmp_path):
-    """The sweep works without the backend whose files it sweeps.
-
-    A caller may just have uninstalled numba - its cache and the leftovers of
-    the versions that cached next to their source are still there.  The module
-    of the cache needs nothing but the standard library, so the sweep runs and
-    removes them even then: blocked numpy brings no numba with it, and the
-    backend of the package is gone - the cache is not.  Both directories the
-    child removes are of this test, which it names in the call itself.
-    """
+def test_sweep_runs_without_numpy_and_numba(tmp_path):
+    """The sweep runs and removes the cache with numpy and numba blocked, as after
+    an uninstall of numba: the cache module needs the standard library alone."""
     (tmp_path / "sitecustomize.py").write_text(compose_import_blocker("numpy"))
     cache = tmp_path / "caches" / "numpy_groupies"
     cache.mkdir(parents=True)
     (cache / "a.nbi").write_text("index")
     tree = _source_tree(tmp_path / "tree", ("old.nbi",))
-    script = (
-        "from pathlib import Path\n"
-        "import numpy_groupies as npg\n"
-        "assert npg.npg_numba is None, 'the backend should not be there'\n"
-        f"assert npg.purge_cache(cache_dir=Path({str(cache)!r}), source_tree=Path({str(tree)!r})) == 2\n"
-    )
+    script = textwrap.dedent(f"""\
+        from pathlib import Path
+        import numpy_groupies as npg
+        assert npg.npg_numba is None, 'the backend should not be there'
+        assert npg.purge_cache(cache_dir=Path({str(cache)!r}), source_tree=Path({str(tree)!r})) == 2
+        """)
     result = subprocess.run(
         [sys.executable, "-c", script],
         capture_output=True,
@@ -185,26 +162,26 @@ def test_every_dispatcher_caches_in_directory_of_package():
     installation directory of an installed package, where it survives the
     uninstallation and leaves a broken installation behind (numba #9312).
     """
-    wanted = numba_cache_dir()
+    desired = numba_cache_dir()
     checked = 0
     for dispatcher in _walk_dispatchers():
         cache = dispatcher._cache
         if isinstance(cache, NullCache):
             # the cache is switched off - there is nothing to check then
             continue
-        assert cache._cache_path == wanted
-        assert cache._cache_file._cache_path == wanted
+        assert cache._cache_path == desired
+        assert cache._cache_file._cache_path == desired
         checked += 1
     assert checked > 0
 
 
 def test_cache_of_kernel_lands_in_directory_and_is_used(tmp_path):
     """A kernel compiles into the directory, and the next process finds it there."""
-    script = (
-        "import numpy as np\n"
-        "from numpy_groupies.npg_numba import aggregate\n"
-        "aggregate(np.arange(1000), np.random.random(1000), func='sum')\n"
-    )
+    script = textwrap.dedent("""\
+        import numpy as np
+        from numpy_groupies.npg_numba import aggregate
+        aggregate(np.arange(1000), np.random.random(1000), func='sum')
+        """)
     env = {**os.environ, "NUMBA_CACHE_DIR": str(tmp_path)}
 
     def run() -> None:
@@ -259,7 +236,7 @@ def test_sweep_old_revisions_leaves_other_files_alone(tmp_path):
     assert other.exists()
 
 
-def test_sweep_old_revisions_answers_without_directory(tmp_path):
+def test_sweep_old_revisions_returns_zero_without_directory(tmp_path):
     assert sweep_old_revisions(13, tmp_path / "nothing") == 0
 
 
@@ -387,7 +364,7 @@ def test_lock_removed_while_waited_for_is_opened_anew(tmp_path, monkeypatch):
     removed one, which would leave two processes in the variant at once."""
     path = tmp_path / "probe.nbi.lock"
     path.write_text("")
-    answers: list[bool] = []
+    is_locked_out: list[bool] = []
     opened = Event()
     open_lock = jit._open_lock
 
@@ -404,9 +381,9 @@ def test_lock_removed_while_waited_for_is_opened_anew(tmp_path, monkeypatch):
             try:
                 fcntl.flock(other.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
-                answers.append(True)
+                is_locked_out.append(True)
             else:
-                answers.append(False)
+                is_locked_out.append(False)
 
     with open(path, "a+") as sweep:
         fcntl.flock(sweep.fileno(), fcntl.LOCK_EX)
@@ -417,7 +394,7 @@ def test_lock_removed_while_waited_for_is_opened_anew(tmp_path, monkeypatch):
         path.unlink()
         fcntl.flock(sweep.fileno(), fcntl.LOCK_UN)
     waiter.join(timeout=10)
-    assert answers == [True]
+    assert is_locked_out == [True]
 
 
 def test_sweep_reads_last_use_again_under_lock(tmp_path):
@@ -495,16 +472,11 @@ def test_cache_revision_is_revision_of_file_names():
     assert checked > 0
 
 
-# The on-disk cache is shared by the workers of a parallel test run: numba
-# writes the index of a cache file before the data file it announces, so
-# concurrent writers of one cache can leave an index naming the machine code of
-# another signature.  ``_ProcessSafeCacheFile`` excludes those writers from each
-# other, which is only observable under contention - so this is the one place
-# the suite writes one cache from several flows of control at once.  Threads
-# rather than processes: ``flock`` excludes separate open file descriptions,
-# which is what a writer holds, and a pytest worker is not safe to fork.
+# concurrent writers of one cache: numba writes the index before the data, so
+# ``_ProcessSafeCacheFile`` excludes them from each other.  Threads, as a pytest
+# worker is not safe to fork; ``flock`` excludes open file descriptions.
 
-_workers = min(4, os.cpu_count())
+_workers = min(4, os.cpu_count() or 1)
 
 
 _per_worker = 25
@@ -538,14 +510,8 @@ def test_every_key_of_contended_cache_names_machine(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# The identity of the on-disk cache.  Numba keys its cache index by the
-# signature, the machine and two hashes: of the bytecode and of the
-# cloudpickled closure of the compiled function.  A dispatcher that reaches
-# into such a closure with a uuid drawn fresh in every process moves the key
-# of an already cached signature in every process - the cache gains one
-# duplicate per signature and parallel kernel per run, without bound.
-# What pins the uuid is ``njit_stable``; the tests below keep the pinning
-# from decaying one module at a time.
+# the identity of the on-disk cache: a uuid drawn fresh in every process would
+# move the key of a cached signature in every run; ``njit_stable`` pins it
 
 _uuid4 = re.compile(rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
@@ -561,7 +527,7 @@ def _walk_dispatchers():
     found: list[Dispatcher] = []
 
     def push(obj):
-        # tuples of dispatchers (the pass structures) and dispatchers kept
+        # tuples of dispatchers (the drivers of a factory) and dispatchers kept
         # in dicts count as reachable, the pickle of a cell follows them
         if isinstance(obj, Dispatcher):
             if id(obj) not in seen:
@@ -647,29 +613,23 @@ def test_dispatcher_without_pin_would_be_caught():
 
 
 def test_identity_of_dispatcher_is_same_in_every_process(tmp_path):
-    """The identity of a dispatcher decides the name of its cache file.
-
-    The identity covers the contents of the closure of the dispatcher, and
-    its description has to be the same in every process: a python function
-    carries its memory address, which differs from process to process - the
-    cache file would get a new name in every run, the cache would never hit.
-
-    The dispatcher is built from a file, in this process and in another one:
-    the fingerprint covers the source of the function as well, and the
-    source of a function given on the command line cannot be read.
-    """
+    """The identity of a dispatcher, the name of its cache file, is the same in
+    every process: no memory address of a python function enters it.  Built from
+    a file, as the source of a function given on the command line cannot be read."""
     script = tmp_path / "probe_identity.py"
     script.write_text(
-        "from numpy_groupies.npg_numba.jit import njit_stable\n"
-        "\n"
-        "def build():\n"
-        "    def helper(x):\n"
-        "        return x + 1\n"
-        "\n"
-        "    def caller(x):\n"
-        "        return helper(x)\n"
-        "\n"
-        "    return njit_stable(caller, name='probe_stable')\n"
+        textwrap.dedent("""\
+            from numpy_groupies.npg_numba.jit import njit_stable
+
+            def build():
+                def helper(x):
+                    return x + 1
+
+                def caller(x):
+                    return helper(x)
+
+                return njit_stable(caller, name='probe_stable')
+            """)
     )
     sys.path.insert(0, str(tmp_path))
     try:
@@ -691,12 +651,8 @@ def test_identity_of_dispatcher_is_same_in_every_process(tmp_path):
     assert here == there
 
 
-# The identity of a dispatcher - and with it the key of its on-disk cache -
-# has to cover the body of the overload implementation it reaches.  Numba
-# compiles the implementation into the caller, and the source of the caller
-# says nothing about it: a change of the implementation alone would leave the
-# key untouched, and the stale artifact would be served - a correctly typed,
-# silently wrong kernel.
+# the identity covers the body of an overload implementation the dispatcher
+# reaches, which numba compiles into the caller without a trace in its source
 
 
 def test_overload_implementations_are_registered():
@@ -706,18 +662,24 @@ def test_overload_implementations_are_registered():
     the implementation it reaches.
     """
 
-    for stub in (averaging._track_extrema, averaging._mean_limit_check, averaging._span_limit_check):
+    for stub in (
+        averaging._track_extrema,
+        averaging._mean_limit_check,
+        averaging._span_limit_check,
+        averaging._mean_state,
+        averaging._word_of_value,
+        averaging._add_to_mean,
+        averaging._mean_in_kind_of_fill,
+        averaging._write_integer_means,
+        averaging._combine_mean_states,
+        averaging._mean_of_group,
+    ):
         assert stub in _OVERLOADS, stub
     assert averaging._combine_std_states in _OVERLOADS
 
 
 def test_dispatcher_identity_covers_overload_body(monkeypatch):
-    """The body of an overload implementation is part of the identity.
-
-    The fold of the dispersion is reached by the dispatcher of its caller -
-    and the caller says nothing of the body of the implementation in its own
-    source, so the identity has to cover it separately.
-    """
+    """The body of an overload implementation the dispatcher reaches is part of its identity."""
     plain = njit_stable(averaging._std_combine)._uuid
     original = inspect.getsource
 
@@ -731,6 +693,15 @@ def test_dispatcher_identity_covers_overload_body(monkeypatch):
     # the sources read before are kept by the package
     monkeypatch.setattr(jit, "_SOURCES", weakref.WeakKeyDictionary())
     assert njit_stable(averaging._std_combine)._uuid != plain
+
+
+def test_identity_of_dispatcher_covers_constant_of_function_compiled_by_its_overload(monkeypatch):
+    """An overload that compiles the python function it overloads compiles in the constants that function
+    reads: the memory of the machine the count of the groups is checked against is part of the identity,
+    so a cache shared between machines serves no other machine's limit."""
+    plain = njit_stable(checks.resolve_max_groups.py_func)._uuid
+    monkeypatch.setattr(validation, "RESULT_BYTES_LIMIT", validation.RESULT_BYTES_LIMIT + 1)
+    assert njit_stable(checks.resolve_max_groups.py_func)._uuid != plain
 
 
 def test_identity_of_dispatcher_covers_nested_overload(monkeypatch):
@@ -757,11 +728,9 @@ def test_identity_of_dispatcher_covers_nested_overload(monkeypatch):
     assert njit_stable(averaging._std_update)._uuid != plain
 
 
-# The identity of a dispatcher covers what numba compiles into its machine code
-# beyond its own source: the helpers it calls, the classes of its states, the
-# constants it reads - a change of any of them alone would otherwise serve the
-# stale machine code of the callers.  The probes are packages of their own,
-# written to files: the identity reads the sources, and a change is a new file.
+# the identity covers the helpers, state classes and constants a dispatcher
+# compiles in; the probes are packages written to files, as the identity reads
+# the sources
 
 
 def _probe_identity(tmp_path: Path, files: dict[str, str], caller: str = "caller") -> str:
@@ -775,8 +744,8 @@ def _probe_identity(tmp_path: Path, files: dict[str, str], caller: str = "caller
     return _import_probe(tmp_path, lambda module: str(njit_stable(getattr(module, caller))._uuid))
 
 
-def _import_probe(tmp_path: Path, answer: Callable[[ModuleType], str]) -> str:
-    """The answer about ``probe_pkg.main`` imported from the files as they are
+def _import_probe(tmp_path: Path, read: Callable[[ModuleType], str]) -> str:
+    """What ``read`` takes from ``probe_pkg.main`` imported from the files as they are
     now: without the bytecode of an import before (python tells a file by its
     second and its size, a rewrite within the second with as many bytes would
     load the old code) and without the hashes of the modules the package
@@ -788,7 +757,7 @@ def _import_probe(tmp_path: Path, answer: Callable[[ModuleType], str]) -> str:
     dont_write_bytecode = sys.dont_write_bytecode
     sys.dont_write_bytecode = True
     try:
-        return answer(importlib.import_module("probe_pkg.main"))
+        return read(importlib.import_module("probe_pkg.main"))
     finally:
         sys.dont_write_bytecode = dont_write_bytecode
         sys.path.remove(str(tmp_path))
@@ -796,53 +765,62 @@ def _import_probe(tmp_path: Path, answer: Callable[[ModuleType], str]) -> str:
             del sys.modules[name]
 
 
-_HELPERS = (
-    "from typing import NamedTuple\n"
-    "\n"
-    "from numpy_groupies.npg_numba.jit import njit_stable\n"
-    "\n"
-    "SCALE = 2.0\n"
-    "\n"
-    "class State(NamedTuple):\n"
-    "    total: float\n"
-    "\n"
-    "@njit_stable\n"
-    "def pinned(x):\n"
-    "    return x + 1.0\n"
-    "\n"
-    "def plain(x):\n"
-    "    return x * 3.0\n"
-)
+_HELPERS = textwrap.dedent("""\
+    from typing import NamedTuple
 
-_MAIN = (
-    "import numba as nb\n"
-    "import numpy as np\n"
-    "\n"
-    "from probe_pkg import helpers\n"
-    "from probe_pkg.helpers import SCALE, State, pinned\n"
-    "\n"
-    "unpinned = nb.njit(helpers.plain)\n"
-    "\n"
-    "def caller(x):\n"
-    "    return State(np.sqrt(pinned(x) * SCALE) + unpinned(x)).total\n"
-    "\n"
-    "def through_module(x):\n"
-    "    return helpers.pinned(x)\n"
-    "\n"
-    "def with_default(x, scale=helpers.SCALE):\n"
-    "    return x * scale\n"
-    "\n"
-    "HELPERS = (pinned, unpinned)\n"
-    "\n"
-    "def through_tuple(x):\n"
-    "    return HELPERS[0](x)\n"
-)
+    from numba import types
+    from numba.extending import intrinsic
+
+    from numpy_groupies.npg_numba.jit import njit_stable
+
+    SCALE = 2.0
+
+    class State(NamedTuple):
+        total: float
+
+    @njit_stable
+    def pinned(x):
+        return x + 1.0
+
+    def plain(x):
+        return x * 3.0
+
+    @intrinsic
+    def doubled(typingctx, x):
+        def codegen(context, builder, signature, args):
+            return builder.fadd(args[0], args[0])
+        return types.float64(types.float64), codegen
+    """)
+
+_MAIN = textwrap.dedent("""\
+    import numba as nb
+    import numpy as np
+
+    from probe_pkg import helpers
+    from probe_pkg.helpers import SCALE, State, doubled, pinned
+
+    unpinned = nb.njit(helpers.plain)
+
+    def caller(x):
+        return State(np.sqrt(pinned(x) * SCALE) + unpinned(x) + doubled(x)).total
+
+    def through_module(x):
+        return helpers.pinned(x)
+
+    def with_default(x, scale=helpers.SCALE):
+        return x * scale
+
+    HELPERS = (pinned, unpinned)
+
+    def through_tuple(x):
+        return HELPERS[0](x)
+    """)
 
 
 def test_identity_of_dispatcher_covers_what_it_reaches(tmp_path):
-    """A change of a helper the dispatcher calls - pinned or not -, of the class
-    of its state or of a constant it reads changes its identity; a change of a
-    function it does not reach does not."""
+    """A change of a helper the dispatcher calls - pinned or not, or an
+    intrinsic -, of the class of its state or of a constant it reads changes its
+    identity; a change of a function it does not reach does not."""
     plain = _probe_identity(tmp_path, {"helpers": _HELPERS, "main": _MAIN})
     assert _probe_identity(tmp_path, {"helpers": _HELPERS, "main": _MAIN}) == plain
     changes = {
@@ -850,11 +828,16 @@ def test_identity_of_dispatcher_covers_what_it_reaches(tmp_path):
         "unpinned helper": ("return x * 3.0", "return x * 4.0"),
         "class of the state": ("total: float", "total: float  # the sum"),
         "constant": ("SCALE = 2.0", "SCALE = 3.0"),
+        "intrinsic": ("builder.fadd(args[0], args[0])", "builder.fmul(args[0], args[0])"),
     }
     for change, (old, new) in changes.items():
         changed = _probe_identity(tmp_path, {"helpers": _HELPERS.replace(old, new), "main": _MAIN})
         assert changed != plain, change
-    unreached = _HELPERS + "\ndef unreached(x):\n    return x\n"
+    unreached = _HELPERS + textwrap.dedent("""\
+
+        def unreached(x):
+            return x
+        """)
     assert _probe_identity(tmp_path, {"helpers": unreached, "main": _MAIN}) == plain
 
 
@@ -880,19 +863,19 @@ def test_identity_of_dispatcher_covers_helper_defined_further_down(tmp_path):
     """A helper defined below its caller is not there yet when the caller is
     jitted at the import: the whole module stands for it, with what it imported
     from the package - a change of either changes the identity."""
-    main = (
-        "from numpy_groupies.npg_numba.jit import njit_stable\n"
-        "\n"
-        "from probe_pkg.helpers import pinned\n"
-        "\n"
-        "@njit_stable\n"
-        "def caller(x):\n"
-        "    return below(x)\n"
-        "\n"
-        "@njit_stable\n"
-        "def below(x):\n"
-        "    return pinned(x)\n"
-    )
+    main = textwrap.dedent("""\
+        from numpy_groupies.npg_numba.jit import njit_stable
+
+        from probe_pkg.helpers import pinned
+
+        @njit_stable
+        def caller(x):
+            return below(x)
+
+        @njit_stable
+        def below(x):
+            return pinned(x)
+        """)
 
     def identity(helpers: str, main: str) -> str:
         package = tmp_path / "probe_pkg"
@@ -930,7 +913,12 @@ def test_index_naming_what_is_gone_is_a_miss(tmp_path):
     """An index whose pickle names a class that is gone (a rename) is read as an
     empty one - numba unpickles it before it checks the source stamp, and the
     error would break the call instead of compiling anew."""
-    (tmp_path / "probe_gone.py").write_text("class Gone:\n    pass\n")
+    (tmp_path / "probe_gone.py").write_text(
+        textwrap.dedent("""\
+            class Gone:
+                pass
+            """)
+    )
     sys.path.insert(0, str(tmp_path))
     try:
         gone = importlib.import_module("probe_gone")
@@ -984,36 +972,38 @@ def test_identities_are_the_same_with_every_seed_of_the_hashes(tmp_path):
     (the typing of mean and std), as a function of a user does."""
     probe = tmp_path / "probe_seed.py"
     probe.write_text(
-        "import numpy_groupies.npg_numba as npg_numba\n"
-        "\n"
-        "def zscore(group_idx, values):\n"
-        "    m = npg_numba.mean(group_idx, values)\n"
-        "    s = npg_numba.std(group_idx, values)\n"
-        "    return (values - m[group_idx]) / s[group_idx]\n"
+        textwrap.dedent("""\
+            import numpy_groupies.npg_numba as npg_numba
+
+            def zscore(group_idx, values):
+                m = npg_numba.mean(group_idx, values)
+                s = npg_numba.std(group_idx, values)
+                return (values - m[group_idx]) / s[group_idx]
+            """)
     )
-    script = (
-        "import gc, importlib.util, sys\n"
-        "import numba\n"
-        "spec = importlib.util.spec_from_file_location('numpy_groupies.probe_seed', sys.argv[1])\n"
-        "module = importlib.util.module_from_spec(spec)\n"
-        "sys.modules[spec.name] = module\n"
-        "spec.loader.exec_module(module)\n"
-        "from numpy_groupies.npg_numba.jit import njit_stable\n"
-        "uuids = [str(njit_stable(module.zscore)._uuid)]\n"
-        "gc.collect()\n"
-        "uuids += sorted(str(o._uuid) for o in gc.get_objects() if isinstance(o, numba.core.registry.CPUDispatcher))\n"
-        "print(' '.join(uuids))\n"
-    )
-    answers = []
+    script = textwrap.dedent("""\
+        import gc, importlib.util, sys
+        import numba
+        spec = importlib.util.spec_from_file_location('numpy_groupies.probe_seed', sys.argv[1])
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        from numpy_groupies.npg_numba.jit import njit_stable
+        uuids = [str(njit_stable(module.zscore)._uuid)]
+        gc.collect()
+        uuids += sorted(str(o._uuid) for o in gc.get_objects() if isinstance(o, numba.core.registry.CPUDispatcher))
+        print(' '.join(uuids))
+        """)
+    uuids_per_seed = []
     for seed in ("1", "2", "3"):
         environment = dict(os.environ, PYTHONHASHSEED=seed)
         run = subprocess.run(
             [sys.executable, "-c", script, str(probe)], check=False, capture_output=True, text=True, env=environment
         )
         assert run.returncode == 0, run.stderr
-        answers.append(run.stdout.split())
-    assert len(answers[0]) > 100
-    assert answers[0] == answers[1] == answers[2]
+        uuids_per_seed.append(run.stdout.split())
+    assert len(uuids_per_seed[0]) > 100
+    assert uuids_per_seed[0] == uuids_per_seed[1] == uuids_per_seed[2]
 
 
 def test_stable_content_of_containers_partials_and_options_is_the_same_in_every_process():

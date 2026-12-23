@@ -20,6 +20,8 @@ import logging
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from openstack.object_store.v1 import container as _container
+from openstack.object_store.v1 import obj as _obj
 from osc_lib.cli import format_columns
 from osc_lib.cli import parseractions
 from osc_lib import utils
@@ -27,8 +29,48 @@ from osc_lib import utils
 from openstackclient import command
 from openstackclient.common import pagination
 from openstackclient.i18n import _
+from openstackclient.object import common
 
 LOG = logging.getLogger(__name__)
+
+
+def _format_container(
+    container: _container.Container,
+    account_id: str,
+) -> tuple[
+    tuple[str, ...], tuple[str | int | format_columns.DictColumn | None, ...]
+]:
+    column_map = {
+        'bytes_used': 'bytes_used',
+        'name': 'container',
+        'object_count': 'object_count',
+        'storage_policy': 'storage_policy',
+    }
+    for attr, header in (
+        ('read_ACL', 'read_acl'),
+        ('write_ACL', 'write_acl'),
+        ('sync_to', 'sync_to'),
+        ('sync_key', 'sync_key'),
+    ):
+        if getattr(container, attr) is not None:
+            column_map[attr] = header
+    if container.metadata:
+        column_map['metadata'] = 'properties'
+    column_headers, columns = zip(
+        *sorted((header, attr) for attr, header in column_map.items())
+    )
+    return (
+        ('account', *column_headers),
+        (
+            account_id,
+            *utils.get_item_properties(
+                container,
+                columns,
+                mixed_case_fields=['read_ACL', 'write_ACL'],
+                formatters={'metadata': format_columns.DictColumn},
+            ),
+        ),
+    )
 
 
 class CreateContainer(command.Lister):
@@ -68,6 +110,8 @@ class CreateContainer(command.Lister):
     def take_action(
         self, parsed_args: argparse.Namespace
     ) -> tuple[Sequence[str], Iterable[tuple[Any, ...]]]:
+        client = self.app.client_manager.sdk_connection.object_store
+        account_id = common.get_account_id(client)
         results = []
         for container in parsed_args.containers:
             if len(container) > 256:
@@ -76,26 +120,22 @@ class CreateContainer(command.Lister):
                     ' is 256'
                 )
                 LOG.warning(msg, len(container))
-            data = self.app.client_manager.object_store.container_create(
-                container=container,
-                public=parsed_args.public,
-                storage_policy=parsed_args.storage_policy,
-                read_acl=parsed_args.read_acl,
-                write_acl=parsed_args.write_acl,
-            )
-            results.append(data)
+            attrs = {}
+            if parsed_args.public:
+                attrs['read_ACL'] = '.r:*,.rlistings'
+            elif parsed_args.read_acl is not None:
+                attrs['read_ACL'] = parsed_args.read_acl
+            if parsed_args.write_acl is not None:
+                attrs['write_ACL'] = parsed_args.write_acl
+            if parsed_args.storage_policy is not None:
+                attrs['storage_policy'] = parsed_args.storage_policy
+            data = client.create_container(container, **attrs)
+            results.append((account_id, data.name, data.transaction_id))
 
         columns = ("account", "container", "x-trans-id")
         return (
             columns,
-            (
-                utils.get_dict_properties(
-                    s,
-                    columns,
-                    formatters={},
-                )
-                for s in results
-            ),
+            results,
         )
 
 
@@ -120,19 +160,19 @@ class DeleteContainer(command.Command):
         return parser
 
     def take_action(self, parsed_args: argparse.Namespace) -> None:
+        client = self.app.client_manager.sdk_connection.object_store
         for container in parsed_args.containers:
             if parsed_args.recursive:
-                objs = self.app.client_manager.object_store.object_list(
-                    container=container
-                )
-                for obj in objs:
-                    self.app.client_manager.object_store.object_delete(
+                for obj in client.objects(container):
+                    # Preserve manifest-only deletion. Segment objects in
+                    # this container are deleted through the listing itself.
+                    resource = _obj.Object(
+                        id=obj.id,
                         container=container,
-                        object=obj['name'],
+                        is_static_large_object=False,
                     )
-            self.app.client_manager.object_store.container_delete(
-                container=container,
-            )
+                    client.delete_object(resource, ignore_missing=False)
+            client.delete_container(container, ignore_missing=False)
 
 
 class ListContainer(command.Lister):
@@ -183,21 +223,15 @@ class ListContainer(command.Lister):
             kwargs['end_marker'] = parsed_args.end_marker
         if parsed_args.limit:
             kwargs['limit'] = parsed_args.limit
-        if parsed_args.all:
-            kwargs['full_listing'] = True
+        kwargs['paginated'] = parsed_args.all
 
-        data = self.app.client_manager.object_store.container_list(**kwargs)
+        data = self.app.client_manager.sdk_connection.object_store.containers(
+            **kwargs
+        )
 
         return (
             columns,
-            (
-                utils.get_dict_properties(
-                    s,
-                    columns,
-                    formatters={},
-                )
-                for s in data
-            ),
+            (utils.get_item_properties(s, columns) for s in data),
         )
 
 
@@ -214,9 +248,14 @@ class SaveContainer(command.Command):
         return parser
 
     def take_action(self, parsed_args: argparse.Namespace) -> None:
-        self.app.client_manager.object_store.container_save(
-            container=parsed_args.container,
-        )
+        client = self.app.client_manager.sdk_connection.object_store
+        for obj in client.objects(parsed_args.container):
+            common.save_object(
+                client,
+                parsed_args.container,
+                obj.name,
+                stdout=self.app.stdout.buffer if obj.name == '-' else None,
+            )
 
 
 class SetContainer(command.Command):
@@ -249,12 +288,22 @@ class SetContainer(command.Command):
         return parser
 
     def take_action(self, parsed_args: argparse.Namespace) -> None:
-        self.app.client_manager.object_store.container_set(
-            parsed_args.container,
-            properties=parsed_args.property,
-            read_acl=parsed_args.read_acl,
-            write_acl=parsed_args.write_acl,
-        )
+        client = self.app.client_manager.sdk_connection.object_store
+        properties = {}
+        for key, value in (parsed_args.property or {}).items():
+            if not utils.is_ascii(key) or not utils.is_ascii(value):
+                LOG.error('Cannot set property %s to non-ascii value', key)
+                continue
+            # --property always sets custom metadata, never system headers.
+            properties['X-Container-Meta-' + key] = value
+        if parsed_args.read_acl is not None:
+            properties['read_ACL'] = parsed_args.read_acl
+        if parsed_args.write_acl is not None:
+            properties['write_ACL'] = parsed_args.write_acl
+        if properties:
+            client.set_container_metadata(
+                parsed_args.container, refresh=False, **properties
+            )
 
 
 class ShowContainer(command.ShowOne):
@@ -272,14 +321,9 @@ class ShowContainer(command.ShowOne):
     def take_action(
         self, parsed_args: argparse.Namespace
     ) -> tuple[Sequence[str], Iterable[Any]]:
-        data = self.app.client_manager.object_store.container_show(
-            container=parsed_args.container,
-        )
-        if 'properties' in data:
-            data['properties'] = format_columns.DictColumn(data['properties'])
-
-        col_headers, col_data = zip(*sorted(data.items()))
-        return col_headers, col_data
+        client = self.app.client_manager.sdk_connection.object_store
+        container = client.get_container_metadata(parsed_args.container)
+        return _format_container(container, common.get_account_id(client))
 
 
 class UnsetContainer(command.Command):
@@ -317,9 +361,18 @@ class UnsetContainer(command.Command):
         return parser
 
     def take_action(self, parsed_args: argparse.Namespace) -> None:
-        self.app.client_manager.object_store.container_unset(
-            parsed_args.container,
-            properties=parsed_args.property,
-            read_acl=parsed_args.read_acl,
-            write_acl=parsed_args.write_acl,
-        )
+        client = self.app.client_manager.sdk_connection.object_store
+        if parsed_args.property:
+            client.delete_container_metadata(
+                parsed_args.container,
+                ['X-Container-Meta-' + key for key in parsed_args.property],
+            )
+        properties = {}
+        if parsed_args.read_acl:
+            properties['read_ACL'] = ''
+        if parsed_args.write_acl:
+            properties['write_ACL'] = ''
+        if properties:
+            client.set_container_metadata(
+                parsed_args.container, refresh=False, **properties
+            )

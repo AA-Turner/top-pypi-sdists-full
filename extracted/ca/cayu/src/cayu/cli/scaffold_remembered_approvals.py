@@ -77,6 +77,19 @@ def grant_terms() -> tuple[tuple[ToolAuthorizationGrantControl, ...], int]:
     return controls, objectives.sampled_review_rate_bps
 
 
+def with_mandatory_tools(names: Iterable[str]) -> tuple[str, ...]:
+    """``names`` and every tool under a mandatory control, which always asks a person
+    even when no tool here can be granted."""
+
+    controls, _ = grant_terms()
+    mandatory = (
+        control.tool_name
+        for control in controls
+        if control.approval_gate in (None, APPROVAL_GATE)
+    )
+    return tuple(dict.fromkeys((*names, *mandatory)))
+
+
 def remember_approvals(
     policy: ToolPolicy, *, store: ToolAuthorizationGrantStore, tools: Iterable[str]
 ) -> ToolPolicy:
@@ -499,6 +512,16 @@ def remembered_approvals_files(files: dict[str, str], plan: ApplicationPlan) -> 
             '        "ToolAuthorizationGrantPolicy",\n'
             "    }\n",
         )
+        listed = (
+            '    monkeypatch.setattr("agents.registration.external_effect_tool_names", '
+            "lambda: ())\n"
+        )
+        changed["tests/test_standard_capabilities.py"] = _replace_once(
+            changed["tests/test_standard_capabilities.py"],
+            listed,
+            # A mandatory control the owner adds would pause the note as well.
+            listed + '    monkeypatch.setattr("policies.tools.with_mandatory_tools", tuple)\n',
+        )
     return changed
 
 
@@ -517,30 +540,24 @@ def _tool_policy(source: str) -> str:
         "    grant_store: ToolAuthorizationGrantStore | None = None,\n"
         ") -> ToolPolicy:\n",
     )
-    remember = (
-        "    if grant_store is None:\n"
-        "        return policy\n"
-        "    return remember_approvals(policy, store=grant_store, tools=external_tool_names)\n"
-    )
-    if "GuardedToolPolicy(" in source:
-        # The long-running preset: approval comes from AlwaysRequireApprovalToolPolicy.
-        source = _replace_once(
-            source, "    return GuardedToolPolicy(\n", "    policy = GuardedToolPolicy(\n"
-        )
-        source = _replace_once(
-            source,
-            "            expires_in_seconds=APPROVAL_EXPIRES_AFTER.total_seconds(),\n"
-            "        ),\n"
-            "    )\n",
-            "            expires_in_seconds=APPROVAL_EXPIRES_AFTER.total_seconds(),\n"
-            "            # Remembered approvals match on this gate.\n"
-            "            approval_gate=APPROVAL_GATE,\n"
-            "        ),\n"
-            "    )\n" + remember,
-        )
-        return source
     # The approval gate is part of the policy's behavior, so its declared identity moves.
-    source = source.replace('    behavior_version="2",\n', '    behavior_version="3",\n', 1)
+    source = _replace_once(
+        source, '        behavior_version="3",\n', '        behavior_version="4",\n'
+    )
+    source = _replace_once(
+        source,
+        "from policies.grants import APPROVAL_GATE, remember_approvals\n",
+        "from policies.grants import (\n"
+        "    APPROVAL_GATE,\n"
+        "    remember_approvals,\n"
+        "    with_mandatory_tools,\n"
+        ")\n",
+    )
+    source = _replace_once(
+        source,
+        "    rules = {}\n",
+        "    external_tool_names = with_mandatory_tools(external_tool_names)\n    rules = {}\n",
+    )
     return _replace_once(
         source,
         "        return ParameterConstrainedToolPolicy(\n"
@@ -554,7 +571,10 @@ def _tool_policy(source: str) -> str:
         "            execution_profile_identity=_TOOL_POLICY_IDENTITY,\n"
         "            # Remembered approvals match on this gate.\n"
         "            approval_gate=APPROVAL_GATE,\n"
-        "        )\n" + _indent(remember),
+        "        )\n"
+        "        if grant_store is None:\n"
+        "            return policy\n"
+        "        return remember_approvals(policy, store=grant_store, tools=external_tool_names)\n",
     )
 
 
@@ -639,7 +659,3 @@ def _add_imports(source: str, imports: str) -> str:
     )
     lines = source.splitlines(keepends=True)
     return "".join(lines[:last]) + imports + "".join(lines[last:])
-
-
-def _indent(block: str) -> str:
-    return "".join("    " + line if line.strip() else line for line in block.splitlines(True))

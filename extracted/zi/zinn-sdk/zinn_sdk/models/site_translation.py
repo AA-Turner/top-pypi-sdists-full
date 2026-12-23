@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.site_translation_locale import SiteTranslationLocale
+    from ..models.site_translation_measure import SiteTranslationMeasure
     from ..models.site_translation_tier import SiteTranslationTier
     from ..models.site_translation_tryout import SiteTranslationTryout
 
@@ -40,6 +41,8 @@ class SiteTranslation:
                 the attempt cursor the sweep keeps: a failed pass advances that and must not move this, or the screen would
                 report a site as freshly read when nothing was read.
             last_error (str | Unset): Why the last pass did nothing, in words the customer can act on.
+            measure (None | SiteTranslationMeasure | Unset): The words measured before purchase; `null` until
+                `measureSiteTranslation` is called for this site.
     """
 
     site_id: UUID
@@ -52,8 +55,10 @@ class SiteTranslation:
     tryout: SiteTranslationTryout
     last_extracted_at: datetime.datetime | None | Unset = UNSET
     last_error: str | Unset = UNSET
+    measure: None | SiteTranslationMeasure | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.site_translation_measure import SiteTranslationMeasure  # noqa: PLC0415
         from ..models.site_translation_tier import SiteTranslationTier  # noqa: PLC0415
 
         site_id = str(self.site_id)
@@ -92,6 +97,14 @@ class SiteTranslation:
 
         last_error = self.last_error
 
+        measure: dict[str, Any] | None | Unset
+        if isinstance(self.measure, Unset):
+            measure = UNSET
+        elif isinstance(self.measure, SiteTranslationMeasure):
+            measure = self.measure.to_dict()
+        else:
+            measure = self.measure
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -110,12 +123,15 @@ class SiteTranslation:
             field_dict["last_extracted_at"] = last_extracted_at
         if last_error is not UNSET:
             field_dict["last_error"] = last_error
+        if measure is not UNSET:
+            field_dict["measure"] = measure
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.site_translation_locale import SiteTranslationLocale  # noqa: PLC0415
+        from ..models.site_translation_measure import SiteTranslationMeasure  # noqa: PLC0415
         from ..models.site_translation_tier import SiteTranslationTier  # noqa: PLC0415
         from ..models.site_translation_tryout import SiteTranslationTryout  # noqa: PLC0415
 
@@ -178,6 +194,23 @@ class SiteTranslation:
 
         last_error = d.pop("last_error", UNSET)
 
+        def _parse_measure(data: object) -> None | SiteTranslationMeasure | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                measure_type_1 = SiteTranslationMeasure.from_dict(data)
+
+                return measure_type_1
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(None | SiteTranslationMeasure | Unset, data)
+
+        measure = _parse_measure(d.pop("measure", UNSET))
+
         site_translation = cls(
             site_id=site_id,
             state=state,
@@ -189,6 +222,7 @@ class SiteTranslation:
             tryout=tryout,
             last_extracted_at=last_extracted_at,
             last_error=last_error,
+            measure=measure,
         )
 
         return site_translation

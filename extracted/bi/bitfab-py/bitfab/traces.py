@@ -540,6 +540,10 @@ class TraceAssertionsResult(TypedDict):
 class SaveAssertion(TypedDict):
     """One assertion to save.
 
+    ``invariantId`` names the invariant the assertion checks. Pass it on
+    every new assertion: some organizations already refuse one without it. Omit it when editing an
+    assertion by its ``id`` to keep the invariant it has.
+
     Omit ``category_id`` to preserve the existing category, or pass ``None`` to
     clear it. ``category_assertion_id`` is a deprecated alias for ``category_id``;
     when both are set, ``category_id`` wins. Pass ``code`` to set the
@@ -576,6 +580,7 @@ class SaveAssertion(TypedDict):
     category_id: NotRequired[str | None]
     category_assertion_id: NotRequired[str | None]
     id: NotRequired[str]
+    invariantId: NotRequired[str]
     assertion: str
     humanNote: NotRequired[str | None]
     passCriteria: NotRequired[str | None]
@@ -854,12 +859,32 @@ class TracesClient:
         one, rewrites it in place, usually within a minute. Read the result
         later with ``get_assertions``, whose rows carry ``rewrite``. Pass ``skip_guided_rewrite=True`` to save the text exactly as sent with
         no check.
+
+        Pass the ``invariantId`` each new assertion checks. Saving
+        assertions yourself will be deprecated soon: Bitfab will create them
+        from your invariants and scenarios.
         """
         return self.save_assertions_all(
             [{"traceId": trace_id, "assertions": assertions}],
             source=source,
             skip_guided_rewrite=skip_guided_rewrite,
         )
+
+    def _save_confirmed_external(
+        self, trace_id: str, assertion: str
+    ) -> SavedTraceAssertion:
+        entry: SaveAssertion = {"assertion": assertion, "kind": "external"}
+        result = self._http_client.request(
+            ASSERTIONS_PATH,
+            {
+                **_save_assertions_payload(
+                    [{"traceId": trace_id, "assertions": [entry]}], "agent", True
+                ),
+                "confirmNewExternal": True,
+            },
+        )
+        (saved,) = _fill_status_fields(list(result["assertions"]))
+        return saved
 
     def save_assertions_all(
         self,
@@ -888,6 +913,10 @@ class TracesClient:
         code that throws, runs out of time, or returns something other than a
         result refuses the save. Pass ``skip_guided_rewrite=True`` to save the
         text exactly as sent with no check.
+
+        Pass the ``invariantId`` each new assertion checks. Saving
+        assertions yourself will be deprecated soon: Bitfab will create them
+        from your invariants and scenarios.
         """
         if not updates:
             return []

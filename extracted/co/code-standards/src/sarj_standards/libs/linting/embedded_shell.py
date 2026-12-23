@@ -8,7 +8,7 @@ import re
 import shlex
 import subprocess  # ruff: ignore[suspicious-subprocess-import] -- catches bounded native analyzer failures.
 import threading
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Literal
 
 from sarj_python_lint.interpreter_argv import UnprovableCommandError, classify_interpreter, unwrap_command
 
@@ -45,14 +45,22 @@ from .result_cache import (
     file_identity,
     notice_outcomes,
 )
-from .shell_policy import ACTION_EXCLUSIONS, SHELLCHECK_ARGS
+from .shell_policy import ACTION_EXCLUSIONS, SHELLCHECK_ARGS, quotes_foreign_program
 
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
 
-_SHELLS: Final = {"bash": "bash", "sh": "posix", "dash": "posix", "ksh": "mksh", "zsh": "zsh"}
+type ShellDialect = Literal["bash", "posix", "mksh", "zsh"]
+
+_SHELLS: Final[Mapping[str, ShellDialect]] = {
+    "bash": "bash",
+    "sh": "posix",
+    "dash": "posix",
+    "ksh": "mksh",
+    "zsh": "zsh",
+}
 _OTHER_INTERPRETERS: Final = frozenset({"python", "python3", "node", "ruby", "perl", "pwsh", "powershell", "cmd"})
 
 
@@ -60,7 +68,7 @@ _OTHER_INTERPRETERS: Final = frozenset({"python", "python3", "node", "ruby", "pe
 class ShellBlock:
     block: ExecutionBlock
     source: str
-    dialect: str
+    dialect: ShellDialect
     execution_options: frozenset[str] = frozenset[str]()
 
 
@@ -92,7 +100,7 @@ def shell_block(block: ExecutionBlock) -> ShellBlock | None:
     return ShellBlock(block, block.source, _SHELLS[shell])
 
 
-def _configured_shell_block(block: ExecutionBlock, words: tuple[str, ...], dialect: str) -> ShellBlock:
+def _configured_shell_block(block: ExecutionBlock, words: tuple[str, ...], dialect: ShellDialect) -> ShellBlock:
     arguments = tuple(word.replace("{0}", "lint-input") for word in words)
     if "{0}" not in words and block.context != "actions":
         arguments = (*arguments, block.source)
@@ -286,11 +294,16 @@ def _check_block(
     output = run_process_input(
         (str(executable), *SHELLCHECK_ARGS, f"--shell={dialect}", *exclusions, "--", "-"), cwd=root, source=source
     )
-    findings = parse_shellcheck(output.stdout, root=root, source=SourceDocument(path, source), path=path)
+    checked = SourceDocument(path, source)
+    findings = parse_shellcheck(output.stdout, root=root, source=checked, path=path)
     if output.returncode not in {0, 1} or output.stderr.strip() or (output.returncode == 1 and not findings):
         raise NativeToolError(output.stderr.strip() or "incomplete embedded ShellCheck protocol")
     source_map = _ShellSourceMap(candidate.block, document, prefix.count("\n"))
-    return tuple(source_map.map_finding(item) for item in findings)
+    return tuple(
+        source_map.map_finding(item)
+        for item in findings
+        if item.rule_id != "SC2016" or not quotes_foreign_program(item.location, checked)
+    )
 
 
 def _runtime_prefix(candidate: ShellBlock) -> str:

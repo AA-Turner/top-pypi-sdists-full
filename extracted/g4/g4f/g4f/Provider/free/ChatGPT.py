@@ -6,7 +6,7 @@ import json
 from ...typing import AsyncResult, Messages
 from ...requests.cdp import CDPSession
 from ..base_provider import AsyncGeneratorProvider, ProviderModelMixin
-from ..helper import get_last_user_message
+from ..helper import get_last_user_message, with_system_prompt
 from ...providers.response import JsonConversation, FinishReason
 from ... import debug
 from typing import Any, Optional
@@ -44,17 +44,32 @@ class ChatGPT(AsyncGeneratorProvider, ProviderModelMixin):
     active_by_default = True
     needs_auth = False
     supports_stream = True
-    supports_system_message = False
+    # System/developer instructions are folded into the first typed
+    # prompt of a new chat (#3634); there is no separate system field
+    # in the web composer.
+    supports_system_message = True
     supports_message_history = False
 
     default_model = "auto"
     # The guest surface routes to ChatGPT's default model; it is advertised
     # for the models it can serve so model/provider validation passes.
     models = [default_model]
+    # Legacy and current names alike resolve to the guest default:
+    # GPT-5/o3 shut down in the API on 2026-12-11 and left ChatGPT
+    # earlier, and the guest surface has no model picker to select
+    # their GPT-6 replacements on.
     model_aliases = {
+        "gpt-6.2-sol": "",
+        "gpt-6.1-terra": "",
+        "gpt-6-luna": "",
         "gpt-5-2": "",
         "gpt-5-1": "",
         "gpt-5": "",
+        "gpt-5-mini": "",
+        "gpt-5-nano": "",
+        "gpt-5-pro": "",
+        "o3": "",
+        "o3-pro": "",
         "gpt-4": "",
         "gpt-4.1": "",
         "gpt-4.1-mini": "",
@@ -86,6 +101,10 @@ class ChatGPT(AsyncGeneratorProvider, ProviderModelMixin):
             timeout = 180
         if conversation is None:
             conversation = Conversation(model)
+        if not getattr(conversation, "conversation_id", None):
+            # New chat: the system prompt was not typed into this chat
+            # yet. On continuation it is already in the chat history.
+            prompt = with_system_prompt(messages, prompt)
 
         async with CDPSession(proxy=proxy, headless=False) as session:
             if getattr(conversation, "conversation_id", None):
@@ -221,7 +240,20 @@ class ChatGPT(AsyncGeneratorProvider, ProviderModelMixin):
                         const last = messages[messages.length - 1];
                         let text = "";
                         if (last) text = toMarkdown(last);
-                        if (text && text === lastText) {
+                        // While the stop button is shown the reply is
+                        // still generating, however long the text has
+                        // been stable (mid-answer pauses used to cut
+                        // replies off, #3635).
+                        const generating = document.querySelector(
+                            '[data-testid="stop-button"], button[aria-label*="Stop streaming"], button[aria-label*="Stop generating"]'
+                        ) !== null;
+                        if (generating) {
+                            stableSince = 0;
+                            if (text) {
+                                window.__g4fReply = text;
+                                lastText = text;
+                            }
+                        } else if (text && text === lastText) {
                             if (!stableSince) stableSince = Date.now();
                             if (Date.now() - stableSince > 1500) {
                                 window.__g4fReply = text;

@@ -5,6 +5,7 @@ use crate::{
     DynamicReturnable, StatsigErr, interned_values::mmap_data_v3::ArchivedDirectReturnable,
 };
 
+use super::download::VerifiedBody;
 use super::errors::{HydrationFailureReason, hydration_error};
 use super::metadata::{RemoteConfigValueMetadata, RemoteConfigValueMetadataWire};
 
@@ -154,11 +155,17 @@ impl VerifiedRemoteValue {
     /// call this with reserialized snapshot or datastore values.
     pub(super) fn from_verified_body(
         metadata: RemoteConfigValueMetadata,
-        body: &[u8],
+        body: &VerifiedBody,
     ) -> Result<Self, StatsigErr> {
-        let value = serde_json::from_slice::<DynamicReturnable>(body).map_err(|error| {
+        // The complete body already passed RawValue validation. Trim only JSON
+        // whitespace so interning sees the same spelling as typed deserialization.
+        let raw = std::str::from_utf8(body.bytes()).map_err(|error| {
             hydration_error(HydrationFailureReason::InvalidJson, &error.to_string())
         })?;
+        let value = DynamicReturnable::from_raw_json(raw.trim_matches([' ', '\r', '\n', '\t']))
+            .map_err(|error| {
+                hydration_error(HydrationFailureReason::InvalidJson, &error.to_string())
+            })?;
         Ok(Self {
             metadata,
             value,
@@ -171,10 +178,10 @@ impl VerifiedRemoteValue {
     /// the original body. Protobuf hydration does not need this extra scan.
     pub(super) fn from_verified_json_body(
         metadata: RemoteConfigValueMetadata,
-        body: &[u8],
+        body: &VerifiedBody,
     ) -> Result<Self, StatsigErr> {
         let mut value = Self::from_verified_body(metadata, body)?;
-        value.json_sidecar_reuse_safe = !json_body_has_number(body);
+        value.json_sidecar_reuse_safe = !json_body_has_number(body.bytes());
         Ok(value)
     }
 

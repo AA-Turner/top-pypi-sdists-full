@@ -15,6 +15,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from bitfab.livekit_redaction import LiveKitTextPart
+from bitfab.livekit_verdicts import (
+    LiveKitVerdict,
+    graded_verdict,
+    save_livekit_verdicts,
+    scenario_for_livekit,
+)
 from bitfab.replay import (
     AdaptContext,
     ProcessLauncher,
@@ -205,20 +212,10 @@ CALLER_FRAMING = (
     "say what you called about and answer the agent's questions the way that "
     "person would."
 )
-CALLER_EXPECTATIONS = (
-    "The agent helps the caller with what they called about in the recorded "
-    "call, adapts to what the caller says, and ends the call once that is done "
-    "or cannot be."
-)
 CALLEE_FRAMING = (
     "The agent phoned you, and you answered. You are not calling the agent: "
     "you are the person or business it called. Answer its questions and "
     "requests the way that party would, and let the agent say why it called."
-)
-CALLEE_EXPECTATIONS = (
-    "The agent placed this call. It pursues the same goal it pursued in the "
-    "recorded call with the party it called, adapts to what that party says, "
-    "and ends the call once the goal is reached or cannot be."
 )
 TRANSCRIPT_MAX_CHARS = 8000
 LABEL_MAX_CHARS = 60
@@ -278,7 +275,8 @@ def recorded_call_scenario(output: Any) -> dict[str, Any] | None:
 
     Returns:
         The scenario's ``label``, ``instructions``, and
-        ``agent_expectations``, or ``None`` when the other party never spoke,
+        ``agent_expectations`` (always blank: a recording does not say what the
+        agent should have done), or ``None`` when the other party never spoke,
         since there is then nothing to play.
     """
     lines = _transcript_lines(output)
@@ -286,16 +284,14 @@ def recorded_call_scenario(output: Any) -> dict[str, Any] | None:
         return None
     if is_outbound_call(output):
         label = _label("Outbound call", lines, "agent")
-        framing, expectations, start = (
+        framing, start = (
             CALLEE_FRAMING,
-            CALLEE_EXPECTATIONS,
             "When the call connects, answer the way you did there.",
         )
     else:
         label = _label("Recorded call", lines, "user")
-        framing, expectations, start = (
+        framing, start = (
             CALLER_FRAMING,
-            CALLER_EXPECTATIONS,
             "When the call connects, start the way you did there.",
         )
     return {
@@ -308,7 +304,7 @@ def recorded_call_scenario(output: Any) -> dict[str, Any] | None:
             f"the recorded call. {start} Respond to what the agent actually says "
             "rather than repeating your lines word for word."
         ),
-        "agent_expectations": expectations,
+        "agent_expectations": "",
     }
 
 
@@ -375,7 +371,10 @@ def _scenario_to_run(
         source = str(scenario.get("label") or scenario.get("id") or "scenario")
         userdata = _decoded_userdata(scenario.get("userdata"))
     else:
-        scenario = _real_call_scenario(recorded_output)
+        scenario = {
+            **_real_call_scenario(recorded_output),
+            "agent_expectations": str((job or {}).get("agent_expectations") or ""),
+        }
         source = "the recorded call"
         userdata = recorded_userdata(job)
     userdata.pop(REPLAY_USERDATA_KEY, None)
@@ -461,9 +460,9 @@ def _stop_simulation(process: subprocess.Popen[bytes]) -> None:
             process.wait()
 
 
-def _job_errors(
+def _livekit_jobs(
     lk_command: Sequence[str], project_dir: str, lk_output: str
-) -> dict[str, str]:
+) -> dict[str, dict[str, Any]]:
     run_id = _RUN_ID.search(lk_output)
     if run_id is None:
         return {}
@@ -474,7 +473,7 @@ def _job_errors(
             cwd=project_dir,
         )
         jobs = json.loads(exported.stdout)["run"]["jobs"]
-        return {job["scenario_id"]: job["error"] for job in jobs if job.get("error")}
+        return {job["scenario_id"]: job for job in jobs}
     except (SimulateStepFailed, ValueError, KeyError, TypeError):
         return {}
 
@@ -491,6 +490,36 @@ class _PreparedCall:
     reported_started: bool = False
 
 
+def _livekit_verdicts(
+    calls: Sequence[_PreparedCall],
+    results: Mapping[int, ReplayItem],
+    jobs: Mapping[str, Mapping[str, Any]],
+    redact_text: Callable[[str, LiveKitTextPart], str],
+) -> list[LiveKitVerdict]:
+    verdicts: list[LiveKitVerdict] = []
+    for call in calls:
+        trace_id = call.server_item.get("originalTraceId")
+        verdict = graded_verdict(jobs.get(call.scenario["id"], {}))
+        expectations = redact_text(
+            call.scenario["agent_expectations"].strip(), "scenario"
+        ).strip()
+        if not trace_id or verdict is None or not expectations:
+            continue
+        if results[call.index]["error"] is not None:
+            continue
+        reason = str(jobs[call.scenario["id"]].get("error") or "")
+        verdicts.append(
+            LiveKitVerdict(
+                trace_id,
+                expectations,
+                call.attempt,
+                verdict,
+                redact_text(reason, "message"),
+            )
+        )
+    return verdicts
+
+
 def _finished_item(call: _PreparedCall) -> ReplayItem:
     try:
         item: ReplayItem = json.loads(call.result_path.read_text(encoding="utf-8"))
@@ -503,6 +532,26 @@ def _finished_item(call: _PreparedCall) -> ReplayItem:
             call.attempt,
             f"The result the LiveKit job wrote could not be read: {error}",
         )
+
+
+def _nobody_spoke(item: ReplayItem) -> bool:
+    output = item["result"]
+    return (
+        item["error"] is None
+        and isinstance(output, Mapping)
+        and output.get("transcript") == []
+        and not output.get("toolCalls")
+    )
+
+
+def _silent_item(item: ReplayItem, job: Mapping[str, Any]) -> ReplayItem:
+    if job.get("status") not in ("STATUS_FAILED", "STATUS_CANCELLED"):
+        return item
+    reason = "LiveKit ended this call before anyone spoke."
+    reported = job.get("error") or job.get("failure_reason")
+    if reported:
+        reason = f"{reason} LiveKit reported: {reported}"
+    return {**item, "error": reason}
 
 
 def _unfinished_reason(call: _PreparedCall, ended: str, detail: str) -> str:
@@ -532,6 +581,7 @@ def build_livekit_simulate_launcher(
     on_item_start: Callable[[ReplayItemStartProgress], None] | None = None,
     on_item_finish: Callable[[ReplayItemFinishProgress], None] | None = None,
     stall_timeout_seconds: float = SIMULATE_STALL_TIMEOUT_SECONDS,
+    redact_text: Callable[[str, LiveKitTextPart], str] = lambda text, _part: text,
 ) -> ProcessLauncher:
     entrypoint_path = Path(entrypoint).resolve()
     project_dir = str(livekit_project_dir(entrypoint_path))
@@ -597,6 +647,7 @@ def build_livekit_simulate_launcher(
         calls: list[_PreparedCall],
         progress: ReplayItemReporter,
         results: dict[int, ReplayItem],
+        experiment_id: str | None,
     ) -> None:
         def report_started(call: _PreparedCall) -> None:
             if not call.reported_started:
@@ -608,13 +659,20 @@ def build_livekit_simulate_launcher(
             results[call.index] = item
             progress.finished(item)
 
+        silent: dict[int, ReplayItem] = {}
+
         def collect() -> bool:
             progressed = False
             for call in calls:
-                if call.index in results:
+                if call.index in results or call.index in silent:
                     continue
                 if call.result_path.exists():
-                    finish(call, _finished_item(call))
+                    item = _finished_item(call)
+                    if _nobody_spoke(item):
+                        report_started(call)
+                        silent[call.index] = item
+                    else:
+                        finish(call, item)
                     progressed = True
                 elif not call.reported_started and call.started_path.exists():
                     report_started(call)
@@ -633,7 +691,9 @@ def build_livekit_simulate_launcher(
                             if len(calls) == 1
                             else f"Bitfab replay of {len(calls)} calls"
                         ),
-                        "scenarios": [call.scenario for call in calls],
+                        "scenarios": [
+                            scenario_for_livekit(call.scenario) for call in calls
+                        ],
                     },
                     indent=2,
                 ),
@@ -692,12 +752,21 @@ def build_livekit_simulate_launcher(
 
         try:
             ended, output = run_lk()
-            if not unfinished():
+            can_take_verdicts = experiment_id is not None and any(
+                call.server_item.get("originalTraceId")
+                and call.scenario["agent_expectations"].strip()
+                for call in calls
+            )
+            if not unfinished() and not can_take_verdicts:
                 return
-            job_errors = _job_errors(lk_command, project_dir, output)
+            jobs = _livekit_jobs(lk_command, project_dir, output)
             tail = _output_tail(output)
             for call in unfinished():
-                job_error = job_errors.get(call.scenario["id"])
+                job = jobs.get(call.scenario["id"], {})
+                if call.index in silent:
+                    finish(call, _silent_item(silent[call.index], job))
+                    continue
+                job_error = job.get("error")
                 detail = (
                     f"LiveKit reported: {job_error}"
                     if job_error
@@ -713,6 +782,12 @@ def build_livekit_simulate_launcher(
                         _unfinished_reason(call, ended, detail),
                     ),
                 )
+            if experiment_id is not None:
+                save_livekit_verdicts(
+                    client,
+                    experiment_id,
+                    _livekit_verdicts(calls, results, jobs, redact_text),
+                )
         except Exception as error:
             reason = (
                 str(error)
@@ -720,7 +795,11 @@ def build_livekit_simulate_launcher(
                 else f"The LiveKit simulation could not be run: {error}"
             )
             for call in unfinished():
-                finish(call, failed_replay_item(call.server_item, call.attempt, reason))
+                finish(
+                    call,
+                    silent.get(call.index)
+                    or failed_replay_item(call.server_item, call.attempt, reason),
+                )
 
     def launch(
         work_items: list[ReplayWorkItem],
@@ -768,6 +847,7 @@ def build_livekit_simulate_launcher(
                     prepared[first : first + MAX_SCENARIOS_PER_RUN],
                     progress,
                     results,
+                    experiment_id,
                 )
             return [results[index] for index in range(len(work_items))]
         finally:

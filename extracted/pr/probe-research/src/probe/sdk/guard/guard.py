@@ -95,6 +95,7 @@ CRITICAL: tuple[Critical, ...] = (
     Critical("key refused", errors.AuthError, matches=_is_sent),
     Critical("no access", errors.ScopeError),
     Critical("no project named", errors.ProjectRequired),
+    Critical("attach by argument", errors.CannotAttachByArgument),
     Critical("project not found", errors.RosError, matches=_is_missing_project),
     Critical("client too old", errors.ClientTooOldError),
     Critical("nowhere to save", errors.ProbeCannotRecord),

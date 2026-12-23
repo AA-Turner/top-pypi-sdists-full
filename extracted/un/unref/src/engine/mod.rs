@@ -1,5 +1,6 @@
 //! The unused definitions of a Python project, which are those that nothing references.
 
+mod cached;
 mod class_members;
 mod findings;
 mod graph;
@@ -16,6 +17,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::cache::Cache;
 use crate::classes::ClassHierarchy;
 use crate::config::Config;
 use crate::definitions::Definition;
@@ -93,12 +95,32 @@ pub(crate) fn find_unused(
     let discovery = discover(paths, options);
     let discovered: Vec<Arc<Path>> = discovery.files.into_iter().map(Arc::from).collect();
     timings.end("discovery");
+    // Only a directory can have a namespace package under it. A hook of prek or pre-commit gives every
+    // file of the project, and checking each directory against each of them takes quadratic time.
+    let roots: Vec<PathBuf> = paths
+        .iter()
+        .map(|path| resolve(path))
+        .filter(|root| root.is_dir())
+        .collect();
+    let cache = options.cache_dir.as_deref().and_then(Cache::open);
+    let entry = cache
+        .as_ref()
+        .filter(|_| discovery.errors.is_empty())
+        .and_then(|cache| cached::entry(cache, options));
+    let mut keys = Vec::new();
+    if let (Some(cache), Some(entry)) = (&cache, &entry)
+        && let Some(findings) = cached::read(entry, cache, &roots, &discovered, &mut keys)
+    {
+        timings.end("cached findings");
+        return findings;
+    }
     let mut syntax_errors: FxHashMap<Arc<Path>, Finding> = FxHashMap::default();
     let mut files = Vec::new();
     let mut facts = Vec::new();
-    for (path, result) in discovered
-        .iter()
-        .zip(analyze_files(&discovered, options.cache_dir.as_deref()))
+    for (path, result) in
+        discovered
+            .iter()
+            .zip(analyze_files(&discovered, cache.as_ref(), &mut keys))
     {
         match result {
             Ok(file_facts) => {
@@ -112,13 +134,6 @@ pub(crate) fn find_unused(
     }
     timings.end("parse and walk");
 
-    // Only a directory can have a namespace package under it. A hook of prek or pre-commit gives every
-    // file of the project, and checking each directory against each of them takes quadratic time.
-    let roots: Vec<PathBuf> = paths
-        .iter()
-        .map(|path| resolve(path))
-        .filter(|root| root.is_dir())
-        .collect();
     // Naming a module reads the directories above it, which takes most of the time of this phase.
     let directories = Directories::default();
     let mut names: Vec<ModuleName> = files
@@ -153,7 +168,7 @@ pub(crate) fn find_unused(
     }
     let (search_path, project_directories) = search_path(import_roots, options.python.as_deref());
     let mut external = ExternalModules::new(search_path, project_directories);
-    import_siblings(&mut facts, &names, &files_by_name, &mut external);
+    let siblings = import_siblings(&mut facts, &names, &files_by_name, &mut external);
     timings.end("module names and sibling imports");
 
     // The lists are as long as the project is large, so they are given their size at once: a list that
@@ -240,15 +255,29 @@ pub(crate) fn find_unused(
         },
     );
     timings.end("framework rules");
-    let uses = find_uses(&project, &classes, reads, &rules.typed_dict_reads());
-    timings.end("uses");
-    let (kept, ignored) = find_roots(&project, &hierarchy, options, &rules);
-    timings.end("roots");
-
     let reveals = project
         .facts
         .iter()
-        .any(|file_facts| !file_facts.reveal_comments.is_empty());
+        .any(|facts| !facts.reveal_comments.is_empty());
+    let framework_reads = rules.typed_dict_reads();
+    // Hash sets decoded from the cache can iterate in another order, changing the
+    // first chain that explains a revealed usage.
+    let snapshot = entry.as_ref().filter(|_| !reveals).and_then(|entry| {
+        let sources = discovered
+            .iter()
+            .zip(&keys)
+            .filter_map(|(path, &key)| (!syntax_errors.contains_key(path)).then_some(key));
+        cached::CachedUses::new(entry, &project, &siblings, &framework_reads, sources)
+    });
+    let (uses, reused) = find_uses(&project, &classes, reads, &framework_reads, snapshot);
+    timings.end(if reused.is_some() {
+        "cached uses"
+    } else {
+        "uses"
+    });
+    let (kept, ignored) = find_roots(&project, &hierarchy, options, &rules);
+    timings.end("roots");
+
     // With `strict-entry-points`, only the modules that are reached from the roots run, and a
     // definition counts as used whatever references it only once its module runs.
     let reachable = options
@@ -259,7 +288,7 @@ pub(crate) fn find_unused(
         Some(_) => Vec::new(),
         None => kept.iter().map(|(id, _)| *id).collect(),
     };
-    let mut graph = Graph::new(&project, &uses, &classes, reveals, reachable);
+    let mut graph = Graph::new(&project, &uses, classes, reveals, reachable);
 
     // An ignore comment is needed for a module that does not run without it, or for a definition that
     // is unused without it. Such a module then runs, such a definition is used, and so is what they
@@ -312,6 +341,17 @@ pub(crate) fn find_unused(
             (&left.path, left.line, left.column).cmp(&(&right.path, right.line, right.column))
         });
     }
+    if let Some(entry) = entry
+        && !syntax_errors
+            .values()
+            .any(|error| error.code == Rule::IoError)
+    {
+        let mut external = hierarchy.resolver().external_inputs();
+        if let Some(previous) = reused {
+            external.include(previous);
+        }
+        cached::write(&entry, keys, &discovered, &project, external, &findings);
+    }
     timings.end("findings");
 
     // The command exits after the check, and the system frees its memory at once, which is faster than
@@ -321,7 +361,6 @@ pub(crate) fn find_unused(
     std::mem::forget(rules);
     std::mem::forget(file_definitions);
     std::mem::forget(uses);
-    std::mem::forget(classes);
     std::mem::forget(hierarchy);
     std::mem::forget(project);
 

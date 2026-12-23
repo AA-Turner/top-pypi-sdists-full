@@ -1,6 +1,6 @@
 // This is the definition of the QQmlListProperty class.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -23,10 +23,6 @@
 
 
 #include <Python.h>
-
-
-// The type object.
-extern PyTypeObject *qpyqml_QQmlListProperty_TypeObject;
 
 
 bool qpyqml_QQmlListProperty_init_type();

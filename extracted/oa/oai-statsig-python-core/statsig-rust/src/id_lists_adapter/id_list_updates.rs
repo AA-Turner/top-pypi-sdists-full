@@ -1,8 +1,8 @@
 //! List updates between source selection and publication. A base carries its
 //! covered prefix; raw changes advance an installed cursor by consumed bytes.
 use super::{
-    IdList, IdListManifest, IdListMetadata, IdListPropagationUpdate, IdListPublicationMode,
-    IdListUpdate, IdListUpdateBase, IdListsUpdateListener,
+    IdList, IdListManifest, IdListManifestEntry, IdListMetadata, IdListPropagationUpdate,
+    IdListPublicationMode, IdListUpdate, IdListUpdateBase, IdListsUpdateListener,
 };
 use crate::StatsigErr;
 use std::collections::HashMap;
@@ -114,14 +114,20 @@ impl IdListUpdateBatch {
         installed: Cursors,
         previous: Option<&IdListManifest>,
         targets: &IdListManifest,
-    ) {
+        selected_file: impl Fn(&IdListManifestEntry) -> Result<&IdListMetadata, StatsigErr>,
+    ) -> Result<(), StatsigErr> {
         for (name, current) in installed {
+            if self.updates.contains_key(&name) {
+                continue;
+            }
+            let Some(entry) = targets.get(&name) else {
+                continue;
+            };
+            // This name became active after planning. Apply the same selection
+            // check before counting its installed cursor as up to date.
+            let target = selected_file(entry)?;
             let old = previous.and_then(|manifest| manifest.get(&name));
-            if !self.updates.contains_key(&name)
-                && old.zip(targets.get(&name)).is_some_and(|(old, new)| {
-                    old.metadata.file_version() == new.metadata.file_version()
-                })
-            {
+            if old.is_some_and(|old| old.metadata.file_version() == target.file_version()) {
                 if let Some(expected) = &mut self.expected {
                     expected
                         .entry(name.clone())
@@ -130,6 +136,7 @@ impl IdListUpdateBatch {
                 self.keep(name, current);
             }
         }
+        Ok(())
     }
 
     pub(super) fn matches_cursors(&self, planned: &Cursors, installed: &Cursors) -> bool {

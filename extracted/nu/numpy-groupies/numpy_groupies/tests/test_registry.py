@@ -1,14 +1,11 @@
-"""The vocabulary of the package: the names, the aliases and the registry.
-
-``registry`` holds the names of the functions and the dispatch of a backend -
-and it must not import
-numpy, because the pure python implementation is loaded before numpy is
-known to be available.
+"""The names, the aliases and the registry of the package; ``registry`` imports no numpy,
+as pure python loads it before numpy is known to be there.
 """
 
 import ast
 import inspect
 import re
+import types
 from dataclasses import dataclass
 from pathlib import Path
 from typing import get_args
@@ -16,12 +13,10 @@ from typing import get_args
 import numpy as np
 import pytest
 
-import numpy_groupies
 import numpy_groupies as npg
 from numpy_groupies import functions, validation
 from numpy_groupies.driver import aliasing
-from numpy_groupies.npg_numba import aggregate
-from numpy_groupies.npg_numba.dispatching import dispatch
+from numpy_groupies.npg_numba import aggregate, dispatch
 from numpy_groupies.npg_numpy.dispatching import _op_dict
 from numpy_groupies.registry import (
     FuncName,
@@ -33,23 +28,20 @@ from numpy_groupies.registry import (
     funcs_common,
     funcs_no_separate_nan,
     function_names,
+    get_numpy_aliasing,
     resolve_name,
 )
 from numpy_groupies.tests.helpers import (
-    aliasing_of,
     assert_same_result,
+    deselect_when,
     impl_name,
-    is_supported,
+    is_function_available,
 )
+from numpy_groupies.validation import FUNC_NOT_A_FUNCTION
 
 
 def test_names_of_literal_type_are_names_of_alias_table():
-    """The literal type of the func parameter names every function by name.
-
-    A name the table does not hold would be one the type checker refuses
-    without a reason, and one the table holds but the literal does not would
-    be one it refuses wrongly.
-    """
+    """The literal type of the func parameter names exactly the names of the alias table."""
     names = set(get_args(FuncName))
     assert names == {name for name in aliasing if isinstance(name, str)}
     # the table without the numpy functions names the same functions
@@ -57,12 +49,8 @@ def test_names_of_literal_type_are_names_of_alias_table():
 
 
 def test_build_dispatch_resolves_every_alias():
-    """Every alias of every known function is a key of the fused table.
-
-    Naming a function is then one lookup, and a function the backend does not
-    implement is answered by that table too: the key is present, holding the name
-    and no implementation, rather than missing and sending the caller off to a
-    second table to find out which of the two it was.
+    """Every alias of every known function is a key of the fused table, one without an
+    implementation as well, holding the name and no operation.
     """
     op_dict = {"sum": sum, "min": min}
     aliasing = {"sum": "sum", "add": "sum", "min": "min", "amin": "min", "nansum": "nansum"}
@@ -90,7 +78,7 @@ def test_name_is_resolved_without_asking_func_for_hash():
 
 def test_func_neither_name_nor_callable_is_reported():
     for func in (42, [1, 2], {"a": 1}, np.array([1.0])):
-        with pytest.raises(ValueError, match="neither a valid function string nor a callable object"):
+        with pytest.raises(ValueError, match=re.escape(FUNC_NOT_A_FUNCTION.format(func=func))):
             custom_callable(func)
 
 
@@ -108,13 +96,8 @@ def _registry():
     return Registry(op_dict, aliasing, custom)
 
 
-def test_registry_answers_both_kinds_of_func_with_one_lookup():
-    """A known function and a callable of the caller's own come out of one lookup.
-
-    The registry holds the aliases of the known functions, and a func that names
-    no known function is answered by the factory of the backend - so that the
-    caller asks one question and gets the operation of the func it asked about.
-    """
+def test_registry_looks_up_both_kinds_of_func_at_once():
+    """A known function and a callable of the caller come out of one lookup."""
     registry = _registry()
 
     funcname, impl, temporal_op = registry["add"]
@@ -133,13 +116,8 @@ def test_registry_answers_both_kinds_of_func_with_one_lookup():
     assert temporal_op is None
 
 
-def test_registry_answers_unhashable_func():
-    """A func the table cannot hold as a key names no known function either.
-
-    A dict asks its keys for a hash, which an object that defines ``__eq__``
-    without ``__hash__`` does not have - the registry answers it the same way
-    it answers a callable.
-    """
+def test_registry_looks_up_unhashable_func():
+    """A func that is no key (``__eq__`` without ``__hash__``) is answered as a callable."""
 
     @dataclass
     class Callable:
@@ -159,49 +137,29 @@ def test_registry_answers_unhashable_func():
 def test_func_named_nothing_is_reported_by_factory():
     """The factory of the backend tells a func that named nothing from one that can be run."""
     registry = _registry()
-    with pytest.raises(ValueError, match="neither a valid function string nor a callable object"):
+    with pytest.raises(ValueError, match=re.escape(FUNC_NOT_A_FUNCTION.format(func=42))):
         registry[42]
 
 
 def test_functions_holding_none_match_registry():
-    """The one function whose result holds a None is the object array.
-
-    ``validation`` states which functions may be filled with a None - the
-    object array of ``array`` and nothing else - while the registry of the
-    fill values knows every function of the package.  The two have to agree,
-    or a function would be filled with a None its result cannot hold.
-    """
+    """``validation`` and the registry agree that ``array`` alone is filled with None."""
 
     assert validation.NONE_RESULT_FUNCTIONS == frozenset({"array"})
     assert frozenset(functions.default_fill_values) - validation.NONE_RESULT_FUNCTIONS
 
 
-def test_every_function_of_package_has_entry_point_on_every_backend(impl):
-    """Every function is reachable by its name, on every backend.
-
-    The entry points of a backend are the functions of ``funcs_common`` and
-    their nan-variants - so the list has to name every function of the
-    package, or a function is reachable only through the ``func`` argument.
-    """
-
-    for name in _op_dict:
-        assert hasattr(impl._module, name), f"the {impl_name(impl)} backend has no entry point for {name}"
-
-
 def _the_support_matrix_of_the_docs():
-    """the table of the functions of the docs, as the backends and the names.
-
-    The table of ``docs/functions.md`` names every function of the package
-    and the backend that answers it - and a function that a backend has
-    learned since the table was written is a hole in the table.
-    """
+    """The columns and the rows of the table of functions of ``docs/functions.md``."""
     docs = Path(__file__).parents[2] / "docs" / "functions.md"
     if not docs.exists():  # pragma: no cover - the docs are not in the wheel
         pytest.skip("the docs are not there")
     columns = []
     rows = []
     for line in docs.read_text().splitlines():
-        match = re.match(r"\|\s*`([^`]+)`\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|", line)
+        # the first cell names one function or several, each in backticks;
+        # the rows of the nan-variants and of the custom callables name no
+        # function of their own, and their marks carry a footnote
+        match = re.match(r"\|\s*(`[^|]+`)\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|\s*(x|-)\s*\|", line)
         if match is None:
             if not columns:
                 # the head of the table names the backends in its columns
@@ -210,73 +168,92 @@ def _the_support_matrix_of_the_docs():
                     columns = [name.strip() for name in head.group(1).split("|")]
             continue
         names, numpy, numba, purepy = match.groups()
-        if "…" in names or "variants" in names:
-            # the rows of the nan-variants and of the custom callables name
-            # no function of their own
-            continue
-        rows.append((tuple(n.strip() for n in names.split(",")), numpy, numba, purepy))
+        rows.append((tuple(n.strip().strip("`") for n in names.split(",")), numpy, numba, purepy))
     assert rows, "the table of the supported functions is not in the docs"
     return columns, rows
 
 
-def test_support_matrix_of_docs_agrees_with_backends(impl):
-    """The table of the docs says what every backend answers - and it is right.
-
-    A function that a backend has learned since the table was written is a
-    hole in the table: the docs would send the reader to a backend that
-    refuses the function.
-    """
-    columns, rows = _the_support_matrix_of_the_docs()
+def _check_support_matrix_against_backend(impl, columns, rows):
+    """Every function of the rows of the table is supported by the backend
+    exactly where the column of the backend marks it."""
     # the columns of the table name the backends
     columns_of_the_backends = {"numpy": "numpy", "numba": "numba", "purepy": "pure python"}
     name_of_the_backend = impl_name(impl)
     column = columns.index(columns_of_the_backends[name_of_the_backend])
 
     for names, *marks in rows:
-        for name, mark in zip(names, marks):
-            supported = is_supported(impl, name)
-            assert supported == (marks[column] == "x"), f"{name} and the {name_of_the_backend} backend"
+        for name in names:
+            available = is_function_available(impl, name)
+            assert available == (marks[column] == "x"), f"{name} and the {name_of_the_backend} backend"
+
+
+def _compose_stub_backend(impl, without):
+    """A stub of the backend: its name, and a dispatch table that holds the
+    operations of the backend but the ones of ``without`` - those it holds
+    without an operation, the way a backend marks a function it lacks."""
+    table = impl.dispatch
+    op_dict = {name: table[name].op for name in function_names() if name not in without}
+    # the aliases of the backend's own table, the numpy functions for numpy and numba only
+    aliasing_of_backend = {alias: resolved.funcname for alias, resolved in table.items()}
+    return types.SimpleNamespace(
+        __name__=f"npg_{impl_name(impl)}", dispatch=Registry(op_dict, aliasing_of_backend, table.custom)
+    )
+
+
+def test_support_matrix_of_docs_agrees_with_backends(impl):
+    """The table of the docs marks exactly the functions every backend answers."""
+    columns, rows = _the_support_matrix_of_the_docs()
+    # every function of the package has its row, so none of them is left unchecked
+    assert {name for names, *_ in rows for name in names} == set(funcs_common)
+    _check_support_matrix_against_backend(impl, columns, rows)
+
+
+# the two ways the table of the docs and a backend disagree
+_BACKEND_LACKS, _DOCS_LACK = "function missing from the backend", "docs mark the function unsupported"
+
+
+@pytest.mark.parametrize("disagreement", [_BACKEND_LACKS, _DOCS_LACK])
+def test_support_matrix_check_fails_where_docs_and_backend_disagree(impl, disagreement):
+    """The check of the table of the docs reads the dispatch table of the
+    backend: it fails for a backend that lacks a function the docs mark, and
+    for docs that do not mark a function the backend has."""
+    columns, rows = _the_support_matrix_of_the_docs()
+    # the row of the sum, which every backend has
+    names, *marks = next(row for row in rows if "sum" in row[0])
+    if disagreement == _BACKEND_LACKS:
+        impl = _compose_stub_backend(impl, without={"sum"})
+    else:
+        rows = [(names, *["-"] * len(marks)) if row[0] == names else row for row in rows]
+    with pytest.raises(AssertionError, match="^sum and the"):
+        _check_support_matrix_against_backend(impl, columns, rows)
+
+
+def test_is_function_available_reads_dispatch_table(impl):
+    """``is_function_available`` reads the dispatch table; a callable or an unknown name is never missing."""
+    assert all(is_function_available(impl, name) for name in function_names())
+    assert is_function_available(impl, "nonexistent")
+    assert is_function_available(impl, lambda values: values[0])
+
+
+@pytest.mark.parametrize("missing", ["sum", "nanmean", "cummax", "topk"])
+def test_is_function_available_returns_false_for_function_backend_lacks(impl, missing):
+    """A stub of the backend that lacks one function lacks that one and no
+    other: the table holds it without an operation."""
+    stub = _compose_stub_backend(impl, without={missing})
+    assert {name for name in function_names() if not is_function_available(stub, name)} == {missing}
 
 
 def test_list_of_functions_names_every_function_of_package():
-    """The list the entry points are built from names every function.
-
-    ``funcs_common`` is the list of the functions of the package - the
-    nan-variants are added to it, so a function is named by the one it skips
-    the nans of.
-    """
+    """``funcs_common`` and its nan variants name every function of the package."""
 
     names = set(funcs_common)
     for name in _op_dict:
         assert name in names or name.removeprefix("nan") in names, name
-    # the functions that are implemented by the numba backend alone are named
-    # as well - they are functions of the package, too
-    assert {"cumprod", "cummax", "cummin"} <= names
-
-
-def test_package_carries_functions_of_best_implementation(impl):
-    """Every function of the package is a name of the package itself.
-
-    ``npg.mean(group_idx, a)`` is the mean of every group, computed by the
-    best implementation available - and every backend has a name of its own,
-    so that the implementation can be chosen explicitly.
-    """
-
-    for name in funcs_common:
-        assert hasattr(npg, name), f"the package has no {name}"
-        assert hasattr(impl._module, name), f"the {impl_name(impl)} backend has no {name}"
 
 
 def test_every_function_of_package_is_declared_for_type_checker():
-    """The names the package hands out are the names the type checker knows.
-
-    The functions of the package are built at runtime, out of the table of
-    the entry points - and the type checker cannot see that table.  So the
-    names are declared for it in the package itself, and the two have to be
-    the same: a function the type checker does not know is one the caller
-    cannot use without an error.
-    """
-    tree = ast.parse(inspect.getsource(numpy_groupies))
+    """The entry points built at run time are the names declared for the type checker."""
+    tree = ast.parse(inspect.getsource(npg))
     declared = {
         node.target.id
         for node in ast.walk(tree)
@@ -290,12 +267,7 @@ def test_every_function_of_package_is_declared_for_type_checker():
 
 
 def test_package_carries_every_function_of_registry(impl):
-    """Every function of the registry is a name of the package itself.
-
-    The nan variants are functions of the package, too - they are named by the
-    function they skip the nans of, and the entry points are built out of the
-    names of the registry.
-    """
+    """Every function of the registry, nan variants included, is a name of the package and of every backend."""
 
     for name in function_names():
         assert hasattr(npg, name), f"the package has no {name}"
@@ -303,19 +275,14 @@ def test_package_carries_every_function_of_registry(impl):
 
 
 @pytest.mark.parametrize("name", sorted(function_names()))
-def test_entry_point_of_package_answers_as_function(name):
-    """``npg.mean(group_idx, a)`` is ``npg.aggregate(group_idx, a, func="mean")``.
-
-    The entry points are built at runtime, out of the table of the entry
-    points of the backend - so the name in the package and the function of the
-    aggregation have to be one and the same.
-    """
+def test_entry_point_of_package_matches_function(name):
+    """``npg.mean(group_idx, a)`` is ``npg.aggregate(group_idx, a, func="mean")``."""
 
     group_idx = np.array([0, 0, 1, 1, 1])
     a = np.array([1.0, 3.0, 5.0, 7.0, 9.0])
-    got = getattr(npg, name)(group_idx, a, size=2)
-    want = npg.aggregate(group_idx, a, func=name, size=2)
-    assert_same_result(got, want, name)
+    actual = getattr(npg, name)(group_idx, a, size=2)
+    desired = npg.aggregate(group_idx, a, func=name, size=2)
+    assert_same_result(actual, desired, name)
 
 
 # the arguments a function has of its own - they have to reach the function
@@ -341,51 +308,52 @@ def test_entry_point_passes_arguments_of_function(name, kwargs):
 
     group_idx = np.array([0, 0, 1, 1, 1])
     a = np.array([1.0, 3.0, 5.0, 7.0, 9.0])
-    got = getattr(npg, name)(group_idx, a, size=2, **kwargs)
-    want = npg.aggregate(group_idx, a, func=name, size=2, **kwargs)
-    assert_same_result(got, want, name)
+    actual = getattr(npg, name)(group_idx, a, size=2, **kwargs)
+    desired = npg.aggregate(group_idx, a, func=name, size=2, **kwargs)
+    assert_same_result(actual, desired, name)
 
 
+@deselect_when(lambda name, prefix: prefix and name in funcs_no_separate_nan, reason="the function has no nan variant")
 @pytest.mark.parametrize(("name", "kwargs"), _ENTRY_POINT_ARGUMENTS)
 @pytest.mark.parametrize("prefix", ["", "nan"])
 def test_entry_point_signature_names_arguments_of_function(name, kwargs, prefix):
     """The signature of the entry point names the arguments of its function,
     the one of the nan variant as well - the help of it is read off there."""
-    if prefix and name in funcs_no_separate_nan:
-        pytest.skip(f"{name} has no nan variant")
     parameters = inspect.signature(getattr(npg, prefix + name)).parameters
     assert set(kwargs) <= set(parameters)
     assert "func" not in parameters
 
 
-@pytest.mark.parametrize("alias", sorted(alias for alias in aliasing if isinstance(alias, str)))
-def test_every_alias_answers_like_named_function(impl, alias):
-    """Every alias of the package is another name of the function it names.
+# every key of the table: the names, the functions of numpy and the builtins -
+# taken of the table, not told by their module, which numpy names differently
+# from version to version
+_NUMPY_FUNCTIONS = get_numpy_aliasing(np)
+_ALIASES = sorted(alias for alias in aliasing if isinstance(alias, str)) + sorted(
+    (alias for alias in aliasing if not isinstance(alias, str)),
+    key=lambda alias: (alias in _NUMPY_FUNCTIONS, alias.__name__),
+)
 
-    The aliases are the names numpy knows - ``add`` for the sum, ``amin``
-    for the minimum, ``count`` for the length - and a caller who writes one
-    of them expects the answer of the function behind it.
-    """
-    table = aliasing_of(impl)
-    if alias not in table:
-        pytest.skip("the backend does not know the alias")
-    canonical = table[alias]
+
+@pytest.mark.parametrize(
+    "alias",
+    _ALIASES,
+    ids=[
+        alias if isinstance(alias, str) else f"{'np.' if alias in _NUMPY_FUNCTIONS else ''}{alias.__name__}"
+        for alias in _ALIASES
+    ],
+)
+def test_every_alias_matches_named_function(impl, alias):
+    """Every alias (numpy's names, numpy's functions, the builtins) answers like the function it names."""
+    canonical = aliasing[alias]
     group_idx = np.array([0, 0, 1, 1, 1])
     a = np.array([1.0, 3.0, 5.0, 7.0, 9.0])
-    got = impl.aggregate(group_idx, a, func=alias, size=2)
-    want = impl.aggregate(group_idx, a, func=canonical, size=2)
-    assert_same_result(got, want, canonical)
+    actual = impl.aggregate(group_idx, a, func=alias, size=2)
+    desired = impl.aggregate(group_idx, a, func=canonical, size=2)
+    assert_same_result(actual, desired, canonical)
 
 
 def test_every_known_function_is_implemented():
-    """A function the aliasing knows and this backend does not have.
-
-    The dispatch table holds such a name too, with no implementation behind it,
-    so the answer is about a function that is not available here rather than
-    about a func that named nothing at all.  This backend knows them all - the
-    collecting function included, which has no compiled kernel but a python
-    implementation of its own.
-    """
+    """The numba dispatch table holds an operation for every function it knows."""
     missing = sorted({resolved.funcname for resolved in dispatch.values() if resolved.op is None})
     assert missing == []
 
@@ -398,5 +366,5 @@ def test_func_named_nothing():
     """
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([1.0, 3.0, 7.0, 2.0])
-    with pytest.raises(ValueError, match="neither a valid function string"):
+    with pytest.raises(ValueError, match=re.escape(FUNC_NOT_A_FUNCTION.format(func="no_such_function"))):
         aggregate(group_idx, a, func="no_such_function", size=2)

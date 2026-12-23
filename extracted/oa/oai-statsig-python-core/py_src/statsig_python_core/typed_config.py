@@ -1,5 +1,6 @@
 """Per-call typed conversion and explicit publication observers."""
 
+import asyncio
 import json
 import logging
 from copy import deepcopy
@@ -108,6 +109,45 @@ class _TypedConfigs:
             raw = sdk._INTERNAL_get_typed_config(
                 user, name, options, allow_packaged_fallback=True
             )
+        return self._finish_get(
+            name, raw, message_type, packaged_fallback_package, allow_packaged_fallback
+        )
+
+    async def get_async(
+        self,
+        name: str,
+        user: Any,
+        message_type: type[T],
+        options: Any,
+        packaged_fallback_package: Optional[ModuleType] = None,
+        *,
+        allow_packaged_fallback: bool = True,
+    ) -> TypedDynamicConfig[T]:
+        _validate_message_type(message_type)
+        if packaged_fallback_package is not None and not isinstance(
+            packaged_fallback_package, ModuleType
+        ):
+            raise TypeError("packaged_fallback_package must be a package module")
+        sdk = self._get_sdk()
+        if not allow_packaged_fallback:
+            pending = sdk._INTERNAL_get_typed_config_async(user, name, options)
+        else:
+            pending = sdk._INTERNAL_get_typed_config_async(
+                user, name, options, allow_packaged_fallback=True
+            )
+        raw = await asyncio.wrap_future(pending)
+        return self._finish_get(
+            name, raw, message_type, packaged_fallback_package, allow_packaged_fallback
+        )
+
+    def _finish_get(
+        self,
+        name: str,
+        raw: Any,
+        message_type: type[T],
+        packaged_fallback_package: Optional[ModuleType],
+        allow_packaged_fallback: bool,
+    ) -> TypedDynamicConfig[T]:
         if (
             allow_packaged_fallback
             and raw.get("__typed_packaged_fallback_eligible") is True

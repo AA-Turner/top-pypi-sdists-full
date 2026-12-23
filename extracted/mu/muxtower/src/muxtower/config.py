@@ -51,6 +51,15 @@ class PairingSettings(BaseModel):
     requests: bool = True
 
 
+class FailedTokenSettings(BaseModel):
+    """`[failed_tokens]`: an address that presented `attempts` different wrong tokens within `window_seconds` gets 429
+    for what fails there, until the oldest is that old (`auth/failed.py`). A bad value is left out, logged."""
+
+    enabled: bool = True
+    attempts: int = Field(default=20, ge=5, le=1000)
+    window_seconds: int = Field(default=600, ge=60, le=3600)
+
+
 class RemoteControlSettings(BaseModel):
     """Claude Code Remote Control sessions of the Claude account logged in on this machine (private API)."""
 
@@ -114,7 +123,7 @@ class AsrSettings(BaseModel):
 
 
 class TtsSettings(BaseModel):
-    """`[tts]`: the voice Read aloud speaks in, made on the hub (`tts/`). Off: the phone's own voice."""
+    """`[tts]`: the voice Read aloud speaks in, made on the hub (`tts/`). Off: nothing is read aloud."""
 
     provider: Literal["off", "azure"] = "off"
     region: str = "eastus"  # the Azure Speech resource's region
@@ -122,7 +131,7 @@ class TtsSettings(BaseModel):
     style: str = ""  # an Azure speaking style (e.g. "chat", "assistant"); empty: the voice's own
     api_key: str | None = None  # or api_key_file (0600); env MUXTOWER_TTS_API_KEY
     api_key_file: Path | None = None
-    monthly_soft_cap: int = Field(default=450_000, ge=0)  # characters a month; then the phone's voice (F0: 500k)
+    monthly_soft_cap: int = Field(default=450_000, ge=0)  # characters a month; then nothing is said (F0: 500k)
 
     def key(self) -> str | None:
         if self.api_key:
@@ -172,6 +181,18 @@ class ArchiveSettings(BaseModel):
     """`[archive]`: archived sessions, kept to read."""
 
     hide_after_days: int = Field(default=30, ge=0)  # no longer listed after this (kept); 0: always listed
+
+
+class AuditSettings(BaseModel):
+    """`[audit]`: how long the audit log is kept (`security/retention.py`), by age and by rows, whichever is reached
+    first; the rows limit never takes a row younger than the least days here. The security history (Settings ›
+    Security › History) has limits of its own, so nothing else pushes it out. Not on the settings page: a stolen
+    device token could shorten the history that shows its use. A bad value is left out, logged; 0 is one."""
+
+    keep_days: int = Field(default=90, ge=8, le=36_500)  # a team's activity reads the last 7
+    keep_rows: int = Field(default=100_000, ge=1000)
+    security_keep_days: int = Field(default=365, ge=90, le=36_500)  # as long as an incident is kept once it ended
+    security_keep_rows: int = Field(default=20_000, ge=1000)
 
 
 class SearchSettings(BaseModel):
@@ -449,6 +470,7 @@ class Settings(BaseModel):
     trusted_proxies: list[str] = Field(default_factory=lambda: ["127.0.0.1/32", "::1/128"])
     cors: CorsSettings = Field(default_factory=CorsSettings)
     pairing: PairingSettings = Field(default_factory=PairingSettings)
+    failed_tokens: FailedTokenSettings = Field(default_factory=FailedTokenSettings)
     remote_control: RemoteControlSettings = Field(default_factory=RemoteControlSettings)
     codex: CodexSettings = Field(default_factory=CodexSettings)
     summaries: SummarySettings = Field(default_factory=SummarySettings)
@@ -460,6 +482,7 @@ class Settings(BaseModel):
     notify: NotifySettings = Field(default_factory=NotifySettings)
     recovery: RecoverySettings = Field(default_factory=RecoverySettings)
     archive: ArchiveSettings = Field(default_factory=ArchiveSettings)
+    audit: AuditSettings = Field(default_factory=AuditSettings)
     search: SearchSettings = Field(default_factory=SearchSettings)
     listen: ListenSettings = Field(default_factory=ListenSettings)
     tts: TtsSettings = Field(default_factory=TtsSettings)
@@ -502,7 +525,12 @@ _ENV_KEYS: dict[str, tuple[str, ...]] = {
     "MUXTOWER_PAIRING_MODE": ("pairing", "mode"),
     "MUXTOWER_PAIRING_SHARED_TOKEN": ("pairing", "shared_token"),
     "MUXTOWER_PAIRING_REQUESTS": ("pairing", "requests"),
+    "MUXTOWER_FAILED_TOKENS_ENABLED": ("failed_tokens", "enabled"),
     "MUXTOWER_ADOPT_SOCKETS": ("adopt_sockets",),
+    "MUXTOWER_AUDIT_KEEP_DAYS": ("audit", "keep_days"),
+    "MUXTOWER_AUDIT_KEEP_ROWS": ("audit", "keep_rows"),
+    "MUXTOWER_AUDIT_SECURITY_KEEP_DAYS": ("audit", "security_keep_days"),
+    "MUXTOWER_AUDIT_SECURITY_KEEP_ROWS": ("audit", "security_keep_rows"),
     "MUXTOWER_TRUSTED_PROXIES": ("trusted_proxies",),
     "MUXTOWER_REMOTE_CONTROL_ENABLED": ("remote_control", "enabled"),
     "MUXTOWER_SUMMARIES_PROVIDER": ("summaries", "provider"),
@@ -554,6 +582,8 @@ def load_settings(
 
     _drop_bad_concierge_name(data)
     _bad_pairing_requests(data)
+    _drop_bad_values(data, "failed_tokens", FailedTokenSettings)
+    _drop_bad_values(data, "audit", AuditSettings)
     settings = Settings.model_validate(data)
     settings.set_by_file = set(_dotted(data))
     settings.config_file = config_file
@@ -592,6 +622,24 @@ def _bad_pairing_requests(data: dict[str, Any]) -> None:
         return
     logger.warning("pairing.requests is %r, not true or false: pairing by request is off", value)
     pairing["requests"] = False
+
+
+def _drop_bad_values(data: dict[str, Any], name: str, model: type[BaseModel]) -> None:
+    """A value of the table `name` that is none is left out, logged, and its default applies: a typo neither stops the
+    daemon nor turns off what the table limits."""
+    if name not in data:
+        return
+    table = data[name]
+    if not isinstance(table, dict):
+        logger.warning("ignoring %s: not a table; its defaults apply", name)
+        del data[name]
+        return
+    for key in list(table):
+        try:
+            model.model_validate({key: table[key]})
+        except ValidationError as exc:
+            logger.warning("ignoring %s.%s: %s; the default applies", name, key, exc.errors()[0]["msg"])
+            del table[key]
 
 
 def _dotted(data: dict[str, Any], prefix: str = "") -> list[str]:

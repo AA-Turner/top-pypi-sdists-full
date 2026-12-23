@@ -274,6 +274,28 @@ std::vector<const PackageSymbol*> Compilation::getPackages() const {
     return result;
 }
 
+TimeScaleValue Compilation::getSimulationTimeUnit() const {
+    TimeScaleValue result = getDefaultTimeScale().value_or(TimeScale()).precision;
+    auto check = [&](const std::optional<TimeScale>& ts) {
+        result = std::min(result, ts.value_or(TimeScale()).precision);
+    };
+
+    for (auto unit : getCompilationUnits())
+        check(unit->timeScale);
+
+    for (auto& [name, pkg] : packageMap)
+        check(pkg->timeScale);
+
+    for (auto& [key, val] : definitionMap) {
+        for (auto sym : val.first) {
+            if (sym->kind == SymbolKind::Definition)
+                check(sym->as<DefinitionSymbol>().timeScale);
+        }
+    }
+
+    return result;
+}
+
 const SourceLibrary* Compilation::getSourceLibrary(std::string_view name) const {
     if (auto it = libraryNameMap.find(name); it != libraryNameMap.end())
         return it->second;
@@ -1233,6 +1255,16 @@ const Symbol* Compilation::getDefaultClocking(const Scope& scope) const {
             return getDefaultClocking(*parent);
     }
 
+    // Nested module and interface declarations inherit from the
+    // scope in which they are declared [14.12].
+    if (lookupSym && lookupSym->kind == SymbolKind::InstanceBody) {
+        auto parent = lookupSym->as<InstanceBodySymbol>().getDefinition().getParentScope();
+        if (parent && parent->asSymbol().kind != SymbolKind::CompilationUnit &&
+            parent->asSymbol().kind != SymbolKind::Root) {
+            return getDefaultClocking(*parent);
+        }
+    }
+
     return nullptr;
 }
 
@@ -1922,6 +1954,13 @@ void Compilation::parseParamOverrides(
     }
 }
 
+// DPI declarations that share a C identifier all link to one C symbol, so only
+// those in the design are compared. An uninstantiated scope links to nothing,
+// except in lint mode, where every scope counts as uninstantiated.
+static bool isDPIInDesign(const Scope& scope) {
+    return !scope.isUninstantiated() || scope.getCompilation().hasFlag(CompilationFlags::LintMode);
+}
+
 static bool checkSignaturesMatch(const SubroutineSymbol& a, const SubroutineSymbol& b) {
     if (a.subroutineKind != b.subroutineKind || a.flags != b.flags)
         return false;
@@ -1971,7 +2010,7 @@ void Compilation::checkDPIMethods(std::span<const SubroutineSymbol* const> dpiIm
 
         auto& dis = syntax->as<DPIImportSyntax>();
         std::string_view cId = getCId(*scope, dis.c_identifier, dis.method->name->getLastToken());
-        if (cId.empty())
+        if (cId.empty() || !isDPIInDesign(*scope))
             continue;
 
         auto [it, inserted] = nameMap.emplace(cId, sub);
@@ -2066,11 +2105,13 @@ void Compilation::checkDPIMethods(std::span<const SubroutineSymbol* const> dpiIm
 
         std::string_view cId = getCId(*scope, syntax->c_identifier, syntax->name);
         if (!cId.empty()) {
-            bool shouldRecordResolved = true;
+            // An export outside the design is checked on its own above, but it is
+            // neither compared with the design's nor recorded as one of them.
+            bool shouldRecordResolved = isDPIInDesign(*scope);
 
-            auto [nameIt, nameInserted] = nameMap.emplace(cId, &sub);
-            if (!nameInserted) {
-                if (!checkSignaturesMatch(sub, *nameIt->second)) {
+            if (shouldRecordResolved) {
+                auto [nameIt, nameInserted] = nameMap.emplace(cId, &sub);
+                if (!nameInserted && !checkSignaturesMatch(sub, *nameIt->second)) {
                     auto& diag = scope->addDiag(diag::DPISignatureMismatch, syntax->name.range());
                     diag << cId;
                     diag.addNote(diag::NotePreviousDefinition, nameIt->second->location);
@@ -2098,7 +2139,13 @@ void Compilation::checkExternIfaceMethods(std::span<const MethodPrototypeSymbol*
             auto scope = proto->getParentScope();
             SLANG_ASSERT(scope);
 
+            // Prototypes declared in generate blocks are allowed [27.3] but can't
+            // be exported through a modport, so they can never have an
+            // implementation; don't complain about that.
             auto& parent = scope->asSymbol();
+            if (parent.kind == SymbolKind::GenerateBlock)
+                continue;
+
             if (!parent.name.empty() && !proto->name.empty()) {
                 auto& diag = scope->addDiag(diag::MissingExternImpl, proto->location);
                 diag << SemanticFacts::getSubroutineKindStr(proto->subroutineKind);
@@ -2487,12 +2534,29 @@ std::pair<Compilation::DefinitionLookupResult, bool> Compilation::resolveConfigR
                 return {{}, true};
             }
 
+            // Parameter overrides in this rule apply to the nested config's top cell,
+            // unless the nested config has its own overrides for it.
+            auto topRule = topCells[0].rule;
             if (rule.paramOverrides) {
-                scope.addDiag(diag::ConfigParamsIgnored, rule.paramOverrides->sourceRange())
-                    << result->name;
+                if (topRule && topRule->paramOverrides) {
+                    scope.addDiag(diag::ConfigParamsIgnored, rule.paramOverrides->sourceRange())
+                        << result->name;
+                }
+                else {
+                    ConfigRule* merged;
+                    if (topRule) {
+                        topRule->isUsed = true;
+                        merged = scope.getCompilation().emplace<ConfigRule>(*topRule);
+                    }
+                    else {
+                        merged = scope.getCompilation().emplace<ConfigRule>(*rule.syntax);
+                    }
+                    merged->paramOverrides = rule.paramOverrides;
+                    topRule = merged;
+                }
             }
 
-            return {{&topCells[0].definition, result, topCells[0].rule}, true};
+            return {{&topCells[0].definition, result, topRule}, true};
         }
     }
 
@@ -2595,6 +2659,18 @@ Diagnostic* Compilation::errorMissingDef(std::string_view name, const Scope& sco
     }
 
     auto& diag = scope.addDiag(code, sourceRange) << name;
+
+    // Definitions with this name can exist and still not be found if
+    // a config restricted the set of libraries that were searched.
+    if (auto it = definitionMap.find({name, root.get()}); it != definitionMap.end()) {
+        for (auto def : it->second.first) {
+            if (auto lib = def->getSourceLibrary()) {
+                auto& note = diag.addNote(diag::NoteDefInUnsearchedLib, def->location);
+                note << name << lib->name;
+            }
+        }
+    }
+
     return &diag;
 }
 

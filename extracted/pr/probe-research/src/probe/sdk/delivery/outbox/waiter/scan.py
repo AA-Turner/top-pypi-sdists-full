@@ -27,6 +27,8 @@ class RunView:
     set_aside: int = 0
     #: Best-effort writes still in line: waited for, never a reason to raise.
     best_effort: int = 0
+    #: The finished run's log copies still here (`RunCount.after_finish`; counted from the folders only).
+    after_finish: int = 0
     delivered_total: int = 0
     last_progress_at: float | None = None
     unreachable_since: float | None = None
@@ -121,6 +123,7 @@ def count_run(
         view.discarded += run.discarded
         view.set_aside += run.set_aside
         view.best_effort += run.best_effort
+        view.after_finish += run.after_finish
     return view
 
 
@@ -129,7 +132,7 @@ def has_nothing_left(journal: Any, run_ref: str, *, min_epoch: int | None = None
     aside. What lets a job end its run token (audit 12-13 T3b): a retry or a drain would send with it. A queue lock
     held past ``lock_timeout`` raises `AppendLockBusy` (the caller then does not end the token)."""
     left = count_run(worker_queues(journal), run_ref, min_epoch=min_epoch, lock_timeout=lock_timeout)
-    return not (left.pending or left.held or left.best_effort or left.failed or left.set_aside)
+    return not (left.pending or left.held or left.best_effort or left.after_finish or left.failed or left.set_aside)
 
 
 @dataclass

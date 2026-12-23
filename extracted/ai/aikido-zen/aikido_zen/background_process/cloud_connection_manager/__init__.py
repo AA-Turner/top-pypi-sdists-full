@@ -7,13 +7,13 @@ from aikido_zen.helpers.logging import logger
 from aikido_zen.helpers.get_current_unixtime_ms import get_unixtime_ms
 from .update_firewall_lists import update_firewall_lists
 from ..api.http_api import ReportingApiHTTP
+from ..commands.subscribe_config import ConfigSubscriptions
 from ..service_config import ServiceConfig
 from aikido_zen.storage.users import Users
 from aikido_zen.storage.hostnames import Hostnames
 from ..realtime.start_polling_for_changes import start_polling_for_changes
 from ..realtime.listen_for_config_updates import listen_for_config_updates
 from ...storage.ai_statistics import AIStatistics
-from ...storage.firewall_lists import FirewallLists
 from ...storage.statistics import Statistics
 from aikido_zen.helpers.env_vars.feature_flags import is_feature_enabled
 
@@ -37,6 +37,7 @@ class CloudConnectionManager:
         self.api: ReportingApiHTTP = api
         self.token = token  # Should be instance of the Token class!
         self.attack_times = []
+        self.subscriptions = ConfigSubscriptions()
         self.routes = Routes(200)
         self.hostnames = Hostnames(200)
         self.conf = ServiceConfig(
@@ -46,7 +47,6 @@ class CloudConnectionManager:
             bypassed_ips=[],
             received_any_stats=True,
         )
-        self.firewall_lists = FirewallLists()
         self.rate_limiter = RateLimiter(
             max_items=5000, time_to_live_in_ms=120 * 60 * 1000  # 120 minutes
         )

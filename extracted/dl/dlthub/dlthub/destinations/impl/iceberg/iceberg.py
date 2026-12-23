@@ -167,6 +167,11 @@ def ensure_utc_timestamps(data: pa.Table) -> pa.Table:
     return data.cast(schema)
 
 
+def ensure_table_compatible_data(data: pa.Table, table: IcebergTable) -> pa.Table:
+    """Casts `data` to types that can be written to `table`."""
+    return ensure_iceberg_compatible_arrow_data(ensure_utc_timestamps(data), table)
+
+
 class IcebergLoadJob(RunnableLoadJob):
     def __init__(
         self, file_path: str, catalog: IcebergCatalog, table: PreparedTableSchema, table_id: str
@@ -211,7 +216,7 @@ class IcebergLoadJob(RunnableLoadJob):
             with self._job_client._clock_iceberg(f"write_iceberg_table `{iceberg_table.name()}`"):
                 write_iceberg_table(
                     table=iceberg_table,
-                    data=ensure_utc_timestamps(ds.to_table()),
+                    data=ensure_table_compatible_data(ds.to_table(), iceberg_table),
                     write_disposition="append",
                 )
         else:
@@ -255,7 +260,7 @@ class IcebergLoadJob(RunnableLoadJob):
         )
 
         if batch_size == 0:
-            arrow_table = ensure_iceberg_compatible_arrow_data(ensure_utc_timestamps(ds.to_table()))
+            arrow_table = ensure_table_compatible_data(ds.to_table(), iceberg_table)
             arrow_table = self._select_staged(
                 arrow_table, source_filter, primary_keys[0] if primary_keys else None
             )
@@ -306,7 +311,7 @@ class IcebergLoadJob(RunnableLoadJob):
         source_filter = self._get_source_filter()
 
         if batch_size == 0:
-            arrow_table = ensure_iceberg_compatible_arrow_data(ensure_utc_timestamps(ds.to_table()))
+            arrow_table = ensure_table_compatible_data(ds.to_table(), iceberg_table)
             arrow_table = self._select_staged(arrow_table, source_filter)
             delete_filter = self._get_delete_filter(arrow_table, [key_column])
             if hard_delete_col:
@@ -402,7 +407,9 @@ class IcebergLoadJob(RunnableLoadJob):
                 with self._job_client._clock_iceberg(
                     f"{op_description} batch {batch_num} `{iceberg_table.name()}`"
                 ):
-                    table_chunk = ensure_utc_timestamps(pa.Table.from_batches([record_batch]))
+                    table_chunk = ensure_table_compatible_data(
+                        pa.Table.from_batches([record_batch]), iceberg_table
+                    )
                     process_fn(txn, table_chunk)
 
     @staticmethod
@@ -1167,7 +1174,9 @@ class PyIcebergJobClient(JobClientBase, WithStateSync, WithSqlClient, SupportsOp
             if new_columns:
                 with self._clock_iceberg(f"update_schema `{iceberg_table.name()}`"):
                     with iceberg_table.update_schema() as update:
-                        update.union_by_name(arrow_schema)
+                        update.union_by_name(
+                            ensure_iceberg_compatible_arrow_schema(arrow_schema, iceberg_table)
+                        )
                 prepared_table["columns"] = {
                     k: v for k, v in prepared_table["columns"].items() if k in new_columns
                 }

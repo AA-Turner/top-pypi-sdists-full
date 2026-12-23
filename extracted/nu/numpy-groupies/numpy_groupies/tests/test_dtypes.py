@@ -1,16 +1,5 @@
-"""The dtype and precision policy, uniform across backends.
-
-The output dtype is guessed from the input and the function, and a group
-reduction never wraps silently: narrow integer inputs widen, an integer sum
-stays exact beyond what float64 partial sums could represent, and the mean or
-variance of integers either comes out exact or raises.  ``var`` and ``std``
-center each group on its first value, so a large common offset can no longer
-erase small deviations - and when the values span the whole signed range,
-centering would itself wrap, which every backend refuses with an
-``OverflowError``.  ``mean`` and ``nanmean`` raise as soon as the exact sums
-could leave the +/-2**53 window that float64 represents exactly, so a result
-never depends on which backend computed it.
-"""
+"""The dtype policy across backends: narrow integers widen, integer sums and means are
+exact beyond 2**53, and an integer variance is exact or refused with an ``OverflowError``."""
 
 import re
 
@@ -18,59 +7,65 @@ import numpy as np
 import pytest
 
 from numpy_groupies.dtypes import (
-    check_dtype,
     minimum_dtype,
     resolve_output_dtype,
+    resolve_output_dtype_for_input,
+    widen_for_fill,
 )
+from numpy_groupies.fills import DEFAULT_FILL_VALUE
 from numpy_groupies.inputs import check_nton_shape
-from numpy_groupies.tests.helpers import is_purepy
+from numpy_groupies.reference import aggregate_ref
+from numpy_groupies.tests.helpers import (
+    EXACT_MEAN_GROUPS,
+    FLOAT_MAX,
+    INT64,
+    assert_requested_dtype,
+    deselect_when,
+    is_purepy,
+    not_purepy,
+    numpy_dtypes_not_purepy,
+)
+from numpy_groupies.validation import ONE_PER_ITEM_NO_PLACE
 
-float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian]
-if hasattr(np, "trapezoid"):
-    float_funcs.append(np.trapezoid)
+float_funcs = [np.std, np.var, np.mean, np.median, np.nanmedian, np.trapezoid]
 
 
 @pytest.mark.parametrize("func", ["sumofsquares", "nansumofsquares"])
 @pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.int16, np.uint16, np.int32, np.uint32])
 def test_integer_sumofsquares(impl, func, dtype):
-    """The sum of the squares of the integers is exact in the accumulator of
-    their sign, in every backend.
-
-    The squares of unsigned values are unsigned - a negative sum of squares
-    is no answer at all, and the squares of the widest uint32 leave the
-    int64.
-    """
+    """The sum of the squares of integers is exact in the accumulator of their sign;
+    the squares of the widest uint32 leave the int64."""
     maximum = min(int(np.iinfo(dtype).max), 50000)
     a = np.array([maximum, maximum - 1, maximum // 2, 1], dtype=dtype)
     group_idx = np.array([0, 0, 1, 1])
-    expected = [sum(int(value) ** 2 for value in a[:2]), sum(int(value) ** 2 for value in a[2:])]
+    desired = [sum(int(value) ** 2 for value in a[:2]), sum(int(value) ** 2 for value in a[2:])]
     if np.dtype(dtype).kind == "u":
-        result = impl.aggregate(group_idx, a, func=func, size=2)
+        actual = impl.aggregate(group_idx, a, func=func, size=2)
         if not is_purepy(impl):
-            # the pure python implementation carries no dtype of its own
-            assert result.dtype == np.uint64
+            # the pure python implementation derives no dtype of its own
+            assert actual.dtype == np.uint64
     else:
-        expected.append(-1)
-        result = impl.aggregate(group_idx, a, func=func, size=3, fill_value=-1)
+        desired.append(-1)
+        actual = impl.aggregate(group_idx, a, func=func, size=3, fill_value=-1)
         if not is_purepy(impl):
-            assert result.dtype == np.int64
-    np.testing.assert_array_equal(result, expected)
+            assert actual.dtype == np.int64
+    np.testing.assert_array_equal(actual, desired)
     # the square of the widest value of the dtype is exact in the
     # accumulator - one value per group, for the sum of two squares of the
     # widest uint32 would leave even the uint64
     edge = np.array([np.iinfo(dtype).max], dtype=dtype)
-    edge_result = impl.aggregate(np.array([0]), edge, func=func, size=1)
+    actual_edge = impl.aggregate(np.array([0]), edge, func=func, size=1)
     if not is_purepy(impl):
-        assert edge_result.dtype == (np.uint64 if np.dtype(dtype).kind == "u" else np.int64)
-    np.testing.assert_array_equal(edge_result, int(np.iinfo(dtype).max) ** 2)
+        assert actual_edge.dtype == (np.uint64 if np.dtype(dtype).kind == "u" else np.int64)
+    np.testing.assert_array_equal(actual_edge, int(np.iinfo(dtype).max) ** 2)
 
 
 @pytest.mark.parametrize("func", ["sumofsquares", "nansumofsquares"])
 def test_integer_sumofsquares_float_output(impl, func):
     a = np.array([[20000, -20000], [10000, -10000]], dtype=np.int16)
-    result = impl.aggregate(np.array([0, 0]), a, func=func, axis=1, dtype=np.float64)
-    assert np.asarray(result).dtype == np.float64
-    np.testing.assert_array_equal(result, [[800000000], [200000000]])
+    actual = impl.aggregate(np.array([0, 0]), a, func=func, axis=1, dtype=np.float64)
+    assert np.asarray(actual).dtype == np.float64
+    np.testing.assert_array_equal(actual, [[800000000], [200000000]])
 
 
 @pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.int16, np.uint16, np.int32, np.uint32])
@@ -82,51 +77,57 @@ def test_sum_dtype_guess_survives_single_group(impl, dtype):
     group_idx = np.array([0, 0])
     a = np.array([maximum, maximum], dtype=dtype)
     # detected output size: one single group - the worst case for the guess
-    res = impl.aggregate(group_idx, a, func="sum")
-    np.testing.assert_array_equal(res, [2 * maximum])
+    actual = impl.aggregate(group_idx, a, func="sum")
+    np.testing.assert_array_equal(actual, [2 * maximum])
     # an explicitly larger output size with fill values must not change this
     # the fill value has to fit into the dtype of the answer, which keeps the
     # sign of the input: an unsigned input answers with an unsigned dtype
     fill = -1 if np.dtype(dtype).kind == "i" else 2**31
-    res = impl.aggregate(group_idx, a, func="sum", size=3, fill_value=fill)
-    np.testing.assert_array_equal(res, [2 * maximum, fill, fill])
+    actual = impl.aggregate(group_idx, a, func="sum", size=3, fill_value=fill)
+    np.testing.assert_array_equal(actual, [2 * maximum, fill, fill])
     if not is_purepy(impl):
-        # the pure python implementation carries no dtype of its own
-        assert res.dtype == minimum_dtype(2 * maximum, np.dtype(dtype))
+        # the pure python implementation derives no dtype of its own
+        assert actual.dtype == minimum_dtype(2 * maximum, np.dtype(dtype))
 
 
 def test_sum_bool_dtype_guess_ignores_empty_groups(impl):
     # empty groups inflate the output size, but never the number of values
     # that get summed into one group - the bool sum guess stays narrow
-    res = impl.aggregate(np.array([0, 0]), np.array([True, True]), func="sum", size=300)
-    values = np.asarray(res)
+    actual = impl.aggregate(np.array([0, 0]), np.array([True, True]), func="sum", size=300)
+    values = np.asarray(actual)
     assert values[0] == 2
     assert not values[1:].any()
     if not is_purepy(impl):
-        assert res.dtype == np.int8
+        assert actual.dtype == np.int8
 
 
-def test_integer_sums_wrap_in_accumulator(impl):
-    """The sums of the integers are computed in the accumulator of their
-    sign, and they wrap there - the way numpy's own sums wrap in int64 and
-    uint64.
+# the sums of the two largest values of the uint64 and the int64 accumulator, which wrap to the value
+# below the end of the range; the samples of a trapezoid, added in the same accumulator: they wrap there,
+# are turned into a float once (beyond 2**53) and do not wrap in their own narrow dtype, as in np.trapezoid
+_INTEGER_SUMS_IN_ACCUMULATOR = {
+    "sum uint64": ("sum", np.array([2**64 - 1, 2**64 - 1], dtype=np.uint64)),
+    "sum int64": ("sum", np.array([2**63 - 1, 2**63 - 1], dtype=np.int64)),
+    "trapezoid uint64": ("trapezoid", np.array([2**64 - 1, 1], dtype=np.uint64)),
+    "trapezoid int64": ("trapezoid", np.array([2**63 - 1, 1], dtype=np.int64)),
+    "trapezoid beyond 2**53": ("trapezoid", np.array([2**53 + 1, 2**53 + 2], dtype=np.int64)),
+    "trapezoid int8": ("trapezoid", np.array([127, 1], dtype=np.int8)),
+    "sum int32": ("sum", np.array([2**31 - 1, 2**31 - 1], dtype=np.int32)),
+    "trapezoid int32": ("trapezoid", np.array([2**31 - 1, 1], dtype=np.int32)),
+    "trapezoid uint32": ("trapezoid", np.array([2**32 - 1, 1], dtype=np.uint32)),
+}
 
-    The accumulator is the floor of the ladder: a narrow integer is widened
-    before it is summed, and the wide one wraps - quietly, as numpy does it.
 
-    The pure python implementation is the exception: it accumulates in the
-    python integers, which do not wrap - the widening there is exact.
-    """
-    if is_purepy(impl):
-        pytest.skip("the pure python implementation accumulates in python integers, which do not wrap")
-    # the uint64 accumulator wraps: the sum of the two largest values is the
-    # largest value again, the one below the end of the range
-    res = impl.aggregate(np.array([0, 0]), np.array([2**64 - 1, 2**64 - 1], dtype=np.uint64), func="sum", size=1)
-    np.testing.assert_array_equal(res, [2**64 - 2])
-    # and so does the int64 one: the sum of the two largest signed values is
-    # the largest negative one
-    res = impl.aggregate(np.array([0, 0]), np.array([2**63 - 1, 2**63 - 1], dtype=np.int64), func="sum", size=1)
-    np.testing.assert_array_equal(res, [-2])
+@not_purepy("pure python adds python integers, which do not wrap")
+@pytest.mark.parametrize(
+    ("func", "values"), list(_INTEGER_SUMS_IN_ACCUMULATOR.values()), ids=list(_INTEGER_SUMS_IN_ACCUMULATOR)
+)
+def test_integer_sums_wrap_in_accumulator(impl, func, values):
+    """The sums of integers, and the integer samples a trapezoid adds, wrap in the accumulator of their
+    sign, as numpy's do, and are turned into a float once (pure python, with python integers, does not wrap)."""
+    group_idx = np.zeros(values.size, dtype=int)
+    actual = impl.aggregate(group_idx, values, func=func, size=1)
+    desired = aggregate_ref(group_idx, values, func=func, size=1)
+    np.testing.assert_array_equal(actual, desired)
 
 
 @pytest.mark.parametrize("func", ["sum", "nansum"])
@@ -135,41 +136,85 @@ def test_integer_sums_wrap_in_accumulator(impl):
 def test_uint64_sum_keeps_integer_precision(impl, func, large, fill_value):
     values = np.array([large, 3, 1, 4], dtype=np.uint64)
     groups = np.array([0, 2, 0, 2])
-    result = impl.aggregate(groups, values, func=func, size=4, fill_value=fill_value)
+    actual = impl.aggregate(groups, values, func=func, size=4, fill_value=fill_value)
     # Comparing float arrays to float-cast expectations hides lost low bits.
-    assert [int(value) for value in result] == [large + 1, fill_value, 7, fill_value]
-    if not isinstance(result, list):
-        assert result.dtype == np.uint64
+    assert [int(value) for value in actual] == [large + 1, fill_value, 7, fill_value]
+    if not isinstance(actual, list):
+        assert actual.dtype == np.uint64
 
 
 @pytest.mark.parametrize("floatfunc", float_funcs, ids=lambda x: x.__name__)
 def test_float_enforcement(impl, floatfunc):
     group_idx = np.arange(10).repeat(3)
     a = np.arange(group_idx.size)
-    res = impl.aggregate(group_idx, a, func=floatfunc)
+    actual = impl.aggregate(group_idx, a, func=floatfunc)
     if not is_purepy(impl):
-        assert "float" in res.dtype.name
-    assert np.all(np.array(res) > 0)
+        assert "float" in actual.dtype.name
+    assert np.all(np.array(actual) > 0)
 
 
-@pytest.mark.parametrize("func", ["median", "nanmedian"])
 @pytest.mark.parametrize(
-    ("a", "expected"),
+    "func, kwargs",
+    [
+        ("median", {}),
+        ("nanmedian", {}),
+        ("quantile", {}),
+        ("quantile", {"method": "midpoint"}),
+        ("nanquantile", {}),
+    ],
+    ids=["median", "nanmedian", "quantile", "quantile midpoint", "nanquantile"],
+)
+@pytest.mark.parametrize(
+    ("a", "desired"),
     [
         (np.array([True, True]), 1.0),
         (np.array([False, False]), 0.0),
+        (np.array([False, True]), 0.5),
         (np.array([100, 100], dtype=np.int8), 100.0),
+        (np.array([100, 104], dtype=np.int8), 102.0),
         (np.array([200, 200], dtype=np.uint8), 200.0),
-        (np.array([30000, 30000], dtype=np.int16), 30000.0),
+        (np.array([30000, 32000], dtype=np.int16), 31000.0),
         (np.array([np.int64(2**62), np.int64(2**62)]), 2.0**62),
+        (np.array([INT64.min, INT64.max]), -0.5),
+        (np.array([3, 2**54 + 1]), 2.0**53 + 2),
+        (np.array([2**64 - 4, 2**64 - 1], dtype=np.uint64), 2.0**64),
+        (np.array([FLOAT_MAX, FLOAT_MAX]), FLOAT_MAX),
+        (np.array([FLOAT_MAX / 2, FLOAT_MAX]), 0.75 * FLOAT_MAX),
+        (np.array([1.0, np.inf]), np.inf),
+        (np.array([-np.inf, np.inf]), np.nan),
+        (np.array([np.inf, np.inf]), np.inf),
+        (np.array([-np.inf, -np.inf]), -np.inf),
+        (np.array([1 + 2j, 3 - 1j]), 2 + 0.5j),
     ],
-    ids=["bool", "bool_zero", "int8", "uint8", "int16", "int64"],
+    ids=[
+        "bool",
+        "bool zero",
+        "bool half",
+        "int8",
+        "int8 sum",
+        "uint8",
+        "int16",
+        "int64",
+        "int64 ends",
+        "int64 wide",
+        "uint64 wide",
+        "float ends",
+        "float sum",
+        "infinity",
+        "infinities",
+        "one infinity twice",
+        "one negative infinity twice",
+        "complex",
+    ],
 )
-def test_median_even_group_promotes_integral_middles(impl, func, a, expected):
-    # the two middles may not be summed in the dtype of the input, which
-    # overflows for narrow integers and makes bool addition a logical or
+def test_middle_of_even_group(impl, func, kwargs, a, desired):
+    """The middle of the two values of an even group: not summed in the dtype
+    of the values, which overflows for narrow integers and makes bool
+    addition a logical or; exact for the integers beyond the float mantissa,
+    rounded once; no overflow at the ends of the floats - the same middle for
+    the median and the quantile at a half, in every backend."""
     group_idx = np.array([0, 0])
-    np.testing.assert_allclose(impl.aggregate(group_idx, a, func, size=1), [expected])
+    np.testing.assert_array_equal(impl.aggregate(group_idx, a, func, size=1, **kwargs), [desired])
 
 
 @pytest.mark.parametrize("func", ["median", "nanmedian"])
@@ -183,10 +228,10 @@ def test_median_narrow_dtypes_match_numpy(impl, rng, func, dtype):
         a = rng.integers(0, 2, group_idx.size, dtype=bool)
     else:
         a = rng.integers(0, np.iinfo(dtype).max, group_idx.size).astype(dtype)
-    expected = [np.median(a[group_idx == grp]) for grp in range(len(counts))]
+    desired = [np.median(a[group_idx == grp]) for grp in range(len(counts))]
     np.testing.assert_allclose(
         impl.aggregate(group_idx, a, func, size=len(counts)),
-        expected,
+        desired,
     )
 
 
@@ -194,22 +239,17 @@ def test_median_narrow_dtypes_match_numpy(impl, rng, func, dtype):
 @pytest.mark.parametrize("dtype", [np.int64, np.uint64])
 @pytest.mark.parametrize("fill_value", [0, 7])
 @pytest.mark.parametrize("explicit_output", [False, True])
+@deselect_when(
+    lambda impl, explicit_output: is_purepy(impl) and explicit_output,
+    reason="pure python takes python number types alone",
+)
 def test_wide_integer_grouped_sum(impl, func, dtype, fill_value, explicit_output):
-    """An integer group sum that fits the output dtype is exact, even when
-    the partial sums exceed float64 precision.
-
-    bincount accumulates its weights in float64, so a partial sum with a
-    magnitude above 2**53 loses integer precision before it completes. The
-    numpy backend routes wide-integer groups through an exact accumulation
-    in the resolved output dtype; the test runs the same expectation across
-    every backend so each impl proves it has not regressed to float64
-    partial sums - over int64/uint64 input and output dtypes, with and
-    without an explicit dtype request, and two fill values.
-    """
+    """An integer group sum that fits the output dtype is exact, also where the
+    partial sums exceed float64 precision."""
     groups = np.array([0, 2, 0, 2])
     values = np.array([2**60 + 1, 2**53 + 1, 2**60 + 2, 2**53 + 2], dtype=dtype)
     before = values.copy()
-    result = np.asarray(
+    actual = np.asarray(
         impl.aggregate(
             groups,
             values,
@@ -219,14 +259,14 @@ def test_wide_integer_grouped_sum(impl, func, dtype, fill_value, explicit_output
             dtype=dtype if explicit_output else None,
         )
     )
-    expected = [sum(int(v) for v in values[groups == g]) if g in groups else fill_value for g in range(4)]
-    np.testing.assert_array_equal(result, np.array(expected, dtype=result.dtype))
+    desired = [sum(int(v) for v in values[groups == g]) if g in groups else fill_value for g in range(4)]
+    np.testing.assert_array_equal(actual, np.array(desired, dtype=actual.dtype))
     np.testing.assert_array_equal(values, before)
 
 
 @pytest.mark.parametrize("func", ["sum", "nansum"])
 @pytest.mark.parametrize(
-    "values, groups, expected",
+    "values, groups, desired",
     [
         # a sum of INT64_MIN and INT64_MAX yields -1; float64 partial sums
         # round both ends away to zero and lose the cancellation remainder.
@@ -246,13 +286,13 @@ def test_wide_integer_grouped_sum(impl, func, dtype, fill_value, explicit_output
         ),
     ],
 )
-def test_integer_grouped_sum_cancellation(impl, func, values, groups, expected):
+def test_integer_grouped_sum_cancellation(impl, func, values, groups, desired):
     """Integer group sums stay exact at the dtype edge - both on the
     INT64_MIN cancellation boundary and for value sets that fit float
     precision and must therefore keep using the bincount path.
     """
-    result = np.asarray(impl.aggregate(groups, values, func=func, size=len(expected)))
-    np.testing.assert_array_equal(result, np.array(expected, dtype=result.dtype))
+    actual = np.asarray(impl.aggregate(groups, values, func=func, size=len(desired)))
+    np.testing.assert_array_equal(actual, np.array(desired, dtype=actual.dtype))
 
 
 @pytest.mark.parametrize("func", ["sum", "nansum"])
@@ -263,30 +303,23 @@ def test_integer_grouped_sum_axis(impl, func, axis):
     """
     groups = np.zeros(2, dtype=int)
     values = np.array([[2**60 + 1, -(2**60)], [2**53 + 1, -(2**53)]])
-    result = np.asarray(impl.aggregate(groups, values, func=func, axis=axis))
-    np.testing.assert_array_equal(result, [[1], [1]])
+    actual = np.asarray(impl.aggregate(groups, values, func=func, axis=axis))
+    np.testing.assert_array_equal(actual, [[1], [1]])
 
 
 @pytest.mark.parametrize("base", [2**53, 2**63, 2**64 - 8])
 @pytest.mark.parametrize("func", ["argmin", "argmax", "nanargmin", "nanargmax"])
 @pytest.mark.parametrize("axis", [None, -1])
 def test_uint64_argreductions_preserve_order(impl, base, func, axis):
-    """uint64 ordering is preserved through argmin/argmax and their nan
-    variants, even on value sets that float64 cannot distinguish.
-
-    The numpy backend used to lower the comparison dtype to float64 on
-    NaN-bearing paths, which folded all large uint64 values to the same
-    bucket and broke the argreduction. The invariant is shared across
-    backends so the test runs generically; purepy does not implement axis.
-    """
+    """The arg reductions keep the order of uint64 values float64 cannot tell apart."""
     group_idx = np.array([0, 0, 2, 2, 2, 2])
     a = np.array([base + 1, base, base + 2, base + 3, base + 2, base + 3], dtype=np.uint64)
-    expected = np.array([1, -1, 2]) if func.endswith("min") else np.array([0, -1, 3])
+    desired = np.array([1, -1, 2]) if func.endswith("min") else np.array([0, -1, 3])
     if axis is not None:
         a = np.stack([a, a])
-        expected = np.stack([expected, expected])
-    result = np.asarray(impl.aggregate(group_idx, a, func=func, axis=axis, fill_value=-1))
-    np.testing.assert_array_equal(result, expected)
+        desired = np.stack([desired, desired])
+    actual = np.asarray(impl.aggregate(group_idx, a, func=func, axis=axis, fill_value=-1))
+    np.testing.assert_array_equal(actual, desired)
 
 
 @pytest.mark.parametrize("ddof", [0, 1])
@@ -295,12 +328,12 @@ def test_uint64_argreductions_preserve_order(impl, base, func, axis):
 def test_integer_variance_large_offset(impl, dtype, func, ddof):
     values = np.array([2**60, 2**60 + 1, 2**60 + 7, 2**60 + 10], dtype=dtype)
     labels = np.array([0, 0, 1, 1])
-    expected = np.array([0.25, 2.25]) * (2 if ddof else 1)
+    desired = np.array([0.25, 2.25]) * (2 if ddof else 1)
     if func.endswith("std"):
-        expected = np.sqrt(expected)
+        desired = np.sqrt(desired)
     original = values.copy()
     actual = impl.aggregate(labels, values, func=func, ddof=ddof, size=3, fill_value=7)
-    np.testing.assert_array_equal(actual, np.r_[expected, 7])
+    np.testing.assert_array_equal(actual, np.r_[desired, 7])
     np.testing.assert_array_equal(values, original)
 
 
@@ -318,8 +351,8 @@ def test_integer_variance_int32_offset(impl):
     # on the float64 rounding of the uncentered path
     values = np.array([2**31 - 1, -(2**31) + 3, 2**31 - 1, -(2**31) + 7], dtype=np.int32)
     actual = impl.aggregate(np.array([0, 0, 1, 1]), values, func="var", size=2)
-    expected = np.array([(2**31 - 2.0) ** 2, (2**31 - 4.0) ** 2])
-    np.testing.assert_allclose(actual, expected, rtol=1e-15)
+    desired = np.array([(2**31 - 2.0) ** 2, (2**31 - 4.0) ** 2])
+    np.testing.assert_allclose(actual, desired, rtol=1e-15)
 
 
 def test_integer_variance_small_values_uncentered(impl):
@@ -348,7 +381,7 @@ def test_integer_variance_full_span_raises(impl, dtype, func):
 @pytest.mark.parametrize("func", ["mean", "nanmean"])
 def test_integer_mean_extreme_cancellation_exact(impl, func):
     # the sums cancel to a small exact mean although the values reach the
-    # edges of int64 - the limb sums hold the total exactly where float64
+    # edges of int64 - the exact sums hold the total where float64
     # accumulation would round
     maximum = np.iinfo(np.int64).max
     values = np.array([maximum, -maximum + 1, maximum, maximum, maximum], dtype=np.int64)
@@ -358,27 +391,44 @@ def test_integer_mean_extreme_cancellation_exact(impl, func):
     np.testing.assert_array_equal(values, original)
 
 
-def test_integer_mean_beyond_exact_window_exact(impl):
-    # (2**53 + 1) is not representable in float64 - the mean is still the
-    # exact quotient of the exact total, not a float64 rounding of it
-    values = np.array([2**53 + 1, 0, 0], dtype=np.int64)
-    actual = impl.aggregate(np.array([0, 0, 0]), values, func="mean", size=1)
-    np.testing.assert_array_equal(actual, [(2**53 + 1) / 3])
+# the groups of the exact mean, and a small one inside the window of float64,
+# which answers in the requested dtype alike
+MEAN_GROUPS = {"small": np.array([1, 2], dtype=np.int64), **EXACT_MEAN_GROUPS}
 
 
-def test_integer_mean_half_to_even_beyond_exact_window(impl):
-    # an integer output rounds the exact quotient half to even: the sum of
-    # (2**53 + 1) and 2 is odd, the tie of (2**53 + 3) / 2 rounds up to the
-    # even neighbour - although the values themselves are not floats.
-    values = np.array([2**53 + 1, 2], dtype=np.int64)
-    actual = impl.aggregate(np.array([0, 0]), values, func="mean", size=1, dtype=np.int64)
-    np.testing.assert_array_equal(actual, [2**52 + 2])
+@pytest.mark.parametrize("func", ["mean", "nanmean"])
+@pytest.mark.parametrize("values", list(MEAN_GROUPS.values()), ids=list(MEAN_GROUPS))
+@pytest.mark.parametrize(
+    ("dtype", "fill_value"),
+    [
+        (float, DEFAULT_FILL_VALUE),
+        (np.float32, 2.5),
+        # the default of a complex answer is a nan in both parts
+        (complex, DEFAULT_FILL_VALUE),
+        (np.complex64, 1j),
+    ],
+)
+@numpy_dtypes_not_purepy
+def test_integer_mean_beyond_exact_window_exact(impl, func, values, dtype, fill_value):
+    # the mean is the float64 of the exact quotient of the exact total,
+    # rounded once; a float32 or a complex dtype takes that float64 as it
+    # casts it, and the fill in that dtype - as the reference takes it
+    kwargs = {"func": func, "size": 2, "dtype": dtype, "fill_value": fill_value}
+    group_idx = np.zeros(len(values), dtype=int)
+    actual = impl.aggregate(group_idx, values, **kwargs)
+    assert_requested_dtype(impl, actual, dtype)
+    desired = aggregate_ref(group_idx, values, **kwargs)
+    # (the pure python implementation answers the python numbers of the kind
+    # and not of the width, cast here as the arrays are; the parts compared
+    # apart, for any nan of a complex number is a nan to numpy)
+    actual = np.asarray(actual, dtype=dtype)
+    np.testing.assert_array_equal(np.stack([actual.real, actual.imag]), np.stack([desired.real, desired.imag]))
 
 
 def test_integer_mean_gate_boundary(impl):
     # 2 * 2**52 == 2**53 stays inside the exact window and returns the exact
     # mean; a third value leaves it and the answer stays exact as well - the
-    # window no longer decides between an answer and a refusal
+    # mean is exact whatever the size of the total
     values = np.array([2**52, 2**52], dtype=np.int64)
     np.testing.assert_array_equal(impl.aggregate(np.array([0, 0]), values, func="mean", size=1), [2**52])
     values = np.array([2**52, 2**52, 2**52], dtype=np.int64)
@@ -392,60 +442,72 @@ def test_integer_mean_small_values_exact(impl):
     np.testing.assert_array_equal(actual, [2.0, 5.0])
 
 
-@pytest.mark.parametrize("func", ["min", "max", "argmin", "argmax"])
+@pytest.mark.parametrize("func", ["min", "max", "argmin", "argmax", "sum", "cumsum", "prod"])
 def test_bool_min_max_and_arg_reductions(impl, func):
     # a bool input has a smallest and a largest value, and the arg reductions
-    # name their position - the numpy backend used to refuse the bool dtype
-    # with a ValueError from np.finfo
+    # name their position; a sum, a running sum and a product of flags are
+    # integers - python bools and ints in the pure python backend
     group_idx = np.array([0, 0, 1, 1])
     a = np.array([True, False, False, True])
-    expected = {"min": [False, False], "max": [True, True], "argmin": [1, 2], "argmax": [0, 3]}[func]
-    np.testing.assert_array_equal(impl.aggregate(group_idx, a, func=func, size=2), expected)
+    desired = {
+        "min": [False, False],
+        "max": [True, True],
+        "argmin": [1, 2],
+        "argmax": [0, 3],
+        "sum": [1, 1],
+        "cumsum": [1, 1, 0, 1],
+        "prod": [0, 0],
+    }[func]
+    actual = impl.aggregate(group_idx, a, func=func, size=2)
+    np.testing.assert_array_equal(actual, desired)
+    if is_purepy(impl):
+        assert [type(value) for value in actual] == [type(value) for value in desired]
 
 
 INTEGER_DTYPES = ["bool", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"]
 
 
 @pytest.mark.parametrize("dtype", INTEGER_DTYPES)
-@pytest.mark.parametrize("n", [1, 2, 8, 1000, 10**6])
-def test_sum_of_integers_answers_with_integer(dtype, n):
-    """The sum of integers answers with an integer, whatever the count.
-
-    The ladder of the output dtype climbs with the number of the values
-    (bool -> int8 -> int32 -> int64, uint8 -> uint32 -> uint64) and keeps
-    the sign of the input: a signed input never lands in an unsigned dtype,
-    where a negative sum would read as a huge positive one, and an unsigned
-    one does not become signed.  numpy keeps the sign as well (it sums into
-    int64 or uint64), but it has no ladder at all - the sum overflows there.
-    """
+@pytest.mark.parametrize("n", [0, 1, 2, 8, 1000, 10**6])
+def test_sum_of_integers_returns_integer(dtype, n):
+    """The sum of integers answers an integer of the sign of the input, widened by the number of rows
+    int8 -> int32 -> int64, uint8 -> uint32 -> uint64; a sum of flags is a count."""
     out = resolve_output_dtype(None, "sum", np.dtype(dtype), n)
-    assert out.kind in "iub", f"{dtype} at n={n} answers {out}"
     if dtype.startswith("u"):
-        assert out.kind in "ub", f"{dtype} at n={n} answers {out}"
+        assert out.kind == "u", f"{dtype} at n={n} answers {out}"
     else:
-        assert out.kind in "ib", f"{dtype} at n={n} answers {out}"
+        assert out.kind == "i", f"{dtype} at n={n} answers {out}"
 
 
-@pytest.mark.parametrize("dtype", ["bool", "int8", "int16", "int32", "uint8", "uint16", "uint32"])
-def test_ladder_ends_in_float64_and_never_in_float32(dtype):
-    """A value that fits into no integer dtype answers with float64.
+# the dtype of the values, the rows, the dtype of their sum: past the integers the ladder ends in float64. A signed
+# dtype reaches one further at its negative end, which decides its edges; an unsigned one has none
+_SUM_LADDER_EDGES = [
+    *((dtype, 10**30, "float64") for dtype in ("bool", "int8", "int16", "int32", "uint8", "uint16", "uint32")),
+    ("int16", 2**16, "int32"),
+    ("int16", 2**16 + 1, "int64"),
+    ("int32", 2**32, "int64"),
+    ("int32", 2**32 + 1, "float64"),
+    ("uint8", (2**32 - 1) // 255, "uint32"),
+    ("uint8", (2**32 - 1) // 255 + 1, "uint64"),
+    ("uint16", (2**32 - 1) // 65535, "uint32"),
+    ("uint16", (2**32 - 1) // 65535 + 1, "uint64"),
+]
 
-    The mantissa of float32 is 24 bits - too coarse for the sum it would
-    carry - and the ladder has no float before it.  The int64 and the uint64
-    are not part of the ladder: they keep their dtype and wrap, like numpy.
-    """
-    out = resolve_output_dtype(None, "sum", np.dtype(dtype), 10**30)
-    assert out == np.dtype(np.float64)
+
+@pytest.mark.parametrize(("dtype", "n", "desired"), _SUM_LADDER_EDGES)
+def test_sum_ladder_at_its_edges(dtype, n, desired):
+    """The dtype of a sum of ``n`` rows holds ``n`` times the smallest and ``n`` times the largest value;
+    a sum no integer dtype holds answers float64, never float32."""
+    assert resolve_output_dtype(None, "sum", np.dtype(dtype), n) == np.dtype(desired)
 
 
-def test_sum_of_small_integers_answers_with_ladder_dtype(impl):
-    """The dtype of the answer is the one of the ladder, in every backend.
+@not_purepy("pure python derives no dtype")
+def test_sum_of_small_integers_returns_ladder_dtype(impl):
+    """The dtype of the answer is the one widened by the number of rows, in every backend.
 
-    The pure python implementation carries no dtype of its own - it answers
+    The pure python implementation derives no dtype of its own - it answers
     with the python integers it accumulates.
     """
-    if is_purepy(impl):
-        pytest.skip("the pure python implementation carries no dtype")
     a = np.array([100, 100, 100], dtype=np.uint8)
     actual = impl.aggregate(np.array([0, 0, 0]), a, func="sum", size=1)
     assert np.asarray(actual).dtype == np.dtype(np.uint32)
@@ -454,22 +516,22 @@ def test_sum_of_small_integers_answers_with_ladder_dtype(impl):
 @pytest.mark.parametrize("dtype", INTEGER_DTYPES)
 def test_dtype_policy_of_running_values_and_products(dtype):
     """The dtype policy of the answers that accumulate: the running sums
-    climb the ladder of the sums (the same rung for the same values), the
+    widen by the number of rows as the sums do (the same dtype for the same values), the
     products land in the accumulator of the input's own sign, and the
     functions that hand the values of the group out keep the dtype of the
-    values.  The ladder is numpy's accumulator (int64 for the signed values
-    and bool, uint64 for the unsigned ones) with a 32-bit rung in the
-    middle, and the widening never crosses the sign: an unsigned input
+    values.  The widening ends in numpy's accumulator (int64 for the signed values
+    and bool, uint64 for the unsigned ones) with a 32-bit step in the
+    middle, and it never crosses the sign: an unsigned input
     never lands in a signed dtype, where half of its range would read as
     negative.
     """
     a_dtype = np.dtype(dtype)
     n = 1000
-    # the running sums climb the ladder of the sums, whatever the size of a
+    # the running sums widen as the sums do, whatever the size of a
     # single group - their growth is linear, and the count is known
     for func in ("sum", "nansum", "cumsum", "nancumsum"):
         assert resolve_output_dtype(None, func, a_dtype, n) == resolve_output_dtype(None, "sum", a_dtype, n), func
-    # the products grow exponentially - no rung of the ladder can promise
+    # the products grow exponentially - no widening by the rows can promise
     # them anything, and the wide accumulator of the input's own sign is the
     # floor
     accumulator = np.promote_types(a_dtype, np.uint if a_dtype.kind == "u" else np.int_)
@@ -481,79 +543,45 @@ def test_dtype_policy_of_running_values_and_products(dtype):
         assert resolve_output_dtype(None, func, a_dtype, n) == a_dtype, func
 
 
-@pytest.mark.parametrize(
-    "dtype",
-    ["int8", "int16", "int32", "uint8", "uint16", "uint32"],
-)
-def _the_narrow_values(dtype):
-    """the values whose exact answer leaves the dtype of the input.
-
-    Three values whose sum does, a pair whose product does, and the widest
-    value of the dtype, whose square does.
-    """
-    a_dtype = np.dtype(dtype)
-    maximum = int(np.iinfo(a_dtype).max)
-    return a_dtype, maximum, np.array([maximum, maximum, maximum // 2], dtype=a_dtype)
-
-
 @pytest.mark.parametrize("dtype", ["int8", "int16", "int32", "uint8", "uint16", "uint32"])
 @pytest.mark.parametrize(
-    ("func", "values_of", "wanted_of"),
+    ("func", "values_of", "desired_of"),
     [
         # the sum of the three values
         ("sum", lambda maximum: np.array([maximum, maximum, maximum // 2]), lambda maximum: 2 * maximum + maximum // 2),
+        # the running sum of the same values: its last value is the sum
+        (
+            "cumsum",
+            lambda maximum: np.array([maximum, maximum, maximum // 2]),
+            lambda maximum: [maximum, 2 * maximum, 2 * maximum + maximum // 2],
+        ),
         # the product of the widest value and two small ones - the wrap of the
         # input dtype would answer a 1
         ("prod", lambda maximum: np.array([maximum, 2, 3]), lambda maximum: 6 * maximum),
         # the square of the widest value - the squares of the widest uint32
         # leave the int64
         ("sumofsquares", lambda maximum: np.array([maximum]), lambda maximum: maximum**2),
+        # the widest value and a one: the pair added in the input dtype would wrap
+        ("trapezoid", lambda maximum: np.array([maximum, 1]), lambda maximum: (maximum + 1) / 2),
     ],
-    ids=["sum", "prod", "sumofsquares"],
+    ids=["sum", "cumsum", "prod", "sumofsquares", "trapezoid"],
 )
-def test_narrow_integer_values_are_never_wrapped_in_their_own_dtype(impl, dtype, func, values_of, wanted_of):
-    """No backend hands back a value that wrapped in the dtype of the input.
-
-    The answers of the narrow integers are widened before they are computed -
-    the values of the answer are the exact ones the ladder's rung holds,
-    whatever backend computed them.  The pure python backend accumulates in
-    python numbers and answers exact values of its own; the comparison here
-    is the value of the answer, not its dtype.  The int64 and the uint64 are
-    not part of this promise: they are the end of the ladder, and their wrap
-    is numpy's own.
-    """
-    a_dtype, maximum, _ = _the_narrow_values(dtype)
-    values = values_of(maximum).astype(a_dtype)
+def test_narrow_integer_values_are_never_wrapped_in_their_own_dtype(impl, dtype, func, values_of, desired_of):
+    """No backend answers a value wrapped in the narrow dtype of the input; the values
+    are compared, not the dtype (pure python answers python numbers)."""
+    maximum = int(np.iinfo(dtype).max)
+    values = values_of(maximum).astype(dtype)
     group_idx = np.zeros(values.size, dtype=int)
-    wanted = wanted_of(maximum)
-    got = impl.aggregate(group_idx, values, func=func, size=1)
-    np.testing.assert_array_equal(np.asarray(got), wanted, err_msg=f"{func} over {dtype} wrapped")
-
-
-@pytest.mark.parametrize("dtype", ["int8", "int16", "int32", "uint8", "uint16", "uint32"])
-def test_narrow_running_sums_are_never_wrapped_in_their_own_dtype(impl, dtype):
-    """The running sum of the narrow integers is widened before it is computed.
-
-    The last value of the running sum is the sum of the group, and it is the
-    exact one the ladder's rung holds.
-    """
-    _a_dtype, maximum, values = _the_narrow_values(dtype)
-    group_idx = np.zeros(values.size, dtype=int)
-    wanted = 2 * maximum + maximum // 2
-    got = np.asarray(impl.aggregate(group_idx, values, func="cumsum", size=1))
-    np.testing.assert_array_equal(got[-1], wanted, err_msg=f"cumsum over {dtype} wrapped")
+    desired = desired_of(maximum)
+    actual = impl.aggregate(group_idx, values, func=func, size=1)
+    np.testing.assert_array_equal(np.asarray(actual), desired, err_msg=f"{func} over {dtype} wrapped")
 
 
 @pytest.mark.parametrize(
     "func", ["len", "nanlen", "nunique", "nannunique", "argmax", "argmin", "nanargmin", "nanargmax"]
 )
 def test_counts_and_positions_are_of_the_platform_width(func):
-    """A count and a position are as wide as a pointer, on every platform.
-
-    The width of the index pandas answers with, and of numpy's own arg
-    reductions: on a 32 bit platform int32, never the int64 of a machine word
-    that does not exist there.
-    """
+    """A count and a position are ``intp``, as numpy's arg reductions."""
     assert resolve_output_dtype(None, func, np.dtype(np.float64), 4) == np.dtype(np.intp)
 
 
@@ -561,27 +589,29 @@ def test_counts_and_positions_are_of_the_platform_width(func):
 # ``aggregate``: the dtype policy asked directly, and the shape check
 
 
-def test_check_dtype():
-    dtype = check_dtype(None, "mean", np.arange(10, dtype=int), 10)
+def test_resolve_output_dtype_for_input():
+    dtype = resolve_output_dtype_for_input(None, "mean", np.arange(10, dtype=int), 10)
     assert np.issubdtype(dtype, np.floating)
 
 
-def test_check_nton_shape_complains_about_missing_entries():
-    """A one-out-per-in function that cannot fill a hole says how many entries are missing."""
-    ret = np.arange(2)
-    with pytest.raises(ValueError, match=r"'sort' gives one value per input item and cannot fill the 1 absent group"):
+@pytest.mark.parametrize("n_values", [2, 4], ids=["fewer values than cells", "more values than cells"])
+def test_check_nton_shape_names_values_and_cells(n_values):
+    """A one-out-per-in function whose values do not fill the cells of the size says how many there are of each."""
+    ret = np.arange(n_values)
+    message = ONE_PER_ITEM_NO_PLACE.format(func="sort", n_values=n_values, n_cells=3, size=(3,))
+    with pytest.raises(ValueError, match=re.escape(message)):
         check_nton_shape(ret, 3, "sort")
 
 
 @pytest.mark.parametrize(
-    ("size", "expected"),
+    ("size", "desired"),
     [(3, "(3,)"), ((3,), "(3,)"), (np.array([3]), "(3,)")],
     ids=["int", "tuple", "array"],
 )
-def test_check_nton_shape_names_size_in_all_forms(size, expected):
+def test_check_nton_shape_names_size_in_all_forms(size, desired):
     """The size is a tuple of its dimensions, no matter how the caller wrote it."""
     ret = np.arange(2)
-    with pytest.raises(ValueError, match=re.escape(f"absent group entries of size {expected}")):
+    with pytest.raises(ValueError, match=re.escape(f"cells of size {desired}")):
         check_nton_shape(ret, size, "sort")
 
 
@@ -589,3 +619,57 @@ def test_check_nton_shape_stays_quiet_for_agreeing_sizes():
     """No complaint when the output holds as many entries as the size asks for."""
     check_nton_shape(np.arange(3), 3, "sort")
     check_nton_shape(np.arange(6), (2, 3), "sort")
+
+
+@pytest.mark.parametrize(
+    ("func", "dtype", "fill_value", "widened"),
+    [
+        # a fraction, a nan and an infinity are no integers
+        ("sum", np.int64, 1.5, np.float64),
+        ("mode", np.int8, np.nan, np.float64),
+        ("cumsum", np.int32, -np.inf, np.float64),
+        # a whole number out of their range: the narrowest wider integer dtype
+        # that holds it, signed for a negative one among unsigned values
+        ("max", np.int8, 300, np.int32),
+        ("max", np.int8, -200, np.int32),
+        ("max", np.int8, 300.0, np.int32),
+        ("sum", np.int8, 200, np.int32),
+        ("first", np.uint8, 300, np.uint32),
+        ("first", np.uint8, -1, np.int32),
+        ("sort", np.uint16, -1, np.int32),
+        ("topk", np.uint32, -1, np.int64),
+        ("first", np.uint64, -1, np.float64),
+        ("first", np.int64, 2**63, np.float64),
+        # a fill the integers hold
+        ("max", np.int8, 2.0, np.int8),
+        ("max", np.int8, True, np.int8),
+        ("sumofsquares", np.uint64, 2**64 - 1, np.uint64),
+        # a float beyond the range of a float dtype - one that rounds stays,
+        # and the widest float widens no further: the rule refuses the fill
+        ("first", np.float16, 1e10, np.float32),
+        ("mean", np.float32, 1e300, np.float64),
+        ("first", np.float16, 1e300, np.float64),
+        ("var", np.float32, 2**200, np.float64),
+        ("first", np.complex64, 1e300j, np.complex128),
+        ("first", np.float16, 0.1, np.float16),
+        ("first", np.float16, 65519.0, np.float16),
+        ("first", np.float16, 65520.0, np.float32),
+        ("first", np.float32, 3.4028235e38, np.float32),
+        ("first", np.float32, np.inf, np.float32),
+        ("first", np.float64, 2**1100, np.float64),
+        # a fill of another kind widens nothing: the rule refuses it
+        ("first", np.float64, 1j, np.float64),
+        ("first", np.int64, "x", np.int64),
+        # a flag, a position and a count answer in a dtype of their own kind
+        ("max", np.bool_, 2, np.bool_),
+        ("any", np.bool_, 2, np.bool_),
+        ("argmax", np.intp, 2**63, np.intp),
+        ("len", np.intp, 1.5, np.intp),
+    ],
+    ids=lambda value: str(getattr(value, "__name__", value)),
+)
+def test_widen_for_fill(func, dtype, fill_value, widened):
+    """Without a dtype of the caller, the dtype derived from the values is
+    widened to hold the fill as well - a fill is never cut: the policy of the package,
+    which the reference does not copy."""
+    assert widen_for_fill(func, np.dtype(dtype), fill_value) == np.dtype(widened)

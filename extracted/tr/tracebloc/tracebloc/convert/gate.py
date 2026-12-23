@@ -45,7 +45,7 @@ from tracebloc.convert.interfaces import (
     _check_family,  # pyright: ignore[reportPrivateUsage]
     discover_families,
 )
-from tracebloc.convert import acceptance
+from tracebloc.convert import acceptance, model_counts
 from tracebloc.convert.licence import (
     Confirmation,
     confirm_licence,
@@ -242,6 +242,21 @@ def _task_for(recognition: Recognition, task: UseCaseTask | None) -> UseCaseTask
     return UseCaseTask(recognition.declared_task, from_use_case=False)
 
 
+def _tokenizer_beside(recognition: Recognition | None) -> Path | None:
+    """The ``tokenizer.json`` beside the peer's code: in the folder they brought,
+    the one a ``.zip`` unpacked to, or the one a lone ``.py`` sits in. A live
+    object brought no folder, so none is looked in (not the working directory)."""
+    path = recognition.source.path if recognition is not None else None
+    if recognition is None or path is None:
+        return None
+    tree = recognition.state.get("tree")
+    root: Path | None = getattr(tree, "root", None)
+    if root is None or root == Path("."):
+        root = Path(path) if Path(path).is_dir() else Path(path).parent
+    found = root / "tokenizer.json"
+    return found if found.is_file() else None
+
+
 def _header_with_defaults(
     family: Family,
     recognition: Recognition,
@@ -261,6 +276,10 @@ def _header_with_defaults(
         header["batch_size"] = SourcedValue(
             DEFAULT_BATCH_SIZE, Provenance(ValueSource.DEFAULT, "default")
         )
+    missing = [name for name in needed if name not in header]
+    if framework == PYTORCH_FRAMEWORK and model_counts.wanted(category, missing):
+        tokenizer = package.tokenizer or _tokenizer_beside(recognition)
+        header.update(model_counts.from_model(package, missing, tokenizer))
     if framework == PYTORCH_FRAMEWORK and "output_classes" in needed:
 
         def build_for_classes(count: int, workdir: Path) -> GeneratedPackage:

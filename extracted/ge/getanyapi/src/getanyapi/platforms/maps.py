@@ -642,7 +642,7 @@ class MapsPlaceItem(BaseModel):
         description="Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     name: str = Field(
-        description="Business or place name. Populated whenever the provider has data for the entity."
+        description="Business or place name. If no place has the name you asked for, this can be Google's closest match, a different business: compare it before you rely on the result. Populated whenever the provider has data for the entity."
     )
     neighborhood: str | None = None
     permanently_closed: bool | None = Field(
@@ -900,6 +900,10 @@ class MapsSearchItem(BaseModel):
         default=None, description="State or region the place is in."
     )
     street: str | None = Field(default=None, description="Street line of the address.")
+    timezone: str | None = Field(
+        default=None,
+        description="IANA time zone of the place, e.g. America/Los_Angeles. Absent or null when the serving source does not report it.",
+    )
     url: str = Field(
         description="Canonical Google Maps URL for the place. Populated whenever the provider has data for the entity."
     )
@@ -1052,7 +1056,9 @@ class MapsNamespace:
 
         Look up a place on Google Maps by name or search query (optionally scoped to
         a location) and get the best-matching place with available address, contact,
-        rating, and coordinate details as normalized JSON.
+        rating, and coordinate details as normalized JSON. If no place has that
+        name, the result can be Google's closest match, a different business:
+        compare the returned name before you rely on it.
 
         Example:
             res = client.maps.place(location="San Francisco, CA", query="Blue Bottle Coffee")
@@ -1235,7 +1241,9 @@ class AsyncMapsNamespace:
 
         Look up a place on Google Maps by name or search query (optionally scoped to
         a location) and get the best-matching place with available address, contact,
-        rating, and coordinate details as normalized JSON.
+        rating, and coordinate details as normalized JSON. If no place has that
+        name, the result can be Google's closest match, a different business:
+        compare the returned name before you rely on it.
 
         Example:
             res = client.maps.place(location="San Francisco, CA", query="Blue Bottle Coffee")

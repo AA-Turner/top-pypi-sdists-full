@@ -17,11 +17,19 @@ use crate::specs_adapter::response_format::{
 use crate::specs_response::proto_specs::VerifiedRemoteConfigValues;
 use crate::specs_response::spec_types::{SpecsResponseFull, UnavailableValues};
 
+#[cfg(feature = "remote_config_batch_sha256")]
+mod batch_sha256;
 mod download;
 mod errors;
 pub(crate) mod init_failures;
 mod json;
 mod metadata;
+#[cfg(all(
+    feature = "remote_config_openssl",
+    target_os = "linux",
+    target_arch = "x86_64"
+))]
+mod openssl_sha256;
 mod partial;
 pub(crate) use partial::{
     IncompleteBlobConfigs, PartialBlobRefresh, PendingBlobProofs, limit_pending_proofs,
@@ -94,7 +102,7 @@ impl PartialHydration {
 pub(crate) fn full_response_may_have_remote_values(
     data: &mut ResponseData,
 ) -> Result<bool, StatsigErr> {
-    if crate::specs_response::proto_compression::is_compressed_protobuf_response(data) {
+    if crate::specs_response::proto_compression::is_protobuf_response(data) {
         protobuf::full_response_has_remote_marker(data)
     } else {
         json::response_may_contain_remote_metadata(data)
@@ -166,6 +174,9 @@ pub(crate) struct RemoteConfigValueHydrator {
     response_budget: Arc<ResponseHydrationBudget>,
     hydration_timeout: Duration,
     download_concurrency: usize,
+    #[cfg(feature = "remote_config_batch_sha256")]
+    hash_batch: Option<batch_sha256::HashBatch>,
+    parallel_verification: bool,
     defer_lazy_dynamic_configs: bool,
     // Enabled by the opt-in lazy resolver; ordinary eager hydration keeps its
     // existing retry timing. This controls HTTP retries, not config cooldowns.
@@ -178,7 +189,20 @@ impl RemoteConfigValueHydrator {
         self
     }
 
+    pub(crate) fn configure_verification(&mut self, options: &crate::StatsigOptions) {
+        let flags = options.experimental_flags.as_ref();
+        self.parallel_verification =
+            flags.is_some_and(|flags| flags.contains("parallel_remote_value_verification"));
+        #[cfg(feature = "remote_config_batch_sha256")]
+        {
+            self.hash_batch = flags
+                .is_some_and(|flags| flags.contains("remote_config_batch_sha256"))
+                .then(batch_sha256::HashBatch::new);
+        }
+    }
+
     pub(crate) fn with_options(mut self, options: &crate::StatsigOptions) -> Self {
+        self.configure_verification(options);
         self.defer_lazy_dynamic_configs = options.lazy_dynamic_configs_enabled();
         if let Some(values) = options.dynamic_values {
             let concurrency = values.download_concurrency.unwrap_or(DOWNLOAD_CONCURRENCY);
@@ -212,6 +236,9 @@ impl RemoteConfigValueHydrator {
             in_flight: OnceLock::new(),
             hydration_timeout: HYDRATION_TIMEOUT,
             download_concurrency: DOWNLOAD_CONCURRENCY,
+            #[cfg(feature = "remote_config_batch_sha256")]
+            hash_batch: None,
+            parallel_verification: false,
             defer_lazy_dynamic_configs: false,
             retry_jitter: false,
             response_budget: Arc::clone(GLOBAL_RESPONSE_HYDRATION_BUDGET.get_or_init(|| {
@@ -359,3 +386,7 @@ mod tests;
 #[cfg(test)]
 #[path = "__tests__/mmap_writer_hydration_order_tests.rs"]
 mod mmap_writer_hydration_order_tests;
+
+#[cfg(test)]
+#[path = "__tests__/body_lifetime_tests.rs"]
+mod body_lifetime_tests;

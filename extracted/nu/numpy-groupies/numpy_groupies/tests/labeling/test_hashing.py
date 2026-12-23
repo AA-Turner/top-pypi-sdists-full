@@ -5,7 +5,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from numpy_groupies.npg_numba.hashing import hash_key, hash_pattern, hash_value
+from numpy_groupies.npg_numba.hashing import (
+    hash_code_points,
+    hash_key,
+    hash_pattern,
+    hash_value,
+    make_position_multipliers,
+)
 from numpy_groupies.npg_numba.jit import njit_stable
 
 
@@ -65,14 +71,28 @@ def test_hash_value_tells_parts_of_complex_apart():
     assert len({hash_value(value) for value in values}) == len(values)
 
 
-def test_hash_value_spreads_low_bits():
-    """The slot is the low end of the hash, whatever the number is carried in."""
-    for values in (range(1000), [float(key) for key in range(1000)], [np.float32(key) * 0.25 for key in range(1000)]):
-        slots = {hash_value(value) & 0xFFF for value in values}
+def _hash_strings(words):
+    """The hashes of strings, as the rows of the matrix of their code points."""
+    code_points = np.array(words).view(np.uint32).reshape(len(words), -1)
+    multipliers = make_position_multipliers(code_points.shape[1])
+    return [hash_code_points(code_points, row, multipliers) for row in range(len(words))]
+
+
+def test_hash_spreads_low_bits():
+    """The slot is the low end of the hash, whatever the number is carried in
+    and wherever two strings differ (at the front or the back)."""
+    for hashes in (
+        [hash_value(key) for key in range(1000)],
+        [hash_value(float(key)) for key in range(1000)],
+        [hash_value(np.float32(key) * 0.25) for key in range(1000)],
+        _hash_strings([f"{key:04d}" for key in range(1000)]),
+        _hash_strings([f"{key:04d}"[::-1] + "x" for key in range(1000)]),
+    ):
+        slots = {h & 0xFFF for h in hashes}
         assert len(slots) > 800
 
 
-# the vectors of the reference implementation, MurmurHash3_x64_128 with the
+# the published test vectors of MurmurHash3_x64_128 with the
 # seed 0: the first half of the hash of the text
 _MURMUR3_VECTORS = [
     (b"", 0x0000000000000000),

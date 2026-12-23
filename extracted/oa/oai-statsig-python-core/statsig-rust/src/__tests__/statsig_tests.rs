@@ -440,6 +440,76 @@ async fn lazy_prefetch_timeout_does_not_make_an_earlier_match_partial() {
 }
 
 #[tokio::test]
+async fn lazy_load_waits_for_lists_that_finish_after_thirty_milliseconds() {
+    let user = StatsigUser::with_user_id("lazy-member");
+    for use_async in [false, true] {
+        let (statsig, provider) = setup_lazy_config_test(Duration::from_millis(60)).await;
+        let config = if use_async {
+            statsig.get_dynamic_config_async(&user, "lazy-config").await
+        } else {
+            statsig.get_dynamic_config(&user, "lazy-config")
+        };
+        assert_eq!(config.get_opt::<bool>("loaded"), Some(true));
+        assert!(!config.details.reason.contains("PartialEvaluation"));
+        assert_eq!(provider.downloads.load(Ordering::SeqCst), 1);
+
+        let cached = statsig.get_dynamic_config(&user, "lazy-config");
+        assert_eq!(cached.get_opt::<bool>("loaded"), Some(true));
+        assert_eq!(provider.downloads.load(Ordering::SeqCst), 1);
+    }
+}
+
+async fn assert_lazy_wait_override(timeout_ms: u64, delay_ms: u64, loaded: bool) {
+    let user = StatsigUser::with_user_id("lazy-member");
+    for use_async in [false, true] {
+        let (statsig, provider) = setup_lazy_config_test(Duration::from_millis(delay_ms)).await;
+        assert_eq!(
+            statsig.lazy_id_list_load_timeout,
+            Duration::from_millis(timeout_ms)
+        );
+        assert_eq!(provider.downloads.load(Ordering::SeqCst), 0);
+        let config = if use_async {
+            statsig.get_dynamic_config_async(&user, "lazy-config").await
+        } else {
+            statsig.get_dynamic_config(&user, "lazy-config")
+        };
+        assert_eq!(config.get_opt::<bool>("loaded"), Some(loaded));
+        assert_eq!(config.details.reason.contains("IdListLoadTimeout"), !loaded);
+        assert_eq!(provider.downloads.load(Ordering::SeqCst), 1);
+        statsig.shutdown().await.unwrap();
+    }
+}
+
+rusty_fork_test! {
+    #[test]
+    fn environment_can_restore_thirty_ms_without_enabling_lazy_loading() {
+        // Set the process override before starting any runtime threads.
+        unsafe { std::env::set_var("STATSIG_LAZY_ID_LIST_LOAD_TIMEOUT_MS", "30"); }
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            assert_lazy_wait_override(30, 60, false).await;
+            for enabled in [None, Some(false)] {
+                let (statsig, provider, _) = setup_lazy_config_test_with_option(
+                    Duration::from_millis(60), false, enabled, StatsigOptions::default(),
+                ).await;
+                assert_eq!(provider.downloads.load(Ordering::SeqCst), 2);
+                let config = statsig.get_dynamic_config(&StatsigUser::with_user_id("lazy-member"), "lazy-config");
+                assert_eq!(config.get_opt::<bool>("loaded"), Some(true));
+                assert!(!config.details.reason.contains("PartialEvaluation"));
+                statsig.shutdown().await.unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn environment_can_extend_wait_past_the_default_for_sync_and_async_getters() {
+        unsafe { std::env::set_var("STATSIG_LAZY_ID_LIST_LOAD_TIMEOUT_MS", "500"); }
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(
+            assert_lazy_wait_override(500, 180, true)
+        );
+    }
+}
+
+#[tokio::test]
 async fn lazy_load_timeout_partially_evaluates_logs_reason_and_reports_ops_stats() {
     assert_lazy_timeout_recovers(StatsigOptions::default()).await;
 }
@@ -468,7 +538,8 @@ async fn assert_lazy_timeout_recovers(options: StatsigOptions) {
         statsig.get_dynamic_config(&StatsigUser::with_user_id("lazy-member"), "lazy-config");
 
     release.add_permits(1);
-    assert!(started.elapsed() < Duration::from_millis(150));
+    assert!(started.elapsed() >= Duration::from_millis(120));
+    assert!(started.elapsed() < Duration::from_millis(500));
     assert_eq!(timed_out.get_opt::<bool>("loaded"), Some(false));
     assert_eq!(timed_out.rule_id, "default");
     assert!(
@@ -563,7 +634,8 @@ async fn missing_id_list_default_distinguishes_loaded_empty_from_missing() {
 
 #[tokio::test]
 async fn unavailable_id_list_returns_the_config_default_without_trying_later_rules() {
-    let (statsig, _) = setup_lazy_config_test(Duration::from_millis(200)).await;
+    // The adapter borrows its provider; retain the fixture owner through evaluation.
+    let (statsig, _provider) = setup_lazy_config_test(Duration::from_secs(1)).await;
     let user = StatsigUser::with_user_id("not-a-member");
 
     for name in ["lazy-inclusion-config", "lazy-exclusion-config"] {
@@ -583,7 +655,8 @@ async fn unavailable_id_list_returns_the_config_default_without_trying_later_rul
 
 #[tokio::test]
 async fn unavailable_id_list_propagates_through_pass_and_fail_gate() {
-    let (statsig, _) = setup_lazy_config_test(Duration::from_millis(200)).await;
+    // The adapter borrows its provider; retain the fixture owner through evaluation.
+    let (statsig, _provider) = setup_lazy_config_test(Duration::from_secs(1)).await;
     let user = StatsigUser::with_user_id("not-a-member");
 
     for name in ["lazy-pass-gate-wrapper", "lazy-fail-gate-wrapper"] {

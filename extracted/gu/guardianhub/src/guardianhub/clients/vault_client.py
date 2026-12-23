@@ -2,6 +2,7 @@ import os
 import hvac
 from typing import Optional, Dict, Any
 from guardianhub import get_logger
+from guardianhub.config import vault_source
 
 
 logger = get_logger(__name__)
@@ -14,34 +15,19 @@ class VaultClient:
         # Lazy import to avoid circular dependency with settings.py
         from guardianhub.config.settings import settings
         
-        # Use settings.vault which reads from config JSON or env vars (GH_VAULT__URL, GH_VAULT__TOKEN)
         self.vault_url = settings.vault.url
-        self.vault_token = settings.vault.token
         self.tenant_id = tenant_id
         self.namespace = "yantramops/tenants"
-        self.client = None
-        
+
     def _get_client(self) -> hvac.Client:
-        """Get or create Vault client"""
-        if not self.client:
-            if not self.vault_token:
-                raise ValueError("Vault token not available - set GH_VAULT__TOKEN or add to config JSON")
-            
-            try:
-                self.client = hvac.Client(
-                    url=self.vault_url,
-                    token=self.vault_token,
-                    verify=False
-                )
-                
-                if not self.client.is_authenticated():
-                    raise ValueError("Failed to authenticate with Vault")
-                    
-            except Exception as e:
-                raise ValueError(f"Failed to connect to Vault: {str(e)}")
-        
-        return self.client
-    
+        """A newly authenticated client: Kubernetes auth with GH_VAULT__ROLE in the cluster, else VAULT_TOKEN /
+        GH_VAULT__TOKEN (config/vault_source.py). Not kept: a role's token lives for minutes."""
+        client = vault_source.vault_client(self.vault_url)
+        if client is None:
+            raise ValueError("Cannot log in to Vault - set GH_VAULT__ROLE (cluster) or VAULT_TOKEN (local); "
+                             "the reason is in the [VAULT] log line above")
+        return client
+
     def get_postgres_credentials(self) -> Dict[str, str]:
         """Get all postgres credentials for the current tenant"""
         try:

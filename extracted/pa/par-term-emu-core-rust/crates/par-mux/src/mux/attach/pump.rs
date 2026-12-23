@@ -17,17 +17,26 @@ impl Session {
         self.resync_at_grid(conn::terminal_grid());
     }
 
-    pub(super) fn resync_at_grid(&mut self, (cols, rows): (u16, u16)) {
-        // A refused replay must not leave the previous pane's fence armed.
-        self.output_fence = None;
-        self.border_queries = Default::default();
+    pub(super) fn resync_at_grid(&mut self, grid: (u16, u16)) {
         // The shown pane is the window's active pane daemon-side: the
         // seen rule views a window's active pane, and the size report
-        // below names the whole window. An explicit `-t %N` attach and
-        // the reconnect land here without a prior select.
+        // names the whole window. An explicit `-t %N` attach and the
+        // reconnect land here without a prior select.
         let _ = self
             .conn
             .send_checked(&format!("select-pane -t {}", self.pane));
+        self.redraw_at_grid(grid, false);
+    }
+
+    /// Size the shown pane for the host grid and draw it from the daemon's
+    /// screen. Selects nothing, so a host resize does not take the active
+    /// pane back from another client.
+    fn redraw_at_grid(&mut self, (cols, rows): (u16, u16), resized: bool) {
+        // The grid this pane is sized and drawn for.
+        self.drawn_size = Some((cols, rows));
+        // A refused replay must not leave the previous pane's fence armed.
+        self.output_fence = None;
+        self.border_queries = Default::default();
         // Size report against the target pane's window, BEFORE the replay:
         // the handshake's target-less -C sizes only the newest session's
         // active window, and every switch re-enters here — a window
@@ -70,7 +79,29 @@ impl Session {
         // host write below keeps its per-line newlines; the draw's
         // absolute CUP re-places the host cursor regardless.
         let bytes = reply.body.join("\n").into_bytes();
+        // The replay describes a fresh terminal: the shadow starts one, and
+        // the host is put back below. The old shadow saw what the host did,
+        // so it says whether a pane moved the tab stops.
+        let reset_tabs = has_custom_tab_stops(self.emulator.terminal());
+        let (shadow_cols, shadow_rows) = if rows >= 2 && cols >= 2 {
+            super::status_row::pane_grid(cols, rows)
+        } else {
+            let (cols, rows) = self.emulator.terminal().size();
+            (cols as u16, rows as u16)
+        };
+        let old = std::mem::replace(
+            &mut self.emulator,
+            render::PaneEmulator::new(shadow_cols, shadow_rows),
+        );
         self.emulator.feed(&bytes);
+        // A dead process's reporting was taken back at its exit.
+        let keys = if resized && self.exited.is_none() {
+            super::keyboard_restore(old.terminal(), self.emulator.terminal())
+        } else {
+            Vec::new()
+        };
+        self.emulator.feed(&keys);
+        self.note_host_tabs();
         // The reply's export-time generation fences the pane's feed (card
         // 01a20644); a reply without one (a pre-fence daemon) proves no
         // coverage, so the feed stays unfenced rather than trusting a
@@ -83,13 +114,29 @@ impl Session {
         // this re-clears per pane-show. The reset rides along: a pane app's
         // DECSTBM reaches the host through passthrough bytes and outlives
         // the daemon that pane ran under — the clear alone leaves it set.
-        let _ = write_all_blocking(&mut stdout, HOST_TERMINAL_RESET);
-        let _ = write_all_blocking(&mut stdout, b"\x1b[2J\x1b[H");
-        for line in &reply.body {
-            let _ = write_all_blocking(&mut stdout, line.as_bytes());
-            let _ = write_all_blocking(&mut stdout, b"\n");
-        }
+        HOST_SHARED.store(true, std::sync::atomic::Ordering::Relaxed);
+        // A pane's history goes to the host once: every later show would
+        // append another copy to the host's scrollback.
+        let screen;
+        let body = if self.history_shown.insert(self.pane.clone()) {
+            &reply.body[..]
+        } else {
+            let whole = reply.body.join("\n");
+            screen = [without_history(&whole).to_string()];
+            &screen[..]
+        };
+        let mut replay = passthrough_replay(body, cols, shadow_rows, reset_tabs);
+        replay.extend_from_slice(&keys);
+        let _ = write_all_blocking(&mut stdout, &replay);
         let _ = stdout.flush();
+    }
+
+    /// Record that a pane moved the host's tab stops.
+    pub(super) fn note_host_tabs(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if !HOST_TABS_CHANGED.load(Relaxed) && has_custom_tab_stops(self.emulator.terminal()) {
+            HOST_TABS_CHANGED.store(true, Relaxed);
+        }
     }
 
     /// Whether the replay already painted a chunk stamped `generation`:
@@ -323,7 +370,11 @@ impl Session {
     /// passthrough bytes) left borrowed, on every exit path.
     pub(super) fn restore_region(&self) {
         let mut stdout = std::io::stdout().lock();
-        let _ = write_all_blocking(&mut stdout, HOST_TERMINAL_RESET);
+        let reset = passthrough_exit_reset(
+            conn::terminal_grid().0,
+            has_custom_tab_stops(self.emulator.terminal()),
+        );
+        let _ = write_all_blocking(&mut stdout, &reset);
         let _ = stdout.flush();
     }
 
@@ -360,6 +411,9 @@ impl Session {
         const STATUS_REDRAW_POLLS: u32 = 32;
         let mut status_polls = 0u32;
         loop {
+            if super::lifecycle::pending_signal().is_some() {
+                return PumpOutcome::Detached;
+            }
             // 1. Drain daemon pushes.
             loop {
                 match self.conn.try_recv() {
@@ -404,6 +458,15 @@ impl Session {
             //    rides this path (route_bytes set it) and clears after
             //    about a second of polls, so the next normal redraw
             //    restores the plain status line.
+            // A host resize: the pane's size follows, and its screen is
+            // drawn again from the daemon's.
+            let resized = self
+                .drawn_size
+                .is_some_and(|size| size != conn::terminal_grid());
+            if resized {
+                self.redraw_at_grid(conn::terminal_grid(), true);
+                status_dirty.mark();
+            }
             if status_dirty.needs_redraw() || self.size_changed() || self.flash.is_some() {
                 if self.flash.is_some() {
                     flash_polls += 1;
@@ -443,6 +506,8 @@ impl Session {
     /// the same socket, verify the pane still exists (a held pane keeps
     /// its id), and resync. False when the daemon is really gone.
     pub(super) fn reconnect(&mut self) -> bool {
+        // A respawn may have gone unseen while the connection was down.
+        self.dead_reset = false;
         let Ok(conn) = conn::AttachConn::connect(&self.socket_path) else {
             return false;
         };

@@ -4,7 +4,7 @@ requires = ["uv-build>=0.8"]
 
 [project]
 name = "extra-platforms"
-version = "15.1.0"
+version = "15.2.0"
 description = "🔎 Detect architectures, platforms, shells, terminals, CI systems and agents, grouped by family"
 readme = "readme.md"
 keywords = [
@@ -13,10 +13,12 @@ keywords = [
     "Alacritty",
     "AlmaLinux",
     "Almquist Shell",
+    "Alpaquita Linux",
     "Alpine Linux",
     "ALT Linux",
     "Amazon Linux",
     "Android",
+    "AOSC OS",
     "Apple Terminal",
     "Arch Linux",
     "Arch Linux ARM",
@@ -29,9 +31,12 @@ keywords = [
     "ARMv8 (32-bit, little-endian)",
     "Artix Linux",
     "AT&T System Five",
+    "Azure Linux",
     "Azure Pipelines",
     "Bamboo",
     "Bash",
+    "Bazzite",
+    "Bluefin",
     "Bourne Shell",
     "Buildkite",
     "Buildroot",
@@ -58,12 +63,15 @@ keywords = [
     "Debian",
     "Distro detection",
     "DragonFly BSD",
+    "elementary OS",
+    "Emscripten",
     "EndeavourOS",
     "Exherbo Linux",
     "Fedora",
     "Fish",
     "foot",
     "FreeBSD",
+    "Garuda Linux",
     "Gemini CLI",
     "Generic Linux",
     "Gentoo Linux",
@@ -77,6 +85,7 @@ keywords = [
     "Gravity Linux",
     "Guix System",
     "Haiku",
+    "HardenedBSD",
     "Hardware detection",
     "Hermetic Build",
     "Heroku CI",
@@ -87,11 +96,14 @@ keywords = [
     "IBM PowerKVM",
     "IBM z/Architecture (s390x)",
     "illumos",
+    "instantOS",
     "Intel 80386 (i386)",
     "Intel Pentium (i586)",
     "Intel Pentium Pro (i686)",
+    "iOS",
     "iTerm2",
     "Kali Linux",
+    "KDE neon",
     "Kitty",
     "Konsole",
     "Korn shell",
@@ -117,17 +129,21 @@ keywords = [
     "Omarchy",
     "OpenAI Codex",
     "OpenBSD",
+    "OpenCloudOS",
+    "openEuler",
     "openSUSE",
     "OpenWrt",
     "Oracle Linux",
     "OS detection",
     "OS info",
+    "paldo",
     "Parallels",
     "Pi",
     "Pidora",
     "PikaOS",
     "Platform",
     "Platform detection",
+    "Pop!_OS",
     "PowerPC (32-bit)",
     "PowerPC 64-bit (big-endian)",
     "PowerPC 64-bit (little-endian)",
@@ -137,6 +153,7 @@ keywords = [
     "Pytest plugin",
     "Raspbian",
     "RedHat Enterprise Linux",
+    "Redox OS",
     "Rio",
     "RISC-V (32-bit)",
     "RISC-V (64-bit)",
@@ -164,6 +181,7 @@ keywords = [
     "Tuxedo OS",
     "Ubuntu",
     "Ultramarine",
+    "UnionTech OS",
     "Unix",
     "Void Linux",
     "VS Code Terminal",
@@ -179,6 +197,8 @@ keywords = [
     "Xonsh",
     "xterm",
     "Zellij",
+    "Zenwalk",
+    "Zorin OS",
     "Zsh",
 ]
 license = "Apache-2.0"
@@ -265,7 +285,7 @@ pytest = ["pytest>=7.3.2"]
 [project.urls]
 Changelog = "https://github.com/kdeldycke/extra-platforms/blob/main/changelog.md"
 Documentation = "https://kdeldycke.github.io/extra-platforms"
-Download = "https://github.com/kdeldycke/extra-platforms/releases/tag/v15.1.0"
+Download = "https://github.com/kdeldycke/extra-platforms/releases/tag/v15.2.0"
 Funding = "https://github.com/sponsors/kdeldycke"
 Homepage = "https://github.com/kdeldycke/extra-platforms"
 Issues = "https://github.com/kdeldycke/extra-platforms/issues"
@@ -329,42 +349,16 @@ source-include = [
 [tool.ruff]
 extend-include = ["*.{markdown,mdown,mkdn,mdwn,mkd,md,mdtxt,mdtext,mdx}"]
 preview = true
-fix = true
-unsafe-fixes = false
-show-fixes = true
-output-prefer-rule-codes = true
-
-[tool.ruff.format]
-docstring-code-format = true
-
-[tool.ruff.lint]
-extend-select = [
-    "D205",
-    "D209",
-    "E501",
-    "PLW1514",
-    "RUF100",
-    "RUF102",
-    "RUF103",
-    "RUF104",
-    "TC",
-]
-ignore = [
-    "D301",
-    "D400",
-    "ERA001",
-    "LOG015",
-]
-future-annotations = true
-
-[tool.ruff.lint.isort]
-combine-as-imports = true
 
 [tool.typos.default]
-extend-ignore-re = ["(?s)<!-- typos:off -->.*?<!-- typos:on -->"]
+extend-ignore-re = [
+    "(?s)<!-- typos:off -->.*?<!-- typos:on -->",
+    '\bContents\W{1,5}MacOS\b',
+]
 extend-ignore-identifiers-re = [
     "Tru64",
     "PASE",
+    "^IOS$",
 ]
 
 [tool.typos.default.extend-identifiers]
@@ -378,10 +372,12 @@ PyPi = "PyPI"
 Typescript = "TypeScript"
 
 [tool.typos.default.extend-words]
+arbitre = "arbitre"
 astroid = "astroid"
 certifi = "certifi"
 oject = "oject"
 sur = "sur"
+unparseable = "unparseable"
 
 [tool.typos.files]
 ignore-hidden = false
@@ -393,9 +389,6 @@ extend-exclude = [
 
 [tool.typos.type.svg]
 check-file = false
-
-[tool.ty.rules]
-unsound-return = "error"
 
 [tool.pytest]
 addopts = [
@@ -424,7 +417,7 @@ fail_under = 86.5
 precision = 2
 
 [tool.bumpversion]
-current_version = "15.1.0"
+current_version = "15.2.0"
 parse = '(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)(\.dev(?P<dev>\d+))?'
 serialize = [
     "{major}.{minor}.{patch}.dev{dev}",
@@ -492,6 +485,7 @@ exclude = [
     '^https://www\.virustotal\.com/gui/.*$',
     'bitdefender\.com',
     '^https://(www\.)?medium\.com(/.*)?$',
+    '^https://[a-z0-9-]+\.medium\.com(/.*)?$',
     '^https://www\.npmjs\.com/package/.*$',
     '^https://crates\.io/crates/.*$',
     '^https://www\.gnu\.org/.*$',
@@ -501,6 +495,7 @@ exclude = [
 
 [tool.repomatic]
 abandoned-versions = ["1.0.1"]
+include = ["lychee"]
 
 [tool.repomatic.lint-repo.declined.pytest.addopts]
 "--cov-report=term" = "The tests workflow runs pytest under coverage run, which also counts the lines the pytest11 plugin imports before pytest-cov could start."
@@ -509,9 +504,6 @@ abandoned-versions = ["1.0.1"]
 
 [tool.repomatic.lint-repo.declined.pytest.markers]
 "once: Tests that only need to run once, not across the full CI matrix." = "No test here is matrix-insensitive yet: nearly every test checks platform-specific behavior on each cell."
-
-[tool.repomatic.lint-repo.declined.ruff.lint.extend-select]
-PLC0415 = "Function-level imports are deliberate here: they break the import cycle around the data registries and keep rare modules off the import path of the package. See Imports in AGENTS.md."
 
 [tool.repomatic.nuitka]
 enabled = false

@@ -4638,6 +4638,15 @@ class LinkedinProfileProject(BaseModel):
         default=None,
         description="People listed as working on the project. Null when the serving source does not report them.",
     )
+    description: str | None = Field(
+        default=None,
+        description="Project description. Empty, absent or null when the member gives none or the serving source does not report it.",
+    )
+    duration: str | None = Field(
+        default=None,
+        description="Dates of the project as text, e.g. 'Sep 2006 - Jun 2008'. Empty, absent or null when the member gives none or the serving source does not report them.",
+    )
+    title: str | None = Field(default=None, description="Project title.")
     url: str | None = Field(
         default=None,
         description="Link the member attached to the project. Null when there is none or the serving source does not report it.",

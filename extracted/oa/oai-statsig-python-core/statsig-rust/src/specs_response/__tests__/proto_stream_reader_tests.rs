@@ -299,3 +299,17 @@ fn test_mixed_size_messages() {
         100
     );
 }
+
+#[test]
+fn decoded_dcs_rejects_an_oversized_frame_before_reading_its_body() {
+    // No body follows: reporting the limit rather than EOF proves we checked
+    // the prefix before trying to consume or accumulate the declared length.
+    let mut prefix = Vec::new();
+    prost::encode_length_delimiter(65 * 1024 * 1024, &mut prefix).unwrap();
+    let mut data = ResponseData::from_bytes(prefix);
+    data.dcs_protobuf =
+        Some(crate::specs_response::proto_compression::ProtobufBody::Decoded { delta: false });
+    let mut reader = ProtoStreamReader::new_for_response(&mut data).unwrap();
+    let err = reader.read_next_delimited_proto().unwrap_err();
+    assert!(err.to_string().contains("exceeds 64 MiB"), "{err}");
+}

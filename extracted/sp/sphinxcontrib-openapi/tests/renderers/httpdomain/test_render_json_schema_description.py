@@ -1,5 +1,6 @@
 """OpenAPI spec renderer: render_json_schema_description."""
 
+import copy
 import textwrap
 
 import pytest
@@ -9,6 +10,271 @@ from sphinxcontrib.openapi import renderers
 
 def textify(generator):
     return "\n".join(generator)
+
+
+@pytest.mark.parametrize("req_or_res", ["req", "res"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_all_of_required_constraints(testrenderer, oas_fragment, req_or_res, reverse):
+    """allOf accumulates required names at every object level without mutation."""
+
+    schema = oas_fragment("""
+        type: object
+        required: [own, profile]
+        properties:
+          own:
+            type: string
+          profile:
+            type: object
+            required: [first]
+            properties:
+              first:
+                type: string
+        allOf:
+          - required: [name, profile]
+            properties:
+              name:
+                type: [string, "null"]
+              profile:
+                required: [last]
+                properties:
+                  last:
+                    type: string
+          - required: [id, name]
+            properties:
+              id:
+                type: integer
+              name:
+                type: [string, "null"]
+        """)
+    if reverse:
+        schema["allOf"].reverse()
+    original_schema = copy.deepcopy(schema)
+    markup = textify(testrenderer.render_json_schema_description(schema, req_or_res))
+    for name, schema_type in [
+        ("own", "string"),
+        ("profile", "object"),
+        ("profile.first", "string"),
+        ("profile.last", "string"),
+        ("name", "string, null"),
+        ("id", "integer"),
+    ]:
+        assert f":{req_or_res}jsonobj {name}: {schema_type}, required" in markup
+    assert markup.count(", required") == 6
+    assert schema == original_schema
+    assert (
+        textify(testrenderer.render_json_schema_description(schema, req_or_res))
+        == markup
+    )
+
+
+@pytest.mark.parametrize("req_or_res", ["req", "res"])
+@pytest.mark.parametrize("as_array", [False, True])
+def test_nested_all_of_required_constraints(testrenderer, req_or_res, as_array):
+    """Nested conjunctions retain requirements, including within array items."""
+
+    schema = {
+        "allOf": [
+            {
+                "allOf": [
+                    {
+                        "type": "object",
+                        "required": ["first"],
+                        "properties": {"first": {"type": "string"}},
+                    }
+                ]
+            },
+            {
+                "allOf": [
+                    {
+                        "type": "object",
+                        "required": ["last"],
+                        "properties": {"last": {"type": "string"}},
+                    }
+                ]
+            },
+        ]
+    }
+    if as_array:
+        schema = {"type": "array", "items": schema}
+    markup = textify(testrenderer.render_json_schema_description(schema, req_or_res))
+    type_directive = "jsonarrtype" if as_array else "jsonobj"
+    assert f":{req_or_res}{type_directive} first: string, required" in markup
+    assert f":{req_or_res}{type_directive} last: string, required" in markup
+
+
+@pytest.mark.parametrize("req_or_res", ["req", "res"])
+@pytest.mark.parametrize("combining_keyword", ["allOf", "oneOf", "anyOf"])
+@pytest.mark.parametrize(
+    "field_schema, name, schema_type",
+    [
+        ({"type": "string"}, "field", "string"),
+        (
+            {"type": "object", "properties": {"name": {"type": "string"}}},
+            "field",
+            "object",
+        ),
+        ({"type": "array", "items": {"type": "string"}}, "field[]", "string"),
+    ],
+)
+def test_required_composed_property(
+    testrenderer, req_or_res, combining_keyword, field_schema, name, schema_type
+):
+    """A property's required marker survives composition and array traversal."""
+
+    schema = {
+        "type": "object",
+        "required": ["field"],
+        "properties": {
+            "field": {combining_keyword: [copy.deepcopy(field_schema)]},
+            "optional": {combining_keyword: [copy.deepcopy(field_schema)]},
+        },
+    }
+    markup = textify(testrenderer.render_json_schema_description(schema, req_or_res))
+    assert f":{req_or_res}jsonobj {name}: {schema_type}, required" in markup
+    optional_name = "optional[]" if name.endswith("[]") else "optional"
+    assert f":{req_or_res}jsonobj {optional_name}: {schema_type}" in markup
+    assert markup.count(", required") == 1
+
+
+@pytest.mark.parametrize("req_or_res", ["req", "res"])
+def test_all_of_nested_property_constraints(testrenderer, req_or_res):
+    """Conjunctions on the same nested property accumulate rather than replace."""
+
+    schema = {
+        "type": "object",
+        "required": ["profile"],
+        "allOf": [
+            {
+                "properties": {
+                    "profile": {
+                        "allOf": [
+                            {
+                                "type": "object",
+                                "required": ["first"],
+                                "properties": {"first": {"type": "string"}},
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "properties": {
+                    "profile": {
+                        "allOf": [
+                            {
+                                "type": "object",
+                                "required": ["last"],
+                                "properties": {"last": {"type": "string"}},
+                            }
+                        ]
+                    }
+                }
+            },
+        ],
+    }
+    original_schema = copy.deepcopy(schema)
+    markup = textify(testrenderer.render_json_schema_description(schema, req_or_res))
+    assert f":{req_or_res}jsonobj profile: object, required" in markup
+    assert f":{req_or_res}jsonobj profile.first: string, required" in markup
+    assert f":{req_or_res}jsonobj profile.last: string, required" in markup
+    assert schema == original_schema
+
+
+@pytest.mark.parametrize("req_or_res", ["req", "res"])
+def test_nested_all_of_false_schema(testrenderer, req_or_res):
+    """Flattening nested allOf must retain the meaning of false subschemas."""
+
+    schema = {
+        "allOf": [
+            {"allOf": [False]},
+            {"type": "object", "properties": {"name": {"type": "string"}}},
+        ]
+    }
+    assert (
+        textify(testrenderer.render_json_schema_description(schema, req_or_res)) == ""
+    )
+
+
+@pytest.mark.parametrize("req_or_res", ["req", "res"])
+@pytest.mark.parametrize(
+    "schema",
+    [
+        True,
+        False,
+        {"type": "array"},
+        {"type": "array", "items": True},
+        {"type": "array", "items": False},
+        {"type": ["string", "null"]},
+        {"allOf": [False, {"type": "object"}]},
+    ],
+)
+def test_openapi31_schema_without_fields(testrenderer, schema, req_or_res):
+    assert (
+        textify(testrenderer.render_json_schema_description(schema, req_or_res)) == ""
+    )
+
+
+@pytest.mark.parametrize("req_or_res", ["req", "res"])
+@pytest.mark.parametrize(
+    "keyword, boolean", [("oneOf", False), ("anyOf", False), ("allOf", True)]
+)
+def test_openapi31_boolean_composition(testrenderer, req_or_res, keyword, boolean):
+    schema = {
+        keyword: [
+            boolean,
+            {
+                "type": "object",
+                "properties": {"name": {"type": "string"}, "any": True, "never": False},
+            },
+        ]
+    }
+    markup = textify(testrenderer.render_json_schema_description(schema, req_or_res))
+    assert markup == f":{req_or_res}json name:\n:{req_or_res}jsonobj name: string"
+
+
+@pytest.mark.parametrize("req_or_res", ["req", "res"])
+def test_openapi31_nullable_array_fields(testrenderer, req_or_res):
+    schema = {
+        "type": ["null", "array"],
+        "items": {
+            "type": ["null", "object"],
+            "properties": {"name": {"type": "string"}},
+        },
+    }
+    markup = textify(testrenderer.render_json_schema_description(schema, req_or_res))
+    assert (
+        markup == f":{req_or_res}jsonarr name:\n:{req_or_res}jsonarrtype name: string"
+    )
+
+
+@pytest.mark.parametrize("req_or_res", ["req", "res"])
+def test_openapi31_nullable_field_markers(testrenderer, req_or_res):
+    schema = {
+        "type": ["object", "null"],
+        "required": ["date"],
+        "properties": {
+            "date": {"type": ["string", "null"], "format": "date"},
+            "data": {
+                "type": ["object", "null"],
+                "properties": {"name": {"type": "string"}},
+            },
+            "values": {"type": ["array", "null"]},
+        },
+    }
+    markup = textify(testrenderer.render_json_schema_description(schema, req_or_res))
+    assert markup == textwrap.dedent(
+        f"""\
+        :{req_or_res}json date:
+        :{req_or_res}jsonobj date: string:date, null, required
+        :{req_or_res}json data:
+        :{req_or_res}jsonobj data: object, null
+        :{req_or_res}json data.name:
+        :{req_or_res}jsonobj data.name: string
+        :{req_or_res}json values:
+        :{req_or_res}jsonobj values: array, null
+        """.rstrip()
+    )
+    assert schema["properties"]["date"]["type"] == ["string", "null"]
 
 
 @pytest.mark.parametrize(
@@ -41,7 +307,8 @@ def test_render_json_schema_description_root_object(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} prop_a:
         :{typedirective} prop_a: string
         :{directive} prop_b:
@@ -50,7 +317,8 @@ def test_render_json_schema_description_root_object(
         :{typedirective} prop_b.eggs: boolean
         :{directive} prop_c:
         :{typedirective} prop_c: number
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -78,10 +346,12 @@ def test_render_json_schema_description_root_array(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} prop:
         :{typedirective} prop: string
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -114,8 +384,10 @@ def test_render_json_schema_description_root_unsupported(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent("""\
-        """.rstrip())
+    assert markup == textwrap.dedent(
+        """\
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -151,12 +423,14 @@ def test_render_json_schema_description_root_any_of_object(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} prop_a:
         :{typedirective} prop_a: string
         :{directive} prop_b:
         :{typedirective} prop_b: number
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -191,10 +465,12 @@ def test_render_json_schema_description_root_any_of_array(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} prop:
         :{typedirective} prop: string
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -229,8 +505,10 @@ def test_render_json_schema_description_root_any_of_unsupported(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent("""\
-        """.rstrip())
+    assert markup == textwrap.dedent(
+        """\
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -266,12 +544,14 @@ def test_render_json_schema_description_root_one_of_object(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} prop_a:
         :{typedirective} prop_a: string
         :{directive} prop_b:
         :{typedirective} prop_b: number
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -306,10 +586,12 @@ def test_render_json_schema_description_root_one_of_array(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} prop:
         :{typedirective} prop: string
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -344,8 +626,10 @@ def test_render_json_schema_description_root_one_of_unsupported(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent("""\
-        """.rstrip())
+    assert markup == textwrap.dedent(
+        """\
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -380,7 +664,8 @@ def test_render_json_schema_description_root_all_of_object(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} name:
         :{typedirective} name: object
         :{directive} name.first:
@@ -389,7 +674,8 @@ def test_render_json_schema_description_root_all_of_object(
         :{typedirective} name.last: string
         :{directive} age:
         :{typedirective} age: integer
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -425,10 +711,12 @@ def test_render_json_schema_description_primitive(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} some_key:
         :{typedirective} some_key: {schema_type}
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -464,7 +752,8 @@ def test_render_json_schema_description_object(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} root:
         :{typedirective} root: object
         :{directive} root.prop_a:
@@ -475,7 +764,8 @@ def test_render_json_schema_description_object(
         :{typedirective} root.prop_b.eggs: boolean
         :{directive} root.prop_c:
         :{typedirective} root.prop_c: number
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -509,7 +799,8 @@ def test_render_json_schema_description_object_implicit(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} root:
         :{typedirective} root: object
         :{directive} root.prop_a:
@@ -520,7 +811,8 @@ def test_render_json_schema_description_object_implicit(
         :{typedirective} root.prop_b.eggs: boolean
         :{directive} root.prop_c:
         :{typedirective} root.prop_c: number
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -557,7 +849,8 @@ def test_render_json_schema_description_array(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} root[]:
         :{typedirective} root[]: object
         :{directive} root[].prop_a:
@@ -566,7 +859,8 @@ def test_render_json_schema_description_array(
         :{typedirective} root[].prop_b[]: number
         :{directive} root[].prop_c:
         :{typedirective} root[].prop_c: number
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -601,7 +895,8 @@ def test_render_json_schema_description_array_implicit(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} root[]:
         :{typedirective} root[]: object
         :{directive} root[].prop_a:
@@ -610,7 +905,8 @@ def test_render_json_schema_description_array_implicit(
         :{typedirective} root[].prop_b[]: number
         :{directive} root[].prop_c:
         :{typedirective} root[].prop_c: number
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -637,10 +933,12 @@ def test_render_json_schema_description_format(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} created_at:
         :{typedirective} created_at: string:date-time
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -667,10 +965,12 @@ def test_render_json_schema_description_deprecated(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} created_at:
         :{typedirective} created_at: string, deprecated
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -708,7 +1008,8 @@ def test_render_json_schema_description_required(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} root:
         :{typedirective} root: object
         :{directive} root.prop_a:
@@ -719,7 +1020,8 @@ def test_render_json_schema_description_required(
         :{typedirective} root.prop_b.eggs: boolean, required
         :{directive} root.prop_c:
         :{typedirective} root.prop_c: number
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -758,7 +1060,8 @@ def test_render_json_schema_description_deprecated_and_required(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} root:
         :{typedirective} root: object
         :{directive} root.prop_a:
@@ -769,7 +1072,8 @@ def test_render_json_schema_description_deprecated_and_required(
         :{typedirective} root.prop_b.eggs: boolean, deprecated, required
         :{directive} root.prop_c:
         :{typedirective} root.prop_c: number
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -797,11 +1101,13 @@ def test_render_json_schema_description_description(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} created_at:
            a resource creation time
         :{typedirective} created_at: string
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -829,11 +1135,13 @@ def test_render_json_schema_description_description_commonmark_default(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} created_at:
            a ``resource`` creation **time**
         :{typedirective} created_at: string
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -862,11 +1170,13 @@ def test_render_json_schema_description_description_commonmark(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} created_at:
            a ``resource`` creation **time**
         :{typedirective} created_at: string
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -897,11 +1207,13 @@ def test_render_json_schema_description_description_restructuredtext(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} created_at:
            a `resource` creation __time__
         :{typedirective} created_at: string
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -918,7 +1230,7 @@ def test_render_json_schema_description_any_of(
 
     markup = textify(
         testrenderer.render_json_schema_description(
-            oas_fragment(f"""
+            oas_fragment("""
                 type: object
                 properties:
                   some_key:
@@ -929,10 +1241,12 @@ def test_render_json_schema_description_any_of(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} some_key:
         :{typedirective} some_key: integer
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -960,10 +1274,12 @@ def test_render_json_schema_description_one_of(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} some_key:
         :{typedirective} some_key: integer
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -1001,7 +1317,8 @@ def test_render_json_schema_description_all_of(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} person:
         :{typedirective} person: object
         :{directive} person.name:
@@ -1012,7 +1329,8 @@ def test_render_json_schema_description_all_of(
         :{typedirective} person.name.last: string
         :{directive} person.age:
         :{typedirective} person.age: integer
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -1040,10 +1358,12 @@ def test_render_json_schema_description_all_of_logical_impossible(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} some_key:
         :{typedirective} some_key: string
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -1072,10 +1392,12 @@ def test_render_json_schema_description_any_of_shared_type(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} some_key:
         :{typedirective} some_key: string
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -1104,10 +1426,12 @@ def test_render_json_schema_description_one_of_shared_type(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} some_key:
         :{typedirective} some_key: string
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -1129,17 +1453,19 @@ def test_render_json_schema_description_all_of_shared_type(
                 properties:
                   some_key:
                     type: string
-                    alOf:
+                    allOf:
                       - minLength: 3
                       - maxLength: 5
                 """),
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} some_key:
         :{typedirective} some_key: string
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -1166,9 +1492,11 @@ def test_render_json_schema_description_not(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} root:
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -1197,10 +1525,12 @@ def test_render_json_schema_description_enum(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} root:
         :{typedirective} root: string:enum
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -1228,7 +1558,9 @@ def test_render_json_schema_description_enum_wo_type(
             req_or_res,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         :{directive} root:
         :{typedirective} root: enum
-        """.rstrip())
+        """.rstrip()
+    )

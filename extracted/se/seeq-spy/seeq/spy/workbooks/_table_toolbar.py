@@ -163,6 +163,11 @@ class TableToolbar(ContextSwitchable, Generic[ColsT]):
         )
 
     @staticmethod
+    def _get_table_store_without_defaults(workstep) -> dict:
+        return _common.get(workstep._get_workstep_stores_without_defaults(), TableToolbar.CONSTANTS.TABLE_STORE_NAME,
+                           default=dict())
+
+    @staticmethod
     def get_config_for_table_mode(workstep, attribute: str, table_mode: str, default=None):
         table_store = TableToolbar._get_table_store(workstep)
         table_config = _common.get(table_store, attribute, default=dict(), assign_default=False)
@@ -800,13 +805,24 @@ class TableColumns(ABC, ContextSwitchable, MutableSequence, Generic[ColT]):
         return self._column_factory(column_definition)
 
     def _remove_column(self, key: str):
+        # Check first: on a pulled worksheet, taking the setter workstep adds a workstep, even if the column is missing
+        index = self._index_of_stored_column(key)
         workstep = self._setter_workstep
         TableToolbar._set_default_table_mode(workstep, self.TABLE_MODE)
-        column_store = self.get_column_store(workstep)
-        column_to_remove = next(
-            column for column in column_store if column['key'] == key)
-        column_store.remove(column_to_remove)
+        del self.get_column_store(workstep)[index]
         self._refresh_group_order()
+
+    def _index_of_stored_column(self, key: str) -> int:
+        stored_keys = self._stored_column_keys()
+        if key not in stored_keys:
+            raise SPyColumnNotFoundError(f"Column with key '{key}' is not in the table. "
+                                         f"Keys in the table: {', '.join(stored_keys) or 'none'}")
+        return stored_keys.index(key)
+
+    def _stored_column_keys(self) -> List[str]:
+        table_store = TableToolbar._get_table_store_without_defaults(self._getter_workstep)
+        columns = _common.get(table_store, 'columns', default=dict())
+        return [column['key'] for column in _common.get(columns, self.TABLE_MODE, default=list())]
 
     def _get_columns(self) -> List[ColT]:
         # this will get everything that is stored as a column in the table store
@@ -921,6 +937,11 @@ class ConditionTableColumns(TableColumns[ConditionTableColumn]):
         ----------
         property_name: str
             The name of the property to remove from the table
+
+        Raises
+        ------
+        SPyColumnNotFoundError
+            If the column is not in the table. The table is left unchanged.
         """
         if property_name.lower() in ConditionTableColumnReservedProperty.CONSTANTS.KEY_MAPPING:
             property_name = ConditionTableColumnReservedProperty.CONSTANTS.KEY_MAPPING[property_name.lower()]
@@ -1004,6 +1025,11 @@ class ConditionTableColumns(TableColumns[ConditionTableColumn]):
             ID of the signal to remove from the table
         statistic: str
             Statistic to remove for the signal. Must be one of: {0}
+
+        Raises
+        ------
+        SPyColumnNotFoundError
+            If the column is not in the table. The table is left unchanged.
         """
         if statistic.lower() not in TableColumn.CONSTANTS.SIGNAL_STATISTICS:
             raise SPyValueError(f"Statistic must be one of {TableColumn.CONSTANTS.SIGNAL_STATISTICS.keys()}")

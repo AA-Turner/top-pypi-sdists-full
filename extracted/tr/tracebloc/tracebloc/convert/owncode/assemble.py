@@ -74,12 +74,17 @@ def construct(
     arguments: Mapping[str, SourcedValue] = state["arguments"]
     parameters: list[str] = state["parameters"]
     classes = generate.has_output_classes(category)
-    class_count = (
-        next((p for p in CLASS_COUNT_PARAMETERS if p in parameters), None)
-        if classes
-        else None
-    )
-    missing = [p for p in state["required"] if p not in arguments and p != class_count]
+    # Only a classifier's head is told from the returned Linear: a detector's
+    # unique output width is no class count.
+    classifier = category in head.CLASSIFICATION_HEADS
+    found = state.get("class_count") if classifier else None
+    if found not in parameters:
+        found = next((p for p in CLASS_COUNT_PARAMETERS if p in parameters), None)
+    class_count = found if classes else None
+    # Only a conventional name is told from the use case alone; any other has no
+    # value to build the original with unless the weights recorded one.
+    exempt = class_count if class_count in CLASS_COUNT_PARAMETERS else None
+    missing = [p for p in state["required"] if p not in arguments and p != exempt]
     if missing:
         raise ConversionRefusedError(
             RefusalCause.MISSING_PART,

@@ -84,7 +84,7 @@ class WebScrapeInput(TypedDict, total=False):
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
     blockAds: NotRequired[bool]
-    """When true (upstream default), strip ad and cookie-consent elements before capture. Set false to keep them."""
+    """When true (upstream default), strip ad and cookie-consent elements before capture. Set false to keep them. The page may still be returned with them when every source that can strip them fails or was recently refused by the website."""
     excludeTags: NotRequired[list[str]]
     """CSS selectors to drop before capture (for example ["nav", "footer", ".ads"]). Applied after includeTags."""
     formats: NotRequired[list[Literal["markdown", "html", "rawHtml"]]]

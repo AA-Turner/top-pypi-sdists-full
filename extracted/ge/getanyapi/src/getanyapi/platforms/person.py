@@ -153,7 +153,7 @@ class PersonNamespace:
         identity, address, and contact records in normalized JSON.
 
         Example:
-            res = client.person.skip_trace(address="123 Main St, Austin, TX 78701", name="John Smith")
+            res = client.person.skip_trace(address="123 Example St, Austin, TX 78701", name="Alex Example")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person.skip_trace", dict(input), options
@@ -179,7 +179,7 @@ class AsyncPersonNamespace:
         identity, address, and contact records in normalized JSON.
 
         Example:
-            res = client.person.skip_trace(address="123 Main St, Austin, TX 78701", name="John Smith")
+            res = client.person.skip_trace(address="123 Example St, Austin, TX 78701", name="Alex Example")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person.skip_trace", dict(input), options

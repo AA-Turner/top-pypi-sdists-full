@@ -64,7 +64,6 @@ import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -1976,7 +1975,21 @@ class SessionEngine(BeforeStopPolicies):
             messages: list[Message] | None = None
             prompt_contribution_manifest: PromptContributionManifest | None = None
 
-            async def abandon_cancelled_setup(cancellation: BaseException) -> None:
+            async def abandon_cancelled_setup() -> None:
+                # Once the session is terminal, settlement skips the abandonment callback.
+                if ledger.before_abandonment is not None:
+                    await ledger.before_abandonment()
+                await self._session_finalization.finalize_abandoned_session_by_id(
+                    session.id,
+                    propagate_interaction_publication_rejection=True,
+                    registered_agent=registered_agent,
+                    registered_environment=registered_environment,
+                    execution_profile=execution_profile,
+                    invocation_context=invocation_context,
+                    active_run=active_factory_run,
+                )
+
+            async def settle_cancelled_setup(cancellation: BaseException) -> None:
                 async def settle_pre_run_deadline_task() -> None:
                     await self._session_tasks.fail_task_for_execution_deadline(
                         task_id=request.task_id,
@@ -1991,18 +2004,7 @@ class SessionEngine(BeforeStopPolicies):
                 await self._recovery_ownership.run_cleanup_steps(
                     authoritative_failure=cancellation,
                     steps=(
-                        (
-                            "cancelled pre-run session finalization",
-                            lambda: self._session_finalization.finalize_abandoned_session_by_id(
-                                session.id,
-                                propagate_interaction_publication_rejection=True,
-                                registered_agent=registered_agent,
-                                registered_environment=registered_environment,
-                                execution_profile=execution_profile,
-                                invocation_context=invocation_context,
-                                active_run=active_factory_run,
-                            ),
-                        ),
+                        ("cancelled pre-run session finalization", abandon_cancelled_setup),
                         (
                             "cancelled pre-run task deadline finalization",
                             settle_pre_run_deadline_task,
@@ -2265,7 +2267,7 @@ class SessionEngine(BeforeStopPolicies):
                         yield event
                     setup_returned = True
                     return
-                await abandon_cancelled_setup(cancellation)
+                await settle_cancelled_setup(cancellation)
                 raise
             except TerminalEventPublicationUncertain:
                 raise
@@ -2382,7 +2384,7 @@ class SessionEngine(BeforeStopPolicies):
                     lambda: self._session_control.interrupt_requested(session.id),
                     cancellation_baseline=baseline,
                 ):
-                    await abandon_cancelled_setup(exc)
+                    await settle_cancelled_setup(exc)
                     raise
                 if binding_finalize_explicit_cancellation(exc) is not None:
 
@@ -4921,6 +4923,7 @@ class SessionEngine(BeforeStopPolicies):
                     model_failover.plan.candidates,
                     strict=True,
                 ):
+                    candidate_provider.provider.preflight_model_target(model=target.model)
                     preflight_model_thinking(
                         provider=candidate_provider.provider,
                         model=target.model,
@@ -7264,6 +7267,7 @@ class SessionEngine(BeforeStopPolicies):
                     invocation_context=invocation_context,
                     reconcile_transition_cancellation=False,
                     finish_up=finish_decision is not None,
+                    publish_interruption=publish_limit_interruption,
                 ):
                     yield event
 
@@ -8333,26 +8337,11 @@ class SessionEngine(BeforeStopPolicies):
                     if limit_evaluation.decision is not None:
                         return
                     if structured_output is not None and limits.on_limit == "finish":
-                        finish_decision = limit_evaluation.finish or budget_evaluation.finish
-                        if max_steps is not None and step >= max_steps:
-                            finish_decision = StopDecision(
-                                limit=StopLimit.MODEL_STEPS,
-                                maximum=max_steps,
-                                actual=step,
-                                message="Finishing in the final allowed model step.",
-                            )
-                        remaining = current_execution_deadline().remaining_seconds()
-                        if (
-                            finish_decision is None
-                            and remaining is not None
-                            and remaining <= limits.finish_reserve_seconds
-                        ):
-                            finish_decision = StopDecision(
-                                limit=StopLimit.EXECUTION_DEADLINE,
-                                maximum=limits.finish_reserve_seconds,
-                                actual=Decimal(str(remaining)),
-                                message="Finishing within the remaining execution deadline.",
-                            )
+                        finish_decision = limit_gate.model_step_finish_decision(
+                            step=step,
+                            max_steps=max_steps,
+                            proposed=limit_evaluation.finish or budget_evaluation.finish,
+                        )
                     request_variant = (
                         RequestVariant.STRUCTURED_OUTPUT_REPAIR
                         if structured_output_retries
@@ -8529,7 +8518,15 @@ class SessionEngine(BeforeStopPolicies):
                         yield event
                     finish_decision = limit_evaluation.decision or finish_decision
                 else:
-                    async for event in self._session_finalization.apply_limit_evaluation(
+                    # On a recovered tool-call stop, cancellation during transition
+                    # replay belongs to recovery. Don't fence a successor with an
+                    # owed outcome before that transition is acknowledged.
+                    recovery_handoff = (
+                        run_ledger is None
+                        and limit_evaluation.decision is not None
+                        and limit_evaluation.decision.limit is StopLimit.TOOL_CALLS
+                    )
+                    limit_events = self._session_finalization.apply_limit_evaluation(
                         evaluation=limit_evaluation,
                         session=outcome_state.session,
                         registered_agent=registered_agent,
@@ -8543,8 +8540,18 @@ class SessionEngine(BeforeStopPolicies):
                         active_run=active_run,
                         execution_profile=execution_profile,
                         invocation_context=invocation_context,
-                    ):
+                        publish_interruption=(
+                            None if recovery_handoff else publish_limit_interruption
+                        ),
+                    )
+                    async for event in limit_events:
+                        if recovery_handoff and event.type is EventType.INTERACTION_INTERRUPTED:
+                            # Only the turn and terminal event remain at this yield.
+                            decided_outcome = limit_events
+                            retain_decided_outcome()
                         yield event
+                    if recovery_handoff:
+                        decided_outcome_published()
                     if limit_evaluation.decision is not None:
                         return
                 (
@@ -8586,6 +8593,7 @@ class SessionEngine(BeforeStopPolicies):
                         execution_profile=execution_profile,
                         invocation_context=invocation_context,
                         elapsed_stop=elapsed_stop,
+                        publish_elapsed_stop=publish_limit_interruption,
                     ):
                         yield event
                     if budget_evaluation.check is not None or elapsed_stop is not None:
@@ -8751,7 +8759,9 @@ class SessionEngine(BeforeStopPolicies):
                         outcome_state.session
                     )
                     if structured_output is not None:
-                        yield await emit_structured_event(
+                        # Persist the verdict before yielding either event: the consumer
+                        # can close the stream as soon as it sees validating.
+                        validating_event = await emit_structured_event(
                             event_with_execution_profile_authority(
                                 _structured_output_validating_event(
                                     session=outcome_state.session,
@@ -8799,6 +8809,7 @@ class SessionEngine(BeforeStopPolicies):
                                 )
                                 if active_run is not None:
                                     active_run.structured_output_pending = False
+                                yield validating_event
                                 yield validated_event
                                 if finish_decision is not None:
                                     async for event in finish_interruption(pending=False):
@@ -8876,7 +8887,7 @@ class SessionEngine(BeforeStopPolicies):
                                 break
                         else:
                             validation = structured_output_tool_required_validation()
-                        yield await emit_structured_event(
+                        failed_event = await emit_structured_event(
                             event_with_execution_profile_authority(
                                 _structured_output_event(
                                     event_type=EventType.STRUCTURED_OUTPUT_FAILED,
@@ -8893,6 +8904,8 @@ class SessionEngine(BeforeStopPolicies):
                                 execution_profile,
                             )
                         )
+                        yield validating_event
+                        yield failed_event
                         if finish_decision is not None:
                             async for event in finish_interruption(pending=True):
                                 yield event

@@ -382,7 +382,7 @@ mod test {
 			),
 			(
 				"<dev://branch/main>",
-				spanned_vec![link!("dev://branch/main")],
+				spanned_vec![link!(kind = Auto, "dev://branch/main")],
 			),
 			(
 				"[branch](dev://branch/main)",
@@ -485,7 +485,7 @@ mod test {
 				"<https://discord.com> https://discord.com",
 				Syntax::DetectedLink.into(),
 				spanned_vec![paragraph!(
-					link!("https://discord.com/"),
+					link!(kind = Auto, "https://discord.com/"),
 					text!(" https://discord.com")
 				)],
 			),

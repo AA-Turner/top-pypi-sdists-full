@@ -197,7 +197,7 @@ class SnapchatNamespace:
         URL.
 
         Example:
-            res = client.snapchat.spotlight(url="https://www.snapchat.com/@moulayeelmehdi1/spotlight/W7_EDlXWTBiXAEEniNoMPwAAYYXpwaXp5bWpsAZ_PjPNVAZ_PjOwpAAAAAw")
+            res = client.snapchat.spotlight(url="https://www.snapchat.com/@nba/spotlight/W7_EDlXWTBiXAEEniNoMPwAAYY3VxcnZ3eGVsAaKcFpVUAaKcFho4AAAAAA")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "snapchat.spotlight", dict(input), options
@@ -243,7 +243,7 @@ class AsyncSnapchatNamespace:
         URL.
 
         Example:
-            res = client.snapchat.spotlight(url="https://www.snapchat.com/@moulayeelmehdi1/spotlight/W7_EDlXWTBiXAEEniNoMPwAAYYXpwaXp5bWpsAZ_PjPNVAZ_PjOwpAAAAAw")
+            res = client.snapchat.spotlight(url="https://www.snapchat.com/@nba/spotlight/W7_EDlXWTBiXAEEniNoMPwAAYY3VxcnZ3eGVsAaKcFpVUAaKcFho4AAAAAA")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "snapchat.spotlight", dict(input), options

@@ -10,9 +10,9 @@ import numpy as np
 from pybind11.setup_helpers import Pybind11Extension, build_ext
 from setuptools import setup
 
-MAJOR = 7
-MINOR = 4
-MICRO = 1
+MAJOR = 8
+MINOR = 0
+MICRO = 0
 VERSION = '%d.%d.%d' % (MAJOR, MINOR, MICRO)
 
 def write_version_py(filename='riskfolio/version.py'):
@@ -40,7 +40,7 @@ URL = 'https://portfoliooptimization.org'
 LICENSE = 'BSD (3-clause)'
 KEYWORDS = 'finance, portfolio, optimization, quant, asset allocation, investing'
 DOWNLOAD_URL = 'https://github.com/dcajasn/Riskfolio-Lib'
-PYTHON_REQUIRES = ">=3.10"
+PYTHON_REQUIRES = ">=3.11"
 
 INSTALL_REQUIRES = [
     'numpy>=1.26.4',
@@ -69,11 +69,11 @@ PACKAGES = [
 CLASSIFIERS = [
     'Intended Audience :: Financial and Insurance Industry',
     'Intended Audience :: Science/Research',
-    'Programming Language :: Python :: 3.10',
     'Programming Language :: Python :: 3.11',
     'Programming Language :: Python :: 3.12',
     'Programming Language :: Python :: 3.13',
     'Programming Language :: Python :: 3.14',
+    'Programming Language :: Python :: 3.15',
     'Topic :: Office/Business :: Financial :: Investment',
     'Topic :: Office/Business :: Financial',
     'Topic :: Scientific/Engineering :: Mathematics',
@@ -118,6 +118,7 @@ if __name__ == "__main__":
             extra_compile_args = ['-O2', '-Ofast'],
             define_macros = [('VERSION_INFO', VERSION)],
             )
+
 
     setup(
         name=DISTNAME,

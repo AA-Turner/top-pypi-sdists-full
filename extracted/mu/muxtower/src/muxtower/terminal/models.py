@@ -16,8 +16,10 @@ class Screen(BaseModel):
     ansi: str | None = Field(description="screen with colors and scrollback, when requested")
 
 
+MAX_TEXT = 20_000
 MAX_IMAGES = 4
 MAX_IMAGE_BASE64 = 7_000_000  # ~5 MB of image; the app sends them scaled down, a few hundred KB each
+NO_PICTURES = "this session can't take pictures yet: nothing was sent"  # one whose messages carry text only
 
 
 class ImageInput(BaseModel):
@@ -29,10 +31,15 @@ class SendInput(BaseModel):
     """Either literal `text` (optionally followed by Enter) or one tmux `key` name. A message (`text`) may
     carry `images` where the session takes them (`capabilities.images`)."""
 
-    text: str | None = Field(default=None, max_length=20000)
+    text: str | None = Field(default=None, max_length=MAX_TEXT)
     key: str | None = None
     enter: bool = False
     dialog_rule: str | None = Field(default=None, description="type text only if this dialog rule still matches")
+    after_error: bool | None = Field(
+        default=None,
+        description="a held message let through to a session whose last turn failed: typed only while its input box "
+        "shows for certain, empty, with no dialog up. Without it such a session is sent none",
+    )
     images: list[ImageInput] = Field(default_factory=list, max_length=MAX_IMAGES)
     attachments: list[str] = Field(
         default_factory=list, max_length=MAX_IMAGES,

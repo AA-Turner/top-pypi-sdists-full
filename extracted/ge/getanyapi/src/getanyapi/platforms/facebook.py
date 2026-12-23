@@ -339,7 +339,7 @@ class FacebookMarketplaceInput(TypedDict, total=False):
             "price_descend",
         ]
     ]
-    """Sort order for the returned listings (e.g. price_ascend)."""
+    """Sort order for the returned listings (e.g. price_ascend). With any order except suggested, Facebook also returns listings that do not match the query, most often when sorting by price."""
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
 
@@ -1126,6 +1126,16 @@ class FacebookAdsSearchAd(BaseModel):
         description="Populated whenever the provider has data for the entity.",
     )
     end_date: int = Field(alias="endDate", description="Epoch seconds.")
+    extra_links: list[str] | None = Field(
+        default=None,
+        alias="extraLinks",
+        description="Further destination links the ad carries beyond linkUrl, for example one per variant. Empty when it has none; absent or null when the serving source does not report them.",
+    )
+    extra_videos: list[FacebookAdsSearchExtraVideo] | None = Field(
+        default=None,
+        alias="extraVideos",
+        description="Further video variants of the ad beyond those in media. Empty when it has none; absent or null when the serving source does not report them.",
+    )
     id: str = Field(
         description="Ad Library archive ID. Populated whenever the provider has data for the entity."
     )
@@ -1237,6 +1247,16 @@ class FacebookAdsSearchCreative(BaseModel):
     )
 
 
+class FacebookAdsSearchExtraVideo(BaseModel):
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    video_url: str | None = Field(
+        default=None,
+        alias="videoUrl",
+        description="Playable video file URL, at the highest quality the source gives.",
+    )
+
+
 class FacebookAdsSearchMedia(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -1303,7 +1323,7 @@ class FacebookCommentRepliesReplie(BaseModel):
         description="Facebook feedback identifier for the reply. Populated whenever the provider has data for the entity.",
     )
     id: str = Field(
-        description="Reply identifier. Populated whenever the provider has data for the entity."
+        description="Reply identifier, as Facebook encodes it: base64 of comment:<post id>_<reply id>. Populated whenever the provider has data for the entity."
     )
     reaction_count: int = Field(
         alias="reactionCount", description="Number of reactions on the reply."
@@ -1434,6 +1454,11 @@ class FacebookCompanyAdsAd(BaseModel):
     )
     platforms: list[str] = Field(
         description="Populated whenever the provider has data for the entity."
+    )
+    source_url: str | None = Field(
+        default=None,
+        alias="sourceUrl",
+        description="Inspectable Meta Ad Library URL for this ad. Absent or null when the serving source does not report it.",
     )
     start_date: int = Field(
         alias="startDate",
@@ -2876,7 +2901,7 @@ class FacebookSearchCompaniesCompanie(BaseModel):
     )
     image_url: str = Field(
         alias="imageUrl",
-        description="Populated whenever the provider has data for the entity.",
+        description="The Page's picture. Empty when Facebook gives none, as for a deleted Page. Populated whenever the provider has data for the entity.",
     )
     likes: int
     name: str = Field(
@@ -3028,6 +3053,21 @@ class FacebookSearchPostsAlbumPreview(BaseModel):
 class FacebookSearchPostsItem(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
+    album_preview: list[FacebookSearchPostsAlbumPreview] | None = Field(
+        default=None,
+        alias="albumPreview",
+        description="Preview of the photos attached to the post.",
+    )
+    author_id: str | None = Field(
+        default=None,
+        alias="authorId",
+        description="Numeric Facebook id of the page or profile that posted, as a string.",
+    )
+    author_image: str | None = Field(
+        default=None,
+        alias="authorImage",
+        description="Profile picture URL of the page or profile that posted.",
+    )
     author_name: str | None = Field(
         default=None,
         alias="authorName",
@@ -3054,10 +3094,19 @@ class FacebookSearchPostsItem(BaseModel):
         default=None,
         description="URL of the post's primary image, a signed CDN URL whose query must be kept. Empty for text-only or video posts.",
     )
+    images_count: int | None = Field(
+        default=None,
+        alias="imagesCount",
+        description="Number of images attached to the post. Null when the source does not report it.",
+    )
     reaction_count: int | None = Field(
         default=None,
         alias="reactionCount",
         description="Total number of reactions on the post.",
+    )
+    reactions: FacebookSearchPostsReaction | None = Field(
+        default=None,
+        description="Reaction counts on the post, broken down by reaction type.",
     )
     share_count: int | None = Field(
         default=None,
@@ -3066,6 +3115,11 @@ class FacebookSearchPostsItem(BaseModel):
     )
     text: str = Field(
         description="The post's text/message. Empty for media-only posts with no caption."
+    )
+    type_: str | None = Field(
+        default=None,
+        alias="type",
+        description='Kind of record Facebook returned, e.g. "post".',
     )
     url: str = Field(
         description="Canonical URL of the post. A post with no page path keeps the query that identifies it (permalink.php?story_fbid=...&id=...). Populated whenever the provider has data for the entity."
@@ -3140,7 +3194,7 @@ class FacebookNamespace:
         URL.
 
         Example:
-            res = client.facebook.ad_transcript(id="3152243841584775")
+            res = client.facebook.ad_transcript(id="496484015967240")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.ad_transcript", dict(input), options
@@ -3201,7 +3255,7 @@ class FacebookNamespace:
         timestamps) as normalized JSON.
 
         Example:
-            res = client.facebook.comment_replies(expansionToken="MjoxNzk0OTY1NTI2OgF_48PgxDtZTfrjUQhIugX44eOMAdmECIWMKjB90eqNjepQ96yP8oclCv0Y3oD-2SwDK29iQXC1QBTY6d2VcsRTPW46EqgITJUFn5Ce5By9kj3HY4AFHPLUm-Fl70UnVSWN3x_ouAL-CEDDHkwftb0msi_dYu3r_oc0CKA6m_tp2yr-JWgmIBriQbBfJIBCP8GIY4OlY2RwFB3tC4WJnZiIvp3oluGCjsPbkZ8THb6MU5LqeQZ1C8QvIMXwhzrJWhSArtXaSFNxXeOgQdCIVRuTN0eUZP4cJzV-BzKkK2u8M1k7uKFjSW3dU9HzELDfAsqpkT9r5AnkYybhYzzgiISYWONjOAK7MWl8fMEgduZdZ_HZIRUrJeVm8P-amftCho2kJ5QnTDB-xIudAIX_v-LymiVy1WL4EazzQHa6oGd4y4haBcnmmRcCv8Sk8Zi98Z7fq4QKpcCybAtPCZXcdSwofUXmFEQCOj-CY2QkReyYIwjNPATpFZvzZEb9cXJmhOovn_toQBL7qzFVWN_7hOqaBDrHT4HnWUnfzU0_ZPrm5ytlY_eaRv1uSt75fuIJIM3BR7lqtoHGyVD93Au8d8DlrfXp1YrNVLYxrCwzhXEaX61qjeRox9rt2R-KXHApANRAoKS9TPlrQMC0T80B9DUEJo_22itbVSC7cis8VqmujfE9O7qDbnSYPZVW6muEp4y8gdd9fhJcix9cTcUQSA0FkGBm4imAIya6c93FrTSp728", feedbackId="ZmVlZGJhY2s6cGZiaWQwM2RCSlB4elQ4OXYydmRQNFVVM0VnQWVBQXJWUjJ4dlMzS1VrVHd3NjdDeFV3V1lXMjFTYXBzOXBYVTUyQzdOc0pjUEZ6VDlkajh1VzY5TGpaWG80cWpoM2tnQ0cxZlV5RmRjbA==")
+            res = client.facebook.comment_replies(expansionToken="MjoxNzk3OTQ2Nzg5OgGAFiziM_OE97e7ZfdTWPQNQzZ14e92PHsHPgqgDHlCDuWT9hzn-atoAi8uUkGi3Eilm2xj7RL13lgCNfPb30O6C0-umfltGCTierHH5dKtPyW3tg6XLcGUZNugfAx4uohUIx5YsRWp-Izd0wpc_QXz6A1sPz7rkmRqeWiWLkWr4A2wQZn_bgQ09OlVeurv9HVtoS7dBd4Ux3809kzjwQXrVoYo_HzxI6VtDbMLJx_s2qtT5oUK2Wt6eDe9sevojSSXlVmTZ_Ez2qMELOAGt-DnXZ6eubuNRFfhsCaG2D5Qs3ZmxD4DuuM4pFTnctgf5h6zFf8-uoATG8sqKR0VSRwPKeEs9BzrlMZhszmcICxhZVJddoC30WS3psh8QG5p7VLL8wonnziNAdp7SIMK5a-nDdKNJ1RhyRRF61f-W7W1uJkC8GI8qLe39LP9cvJojMKXqOF0VCl75Gs20hrTSVfkqgQgHkOaouaqkymG0kdVppWAxvJJnzoy_3PVQXZdaXtRq1opvLk8xCoIjHSuF9OY4Os__tLYxSgs4Mmk9INEV4jUDjWKLpH5fefj4OEdyvZv8fckSE1IZN_u2dYuhRLZzNVGUcVmXiUX_IC6BI79a8KnfnGxP4xwdKmrOoms1PbHckQgqVUvJ8bE182CqfxRiacFK-Afb1c7yvIxk8hrOmDD0YHkmxC3PHRs4uW4531tth5vuYnapnQzYryZpS_liU_OEOu8K4kGYduA_Apw3WY", feedbackId="ZmVlZGJhY2s6cGZiaWQwVlRmdEFjc2Zkdk1KVFdRTXVwSzl2anduUDZhSnk3bUplVVZNczg0QTYzMThhY294RGFaaDZOZUpnMllyV0N1RkJGN0c2OUtqNVBHY3dVZGdYaXdWQllpYkZpY3A2WXVBNWw=")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.comment_replies", dict(input), options
@@ -3493,7 +3547,7 @@ class FacebookNamespace:
         (title, price, location, photos, and attributes) as normalized JSON.
 
         Example:
-            res = client.facebook.marketplace_item(url="https://www.facebook.com/marketplace/item/1656586118821988/")
+            res = client.facebook.marketplace_item(url="https://www.facebook.com/marketplace/item/1426017685896147/")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.marketplace_item", dict(input), options
@@ -3817,7 +3871,7 @@ class FacebookNamespace:
         count, permalink, thumbnail).
 
         Example:
-            res = client.facebook.profile_reels(url="https://www.facebook.com/nike")
+            res = client.facebook.profile_reels(url="https://www.facebook.com/natgeo")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.profile_reels", dict(input), options
@@ -3962,7 +4016,7 @@ class AsyncFacebookNamespace:
         URL.
 
         Example:
-            res = client.facebook.ad_transcript(id="3152243841584775")
+            res = client.facebook.ad_transcript(id="496484015967240")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.ad_transcript", dict(input), options
@@ -4023,7 +4077,7 @@ class AsyncFacebookNamespace:
         timestamps) as normalized JSON.
 
         Example:
-            res = client.facebook.comment_replies(expansionToken="MjoxNzk0OTY1NTI2OgF_48PgxDtZTfrjUQhIugX44eOMAdmECIWMKjB90eqNjepQ96yP8oclCv0Y3oD-2SwDK29iQXC1QBTY6d2VcsRTPW46EqgITJUFn5Ce5By9kj3HY4AFHPLUm-Fl70UnVSWN3x_ouAL-CEDDHkwftb0msi_dYu3r_oc0CKA6m_tp2yr-JWgmIBriQbBfJIBCP8GIY4OlY2RwFB3tC4WJnZiIvp3oluGCjsPbkZ8THb6MU5LqeQZ1C8QvIMXwhzrJWhSArtXaSFNxXeOgQdCIVRuTN0eUZP4cJzV-BzKkK2u8M1k7uKFjSW3dU9HzELDfAsqpkT9r5AnkYybhYzzgiISYWONjOAK7MWl8fMEgduZdZ_HZIRUrJeVm8P-amftCho2kJ5QnTDB-xIudAIX_v-LymiVy1WL4EazzQHa6oGd4y4haBcnmmRcCv8Sk8Zi98Z7fq4QKpcCybAtPCZXcdSwofUXmFEQCOj-CY2QkReyYIwjNPATpFZvzZEb9cXJmhOovn_toQBL7qzFVWN_7hOqaBDrHT4HnWUnfzU0_ZPrm5ytlY_eaRv1uSt75fuIJIM3BR7lqtoHGyVD93Au8d8DlrfXp1YrNVLYxrCwzhXEaX61qjeRox9rt2R-KXHApANRAoKS9TPlrQMC0T80B9DUEJo_22itbVSC7cis8VqmujfE9O7qDbnSYPZVW6muEp4y8gdd9fhJcix9cTcUQSA0FkGBm4imAIya6c93FrTSp728", feedbackId="ZmVlZGJhY2s6cGZiaWQwM2RCSlB4elQ4OXYydmRQNFVVM0VnQWVBQXJWUjJ4dlMzS1VrVHd3NjdDeFV3V1lXMjFTYXBzOXBYVTUyQzdOc0pjUEZ6VDlkajh1VzY5TGpaWG80cWpoM2tnQ0cxZlV5RmRjbA==")
+            res = client.facebook.comment_replies(expansionToken="MjoxNzk3OTQ2Nzg5OgGAFiziM_OE97e7ZfdTWPQNQzZ14e92PHsHPgqgDHlCDuWT9hzn-atoAi8uUkGi3Eilm2xj7RL13lgCNfPb30O6C0-umfltGCTierHH5dKtPyW3tg6XLcGUZNugfAx4uohUIx5YsRWp-Izd0wpc_QXz6A1sPz7rkmRqeWiWLkWr4A2wQZn_bgQ09OlVeurv9HVtoS7dBd4Ux3809kzjwQXrVoYo_HzxI6VtDbMLJx_s2qtT5oUK2Wt6eDe9sevojSSXlVmTZ_Ez2qMELOAGt-DnXZ6eubuNRFfhsCaG2D5Qs3ZmxD4DuuM4pFTnctgf5h6zFf8-uoATG8sqKR0VSRwPKeEs9BzrlMZhszmcICxhZVJddoC30WS3psh8QG5p7VLL8wonnziNAdp7SIMK5a-nDdKNJ1RhyRRF61f-W7W1uJkC8GI8qLe39LP9cvJojMKXqOF0VCl75Gs20hrTSVfkqgQgHkOaouaqkymG0kdVppWAxvJJnzoy_3PVQXZdaXtRq1opvLk8xCoIjHSuF9OY4Os__tLYxSgs4Mmk9INEV4jUDjWKLpH5fefj4OEdyvZv8fckSE1IZN_u2dYuhRLZzNVGUcVmXiUX_IC6BI79a8KnfnGxP4xwdKmrOoms1PbHckQgqVUvJ8bE182CqfxRiacFK-Afb1c7yvIxk8hrOmDD0YHkmxC3PHRs4uW4531tth5vuYnapnQzYryZpS_liU_OEOu8K4kGYduA_Apw3WY", feedbackId="ZmVlZGJhY2s6cGZiaWQwVlRmdEFjc2Zkdk1KVFdRTXVwSzl2anduUDZhSnk3bUplVVZNczg0QTYzMThhY294RGFaaDZOZUpnMllyV0N1RkJGN0c2OUtqNVBHY3dVZGdYaXdWQllpYkZpY3A2WXVBNWw=")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.comment_replies", dict(input), options
@@ -4315,7 +4369,7 @@ class AsyncFacebookNamespace:
         (title, price, location, photos, and attributes) as normalized JSON.
 
         Example:
-            res = client.facebook.marketplace_item(url="https://www.facebook.com/marketplace/item/1656586118821988/")
+            res = client.facebook.marketplace_item(url="https://www.facebook.com/marketplace/item/1426017685896147/")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.marketplace_item", dict(input), options
@@ -4639,7 +4693,7 @@ class AsyncFacebookNamespace:
         count, permalink, thumbnail).
 
         Example:
-            res = client.facebook.profile_reels(url="https://www.facebook.com/nike")
+            res = client.facebook.profile_reels(url="https://www.facebook.com/natgeo")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "facebook.profile_reels", dict(input), options

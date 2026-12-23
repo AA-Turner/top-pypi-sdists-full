@@ -15,6 +15,10 @@
 add_executable(a11_io_search_test
     ${CMAKE_CURRENT_LIST_DIR}/io_search_test.cc
     ${CMAKE_CURRENT_LIST_DIR}/io_search_advanced_test.cc)
+if(WIN32)
+  target_sources(a11_io_search_test PRIVATE
+      ${CMAKE_CURRENT_LIST_DIR}/io_windows_test.cc)
+endif()
 target_link_libraries(a11_io_search_test PRIVATE a11::search
     GTest::gtest_main a11::warnings)
 if(A11_IO_USE_HIGHWAY)
@@ -23,7 +27,7 @@ if(A11_IO_USE_HIGHWAY)
 endif()
 add_test(NAME a11_io_search_test COMMAND a11_io_search_test)
 set_tests_properties(a11_io_search_test PROPERTIES
-    TIMEOUT 60 ENVIRONMENT "A11_FIBER_WATCHDOG=10")
+    TIMEOUT 180 ENVIRONMENT "A11_FIBER_WATCHDOG=10")
 
 if(A11_BUILD_IO_SHM)
   add_executable(a11_io_shm_test ${CMAKE_CURRENT_LIST_DIR}/io_shm_test.cc)

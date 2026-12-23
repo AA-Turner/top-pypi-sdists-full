@@ -40,6 +40,11 @@ class SplineSampler final : public CurrentSampler {
         return bspline::spline_eval_wire(fr_.basis, fr_.geom, coeffs_, static_cast<std::size_t>(ww.solved),
                                          arcs, false);
     }
+    // `BSplineSolver._far_halved` (momwire#1664)
+    std::vector<int64_t> halved(std::size_t w, const WireWalk &ww) const override {
+        (void)w;
+        return far_halved_of(fr_.geom.per_wire.at(static_cast<std::size_t>(ww.solved)).inserted_knots);
+    }
 
   private:
     const BSplineFront &fr_;
@@ -413,6 +418,9 @@ std::unique_ptr<CurrentSampler> BSplinePrintoutEngine::sampler(const Prepared &p
     (void)knots;
     return std::unique_ptr<CurrentSampler>(new SplineSampler(front_of(p), coeffs));
 }
+
+// `BSplineSolver._far_integrates` (momwire#1664): degree 2 and up.
+bool BSplinePrintoutEngine::far_integrates(const Prepared &p) const { return front_of(p).basis.degree >= 2; }
 
 // `wire_loss_power(coeffs, omega)[0]`: 0.0 when unloaded; no jacket term
 // (the NEC-5 seam never jackets a wire).

@@ -27,9 +27,9 @@ classifiers = [
     "Intended Audience :: Developers",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: C",
     "Programming Language :: Cython",
     "Topic :: Scientific/Engineering",
@@ -40,22 +40,23 @@ classifiers = [
     "Framework :: Matplotlib",
 ]
 urls = {Homepage = "https://github.com/ARM-DOE/pyart"}
-requires-python = ">=3.11"
+requires-python = ">=3.13.17"
 dependencies = [
-    "cartopy>=0.22.0",
-    "cftime>=1.5.2",
-    "fsspec>=2021.11.0",
-    "matplotlib>=3.5.0",
+    "cartopy>=0.24.0",
+    "cftime>=1.6.4",
+    "fsspec>=2023.9.0",
+    "matplotlib>=3.9.2",
     "netcdf4>=1.7.2",
-    "numpy>=1.21.2",
+    "numpy>=2.1.0",
     "open-radar-data>=0.5.0",
-    "pandas>=1.3.4",
-    "pint>=0.18.0",
+    "pandas>=2.2.3",
+    "pint>=0.25.0",
     "pooch>=1.5.2",
-    "s3fs>=2021.11.0",
-    "scipy>=1.7.3",
+    "s3fs>=2023.9.0",
+    "scipy>=1.14.1",
     "xarray>=2024.10.0",
     "xradar>=0.12.0",
+    "certifi>=2026.10.19",
 ]
 dynamic = ["readme", "version"]
 
@@ -86,7 +87,7 @@ local_scheme = "dirty-tag"
 line-length = 88
 
 [tool.ruff]
-target-version = "py39"
+target-version = "py313"
 builtins = ["ellipsis"]
 exclude = [
     ".eggs",
@@ -120,8 +121,8 @@ select = [
 build-verbosity = 1
 skip = [
     "cp3*t-*", # free-threading is not supported
-    "cp315*", # blocked by cftime
     "*musllinux*", # missing support from netCDF4
+    "cp315-*",     # h5py (required by xradar) has no cp315 wheels yet
 ]
 test-requires = [
     "pytest",

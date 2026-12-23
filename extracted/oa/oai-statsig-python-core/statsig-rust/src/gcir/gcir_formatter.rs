@@ -912,6 +912,7 @@ mod tests {
             let (unplanned, planned) =
                 planned_and_unplanned_response_values_with_specs(&options, None, |specs| {
                     specs.gcir_config = Some(GCIRConfig {
+                        target_app_max_versions: None,
                         remove_default_value_gates: true,
                     });
 

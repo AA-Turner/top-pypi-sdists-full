@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: whodap
-Version: 0.2.1
+Version: 0.2.2
 Summary: Simple RDAP Utility for Python that looks like WHOIS
 Home-page: https://github.com/pogzyb/whodap
 Author: Joseph Obarzanek
@@ -146,6 +146,11 @@ pprint(response.to_whois_dict())
 
 
 #### Common Usage Patterns
+
+Domain lookups follow RDAP referrals when available. If a referral fails or does
+not return a domain name, the last usable response is returned instead; errors
+from the initial registry request are still raised. A fallback response may
+contain less information than the registrar's response.
 
 - Using the DNSClient:
 ```python

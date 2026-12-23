@@ -1,12 +1,9 @@
 [build-system]
-requires = ['uv_build>=0.8.3,<0.9.0']
-build-backend = 'uv_build'
+requires = ["uv_build>=0.14.0"]
+build-backend = "uv_build"
 
 [project]
 name = "wikitextparser"
-authors = [
-    { name = "5j9", email = "5j9@users.noreply.github.com" },
-]
 description = "A simple parsing tool for MediaWiki's wikitext markup."
 keywords = [
     "MediaWiki",
@@ -19,12 +16,16 @@ classifiers = [
     "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
     "Topic :: Text Processing",
 ]
-requires-python = ">= 3.9"
+requires-python = ">= 3.10"
 dependencies = [
     "regex >= 2022.9.11",
     "wcwidth",
 ]
-version = "3.0.1"
+version = "4.0.1"
+
+[[project.authors]]
+name = "5j9"
+email = "5j9@users.noreply.github.com"
 
 [project.license]
 text = "GNU General Public License v3 (GPLv3)"
@@ -33,71 +34,63 @@ text = "GNU General Public License v3 (GPLv3)"
 Homepage = "https://github.com/5j9/wikitextparser"
 
 [project.optional-dependencies]
-dev = [
-    "coverage",
-]
-tests = [
-    "pytest",
-]
+dev = ["coverage"]
+tests = ["pytest"]
 
 [tool.ruff]
 line-length = 79
-format.quote-style = 'single'
+
+[tool.ruff.format]
+quote-style = "single"
 
 [tool.ruff.lint]
-extend-select = [
-    'W605', # invalid-escape-sequence
-    'FA',   # flake8-future-annotations
-    'I',    # isort
-    'UP',   # pyupgrade
-    'RUF',  # Ruff-specific rules (RUF)
-]
+extend-select = ["ANN"]
 ignore = [
-    'B023', # function-uses-loop-variable
-    'BLE001', # blind-except
-    'DTZ', # flake8-datetimez
-    'E721', # Do not compare types, use `isinstance()`
-    'PLE2502', # bidirectional-unicode
-    'PLW1510', # subprocess-run-without-check
-    'RUF001', # ambiguous-unicode-character-string
-    'RUF002', # ambiguous-unicode-character-docstring
-    'RUF003', # ambiguous-unicode-character-comment
-    'RUF012', # mutable-class-default
-    'RUF059', # Unpacked variable never used
-    'SIM102', # collapsible-if
-    'SIM103', # Return the condition directly
-    'SIM115', # Use a context manager for opening files
+    "B008",
+    "B023",
+    "BLE001",
+    "DTZ",
+    "E721",
+    "PLE2502",
+    "PLW1510",
+    "RUF001",
+    "RUF002",
+    "RUF003",
+    "RUF012",
+    "RUF059",
+    "SIM102",
+    "SIM103",
+    "SIM115",
+    "ANN401",
 ]
-unfixable = ["F401"]  # unused-import
+unfixable = ["F401"]
 
 [tool.ruff.lint.isort]
 combine-as-imports = true
 
 [tool.pytest]
-addopts = ["--quiet", "--tb=short", "--report-chars=N"]
+addopts = [
+    "--quiet",
+    "--tb=short",
+    "--report-chars=N",
+]
 truncation_limit_lines = 0
 truncation_limit_chars = 0
-
-[tool.pyright]
-typeCheckingMode = 'standard'
-reportDeprecated = "warning"
-reportPropertyTypeMismatch = "warning"
-reportUnnecessaryCast = "warning"
-reportUnnecessaryContains = "warning"
-reportUnnecessaryIsInstance = "warning"
-reportUnnecessaryTypeIgnoreComment = true
-reportInvalidStringEscapeSequence = false
-reportConstantRedefinition = 'error'
-reportTypeCommentUsage = 'warning'
-reportUnnecessaryComparison = 'warning'
-venvPath = "."
-venv = ".venv"
+markers = ["""performance: performance regression tests (exclude with '-m "not performance"')"""]
 
 [tool.uv.build-backend]
 module-root = ""
 module-name = "wikitextparser"
 
+[tool.pyrefly]
+infer-with-first-use = false
+min-severity = "info"
+
+[tool.pyrefly.errors]
+incompatible-comparison = "warn"
+
 [dependency-groups]
 dev = [
-    "pytest>=8.3.5",
+    "pytest>=9.2.0",
+    "types-regex>=2026.11.30.20261201",
 ]

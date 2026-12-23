@@ -1,0 +1,35 @@
+---
+upgrade:
+  - |
+    The following object storage-related commands have been migrated to SDK:
+
+    * ``container create``
+    * ``container delete``
+    * ``container list``
+    * ``container save``
+    * ``object create``
+    * ``object delete``
+    * ``object list``
+    * ``object save``
+    * ``object show``
+    * ``object set``, ``object unset``
+    * ``object store account *``
+    * ``object store container *``
+  - |
+    The ``object store container show`` and ``object show`` commands now lower
+    case keys in the ``properties`` column.
+  - |
+    The ``object store container set`` command now accepts empty strings for
+    ``--read-acl`` and ``--write-acl`` to clear the corresponding ACL. Previously,
+    empty strings were ignored. Omitting either option continues to leave the
+    corresponding ACL unchanged.
+fixes:
+  - |
+    The ``object store container unset`` command now correctly clears container
+    ACLs when ``--read-acl`` or ``--write-acl`` is specified. Previously, these
+    options sent incorrect headers and did not clear the ACLs.
+  - |
+    The ``object set --property`` and ``object unset --property`` commands
+    now preserve unrelated object properties and system metadata, such as
+    content type and expiry settings. Previously, these commands could remove
+    metadata that was not included in the request.

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::{CompactionPolicy, DeltaChanges, IdListIds, Storage};
-use crate::id_lists_adapter::shared_id_list_format::{IdListImage, digest, write_list};
+use crate::id_lists_adapter::shared_id_list_format::{IdListImage, digest, tests::write_list};
 
 fn seeded_pending(base: &Arc<IdListIds>, seed: u64) -> IdListIds {
     let mut ids = (**base).clone();

@@ -37,6 +37,31 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[test]
+fn mmap_writer_forwards_verification_flags_alongside_hydration_limits() {
+    let write_options = crate::interned_values::MmapWriteOptions {
+        specs_url: "http://localhost/v2/download_config_specs",
+        dynamic_values: Some(crate::DynamicValuesOptions {
+            download_concurrency: Some(16),
+            hydration_timeout_ms: Some(60_000),
+        }),
+    };
+    let options = write_options.into_statsig_options(Some(
+        [
+            "remote_config_batch_sha256".to_owned(),
+            "parallel_remote_value_verification".to_owned(),
+        ]
+        .into(),
+    ));
+    let adapter = crate::StatsigHttpSpecsAdapter::new("writer", Some(&options), None);
+    let hydrator = adapter.remote_config_value_hydrator();
+    assert!(hydrator.parallel_verification);
+    #[cfg(feature = "remote_config_batch_sha256")]
+    assert!(hydrator.hash_batch.is_some());
+    assert_eq!(hydrator.download_concurrency, 16);
+    assert_eq!(hydrator.hydration_timeout, Duration::from_secs(60));
+}
+
+#[test]
 fn sdk_hydration_limits_default_independently_and_reject_invalid_pairs() {
     for (download_concurrency, hydration_timeout_ms, expected) in [
         (None, None, (8, 30_000)),
@@ -94,7 +119,7 @@ rusty_fork_test! {
                     occurrences: 1,
                 });
             }
-            let mut json = Box::pin(small.download_all(references));
+            let mut json = Box::pin(small.download_all::<Arc<Vec<u8>>>(references));
             assert!(json.as_mut().now_or_never().is_none());
             assert_eq!(provider.starts.swap(0, Ordering::Relaxed), 4);
             assert!(protobuf.advance_download_window().now_or_never().is_none());

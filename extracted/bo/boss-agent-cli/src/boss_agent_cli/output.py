@@ -63,22 +63,87 @@ _SENSITIVE_TEXT_PATTERNS = tuple(
 	for pattern in (
 		# Authorization 的方案名（Basic / Token / Digest / Bearer）属于凭据的一部分，
 		# 只替换键后的值时会把真正的密钥留在文本里（Issue #1663）。
+		# 标准 `Set-Cookie` / `Set-Cookie2` 只遮第一个 cookie-pair（段内含 `=`），
+		# 后续 `Path=/` / `Domain=...` / `HttpOnly` / `Secure` / `Max-Age=...` /
+		# `SameSite=...` / `Expires=...` 这类属性即使含 `=` 也保留可读。单列一条
+		# 并排在下面的通用 cookie 规则之前，否则通用规则的多段续段会连属性一起吞掉。
+		rf"{_ASCII_KEY_BOUNDARY}(?P<key>set-cookie2?)(?P<quote>[\"']?)(?P<sep>\s*[:=]\s*)(?P<value>[^\s,;{_TEXT_VALUE_TERMINATORS}]*=[^\s,;{_TEXT_VALUE_TERMINATORS}]*)",
 		# Cookie 头是多段 `a=b; c=d`：停在第一个分号会把后续段落的明文留在
-		# 文本里（Issue #1899）。空格后的 `key=value` 不当作 cookie 续段——
-		# 那通常是另一个独立字段，由通用规则分别脱敏。
-		rf"{_ASCII_KEY_BOUNDARY}(?P<key>cookie)(?P<quote>[\"']?)(?P<sep>\s*[:=]\s*)(?P<value>[^\s,;{_TEXT_VALUE_TERMINATORS}]+(?:\s*[;,]\s*[^\s,;{_TEXT_VALUE_TERMINATORS}]+)*)",
+		# 文本里（Issue #1899）。续段只接受 `name=value`（要求含 `=`）：`cookie=…;
+		# <key>: <value>` 里 ASCII 冒号的键名 `x-api-key:` 不再被当作 cookie 段吞掉、
+		# 让后续真实值成为无键孤儿漏遮；`; Path=/` 这类 Set-Cookie 属性也不进入。
+		# 空格后的 `key=value` 同样不当作续段——那通常是另一个独立字段，由通用规则
+		# 分别脱敏。
+		rf"{_ASCII_KEY_BOUNDARY}(?P<key>cookie)(?P<quote>[\"']?)(?P<sep>\s*[:=]\s*)(?P<value>[^\s,;={_TEXT_VALUE_TERMINATORS}]+=[^\s,;{_TEXT_VALUE_TERMINATORS}]*(?:\s*[;,]\s*[^\s,;={_TEXT_VALUE_TERMINATORS}]+=[^\s,;{_TEXT_VALUE_TERMINATORS}]*)*)",
 		rf"{_ASCII_KEY_BOUNDARY}(?P<key>authorization)(?P<quote>[\"']?)(?P<sep>\s*[:=]\s*)(?P<scheme>(?:bearer|basic|digest|token)\s+)?(?P<value>[^{_TEXT_VALUE_TERMINATORS}]+)",
 		# BOSS 的 stoken 查询参数名是 `__zp_stoken__`：通用 `stoken` 规则要求键后
 		# 直接是分隔符，双下划线让它整个漏过（Issue #2157）。单列一条，键名原样回填。
 		rf"{_ASCII_KEY_BOUNDARY}(?P<key>__zp_stoken__)(?P<quote>[\"']?)(?P<sep>\s*[:=]\s*)(?P<value>[^{_TEXT_VALUE_TERMINATORS}]+)",
 		# BOSS 主会话 Cookie 名是 wt2 / at，不含 cookie / token 关键词，通用规则
 		# 匹配不到；登录链路的底层异常会带 `wt2=...` / `at=...` 明文（Issue #2337）。
-		# `at` 要求键前是非字母数字边界，`cat=` / `format=` 不会误伤。
-		rf"{_ASCII_KEY_BOUNDARY}(?P<key>wt2|at)(?P<quote>[\"']?)(?P<sep>\s*[:=]\s*)(?P<value>[^{_TEXT_VALUE_TERMINATORS}]+)",
+		# `at` 只认「非字母数字下划线前导」：`_ASCII_KEY_BOUNDARY` 的小写→大写转折
+		# 分支会让 `created_at=` / `updated_at=` 的 `at` 段命中，时间戳被遮成
+		# `created_[REDACTED]`；`that=` / `format=` 等常用词同理。复合键不再命中，
+		# 独立的 `at=abc`（BOSS 主 Cookie）仍在行首 / 空白 / 分隔符后正常遮掉。
+		rf"{_ASCII_KEY_BOUNDARY}(?P<key>wt2)(?P<quote>[\"']?)(?P<sep>\s*[:=]\s*)(?P<value>[^{_TEXT_VALUE_TERMINATORS}]+)",
+		rf"(?<![A-Za-z0-9_])(?P<key>at)(?P<quote>[\"']?)(?P<sep>\s*[:=]\s*)(?P<value>[^{_TEXT_VALUE_TERMINATORS}]+)",
+		# BOSS 招聘者会话 Cookie 名是 bst / wbg / zp_at，不含 cookie / token 关键词，
+		# 通用规则匹配不到；招聘者登录链路的底层异常会带这三者明文（Issue #3594）。
+		# `zp_at` 用 `_ASCII_KEY_BOUNDARY`（同 wt2）：其 `_` 前导使小写→大写转折分支
+		# 不成立，`at` 规则不会把 `zp_at=` 遮成 `zp_[REDACTED]`，两规则互不冲突；
+		# 键名 `zp_at` 原样回填。`bst` / `wbg` 是短键名，`_ASCII_KEY_BOUNDARY` 的
+		# camelCase 分支会让 `xBst=` / `myBst=` / `myWbg=` 的尾段命中，故改用全 ASCII
+		# 边界 `(?<![A-Za-z0-9_])`（同 `at`）：`boost=` / `debug=` / `weight=` /
+		# `best=` / `robust=` / `my_wbg=` 等常用词不再误伤，独立的 `bst=abc` 仍遮。
+		rf"{_ASCII_KEY_BOUNDARY}(?P<key>zp_at)(?P<quote>[\"']?)(?P<sep>\s*[:=]\s*)(?P<value>[^{_TEXT_VALUE_TERMINATORS}]+)",
+		rf"(?<![A-Za-z0-9_])(?P<key>bst|wbg)(?P<quote>[\"']?)(?P<sep>\s*[:=]\s*)(?P<value>[^{_TEXT_VALUE_TERMINATORS}]+)",
 		rf"{_ASCII_KEY_BOUNDARY}(?P<key>api[_-]?key|authorization|cookie|credential|password|passwd|secret|session(?:[_-]?id)?|stoken|token)(?P<quote>[\"']?)(?P<sep>\s*[:=]\s*)(?P<value>[^{_TEXT_VALUE_TERMINATORS}]+)",
 		rf"{_ASCII_KEY_BOUNDARY}(?P<key>bearer)(?P<quote>)(?P<sep>\s+)(?P<value>[^{_TEXT_VALUE_TERMINATORS}]+)",
 	)
 )
+
+#: 已知厂商密钥前缀的裸密钥兜底：上面的规则只认 ``key=value`` 形态，服务端
+#: 回显、dict repr、URL query 里的明文密钥（JWT、GitHub / Slack / AWS / Google /
+#: GitLab / OpenAI 项目键等）不带键名，一律漏过。这一层只匹配厂商唯一前缀
+#: （`AKIA` / `AIza` 这类固定骨架 + 固定长度字符集），零启发式、零误伤；
+#: 高熵裸密钥启发式不做——会误伤 git sha / UUID / MD5。
+#: 遮蔽口径与 ``ai/service.py`` 的 ``mask_secret_like`` 一致：带 `-` / `_`
+#: 前缀的只遮尾段（保留品牌前缀骨架），JWT 整段遮成 ``[REDACTED]``。
+#: 尾部字符集不含 `=`，query 位 `key=eyJ...==` 的 padding 自动留在匹配之外。
+_KNOWN_SECRET_PATTERNS = (
+	# JWT 三段：`eyJ<header>.<payload>.<signature>`，各段都是 base64url。
+	# 整段遮掉；两段短片段（`eyJhbGciOi`）长度不足，不算真密钥。
+	re.compile(r"(?P<jwt>eyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]{4,})"),
+	# OpenAI 项目键 / OpenRouter：前缀本身即骨架，遮尾段。
+	re.compile(r"(?<![A-Za-z0-9_-])(?P<prefix>sk-proj-|rk-proj-|ak-proj-|sk-or-v1-)(?P<tail>[\w.-]+)"),
+	# legacy `sk-` / `ak-` / `rk-`：尾段至少 20 位，避免吃掉普通连字符词。
+	re.compile(r"(?P<prefix>(?<![A-Za-z0-9_-])(?:sk|ak|rk)-)(?P<tail>[\w.-]{20,})"),
+	# GitHub token（classic / oauth / user-to-server / server / refresh）。
+	re.compile(r"(?<![A-Za-z0-9_-])(?P<prefix>ghp_|gho_|ghu_|ghs_|ghr_)(?P<tail>[\w]{20,})"),
+	# Slack token（bot / app / user / legacy）：`-` 之后 10 位以上。
+	re.compile(r"(?<![A-Za-z0-9_-])(?P<prefix>xox[baprs]-)(?P<tail>[\w-]{10,})"),
+	# AWS Access Key ID：`AKIA` + 16 位大写字母数字。
+	re.compile(r"(?P<secret>AKIA[A-Z0-9]{16})(?![A-Z0-9])"),
+	# Google OAuth access token：`ya29.` + 尾段。
+	re.compile(r"(?P<secret>ya29\.[\w.-]+)"),
+	# GitLab PAT：`glpat-` + 20 位。
+	re.compile(r"(?<![A-Za-z0-9_-])(?P<prefix>glpat-)(?P<tail>[\w-]{20,})"),
+	# Google API key：`AIza` + 30 位以上 base64url 字符（常见形态共 39 位）。
+	re.compile(r"(?P<secret>AIza[\w-]{30,})(?![\w-])"),
+)
+
+
+def _mask_known_secret(match: re.Match[str]) -> str:
+	prefix = match.groupdict().get("prefix")
+	if prefix:
+		return f"{prefix}***"
+	return _REDACTED
+
+
+def _redact_known_secrets(text: str) -> str:
+	for pattern in _KNOWN_SECRET_PATTERNS:
+		text = pattern.sub(_mask_known_secret, text)
+	return text
 
 #: ``--token SECRET`` 这类空格分隔的命令行参数不满足 ``key=value`` 形态，
 #: 上面的通用规则匹配不到；恢复命令和向导 next_action 可以原样照抄，真实密钥
@@ -100,6 +165,52 @@ def _redact_cli_secret_arguments(text: str) -> str:
 		return f"{match.group('flag')}{match.group('sep')}[REDACTED]"
 
 	return _CLI_SECRET_ARGUMENT.sub(mask, text)
+
+
+#: 通用出口的 PII 兜底：邮箱与大陆手机号不在 ``_SENSITIVE_KEY_PARTS`` 里，
+#: 错误 details、自由文本和 Logger 都会原样带出（Issue #3563）。这里只按值
+#: 形态匹配，不依赖键名，避免把 ``name`` / ``email`` 这类正常业务键加进
+#: 凭据列表后误伤职位、联系人等字段。
+#:
+#: 邮箱：``local@domain.tld``，域名至少含一个点，且每个标签以字母开头、TLD
+#: 为 2–24 位字母。三条约束分别挡掉 ``user@host``（SSH/git 无点主机）、
+#: ``package@1.2.3`` / ``node@v18.0.0``（版本号点段以数字或非字母 TLD 结尾）
+#: 和 ``bundle@2x.png``（``@2x`` 视网膜资源，标签以数字开头）。``git@github.com``
+#: 这类 VCS 远端账号不是个人邮箱，保留原样；同形态的个人邮箱仍会遮蔽。
+#: 边界排除 ``/`` / ``@`` / 邮箱字符，避免从路径或更长 token 中间截一段。
+_EMAIL_ADDRESS = re.compile(
+	r"(?<![A-Za-z0-9._%+\-@/])"
+	r"[A-Za-z0-9._%+\-]+"
+	r"@"
+	r"(?:[A-Za-z][A-Za-z0-9\-]{0,62}\.)+"
+	r"[A-Za-z]{2,24}"
+	r"(?![A-Za-z0-9\-@])"
+)
+#: VCS 服务账号的 scp/ssh 远端（``git@github.com:org/repo``）不是个人邮箱。
+_VCS_REMOTE_LOCAL_PARTS = frozenset({"git", "hg", "svn"})
+#: 大陆手机号：11 位 ``1[3-9]`` 开头，可带 ``+86`` 与空格/连字符分组。
+#: 前后都要求非数字或字母边界：``1[3-9]\d{9}`` 只是更长数字串的一段时
+#: （13 位毫秒时间戳、订单号、hash）不命中；10 位秒级时间戳也不满足位数。
+#: 分隔符含半角/全角空格与常见连字符，避免中文排版下漏遮。
+_CN_MOBILE = re.compile(
+	r"(?<![0-9A-Za-z])"
+	r"(?:\+?86[ \t\u00a0\u3000\-\u2010-\u2015]?)?"
+	r"1[3-9][0-9]"
+	r"(?:[ \t\u00a0\u3000\-\u2010-\u2015]?[0-9]{4}){2}"
+	r"(?![0-9])"
+)
+
+
+def _redact_personal_data(text: str) -> str:
+	"""Mask email addresses and mainland mobile numbers in free-form text."""
+
+	def mask_email(match: re.Match[str]) -> str:
+		local_part = match.group(0).split("@", 1)[0].lower()
+		if local_part in _VCS_REMOTE_LOCAL_PARTS:
+			return match.group(0)
+		return _REDACTED
+
+	return _CN_MOBILE.sub(_REDACTED, _EMAIL_ADDRESS.sub(mask_email, text))
 
 
 def _is_error_code_metadata(value: Any, path: SchemaPath = ()) -> bool:
@@ -255,7 +366,13 @@ def redact_sensitive_text(message: str) -> str:
 	redacted = _URL_TOKEN_USERINFO.sub(_redact_token_userinfo, redacted)
 	for pattern in _SENSITIVE_TEXT_PATTERNS:
 		redacted = pattern.sub(r"\g<key>\g<quote>\g<sep>[REDACTED]", redacted)
-	return _redact_cli_secret_arguments(redacted)
+	# PII 兜底放在凭据规则之后：``xxx@host`` 若已作为 URL userinfo 口令被遮蔽，
+	# 这里看到的是 ``[REDACTED]``，不会把遮蔽结果再当邮箱重遮。之后再做命令行
+	# 凭据参数脱敏，覆盖 ``--token`` 这类裸空格形态。
+	redacted = _redact_personal_data(redacted)
+	redacted = _redact_cli_secret_arguments(redacted)
+	# 已知密钥形态（JWT / OpenAI / GitHub 等）放最后兜底，覆盖前两步遗留的裸密钥。
+	return _redact_known_secrets(redacted)
 
 
 #: ``json.dumps`` 对整数做十进制转换时受 ``sys.get_int_max_str_digits()`` 限制

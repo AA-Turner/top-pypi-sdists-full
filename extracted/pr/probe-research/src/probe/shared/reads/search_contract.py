@@ -252,8 +252,8 @@ class BrowseMode(StrEnum):
     `runs` (flat, newest first), `workspaces`, `notes` (the notes catalog),
     `files` (Shared, or one workspace's), the data catalog's `datasets`,
     `checkpoints` and `sources`, a workspace's `branches`, the team's
-    `people` (with user ids), agent `sessions` (newest first), or `decisions`
-    (oldest first)."""
+    `people` (with user ids), agent `sessions` (newest first), `decisions`
+    (oldest first), or project `plans` (last saved first)."""
 
     PROJECTS = "projects"
     RUNS = "runs"
@@ -272,6 +272,8 @@ class BrowseMode(StrEnum):
     SESSIONS = "sessions"
     #: The team's decisions, oldest first (`GET /v1/decisions`; decisions reads).
     DECISIONS = "decisions"
+    #: Each project's plan, last saved first (`GET /v1/plans`).
+    PLANS = "plans"
 
 
 #: The browse modes that list work people made, so take `owner`, `since`, `until` and `order="recent"`

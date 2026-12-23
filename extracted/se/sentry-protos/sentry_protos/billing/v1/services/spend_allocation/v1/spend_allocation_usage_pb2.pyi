@@ -39,3 +39,29 @@ class SpendAllocationUsage(google.protobuf.message.Message):
     def ClearField(self, field_name: typing.Literal["allocated", b"allocated", "line_item_uid", b"line_item_uid", "project_id", b"project_id", "used", b"used"]) -> None: ...
 
 global___SpendAllocationUsage = SpendAllocationUsage
+
+@typing.final
+class UnallocatedUsage(google.protobuf.message.Message):
+    """How much of a line item's usage no project allocation covered, which the line
+    item's unallocated reserved volume supplies first.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    LINE_ITEM_UID_FIELD_NUMBER: builtins.int
+    USED_FIELD_NUMBER: builtins.int
+    line_item_uid: builtins.str
+    used: builtins.int
+    """Units used this period by projects without an allocation of the line item,
+    plus each allocated project's usage past its allocation, in the line item's
+    units.
+    """
+    def __init__(
+        self,
+        *,
+        line_item_uid: builtins.str = ...,
+        used: builtins.int = ...,
+    ) -> None: ...
+    def ClearField(self, field_name: typing.Literal["line_item_uid", b"line_item_uid", "used", b"used"]) -> None: ...
+
+global___UnallocatedUsage = UnallocatedUsage

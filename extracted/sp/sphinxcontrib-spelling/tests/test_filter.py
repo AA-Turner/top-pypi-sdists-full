@@ -149,12 +149,6 @@ def test_importable_module_with_system_exit(tmpdir):
     assert "mytestmodule" in f.found_modules
 
 
-def test_pypi_filter_factory():
-    f = filters.PyPIFilterFactory()
-    assert "sphinxcontrib-spelling" in f.words
-    assert "setuptools" in f.words
-
-
 def test_version_filter_factory():
     factory = filters.VersionFilterFactory(
         version="10.0.1.dev100",
@@ -171,3 +165,10 @@ def test_version_filter_factory_empty():
     f = factory(None)
     assert f.word_set == set()
     assert not f._skip("dev")
+
+
+def test_repeated_contractions():
+    tokenizer = filters.ContractionFilter(get_tokenizer("en_US", []))
+    words = [word for word, _ in tokenizer("can't can't")]
+    assert words == ["can", "not", "can", "not"]
+    assert [word for word, _ in tokenizer("can't")] == ["can", "not"]

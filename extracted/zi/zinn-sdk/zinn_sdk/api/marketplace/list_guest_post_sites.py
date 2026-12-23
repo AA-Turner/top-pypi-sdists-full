@@ -19,6 +19,12 @@ def _get_kwargs(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ListGuestPostSitesSort | Unset = ListGuestPostSitesSort.DR,
     page: int | Unset = 1,
     per_page: ListGuestPostSitesPerPage | Unset = ListGuestPostSitesPerPage.VALUE_24,
@@ -35,6 +41,18 @@ def _get_kwargs(
     params["max_price_minor"] = max_price_minor
 
     params["link_type"] = link_type
+
+    params["niche"] = niche
+
+    params["min_traffic"] = min_traffic
+
+    params["min_da"] = min_da
+
+    params["min_tf"] = min_tf
+
+    params["min_cf"] = min_cf
+
+    params["max_spam"] = max_spam
 
     json_sort: str | Unset = UNSET
     if not isinstance(sort, Unset):
@@ -99,6 +117,12 @@ def sync_detailed(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ListGuestPostSitesSort | Unset = ListGuestPostSitesSort.DR,
     page: int | Unset = 1,
     per_page: ListGuestPostSitesPerPage | Unset = ListGuestPostSitesPerPage.VALUE_24,
@@ -119,6 +143,12 @@ def sync_detailed(
         min_dr (int | Unset):
         max_price_minor (int | Unset):
         link_type (str | Unset):
+        niche (str | Unset):
+        min_traffic (int | Unset):
+        min_da (int | Unset):
+        min_tf (int | Unset):
+        min_cf (int | Unset):
+        max_spam (int | Unset):
         sort (ListGuestPostSitesSort | Unset):  Default: ListGuestPostSitesSort.DR.
         page (int | Unset):  Default: 1.
         per_page (ListGuestPostSitesPerPage | Unset):  Default:
@@ -138,6 +168,12 @@ def sync_detailed(
         min_dr=min_dr,
         max_price_minor=max_price_minor,
         link_type=link_type,
+        niche=niche,
+        min_traffic=min_traffic,
+        min_da=min_da,
+        min_tf=min_tf,
+        min_cf=min_cf,
+        max_spam=max_spam,
         sort=sort,
         page=page,
         per_page=per_page,
@@ -158,6 +194,12 @@ def sync(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ListGuestPostSitesSort | Unset = ListGuestPostSitesSort.DR,
     page: int | Unset = 1,
     per_page: ListGuestPostSitesPerPage | Unset = ListGuestPostSitesPerPage.VALUE_24,
@@ -178,6 +220,12 @@ def sync(
         min_dr (int | Unset):
         max_price_minor (int | Unset):
         link_type (str | Unset):
+        niche (str | Unset):
+        min_traffic (int | Unset):
+        min_da (int | Unset):
+        min_tf (int | Unset):
+        min_cf (int | Unset):
+        max_spam (int | Unset):
         sort (ListGuestPostSitesSort | Unset):  Default: ListGuestPostSitesSort.DR.
         page (int | Unset):  Default: 1.
         per_page (ListGuestPostSitesPerPage | Unset):  Default:
@@ -198,6 +246,12 @@ def sync(
         min_dr=min_dr,
         max_price_minor=max_price_minor,
         link_type=link_type,
+        niche=niche,
+        min_traffic=min_traffic,
+        min_da=min_da,
+        min_tf=min_tf,
+        min_cf=min_cf,
+        max_spam=max_spam,
         sort=sort,
         page=page,
         per_page=per_page,
@@ -212,6 +266,12 @@ async def asyncio_detailed(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ListGuestPostSitesSort | Unset = ListGuestPostSitesSort.DR,
     page: int | Unset = 1,
     per_page: ListGuestPostSitesPerPage | Unset = ListGuestPostSitesPerPage.VALUE_24,
@@ -232,6 +292,12 @@ async def asyncio_detailed(
         min_dr (int | Unset):
         max_price_minor (int | Unset):
         link_type (str | Unset):
+        niche (str | Unset):
+        min_traffic (int | Unset):
+        min_da (int | Unset):
+        min_tf (int | Unset):
+        min_cf (int | Unset):
+        max_spam (int | Unset):
         sort (ListGuestPostSitesSort | Unset):  Default: ListGuestPostSitesSort.DR.
         page (int | Unset):  Default: 1.
         per_page (ListGuestPostSitesPerPage | Unset):  Default:
@@ -251,6 +317,12 @@ async def asyncio_detailed(
         min_dr=min_dr,
         max_price_minor=max_price_minor,
         link_type=link_type,
+        niche=niche,
+        min_traffic=min_traffic,
+        min_da=min_da,
+        min_tf=min_tf,
+        min_cf=min_cf,
+        max_spam=max_spam,
         sort=sort,
         page=page,
         per_page=per_page,
@@ -269,6 +341,12 @@ async def asyncio(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ListGuestPostSitesSort | Unset = ListGuestPostSitesSort.DR,
     page: int | Unset = 1,
     per_page: ListGuestPostSitesPerPage | Unset = ListGuestPostSitesPerPage.VALUE_24,
@@ -289,6 +367,12 @@ async def asyncio(
         min_dr (int | Unset):
         max_price_minor (int | Unset):
         link_type (str | Unset):
+        niche (str | Unset):
+        min_traffic (int | Unset):
+        min_da (int | Unset):
+        min_tf (int | Unset):
+        min_cf (int | Unset):
+        max_spam (int | Unset):
         sort (ListGuestPostSitesSort | Unset):  Default: ListGuestPostSitesSort.DR.
         page (int | Unset):  Default: 1.
         per_page (ListGuestPostSitesPerPage | Unset):  Default:
@@ -310,6 +394,12 @@ async def asyncio(
             min_dr=min_dr,
             max_price_minor=max_price_minor,
             link_type=link_type,
+            niche=niche,
+            min_traffic=min_traffic,
+            min_da=min_da,
+            min_tf=min_tf,
+            min_cf=min_cf,
+            max_spam=max_spam,
             sort=sort,
             page=page,
             per_page=per_page,

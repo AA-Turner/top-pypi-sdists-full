@@ -572,6 +572,11 @@ def _report_schema(
     if config.store_schema:
         try:
             _store_schema(pipeline, output, schema, completed_load_id)
+            # the pipeline restores the schema from the dataset of the models
+            pipeline.schema_dataset_names = {
+                **(pipeline.schema_dataset_names or {}),
+                schema.name: output.physical_name,
+            }
         except Exception as exc:  # ie. no right to create tables in the dataset
             logger.warning(
                 f"Could not store the dlt schema in dataset `{output.physical_name}`: {exc}"

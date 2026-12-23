@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tracebloc
-Version: 7.1.20
+Version: 7.1.22
 Summary: Build AI with anyone. On data that can't move. SDK for the tracebloc collaborative AI workspace.
 Author-email: tracebloc <lukas@tracebloc.io>
 License-Expression: MIT
@@ -70,7 +70,7 @@ Requires-Dist: torchao==0.17.0; extra == "training"
 Requires-Dist: scikit-learn==1.9.1; extra == "training"
 Requires-Dist: interpret-core==0.6.10; extra == "training"
 Requires-Dist: catboost==1.2.10; extra == "training"
-Requires-Dist: lightgbm==4.6.0; extra == "training"
+Requires-Dist: lightgbm==4.7.0; extra == "training"
 Requires-Dist: xgboost-cpu==3.2.0; sys_platform == "linux" and extra == "training"
 Requires-Dist: xgboost==3.2.0; sys_platform != "linux" and extra == "training"
 Requires-Dist: lifelines==0.30.3; extra == "training"

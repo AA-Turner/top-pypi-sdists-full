@@ -1,5 +1,5 @@
-"""The streaming reductions of the numpy implementation: one number per group,
-without the values in any particular order."""
+"""The reductions of the numpy implementation: one number per group, computed in
+one pass over the values, without sorting them."""
 
 from typing import Any, cast
 
@@ -7,17 +7,52 @@ import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.dtypes import (
+    has_wide_longdouble,
     is_complex_input,
     maxval,
-    minimum_dtype,
-    minimum_dtype_scalar,
     minval,
-    object_nan_mask,
+    scalar_dtype,
 )
 from numpy_groupies.fills import check_boolean
-from numpy_groupies.functions import nan
 from numpy_groupies.typing import AFillScalar, AResult, AScalar
-from numpy_groupies.validation import is_scalar_input, is_string_dtype
+from numpy_groupies.validation import EXACT_FLOAT64_INTEGER_LIMIT, is_scalar_input, is_string_dtype
+
+
+def fold_at(
+    ufunc: np.ufunc, ret: npt.NDArray[np.generic], group_idx: npt.NDArray[np.integer], a: npt.NDArray[Any] | AScalar
+) -> None:
+    """``ufunc.at(ret, group_idx, a)``, with ``a`` cast once to the dtype of ``ret`` where that holds every
+    value (``ufunc.at`` is much faster for values already in that dtype). A scalar is folded as it is.
+    """
+    values_dtype = getattr(a, "dtype", None)
+    if values_dtype is not None and np.can_cast(values_dtype, ret.dtype):
+        a = cast("npt.NDArray[Any]", a).astype(ret.dtype, copy=False)
+    ufunc.at(ret, group_idx, a)
+
+
+def sum_real_groups(
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, dtype: npt.DTypeLike | None = None
+) -> npt.NDArray[np.floating]:
+    """The sum of the real values of every group, by ``np.bincount``; its weights are float64, so
+    longdouble values or a longdouble result asked for in ``dtype`` are summed in longdouble."""
+    if has_wide_longdouble(a.dtype, dtype):
+        ret = np.zeros(size, dtype=np.longdouble)
+        np.add.at(ret, group_idx, a.astype(np.longdouble, copy=False))
+        return ret
+    return cast(
+        "npt.NDArray[np.floating]", np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", a), minlength=size)
+    )
+
+
+def sum_complex_groups(
+    group_idx: npt.NDArray[np.integer], a: npt.NDArray[np.number], size: int, dtype: npt.DTypeLike | None
+) -> npt.NDArray[np.inexact]:
+    """The sum of the complex values of every group, in ``dtype``: ``np.bincount``
+    takes no complex weights, so the real and imaginary parts are summed apart."""
+    ret = np.empty(size, dtype=dtype)
+    ret.real = sum_real_groups(group_idx, a.real, size, dtype)
+    ret.imag = sum_real_groups(group_idx, a.imag, size, dtype)
+    return ret
 
 
 def sum_op(
@@ -27,7 +62,8 @@ def sum_op(
     fill_value: AScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.number]:
-    dtype = minimum_dtype_scalar(fill_value, dtype, a)
+    # the dtype holds the fill (``dtypes.widen_for_fill``)
+    dtype = scalar_dtype(a) if dtype is None else np.dtype(dtype)
 
     if is_scalar_input(a):
         ret = np.bincount(group_idx, minlength=size).astype(dtype, copy=False)
@@ -39,24 +75,17 @@ def sum_op(
             # the kind test above established an integer dtype
             limits = np.iinfo(cast("np.dtype[np.integer]", a.dtype))
             bound = max(abs(int(limits.min)), int(limits.max))
-            if a.size * bound > 2**53:
+            if a.size * bound > EXACT_FLOAT64_INTEGER_LIMIT:
                 bound = max(abs(int(a.min(initial=0))), abs(int(a.max(initial=0))))
-                exact_integer = a.size * bound > 2**53
+                exact_integer = a.size * bound > EXACT_FLOAT64_INTEGER_LIMIT
         if is_complex_input(a):
-            ret = np.empty(size, dtype=dtype)
-            ret.real = np.bincount(group_idx, weights=a.real, minlength=size)
-            ret.imag = np.bincount(group_idx, weights=a.imag, minlength=size)
+            ret = sum_complex_groups(group_idx, a, size, dtype)
         elif exact_integer:
-            # bincount converts weights to float64 - keep integer accumulation
-            # while the partial sums are not exactly representable there
+            # bincount sums in float64: integer sums beyond 2**53 accumulate in the integer dtype
             ret = np.zeros(size, dtype=dtype)
             np.add.at(ret, group_idx, a.astype(dtype, copy=False))
         else:
-            # integer input, per the kind test above; the stubs want the union
-            # of all bincount-legal dtypes
-            ret = np.bincount(group_idx, weights=cast("npt.NDArray[np.integer]", a), minlength=size).astype(
-                dtype, copy=False
-            )
+            ret = sum_real_groups(group_idx, a, size, dtype).astype(dtype, copy=False)
 
     if fill_value != 0:
         fill_untouched(group_idx, ret, fill_value)
@@ -70,11 +99,11 @@ def prod_op(
     fill_value: AScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.number]:
-    dtype = minimum_dtype_scalar(fill_value, dtype, a)
+    dtype = scalar_dtype(a) if dtype is None else np.dtype(dtype)
     ret = np.full(size, fill_value, dtype=dtype)
     if fill_value != 1:
         ret[group_idx] = 1  # product starts from 1
-    np.multiply.at(ret, group_idx, a)
+    fold_at(np.multiply, ret, group_idx, a)
     return ret
 
 
@@ -85,13 +114,11 @@ def len_op(
     fill_value: AScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.int64]:
-    # sum_op folds a scalar column of ones into its ndim-0 branch; the count of
-    # them is as wide as a pointer, not as wide as the ones summed here (whose
-    # own dtype would be the C long of the python integer 1)
-    return cast(
-        "npt.NDArray[np.int64]",
-        sum_op(group_idx, cast("npt.NDArray[np.number]", 1), size, fill_value, dtype=dtype or np.intp),
-    )
+    # the count is as wide as a pointer
+    ret = np.bincount(group_idx, minlength=size).astype(dtype or np.intp, copy=False)
+    if fill_value != 0:
+        fill_untouched(group_idx, ret, fill_value)
+    return ret
 
 
 def last_op(
@@ -101,10 +128,9 @@ def last_op(
     fill_value: AFillScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> AResult:
-    dtype = minimum_dtype(fill_value, dtype or a.dtype)
+    dtype = a.dtype if dtype is None else np.dtype(dtype)
     ret = np.full(size, fill_value, dtype=dtype)
-    # repeated indexing leaves behind the last value (numpy tutorial,
-    # wiki.scipy.org)
+    # repeated indexing leaves the last value
     ret[group_idx] = a
     return ret
 
@@ -116,7 +142,7 @@ def first_op(
     fill_value: AFillScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> AResult:
-    dtype = minimum_dtype(fill_value, dtype or a.dtype)
+    dtype = a.dtype if dtype is None else np.dtype(dtype)
     ret = np.full(size, fill_value, dtype=dtype)
     ret[group_idx[::-1]] = a[::-1]  # same trick as last_op, but in reverse
     return ret
@@ -148,10 +174,8 @@ def any_op(
     ret = np.full(size, fill_value, dtype=bool)
     if fill_value:
         ret[group_idx] = False
-    # convert to bool explicitly - ndarray.compress on a float mask is slow
     mask = np.asarray(a, dtype=bool)
-    # numpy quirk: compress wins for sparse masks, fancy indexing for dense
-    # ones (up to ~3x either way) - pick by mask density
+    # compress is faster for sparse masks, fancy indexing for dense ones (up to ~3x)
     if np.count_nonzero(mask) < mask.size / 2:
         ret[group_idx.compress(mask)] = True
     else:
@@ -159,33 +183,21 @@ def any_op(
     return ret
 
 
-def object_extreme(
-    group_idx: npt.NDArray[np.integer],
-    a: npt.NDArray[Any],
-    size: int,
-    fill_value: AFillScalar,
-    is_min: bool,
-) -> npt.NDArray[Any]:
-    """The extreme of every group of an object column.
-
-    The values of an object column are ordered the way python orders them,
-    and a nan of the group wins over its other values, like numpy's min and
-    max do.  The nan is not compared with the other values - numpy's object
-    loop raises for a text and a nan - it is placed over the group instead.
+def pack_string_words(a: npt.NDArray[np.str_]) -> npt.NDArray[np.unsignedinteger]:
+    """The strings of ``a`` as rows of 64-bit words that order as the strings do: the code points in the
+    narrowest big-endian width that holds the largest of them, several to a word, padded with nuls as numpy
+    pads a shorter string.  The strings are in native byte order, as the input casts them
+    (``inputs.resolve_value_column``).
     """
-    ret = np.full(size, fill_value, dtype=object)
-    nans = object_nan_mask(a)
-    keep = ~nans
-    groups = group_idx[keep]
-    values = a[keep]
-    if values.size:
-        # the first value of every group is the seed, the others are folded in
-        ret[groups[::-1]] = values[::-1]
-        op = np.minimum if is_min else np.maximum
-        op.at(ret, groups, values)
-    if nans.any():
-        ret[np.unique(group_idx[nans])] = nan
-    return ret
+    n_chars = a.dtype.itemsize // 4
+    codes = np.ascontiguousarray(a).view(np.uint32).reshape(a.size, n_chars)
+    largest = int(codes.max(initial=0))
+    width = 1 if largest < 1 << 8 else 2 if largest < 1 << 16 else 4
+    chars_per_word = 8 // width
+    n_words = -(-n_chars // chars_per_word)
+    padded = np.zeros((a.size, n_words * chars_per_word), dtype=f">u{width}")
+    padded[:, :n_chars] = codes
+    return padded.view(">u8")
 
 
 def string_extreme(
@@ -195,20 +207,48 @@ def string_extreme(
     fill_value: AFillScalar,
     is_min: bool,
 ) -> npt.NDArray[np.str_]:
-    """The first or the last string of every group, in the order of the strings.
-
-    numpy has no minimum of two strings to reduce with, so the values are
-    ordered inside their groups and the ends of the groups are the answer.
+    """The smallest (or largest) string of every group: numpy has no minimum of strings, so the extreme
+    word of every group is folded word by word, over the rows still tied with it (``pack_string_words``).
     """
-    order = np.lexsort((a, group_idx))
-    groups = group_idx[order]
-    is_start = np.empty(groups.size, dtype=bool)
-    is_start[:1] = True
-    is_start[1:] = groups[1:] != groups[:-1]
-    starts = np.flatnonzero(is_start)
-    picked = starts if is_min else np.append(starts[1:], groups.size) - 1
     ret = np.full(size, fill_value, dtype=a.dtype)
-    ret[groups[picked]] = a[order[picked]]
+    words = pack_string_words(a)
+    ufunc, seed = (np.minimum, np.iinfo(np.uint64).max) if is_min else (np.maximum, 0)
+    extreme = np.empty(size, dtype=np.uint64)
+    # (None: every row is still tied, and the first word is read as a column, without a gather)
+    rows: npt.NDArray[np.intp] | None = None
+    groups = group_idx
+    for column in range(words.shape[1]):
+        word = (words[:, column] if rows is None else words[rows, column]).astype(np.uint64)
+        extreme[groups] = seed
+        ufunc.at(extreme, groups, word)
+        is_tied = word == extreme[groups]
+        rows = np.flatnonzero(is_tied) if rows is None else rows[is_tied]
+        groups = groups[is_tied]
+    # the rows still tied for a group hold the same string
+    ret[groups] = a if rows is None else a[rows]
+    return ret
+
+
+def _extreme_op(
+    group_idx: npt.NDArray[np.integer],
+    a: AResult,
+    size: int,
+    fill_value: AFillScalar,
+    dtype: npt.DTypeLike | None,
+    is_min: bool,
+) -> AResult:
+    """The smallest (or largest) value of every group."""
+    if is_string_dtype(a.dtype):
+        return string_extreme(group_idx, cast("Any", a), size, fill_value, is_min=is_min)
+    dtype = a.dtype if dtype is None else np.dtype(dtype)
+    # the minimum starts from the largest value, the maximum from the smallest
+    seed = maxval(dtype) if is_min else minval(dtype)
+    with np.errstate(invalid="ignore"):
+        ret = np.full(size, fill_value, dtype=dtype)
+    if fill_value != seed:
+        ret[group_idx] = seed
+    with np.errstate(invalid="ignore"):
+        fold_at(np.minimum if is_min else np.maximum, ret, group_idx, a)
     return ret
 
 
@@ -219,22 +259,7 @@ def min_op(
     fill_value: AFillScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> AResult:
-    if is_string_dtype(a.dtype):
-        return string_extreme(group_idx, cast(Any, a), size, fill_value, is_min=True)
-    dtype = minimum_dtype(fill_value, dtype or a.dtype)
-    if a.dtype.kind == "O":
-        # the values of an object column have no dtype of their own: the seed
-        # of the reduction would be a finfo of a dtype that is not there
-        ret = object_extreme(group_idx, a, size, fill_value, is_min=True)
-        return cast(AResult, ret if dtype.kind == "O" else ret.astype(dtype))
-    dmax = maxval(fill_value, dtype)
-    with np.errstate(invalid="ignore"):
-        ret = np.full(size, fill_value, dtype=dtype)
-    if fill_value != dmax:
-        ret[group_idx] = dmax  # min starts from maximum
-    with np.errstate(invalid="ignore"):
-        np.minimum.at(ret, group_idx, a)
-    return ret
+    return _extreme_op(group_idx, a, size, fill_value, dtype, is_min=True)
 
 
 def max_op(
@@ -244,22 +269,7 @@ def max_op(
     fill_value: AFillScalar,
     dtype: npt.DTypeLike | None = None,
 ) -> AResult:
-    if is_string_dtype(a.dtype):
-        return string_extreme(group_idx, cast(Any, a), size, fill_value, is_min=False)
-    dtype = minimum_dtype(fill_value, dtype or a.dtype)
-    if a.dtype.kind == "O":
-        # the values of an object column have no dtype of their own: the seed
-        # of the reduction would be a finfo of a dtype that is not there
-        ret = object_extreme(group_idx, a, size, fill_value, is_min=False)
-        return cast(AResult, ret if dtype.kind == "O" else ret.astype(dtype))
-    dmin = minval(fill_value, dtype)
-    with np.errstate(invalid="ignore"):
-        ret = np.full(size, fill_value, dtype=dtype)
-    if fill_value != dmin:
-        ret[group_idx] = dmin  # max starts from minimum
-    with np.errstate(invalid="ignore"):
-        np.maximum.at(ret, group_idx, a)
-    return ret
+    return _extreme_op(group_idx, a, size, fill_value, dtype, is_min=False)
 
 
 def allnan_op(
@@ -291,36 +301,48 @@ def sumofsquares_op(
 ) -> npt.NDArray[np.floating]:
     if np.issubdtype(a.dtype, np.integer):
         a = a.astype(dtype, copy=False)
-    if is_complex_input(a):
-        # the squared magnitude |a|^2 - a real result like np.var, not the
-        # complex a*a; a square is real, so bincount takes it as weight
-        sq = a.real**2
-        sq += a.imag**2
+    ret: npt.NDArray[np.number]
+    if has_wide_longdouble(a.dtype, dtype):
+        sq = np.square(a.real, dtype=np.longdouble)
+        if is_complex_input(a):
+            sq += np.square(a.imag, dtype=np.longdouble)
+        ret = sum_real_groups(group_idx, sq, size)
+    elif is_complex_input(a):
+        # the squared magnitude |a|^2, real like np.var
+        # Widen both components before squaring, without dropping the imaginary part.
+        wide = a.dtype.type is np.complex64 and np.dtype(dtype).type in (np.float64, np.complex128)
+        sq = np.square(a.real, dtype=np.float64 if wide else None)
+        sq += np.square(a.imag, dtype=np.float64 if wide else None)
         ret = np.bincount(group_idx, weights=sq, minlength=size)
     elif np.dtype(dtype).kind in "iu":
-        # the squares accumulate in the integral dtype the resolution chose -
-        # the float64 weights of bincount would round and wrap on the way back
+        # integer squares accumulate in the integer dtype: float64 weights would round
         ret = np.zeros(size, dtype=np.dtype(dtype))
         np.add.at(ret, group_idx, a.astype(np.dtype(dtype)) ** 2)
+    elif a.dtype.kind == "f" and (
+        a.dtype.itemsize < np.dtype(dtype).itemsize <= np.dtype(np.float64).itemsize
+        or (a.dtype.itemsize < np.dtype(np.float64).itemsize and np.dtype(dtype).type is np.complex128)
+    ):
+        # the square of a narrower float rounds, overflows or underflows in its
+        # own dtype - the wider dtype is computed in from the start (the
+        # weights of bincount are float64, which holds a float32 result too)
+        ret = np.bincount(group_idx, weights=np.square(a, dtype=np.float64), minlength=size)
     else:
-        # the square of the values, in the dtype of the input itself
         sq = a * a
         ret = np.bincount(group_idx, weights=cast("npt.NDArray[np.floating]", sq), minlength=size)
+    result = ret.astype(dtype, copy=False)
     if fill_value != 0:
         counts = np.bincount(group_idx, minlength=size)
-        ret[counts == 0] = fill_value
-    return ret.astype(dtype, copy=False)
+        result[counts == 0] = fill_value
+    return result
 
 
 def fill_untouched(idx: npt.NDArray[np.integer], ret: npt.NDArray[np.generic], fill_value: AScalar) -> None:
-    """any elements of ret not indexed by idx are set to fill_value."""
+    """Set the elements of ``ret`` no index of ``idx`` names to ``fill_value``."""
     untouched = np.ones_like(ret, dtype=bool)
     untouched[idx] = False
     ret[untouched] = fill_value
 
 
-# the operations of the module by the name of their function: the table the
-# backend is put together from
 OPS = {
     "sum": sum_op,
     "prod": prod_op,

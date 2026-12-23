@@ -37,6 +37,11 @@ class ModelRegistry:
         return cls._models.copy()
 
     @classmethod
+    def all_aliases(cls) -> Dict[str, str]:
+        """Get all registered legacy-name aliases (alias -> model name)"""
+        return cls._aliases.copy()
+
+    @classmethod
     def clear(cls) -> None:
         """Clear registry (for testing)"""
         cls._models.clear()
@@ -190,30 +195,49 @@ gpt_4o_mini_tts = AudioModel(
     name="gpt-4o-mini-tts", base_provider="OpenAI", best_provider="OpenAIFM"
 )
 
-# o1
-o1 = Model(
-    name="o1", base_provider="OpenAI", best_provider=IterListProvider(["OpenaiAccount"])
-)
-
-o1_mini = Model(name="o1-mini", base_provider="OpenAI", best_provider="OpenaiAccount")
-
-# o3
-o3_mini = Model(name="o3-mini", base_provider="OpenAI", best_provider="OpenaiChat")
-
-o3_mini_high = Model(
-    name="o3-mini-high", base_provider="OpenAI", best_provider="OpenaiAccount"
-)
-
-# o4
-o4_mini = Model(
-    name="o4-mini",
+# GPT-6 (verified live in the DuckDuckGo and Pollinations catalogs,
+# 2026-12-16/17).  OpenAI shut gpt-5/o3 (and mini/nano/pro) down on
+# 2026-12-11 with gpt-6.2-sol / gpt-6.1-terra / gpt-6-luna as the
+# named replacements, and o1/o1-mini/o3-mini/o4-mini on 2026-10-23.
+# The registry entries therefore carry the replacement names and the
+# dead names stay registered as aliases so legacy configs keep
+# resolving (the Gemini 2.5 relabel pattern below).  Web providers
+# whose replacement slug/mode is unverified alias the dead names to
+# their own default routing instead; see their model_aliases.
+# Sol/Terra are Plus/Pro-only on Duck.ai and paid on Pollinations,
+# so their best provider is the auth-gated GitHub Copilot catalog
+# that lists them; Luna is Duck.ai's anonymous default.
+gpt_6_2_sol = VisionModel(
+    name="gpt-6.2-sol",
     base_provider="OpenAI",
-    best_provider=IterListProvider(["OpenaiChat", "Surfsense"]),
+    best_provider=IterListProvider(["GithubCopilot"]),
+)
+gpt_6_1_terra = VisionModel(
+    name="gpt-6.1-terra",
+    base_provider="OpenAI",
+    best_provider=IterListProvider(["GithubCopilot"]),
+)
+gpt_6_luna = VisionModel(
+    name="gpt-6-luna",
+    base_provider="OpenAI",
+    best_provider=IterListProvider(["DuckDuckGo"]),
+)
+ModelRegistry.register(
+    gpt_6_2_sol,
+    aliases=["gpt-5", "gpt-5-pro", "o3", "o3-pro", "o1", "o3-mini", "o3-mini-high"],
+)
+ModelRegistry.register(gpt_6_1_terra, aliases=["gpt-5-mini"])
+ModelRegistry.register(
+    gpt_6_luna, aliases=["gpt-5-nano", "o1-mini", "o4-mini", "o4-mini-high"]
 )
 
-o4_mini_high = Model(
-    name="o4-mini-high", base_provider="OpenAI", best_provider="OpenaiChat"
-)
+# Legacy variable names point at the replacement models.
+o1 = gpt_6_2_sol
+o1_mini = gpt_6_luna
+o3_mini = gpt_6_2_sol
+o3_mini_high = gpt_6_2_sol
+o4_mini = gpt_6_luna
+o4_mini_high = gpt_6_luna
 
 # gpt-4.1
 gpt_4_1 = Model(
@@ -367,17 +391,21 @@ phi_3_5_mini = Model(name="phi-3.5-mini", base_provider="Microsoft", best_provid
 
 ### Google DeepMind ###
 
-gemini_2_5_flash = Model(
-    name="gemini-2.5-flash",
-    base_provider="Google",
-    best_provider=IterListProvider(["Gemini", "GeminiPro", "GeminiCLI"]),
-)
-
-gemini_2_5_pro = Model(
-    name="gemini-2.5-pro",
-    base_provider="Google",
-    best_provider=IterListProvider(["Gemini", "GeminiPro", "GeminiCLI"]),
-)
+# Since 2026-12-01 the Gemini API reroutes gemini-2.5-pro to
+# gemini-3.8-flash and gemini-2.5-flash to gemini-3.5-flash-lite, and
+# the live backup catalog (probed 2026-12-16) lists the replacements
+# with no gemini-2.5 model.  The registry entries are therefore
+# relabelled to the replacement names; the legacy names stay
+# registered as aliases below so they keep resolving.  This is a
+# Gemini API change only: the Gemini web provider keeps its own
+# alias targets (gemini-2.5-pro -> gemini-3.1-pro, gemini-2.5-flash
+# -> gemini-3.6-flash) and GeminiCLI keeps its gemini-2.5 fallback
+# models, so neither is relabelled here.  gemini-2.5-flash-lite is
+# not deprecated, has no verified replacement mapping and is left
+# untouched.  GeminiCLI is not a best_provider for the replacements:
+# its catalog is account-gated and gemini-3.8-flash /
+# gemini-3.5-flash-lite are not verified there; the explicit
+# GeminiCLI:gemini-2.5-pro route is unaffected.
 
 gemini_3_pro_preview = Model(
     name="gemini-3-pro-preview", base_provider="Google", best_provider="GeminiCLI"
@@ -400,7 +428,9 @@ gemini_3_7_flash = Model(
 )
 
 gemini_3_8_flash = Model(
-    name="gemini-3.8-flash", base_provider="Google", best_provider="Gemini"
+    name="gemini-3.8-flash",
+    base_provider="Google",
+    best_provider=IterListProvider(["Gemini", "GeminiPro"]),
 )
 
 gemini_3_8_pro = Model(
@@ -408,8 +438,16 @@ gemini_3_8_pro = Model(
 )
 
 gemini_3_5_flash_lite = Model(
-    name="gemini-3.5-flash-lite", base_provider="Google", best_provider="Gemini"
+    name="gemini-3.5-flash-lite",
+    base_provider="Google",
+    best_provider=IterListProvider(["Gemini", "GeminiPro"]),
 )
+
+# Legacy Gemini 2.5 names resolve to their verified replacements.
+gemini_2_5_pro = gemini_3_8_flash
+gemini_2_5_flash = gemini_3_5_flash_lite
+ModelRegistry.register(gemini_3_8_flash, aliases=["gemini-2.5-pro"])
+ModelRegistry.register(gemini_3_5_flash_lite, aliases=["gemini-2.5-flash"])
 
 gemini_3_5_flash = Model(
     name="gemini-3.5-flash", base_provider="Google", best_provider="Gemini"
@@ -610,6 +648,11 @@ class ModelUtils:
     def get_model(cls, name: str) -> Optional[Model]:
         """Get model by name or alias"""
         model = ModelRegistry.get(name)
+        # Unknown gemini-* names get an explicit fallback order --
+        # Gemini web first, then the Gemini API, then GeminiCLI.
+        # This is a request-time fallback for a name the user asked
+        # for, not a catalog claim: it does not add the name to the
+        # generated model_map (see create_model_map()).
         if model is None and isinstance(name, str) and name.startswith("gemini-"):
             model = Model(
                 name=name,

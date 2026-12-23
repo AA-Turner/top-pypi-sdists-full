@@ -1,70 +1,57 @@
 mod utils;
 use std::sync::Arc;
+use std::time::Duration;
 use utils::{
     mock_scrapi::{Endpoint, EndpointStub, Method, MockScrapi, StubData},
     mock_specs_adapter::MockSpecsAdapter,
 };
 
 use statsig_rust::{
-    Statsig, StatsigOptions, StatsigUser,
+    Statsig, StatsigErr, StatsigOptions, StatsigUser,
     networking::{NetworkClient, RequestArgs},
 };
 
 const SDK_KEY: &str = "secret-key";
 
-#[tokio::test]
-async fn test_initialize_without_timeout_can_exceed_three_seconds() {
-    let statsig = Statsig::new(
+fn delayed_sdk(init_timeout_ms: Option<u64>) -> Statsig {
+    Statsig::new(
         SDK_KEY,
         Some(Arc::new(StatsigOptions {
             specs_adapter: Some(Arc::new(MockSpecsAdapter::delayed(
                 "tests/data/eval_proj_dcs.json",
-                3200,
+                3_200,
             ))),
+            init_timeout_ms,
             disable_all_logging: Some(true),
             disable_country_lookup: Some(true),
             ..StatsigOptions::new()
         })),
-    );
-
-    let details = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        statsig.initialize_with_details(),
     )
-    .await
-    .expect("initialization must finish")
-    .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_initialize_without_timeout_can_exceed_three_seconds() {
+    let statsig = delayed_sdk(None);
+    let start = tokio::time::Instant::now();
+    let details = statsig.initialize_with_details().await.unwrap();
+    assert!(start.elapsed() > Duration::from_secs(3));
     assert!(details.init_success, "{details:?}");
     assert!(statsig.is_config_spec_ready());
     statsig.shutdown().await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_initialize_timeout() {
+    let statsig = delayed_sdk(Some(20));
+    let start = tokio::time::Instant::now();
+    let err = statsig.initialize().await.unwrap_err();
+    assert!(matches!(err, StatsigErr::InitializationError(_)), "{err}");
+    assert_eq!(start.elapsed(), Duration::from_millis(20));
+
     let user = StatsigUser::with_user_id("my_user".to_string());
-    let statsig = Statsig::new(
-        SDK_KEY,
-        Some(Arc::new(StatsigOptions {
-            specs_adapter: Some(Arc::new(MockSpecsAdapter::delayed(
-                "tests/data/eval_proj_dcs.json",
-                200,
-            ))),
-            environment: Some("development".to_string()),
-            init_timeout_ms: Some(20),
-            specs_sync_interval_ms: Some(1),
-            output_log_level: Some(statsig_rust::output_logger::LogLevel::Debug),
-            ..StatsigOptions::new()
-        })),
-    );
-
-    let res = statsig.initialize().await;
-    assert!(res.is_err());
-    let err = res.unwrap_err();
-    assert!(err.to_string().contains("Initialization Error"), "{err}");
-
     let result = statsig.get_feature_gate(&user, "public_dev_only");
-
-    assert!(result.details.reason == "Loading:Unrecognized");
+    assert_eq!(result.details.reason, "Loading:Unrecognized");
+    statsig.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -104,9 +91,17 @@ async fn test_default_initial_http_request_can_exceed_three_seconds() {
             ..EndpointStub::with_endpoint(Endpoint::DownloadConfigSpecs)
         })
         .await;
+    mock_scrapi
+        .stub(EndpointStub {
+            method: Method::POST,
+            response: StubData::String("{}".into()),
+            ..EndpointStub::with_endpoint(Endpoint::GetIdLists)
+        })
+        .await;
     let statsig = Statsig::new(
         SDK_KEY,
         Some(Arc::new(StatsigOptions {
+            id_lists_url: Some(mock_scrapi.url_for_endpoint(Endpoint::GetIdLists)),
             specs_url: Some(mock_scrapi.url_for_endpoint(Endpoint::DownloadConfigSpecs)),
             disable_all_logging: Some(true),
             disable_country_lookup: Some(true),

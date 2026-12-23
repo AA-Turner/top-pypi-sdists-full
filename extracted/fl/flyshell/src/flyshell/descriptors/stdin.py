@@ -1,6 +1,7 @@
 # src/flyshell/descriptors/stdin.py
 
 from flyshell.abstract.base_descriptor import BaseDescriptor
+from flyshell.parsing import get_formatter
 
 from typing import TextIO
 import getpass
@@ -54,13 +55,18 @@ class Stdin(BaseDescriptor):
         text = "".join(chunks)
         return text if size < 0 else text[:size]
 
-    def __call__(self, prompt: str = "", *, secret: bool = False) -> str:
+    def __call__(
+        self, prompt: str = "", *, secret: bool = False, gap: bool = True
+    ) -> str:
         self._ensure_open()
         if self._buffer is not None:
             line = self._buffer.readline()
             if line == "":
                 raise EOFError("EOF when reading from buffered stdin")
             return line.rstrip("\r\n")
-        if secret:
-            return getpass.getpass(prompt)
-        return input(prompt)
+        formatter = get_formatter()
+        prefix = formatter.before_emit("stdin", is_tty=self.isatty()) if gap else ""
+        actual_prompt = f"{prefix}{prompt}"
+        result = getpass.getpass(actual_prompt) if secret else input(actual_prompt)
+        formatter.record_emit("stdin", "\n")
+        return result

@@ -240,7 +240,6 @@ struct Features {
     bool point_cplx_staged = false;
     bool factored_columns = false;    // L1: the twin's grid route (`mw899::Grid`)
     bool height_sheet_recal = false;  // L2: the recalibrated height census
-    bool crossing_table = false;      // L5: the crossing rows from one table
     // B1: bspline's above x above rule on a crossing deck; on by default
     // since 2026-12-08 (momwire#2298, `default_requested`)
     bool crossing_above_rule = false;
@@ -294,9 +293,9 @@ struct Features {
     // a near-interface lever either: bs2's front reads it from the REQUESTED
     // set when it builds the geometry and the basis
     // (`BSplineSeamEngine::build`), as `BSplineSolver` reads its flag at
-    // construction. Its reach is level 1, so it has no EXE_FEATURES row: a
-    // certification build (MW_EXE_CERTIFY=feed_break) requests it on the two
-    // bs2 executables, and the in-process hooks' `features=` do.
+    // construction. Its reach is level 9 (2026-12-21), so its EXE_FEATURES
+    // row requests it on the two bs2 executables under MOMWIRE_X_FEED_BREAK,
+    // and the in-process hooks' `features=` do.
     bool feed_break = false;
 };
 Features &requested_features();
@@ -331,7 +330,6 @@ class FeatureFill {
 
   private:
     Features saved_;
-    bool saved_taken_;
 };
 
 // The requested features with `names` (registry names) added for one run,
@@ -414,25 +412,6 @@ class SheetScope {
   private:
     struct Held;
     std::unique_ptr<Held> held_;
-};
-
-// Whether the running fill has taken L5's crossing table (`_CrossingFill.taken`).
-bool crossing_table_taken();
-
-// The end terms of a crossing block that Python asks for BEFORE the block's
-// main tiles, though this route evaluates them after (see the one use, in
-// `_razor_crossing_core.cpp`): around them, the table counts as taken only if
-// it was before the main tiles (`taken_before`, read then); afterwards it is
-// taken if either the main tiles or the end terms took it.
-class CrossingEndsFirst {
-  public:
-    explicit CrossingEndsFirst(bool taken_before);
-    ~CrossingEndsFirst();
-    CrossingEndsFirst(const CrossingEndsFirst &) = delete;
-    CrossingEndsFirst &operator=(const CrossingEndsFirst &) = delete;
-
-  private:
-    bool after_main_;
 };
 
 // The opt-in feature `crossing_cheb`'s table (`_crossing_cheb_inline.h`): one

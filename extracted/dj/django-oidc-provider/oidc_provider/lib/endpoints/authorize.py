@@ -1,3 +1,5 @@
+import base64
+import json
 import logging
 from datetime import datetime
 from datetime import timedelta
@@ -90,6 +92,26 @@ class AuthorizeEndpoint:
         self.params["code_challenge"] = query_dict.get("code_challenge", "")
         self.params["code_challenge_method"] = query_dict.get("code_challenge_method", "")
 
+    def _use_request_object_response_params(self):
+        """
+        Take response_mode and state from an unverified Request Object, only to return the
+        request_not_supported error. Its values supersede the query ones (OIDC Core 6.1),
+        and errors use the supplied Response Mode and echo the state (OAuth 2.0 Multiple
+        Response Type Encoding Practices). The redirect_uri is still the validated one.
+        """
+        try:
+            payload = self.params["request"].split(".")[1]
+            claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        except Exception:
+            return
+        if not isinstance(claims, dict):
+            return
+
+        if claims.get("response_mode") in ("query", "fragment", "form_post"):
+            self.params["response_mode"] = claims["response_mode"]
+        if isinstance(claims.get("state"), str):
+            self.params["state"] = claims["state"]
+
     def validate_params(self):
         # Client validation.
         try:
@@ -118,6 +140,7 @@ class AuthorizeEndpoint:
 
         # Passing Request Parameters as JWT not supported.
         if self.params["request"]:
+            self._use_request_object_response_params()
             raise AuthorizeError(
                 self.params["redirect_uri"], "request_not_supported", self.grant_type
             )
@@ -169,14 +192,31 @@ class AuthorizeEndpoint:
 
         # PKCE validation of the transformation method.
         if self.params["code_challenge"]:
-            if self.params["code_challenge_method"] not in ["plain", "S256"]:
+            # Defaults to plain when omitted (RFC 7636 4.3).
+            if not self.params["code_challenge_method"]:
+                self.params["code_challenge_method"] = "plain"
+            if settings.get("OIDC_PKCE_PLAIN_ENABLE"):
+                allowed_methods = ["plain", "S256"]
+            else:
+                allowed_methods = ["S256"]
+            if self.params["code_challenge_method"] not in allowed_methods:
                 logger.debug("[Authorize] Invalid code_challenge_method.")
                 raise AuthorizeError(
                     self.params["redirect_uri"],
                     "invalid_request",
                     self.grant_type,
-                    description="code_challenge_method must be plain or S256",
+                    description="code_challenge_method must be {}".format(
+                        " or ".join(allowed_methods)
+                    ),
                 )
+        elif self.grant_type != "implicit" and settings.get("OIDC_PKCE_REQUIRED"):
+            logger.debug("[Authorize] Missing code_challenge.")
+            raise AuthorizeError(
+                self.params["redirect_uri"],
+                "invalid_request",
+                self.grant_type,
+                description="code_challenge required",
+            )
 
     def create_code(self):
         code = create_code(
@@ -247,6 +287,10 @@ class AuthorizeEndpoint:
                     # (OIDC Core 3.3.2.11).
                     if self.grant_type == "hybrid":
                         kwargs["c_hash"] = code.c_hash
+                    # No Access Token is issued, so the scope claims go in the ID Token
+                    # (OIDC Core 5.4).
+                    if self.params["response_type"] == "id_token":
+                        kwargs["include_claims"] = True
                     id_token_dic = create_id_token(**kwargs)
 
                     # Check if response_type must include id_token in the response.

@@ -3,10 +3,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Union
 
 from bitfab.tts_markup import strip_tts_markup
 from bitfab.voice_turn import parse_json, turn_output
@@ -14,6 +14,13 @@ from bitfab.voice_turn import parse_json, turn_output
 HANDOFF_MARKER = "__bitfabLiveKitHandoff"
 TOOL_ERROR_MARKER = "__bitfabLiveKitToolError"
 IMPORT_FORMAT_VERSION = 1
+CallInputs = Callable[[Any], Union[Mapping[str, Any], None]]
+CALL_INPUT_NAMES = (
+    "job_metadata",
+    "replay_userdata",
+    "call_direction",
+    "agent_expectations",
+)
 CALL_DIRECTIONS = ("inbound", "outbound")
 ENDED_BY_CLOSE_REASON = {
     "CR_PARTICIPANT_DISCONNECTED": "user",
@@ -94,6 +101,28 @@ def _report_dict(report: Any) -> Any:
     if callable(to_dict) and not isinstance(report, Mapping):
         return to_dict()
     return report
+
+
+def call_inputs(
+    inputs: CallInputs | None, report: Any, given: Mapping[str, Any]
+) -> dict[str, Any]:
+    if inputs is None:
+        return dict(given)
+    built = inputs(_report_dict(report))
+    if built is None:
+        return dict(given)
+    if not isinstance(built, Mapping):
+        raise ValueError(
+            "inputs must return a dict with any of "
+            f"{', '.join(CALL_INPUT_NAMES)}, or None, not {type(built).__name__}."
+        )
+    unknown = sorted(str(name) for name in built if name not in CALL_INPUT_NAMES)
+    if unknown:
+        raise ValueError(
+            f"inputs returned {', '.join(unknown)}, which import_call does not take "
+            f"per call. It takes {', '.join(CALL_INPUT_NAMES)}."
+        )
+    return {**given, **built}
 
 
 def _chat_items(report: Any) -> list[Mapping[str, Any]]:
@@ -439,6 +468,17 @@ def checked_call_direction(call_direction: str | None) -> str | None:
             f"call_direction must be 'inbound', 'outbound', or None, not {call_direction!r}."
         )
     return call_direction
+
+
+def checked_agent_expectations(agent_expectations: Any) -> str:
+    if agent_expectations is None:
+        return ""
+    if not isinstance(agent_expectations, str):
+        raise ValueError(
+            "agent_expectations must be a string or None, not "
+            f"{type(agent_expectations).__name__}."
+        )
+    return agent_expectations.strip()
 
 
 def job_metadata_text(job_metadata: Any) -> str:

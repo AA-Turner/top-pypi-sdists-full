@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import random
 from abc import abstractmethod
+from collections.abc import AsyncGenerator
 import json
 import re
 from inspect import signature, Parameter, iscoroutinefunction
@@ -10,7 +11,6 @@ import threading
 import typing
 from typing import Any, AsyncIterator, Callable, Iterator, Optional, Union, cast
 from pathlib import Path
-from aiohttp import ClientSession
 
 NoneType = type(None)
 
@@ -19,7 +19,10 @@ from .types import BaseProvider
 from .asyncio import run_async, to_sync_generator, to_async_iterator
 from .response import BaseConversation, AuthResult
 from ..cookies import get_cookies_dir
-from ..requests import raise_for_status
+# Direct submodule import: the package attribute of the same name is
+# shadowed by the submodule in this import cycle (mypy: module not callable).
+from ..requests.raise_for_status import raise_for_status
+from ..requests.defaults import DEFAULT_HEADERS
 from ..errors import (
     ResponseError,
     MissingAuthError,
@@ -111,10 +114,10 @@ async def wait_for(response: AsyncIterator[Any], timeout: Optional[int] = None) 
                     async def wait_for_next() -> Any:
                         try:
                             return await response.__anext__()
-                        except TimeoutError as e:
+                        except (TimeoutError, asyncio.TimeoutError) as e:
                             raise TimeoutError(str(e) or "The operation timed out") from e
                     yield await asyncio.wait_for(wait_for_next(), timeout=timeout)
-                except TimeoutError as e:
+                except (TimeoutError, asyncio.TimeoutError) as e:
                     if str(e):
                         raise TimeoutError(str(e)) from e
                     raise TimeoutError(
@@ -331,6 +334,8 @@ class AsyncGeneratorProvider(AbstractProvider):
             raise NotImplementedError(
                 f"{cls.__name__} does not implement get_quota method"
             )
+        from aiohttp import ClientSession
+
         async with ClientSession() as session:
             async with session.get(cls.quota_url, headers={"Authorization": f"Bearer {api_key}"} if api_key else None) as response:
                 await raise_for_status(response)
@@ -339,10 +344,31 @@ class AsyncGeneratorProvider(AbstractProvider):
 
     @classmethod
     async def probe_health(cls, url: str, api_key: Optional[str] = None) -> dict[str, Any]:
-        """GET a single health URL and report the outcome without raising."""
-        if cls.quota_url:
-            return {"url": cls.quota_url, "status": 0, "ok": True, "quota": await cls.get_quota(api_key=api_key)}
+        """GET a single health URL and report the outcome without raising.
+
+        When the URL to probe is the quota URL itself, the quota payload
+        is the health signal, so it is fetched via get_quota() (which
+        providers may override) instead of a bare GET. A different URL
+        (a dedicated health_url or a /models catalog) is probed as
+        given, even when a quota_url also exists: previously any
+        quota_url short-circuited the probe, so the health URL was
+        never checked, the result fabricated ``status: 0, ok: True``,
+        and a failing quota endpoint raised out of the health route
+        instead of being reported in the payload. MissingAuthError and
+        NotImplementedError still propagate so the routes can answer
+        401/501.
+        """
+        if cls.quota_url and url == cls.quota_url:
+            try:
+                quota = await cls.get_quota(api_key=api_key)
+            except (MissingAuthError, NotImplementedError):
+                raise
+            except Exception as e:
+                return {"url": url, "status": 0, "ok": False, "quota": None, "error": str(e)}
+            return {"url": url, "status": 0, "ok": True, "quota": quota}
         try:
+            from aiohttp import ClientSession
+
             async with ClientSession() as session:
                 async with session.get(url, headers={"Authorization": f"Bearer {api_key}"} if api_key else None) as response:
                     result = {"url": url, "status": response.status, "ok": response.ok}
@@ -657,7 +683,7 @@ class AsyncAuthedProvider(AsyncGeneratorProvider, AuthFileMixin):
                         yield await asyncio.wait_for(
                             response.__anext__(), timeout=timeout
                         )
-                    except TimeoutError as e:
+                    except (TimeoutError, asyncio.TimeoutError) as e:
                         raise TimeoutError(
                             "The operation timed out after {} seconds in {}".format(
                                 timeout, cls.__name__
@@ -690,3 +716,148 @@ class AsyncAuthedProvider(AsyncGeneratorProvider, AuthFileMixin):
                     cls.write_cache_file(cache_file, auth_result)
                     cache_file = None
                 yield chunk
+
+
+class ExplicitAuthMixin(AsyncAuthedProvider):
+    """Explicit caller credentials bypass browser login and the auth cache.
+
+    Use in place of ``AsyncAuthedProvider``. The provider implements
+    ``_explicit_auth`` for its own credential shape (which kwargs count
+    as credentials, and what ``AuthResult`` they build -- see the
+    helpers below) and keeps its browser login in ``on_auth_async``,
+    yielding ``_explicit_auth(...)`` as-is when it is not None so the
+    browser only launches for callers without credentials of their own.
+
+    When ``_explicit_auth`` returns an ``AuthResult``,
+    ``create_async_generator`` hands it straight to ``create_authed``
+    for this request only: no browser launch, and the persisted auth
+    cache is neither read (a stale cached login must not shadow the
+    explicit credentials) nor written/reset (they must not leak into
+    later requests, and a rejection propagates instead of silently
+    falling back to the browser). Without explicit credentials the
+    regular ``AsyncAuthedProvider`` cache/login flow runs unchanged.
+    """
+
+    @classmethod
+    def _explicit_auth(cls, kwargs: dict[str, Any]) -> Optional[AuthResult]:
+        """Build an AuthResult from caller-supplied credentials, if any.
+
+        Return None when *kwargs* carry no usable credential, so the
+        cached/browser login stays in charge.
+        """
+        raise NotImplementedError(
+            f"{cls.__name__} does not implement _explicit_auth"
+        )
+
+    @staticmethod
+    def _explicit_token(kwargs: dict[str, Any]) -> Optional[str]:
+        """The caller's ``token``/``api_key``, stripped, or None."""
+        token = kwargs.get("token") or kwargs.get("api_key")
+        if isinstance(token, str) and token.strip():
+            return token.strip()
+        return None
+
+    @staticmethod
+    def _caller_headers(kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Caller-supplied ``headers`` with lowercased names."""
+        return {
+            str(key).lower(): value
+            for key, value in (kwargs.get("headers") or {}).items()
+        }
+
+    @classmethod
+    def _bearer_authorization(
+        cls, kwargs: dict[str, Any], caller_headers: dict[str, Any]
+    ) -> Optional[str]:
+        """Authorization value from ``token``/``api_key`` or the header.
+
+        A token is taken with or without the ``Bearer`` prefix; without
+        one, an ``authorization`` entry in *caller_headers* (already
+        lowercased, see ``_caller_headers``) is used as-is.
+        """
+        token = cls._explicit_token(kwargs)
+        if token is not None:
+            return (
+                token if token.lower().startswith("bearer ") else f"Bearer {token}"
+            )
+        header_auth = caller_headers.get("authorization")
+        if isinstance(header_auth, str) and header_auth.strip():
+            return header_auth.strip()
+        return None
+
+    @classmethod
+    def _explicit_auth_result(
+        cls,
+        kwargs: dict[str, Any],
+        *,
+        cookies: Optional[dict[str, Any]] = None,
+        caller_headers: Optional[dict[str, Any]] = None,
+        referer: Optional[str] = None,
+        authorization: Optional[str] = None,
+        copy_proxy: bool = True,
+        **extra: Any,
+    ) -> AuthResult:
+        """Assemble the explicit-credentials ``AuthResult``.
+
+        Headers start from ``DEFAULT_HEADERS``, take *referer* when
+        given, then the caller's headers (*caller_headers*, defaulting
+        to ``_caller_headers(kwargs)``), then *authorization* when
+        given. Cookies default to a copy of the caller's ``cookies``.
+        A caller ``proxy`` is copied onto the result unless
+        *copy_proxy* is False. *extra* fields (e.g. a provider token)
+        are stored on the result as-is.
+        """
+        headers: dict[str, Any] = dict(DEFAULT_HEADERS)
+        if referer is not None:
+            headers["referer"] = referer
+        headers.update(
+            cls._caller_headers(kwargs) if caller_headers is None else caller_headers
+        )
+        if authorization is not None:
+            headers["authorization"] = authorization
+        auth_result = AuthResult(
+            headers=headers,
+            cookies=dict(kwargs.get("cookies") or {}) if cookies is None else cookies,
+            impersonate="chrome",
+            **extra,
+        )
+        if copy_proxy and kwargs.get("proxy"):
+            auth_result.proxy = kwargs["proxy"]
+        return auth_result
+
+    @classmethod
+    async def create_async_generator(
+        cls, model: str, messages: Messages, **kwargs: Any
+    ) -> AsyncResult:
+        auth_result = cls._explicit_auth(kwargs)
+        if auth_result is None:
+            async for chunk in super().create_async_generator(
+                model, messages, **kwargs
+            ):
+                yield chunk
+            return
+        # Caller-supplied credentials are used only for this request:
+        # see the class docstring for the no-browser/no-cache contract.
+        response = cast(
+            "AsyncGenerator[Any, None]",
+            cls.create_authed(model, messages, auth_result=auth_result, **kwargs),
+        )
+        timeout = (
+            kwargs.get("stream_timeout")
+            if cls.use_stream_timeout
+            else kwargs.get("timeout")
+        )
+        try:
+            while True:
+                try:
+                    yield await asyncio.wait_for(response.__anext__(), timeout=timeout)
+                except TimeoutError as error:
+                    raise TimeoutError(
+                        "The operation timed out after {} seconds in {}".format(
+                            timeout, cls.__name__
+                        )
+                    ) from error
+                except StopAsyncIteration:
+                    break
+        finally:
+            await response.aclose()

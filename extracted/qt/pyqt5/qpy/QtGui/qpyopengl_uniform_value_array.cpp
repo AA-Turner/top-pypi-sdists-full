@@ -1,6 +1,6 @@
 // This contains the support for shader program uniform value arrays.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -43,12 +43,8 @@
 
 
 // Forward declaratations.
-static void delete_array(void *array, const sipTypeDef *td);
-#if defined(SIP_USE_PYCAPSULE)
+static void delete_array(void *array, sipTypeID td);
 static void array_dtor(PyObject *capsule);
-#else
-static void array_dtor(void *array, void *td);
-#endif
 
 
 // Parse a Python object as a sequence of either QVector[234]D or
@@ -57,8 +53,8 @@ static void array_dtor(void *array, void *td);
 // The array is destroyed only when the shader is garbage collected or when
 // replaced by another array.
 const void *qpyopengl_uniform_value_array(PyObject *values, PyObject *shader,
-        PyObject *key, const sipTypeDef **array_type, int *array_len,
-        int *tsize, sipErrorState *estate)
+        PyObject *key, sipTypeID *array_type, int *array_len, int *tsize,
+        sipErrorState *estate)
 {
     // Check the key was created correctly.
     if (!key)
@@ -114,7 +110,7 @@ const void *qpyopengl_uniform_value_array(PyObject *values, PyObject *shader,
     // The first element determines the type expected.
     PyObject *itm = Sequence_Fast_GetItem(values, 0);
 
-    const sipTypeDef *td;
+    sipTypeID td;
     Py_ssize_t nr_dim = 0;
     void *array;
 
@@ -180,7 +176,7 @@ const void *qpyopengl_uniform_value_array(PyObject *values, PyObject *shader,
     }
     else if (PySequence_Check(itm) && (nr_dim = PySequence_Size(itm)) >= 1)
     {
-        td = 0;
+        td = sipType_Invalid;
         array = new GLfloat[nr_items * nr_dim];
     }
     else
@@ -304,12 +300,7 @@ const void *qpyopengl_uniform_value_array(PyObject *values, PyObject *shader,
                 {
                     PyErr_Format(PyExc_TypeError,
                             "uniform value array elements should all be "
-                            "sequences of length "
-#if PY_VERSION_HEX >= 0x02050000
-                            "%zd",
-#else
-                            "%d",
-#endif
+                            "sequences of length %zd",
                             nr_dim);
 
                     Py_DECREF(itm);
@@ -356,17 +347,13 @@ const void *qpyopengl_uniform_value_array(PyObject *values, PyObject *shader,
     Py_DECREF(values);
 
     // Wrap the array in a Python object so that it won't leak.
-#if defined(SIP_USE_PYCAPSULE)
     PyObject *array_obj = PyCapsule_New(array, 0, array_dtor);
 
-    if (array_obj && PyCapsule_SetContext(array_obj, const_cast<sipTypeDef *>(td)) != 0)
+    if (array_obj && PyCapsule_SetContext(array_obj, (void *)td) != 0)
     {
         Py_DECREF(array_obj);
         array_obj = 0;
     }
-#else
-    PyObject *array_obj = PyCObject_FromVoidPtrAndDesc(array, const_cast<sipTypeDef *>(td), array_dtor);
-#endif
 
     if (!array_obj)
     {
@@ -397,7 +384,7 @@ const void *qpyopengl_uniform_value_array(PyObject *values, PyObject *shader,
 
 
 // Do the actual work of deleting the array.
-static void delete_array(void *array, const sipTypeDef *td)
+static void delete_array(void *array, sipTypeID td)
 {
     if (td == sipType_QVector2D)
         delete[] reinterpret_cast<QVector2D *>(array);
@@ -429,19 +416,11 @@ static void delete_array(void *array, const sipTypeDef *td)
 
 
 // The dtor for the saved array.
-#if defined(SIP_USE_PYCAPSULE)
 static void array_dtor(PyObject *capsule)
 {
     delete_array(PyCapsule_GetPointer(capsule, 0),
-            reinterpret_cast<const sipTypeDef *>(
-                    PyCapsule_GetContext(capsule)));
+            reinterpret_cast<sipTypeID>(PyCapsule_GetContext(capsule)));
 }
-#else
-static void array_dtor(void *array, void *td)
-{
-    delete_array(array, reinterpret_cast<const sipTypeDef *>(td));
-}
-#endif
 
 
 #endif

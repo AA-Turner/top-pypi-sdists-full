@@ -1272,7 +1272,9 @@ module m;
         deassign {i, l[0]};
         force {w[1], i[1]} = 1;
         release i[1];
-        force {w[1], x} = 1;
+        force {w[1], x[0]} = 1;
+        force x = 1;
+        release x;
         assign q = 1;
         force st.a = 1;
     end
@@ -1288,7 +1290,7 @@ endmodule
     CHECK(diags[1].code == diag::BadProceduralAssign);
     CHECK(diags[2].code == diag::BadProceduralForce);
     CHECK(diags[3].code == diag::BadProceduralForce);
-    CHECK(diags[4].code == diag::BadForceNetType);
+    CHECK(diags[4].code == diag::UserDefPartialDriver);
     CHECK(diags[5].code == diag::AutoFromNonProcedural);
 }
 
@@ -1448,13 +1450,14 @@ endmodule
     CHECK(diags[5].code == diag::TimingInFuncNotAllowed);
 }
 
-TEST_CASE("Non-blocking timing control reference to auto") {
+TEST_CASE("Non-blocking event control reference to auto") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
     initial begin
         automatic int i;
         int j;
         j <= #i 1;
+        j <= @(i) 1;
     end
 endmodule
 )");
@@ -1755,6 +1758,25 @@ endmodule
     CHECK(diags[8].code == diag::TooFewArguments);
 }
 
+TEST_CASE("randsequence production value variables can be assigned") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int res;
+    initial begin
+        randsequence()
+            A : B C C { B = 3; C[2] += 1; res = B + C[1] + C[2]; };
+            int B : { return 1; };
+            int C : { return 2; };
+        endsequence
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
 TEST_CASE("randsequence weight code blocks") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1779,6 +1801,27 @@ endmodule
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::RandJoinNotEnough);
+}
+
+TEST_CASE("randsequence sized and based integer weights") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int x;
+    initial begin
+        randsequence ()
+            A : B := 3'd2 | C := 'h3 { x = 1; } | D := 4'b0101 | E := 5;
+            B : { };
+            C : { };
+            D : { };
+            E : { };
+        endsequence
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
 }
 
 TEST_CASE("foreach loop non-standard syntax") {
@@ -1895,6 +1938,22 @@ endmodule
     CHECK(diags[0].code == diag::InvalidForInitializer);
     CHECK(diags[1].code == diag::InvalidForStepExpression);
     CHECK(diags[2].code == diag::InitializerRequired);
+}
+
+TEST_CASE("for loop initializers mixing declarations and assignments") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int x, z;
+    initial for (x = 0, int y = 0, z = 1; x < 3; x++) begin end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::MixedForInitializer);
 }
 
 TEST_CASE("Additional statement block items") {
@@ -2204,6 +2263,32 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Pattern variables can be assigned") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef struct { int a, b; } T;
+    function automatic int f(T s);
+        case (s) matches
+            '{.x, .*}: begin
+                x += 5;
+                return x;
+            end
+        endcase
+        return 0;
+    endfunction
+
+    localparam int p = f('{1, 2});
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& p = compilation.getRoot().lookupName<ParameterSymbol>("m.p");
+    CHECK(p.getValue().integer() == 6);
+}
+
 TEST_CASE("Pattern case statement invalid filter") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -2317,11 +2402,18 @@ class Packet;
 
 	int incr = 0;
 
+	function integer set_status(output integer s);
+		s = status;
+		return s;
+	endfunction
+
 	function integer update_status();
 		update_status = status;
 		if (incr < 2) begin
 			incr = incr + 1;
 			update_status;
+			void'(update_status);
+			void'(set_status(update_status));
 		end
 
 		if (update_status == 0)
@@ -2437,6 +2529,21 @@ endmodule
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::ConcurrentAssertNotInProc);
+}
+
+TEST_CASE("Immediate assertions in concurrent assertion action blocks") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic clk, a;
+    assert property (@(posedge clk) a) assert (a); else assert (!a);
+    always @(posedge clk) assert property (a) assert (a);
+    cover property (@(posedge clk) a) begin assert (a); end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
 }
 
 TEST_CASE("Immediate assertions not allowed at module level -- GH #1789") {
@@ -2724,6 +2831,45 @@ endmodule
     CHECK(diags[0].code == diag::ForeachWildcardIndex);
 }
 
+TEST_CASE("Nonblocking event triggers with timing don't block") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic a, b, clk;
+    event e;
+
+    always_ff @(posedge clk) begin
+        a <= b;
+        ->> #1 e;
+        ->> @(b) e;
+    end
+
+    always_comb begin
+        a = b;
+        ->> #1 e;
+    end
+
+    final ->> #1 e;
+
+    function void f();
+        ->> #1 e;
+    endfunction
+
+    task automatic t;
+        automatic int d = 1;
+        ->> #d e;
+        ->> @(d) e;
+    endtask
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::AutoFromNonBlockingTiming);
+}
+
 TEST_CASE("Event trigger target is not an event") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -2946,4 +3092,25 @@ endmodule
     CHECK(diags[1].code == diag::ConcurrentAssertNotInProc);
     CHECK(diags[2].code == diag::UndeclaredIdentifier);
     CHECK(diags[3].code == diag::UndeclaredIdentifier);
+}
+
+TEST_CASE("Null edge event expression") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input a);
+    property p;
+        @(posedge null) a;
+    endproperty
+    assert property (p);
+
+    always @(negedge null iff a) begin end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::NonstandardNullEdge);
+    CHECK(diags[1].code == diag::NonstandardNullEdge);
 }

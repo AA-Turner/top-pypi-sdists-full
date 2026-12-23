@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import dlt
@@ -46,7 +47,8 @@ CHECK_VALUE_COL = "check_value"
 CHECK_THRESHOLD_COL = "threshold"
 CHECK_DATA_TYPE_COL = "check_data_type"
 CHECK_DESCRIPTION_COL = "check_description"
-LOADED_AT_COL = "loaded_at"
+CHECK_SEVERITY_COL = "severity"
+CREATED_AT_COL = "created_at"
 
 DLT_METRICS_TABLE_NAME = "_dlt_dq_metrics"
 DLT_DATASET_METRICS_RESOURCE_NAME = "_dlt_dataset_metrics"
@@ -75,8 +77,20 @@ def checked_load_id_column() -> TColumnSchema:
         "name": CHECKED_LOAD_ID_COL,
         "data_type": "text",
         "description": (
-            "Latest completed load of the schema of the checked table when the run started."
-            " Results describe all rows of the table as of that load."
+            "Written by older versions only: latest completed load of the schema of the checked"
+            " table when the run started."
+        ),
+        "nullable": True,
+    }
+
+
+def created_at_column() -> TColumnSchema:
+    return {
+        "name": CREATED_AT_COL,
+        "data_type": "timestamp",
+        "description": (
+            "Creation time of the load package that stored the result. Null in results written"
+            " by dlthub 0.33.0 and older."
         ),
         "nullable": True,
     }
@@ -124,16 +138,18 @@ def metric_value_column_name(naming: NamingConvention, data_type: TDataType) -> 
     )
 
 
-def build_metric_row(result: TMetricsResult) -> Dict[str, Any]:
-    """Row of the metrics table with the value of `result`: a `bigint` value as is, a value of
-    another type nested under the key of its value column, which the normalizer flattens into"""
+def build_metric_row(result: TMetricsResult, created_at: datetime.datetime) -> Dict[str, Any]:
+    """Row of the metrics table with the value of `result` and its creation time `created_at`: a
+    `bigint` value as is, a value of another type nested under the key of its value column, which
+    the normalizer flattens into"""
     data_type = result.get("metric_data_type")
     value_column_type = get_value_column_data_type(data_type) if data_type else None
     if value_column_type is None or value_column_type == METRIC_VALUE_COL_BASE_DATA_TYPE:
-        return dict(result)
+        return {**result, CREATED_AT_COL: created_at}
     return {
         **result,
         METRIC_VALUE_COL: {VARIANT_FIELD_FORMAT % value_column_type: result["metric_value"]},
+        CREATED_AT_COL: created_at,
     }
 
 
@@ -222,9 +238,10 @@ def checks_results_table() -> TTableSchema:
                 "name": CHECK_VALUE_COL,
                 "data_type": "text",
                 "description": (
-                    "Value compared with `threshold`: the value of the metric the check is"
-                    " evaluated on, or a value derived from it ie. the age of the data in seconds."
-                    " Stored as text, `check_data_type` restores it."
+                    "Value compared with `threshold`: the share of failing rows for checks on"
+                    " rows, the value of the metric the check is evaluated on, or a value derived"
+                    " from it ie. the age of the data in seconds. Stored as text,"
+                    " `check_data_type` restores it."
                 ),
                 "nullable": True,
             },
@@ -249,6 +266,17 @@ def checks_results_table() -> TTableSchema:
                 "description": "Description of the check and its arguments.",
                 "nullable": True,
             },
+            {
+                "name": CHECK_SEVERITY_COL,
+                "data_type": "text",
+                "description": (
+                    "`error` or `warn`: whether a failed check fails a run that raises on failed"
+                    " checks, or is only reported. Null in results written by dlthub 0.33.0 and"
+                    " older, which count as `error`."
+                ),
+                "nullable": True,
+            },
+            created_at_column(),
         ],
         write_disposition="append",
     )
@@ -317,12 +345,13 @@ def metrics_results_table() -> TTableSchema:
                 ),
                 "nullable": True,
             },
-            # value columns of other types, last like in tables written by older versions
+            # value columns of other types, after the columns that older versions declared first
             *(
                 _metric_value_variant_column(data_type)
                 for data_type in METRIC_VALUE_DATA_TYPES
                 if data_type != METRIC_VALUE_COL_BASE_DATA_TYPE
             ),
+            created_at_column(),
         ],
         write_disposition="append",
         references=[
@@ -357,11 +386,7 @@ def dq_schema() -> dlt.Schema:
 def get_declared_column_names(naming: NamingConvention, names: Sequence[str]) -> List[str]:
     """Column names of results tables, as declared in this module, for `names` in `naming`.
     Unknown names are kept."""
-    declared = [
-        *checks_results_table()["columns"],
-        *metrics_results_table()["columns"],
-        LOADED_AT_COL,
-    ]
+    declared = [*checks_results_table()["columns"], *metrics_results_table()["columns"]]
     by_name = {naming.normalize_path(name): name for name in declared}
     return [by_name.get(name, name) for name in names]
 

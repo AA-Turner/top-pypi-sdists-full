@@ -132,6 +132,11 @@ class ProviderConfigId(enum.StrEnum):
     JupiterOne
     """
 
+    ASSETS_LANSWEEPER = "assets_lansweeper"
+    """
+    Lansweeper
+    """
+
     ASSETS_NOZOMI_VANTAGE = "assets_nozomi_vantage"
     """
     Nozomi Vantage
@@ -140,6 +145,11 @@ class ProviderConfigId(enum.StrEnum):
     ASSETS_NOZOMI_VANTAGE_MOCK = "assets_nozomi_vantage_mock"
     """
     [MOCK] Nozomi Vantage
+    """
+
+    ASSETS_ORCA = "assets_orca"
+    """
+    Orca Security
     """
 
     ASSETS_QUALYS_CLOUD = "assets_qualys_cloud"
@@ -522,6 +532,11 @@ class ProviderConfigId(enum.StrEnum):
     [MOCK] PingOne Cloud Platform
     """
 
+    IDENTITY_RIPPLING = "identity_rippling"
+    """
+    Rippling
+    """
+
     IDENTITY_WORKDAY = "identity_workday"
     """
     Workday Identity
@@ -545,6 +560,11 @@ class ProviderConfigId(enum.StrEnum):
     NETWORK_SECURITY_AZURE = "networksecurity_azure"
     """
     Microsoft Azure Network Security
+    """
+
+    NETWORK_SECURITY_CHECK_POINT = "networksecurity_checkpoint"
+    """
+    Check Point Security Management
     """
 
     NETWORK_SECURITY_CISCO_ASA = "networksecurity_cisco_asa"
@@ -852,6 +872,11 @@ class ProviderConfigId(enum.StrEnum):
     Freshdesk
     """
 
+    TICKETING_FRESHSERVICE = "ticketing_freshservice"
+    """
+    Freshservice
+    """
+
     TICKETING_GIT_HUB = "ticketing_github"
     """
     GitHub Issues
@@ -972,6 +997,11 @@ class ProviderConfigId(enum.StrEnum):
     Nucleus Vulnerability Management
     """
 
+    VULNERABILITIES_ORCA = "vulnerabilities_orca"
+    """
+    Orca Security
+    """
+
     VULNERABILITIES_PENTERA = "vulnerabilities_pentera"
     """
     Pentera
@@ -1079,8 +1109,10 @@ class ProviderConfigId(enum.StrEnum):
         assets_ivanti_neurons: typing.Callable[[], T_Result],
         assets_ivanti_neurons_mock: typing.Callable[[], T_Result],
         assets_jupiter_one: typing.Callable[[], T_Result],
+        assets_lansweeper: typing.Callable[[], T_Result],
         assets_nozomi_vantage: typing.Callable[[], T_Result],
         assets_nozomi_vantage_mock: typing.Callable[[], T_Result],
+        assets_orca: typing.Callable[[], T_Result],
         assets_qualys_cloud: typing.Callable[[], T_Result],
         assets_qualys_cloud_mock: typing.Callable[[], T_Result],
         assets_service_now: typing.Callable[[], T_Result],
@@ -1157,11 +1189,13 @@ class ProviderConfigId(enum.StrEnum):
         identity_open_ai_platform: typing.Callable[[], T_Result],
         identity_ping_one: typing.Callable[[], T_Result],
         identity_ping_one_mock: typing.Callable[[], T_Result],
+        identity_rippling: typing.Callable[[], T_Result],
         identity_workday: typing.Callable[[], T_Result],
         incident_response_incident_io: typing.Callable[[], T_Result],
         incident_response_pager_duty: typing.Callable[[], T_Result],
         network_security_aws: typing.Callable[[], T_Result],
         network_security_azure: typing.Callable[[], T_Result],
+        network_security_check_point: typing.Callable[[], T_Result],
         network_security_cisco_asa: typing.Callable[[], T_Result],
         network_security_cisco_fmc: typing.Callable[[], T_Result],
         network_security_google: typing.Callable[[], T_Result],
@@ -1223,6 +1257,7 @@ class ProviderConfigId(enum.StrEnum):
         ticketing_azure_dev_ops: typing.Callable[[], T_Result],
         ticketing_bmchelix: typing.Callable[[], T_Result],
         ticketing_freshdesk: typing.Callable[[], T_Result],
+        ticketing_freshservice: typing.Callable[[], T_Result],
         ticketing_git_hub: typing.Callable[[], T_Result],
         ticketing_ivanti: typing.Callable[[], T_Result],
         ticketing_ivanti_mock: typing.Callable[[], T_Result],
@@ -1247,6 +1282,7 @@ class ProviderConfigId(enum.StrEnum):
         vulnerabilities_horizon_3: typing.Callable[[], T_Result],
         vulnerabilities_iru: typing.Callable[[], T_Result],
         vulnerabilities_nucleus: typing.Callable[[], T_Result],
+        vulnerabilities_orca: typing.Callable[[], T_Result],
         vulnerabilities_pentera: typing.Callable[[], T_Result],
         vulnerabilities_qualys_cloud: typing.Callable[[], T_Result],
         vulnerabilities_qualys_cloud_mock: typing.Callable[[], T_Result],
@@ -1311,10 +1347,14 @@ class ProviderConfigId(enum.StrEnum):
             return assets_ivanti_neurons_mock()
         if self is ProviderConfigId.ASSETS_JUPITER_ONE:
             return assets_jupiter_one()
+        if self is ProviderConfigId.ASSETS_LANSWEEPER:
+            return assets_lansweeper()
         if self is ProviderConfigId.ASSETS_NOZOMI_VANTAGE:
             return assets_nozomi_vantage()
         if self is ProviderConfigId.ASSETS_NOZOMI_VANTAGE_MOCK:
             return assets_nozomi_vantage_mock()
+        if self is ProviderConfigId.ASSETS_ORCA:
+            return assets_orca()
         if self is ProviderConfigId.ASSETS_QUALYS_CLOUD:
             return assets_qualys_cloud()
         if self is ProviderConfigId.ASSETS_QUALYS_CLOUD_MOCK:
@@ -1467,6 +1507,8 @@ class ProviderConfigId(enum.StrEnum):
             return identity_ping_one()
         if self is ProviderConfigId.IDENTITY_PING_ONE_MOCK:
             return identity_ping_one_mock()
+        if self is ProviderConfigId.IDENTITY_RIPPLING:
+            return identity_rippling()
         if self is ProviderConfigId.IDENTITY_WORKDAY:
             return identity_workday()
         if self is ProviderConfigId.INCIDENT_RESPONSE_INCIDENT_IO:
@@ -1477,6 +1519,8 @@ class ProviderConfigId(enum.StrEnum):
             return network_security_aws()
         if self is ProviderConfigId.NETWORK_SECURITY_AZURE:
             return network_security_azure()
+        if self is ProviderConfigId.NETWORK_SECURITY_CHECK_POINT:
+            return network_security_check_point()
         if self is ProviderConfigId.NETWORK_SECURITY_CISCO_ASA:
             return network_security_cisco_asa()
         if self is ProviderConfigId.NETWORK_SECURITY_CISCO_FMC:
@@ -1599,6 +1643,8 @@ class ProviderConfigId(enum.StrEnum):
             return ticketing_bmchelix()
         if self is ProviderConfigId.TICKETING_FRESHDESK:
             return ticketing_freshdesk()
+        if self is ProviderConfigId.TICKETING_FRESHSERVICE:
+            return ticketing_freshservice()
         if self is ProviderConfigId.TICKETING_GIT_HUB:
             return ticketing_git_hub()
         if self is ProviderConfigId.TICKETING_IVANTI:
@@ -1647,6 +1693,8 @@ class ProviderConfigId(enum.StrEnum):
             return vulnerabilities_iru()
         if self is ProviderConfigId.VULNERABILITIES_NUCLEUS:
             return vulnerabilities_nucleus()
+        if self is ProviderConfigId.VULNERABILITIES_ORCA:
+            return vulnerabilities_orca()
         if self is ProviderConfigId.VULNERABILITIES_PENTERA:
             return vulnerabilities_pentera()
         if self is ProviderConfigId.VULNERABILITIES_QUALYS_CLOUD:

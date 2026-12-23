@@ -128,6 +128,7 @@ class UploadQueueMixin:
         coords: dict | None = None,
         labels: dict | None = None,
         is_loss_owned: bool = False,
+        tag: str | None = None,
     ) -> dict:
         """Queue a byte upload; returns ``{op_id, blob, size_bytes, staged, unstaged_reason}``.
 
@@ -139,7 +140,7 @@ class UploadQueueMixin:
         keeps an upload nothing is ordered after out of the run's lane, so its failures never hold
         the run's other writes. ``coords``/``labels``: a run file's coordinate, sent with its presign (only when
         set, so an older drainer reads the op as before). ``is_loss_owned``: the caller settles a refusal itself
-        (`Journal._append`). DESIGN.md says why each exists."""
+        (`Journal._append`). ``tag``: stored on the op, never sent. DESIGN.md says why each exists."""
         _refuse_after_removal()
         refuse_unsendable_name({"upload": {"name": name}})  # every resend of it would be refused (T2)
         # scanning disabled: meta = default_scrub(meta)
@@ -195,6 +196,8 @@ class UploadQueueMixin:
             op["blocking"] = False
         if lane:
             op["lane"] = lane
+        if tag:
+            op["tag"] = tag
         unstaged_reason: str | None = None
         if stage:
             unstaged_reason = self._staging_headroom(src_path)

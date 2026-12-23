@@ -4,14 +4,14 @@
 #include <utility>
 
 #include "ba/model/domain.hpp"
-#include "optimaru/score/decomposed_objective.hpp"
+#include "optimaru/score/calculation/decomposed_objective.hpp"
 #include "optimaru/solution/editor.hpp"
 #include "optimaru/solver_config.hpp"
 
 namespace ba {
 
 // Thin domain-side wrapper around the generic engine in core/optimaru/. It
-// wires up the incremental score calculator and delegates solving to
+// wires up the constraint assembly and delegates solving to
 // optimaru::Solver<BedPlan>, with the engine's adaptive ruin-and-recreate
 // (ALNS) kicks enabled by default.
 class Solver {

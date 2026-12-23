@@ -39,7 +39,14 @@ from .deployment_metadata import (
     DeploymentSignatureResponse,
     UnsupportedDeploymentMetadataVersion,
 )
-from .deployment_runs import RunNotSubmitted, RunRefused, RunResultExpired, RunSubmissionUncertain, RunWaitTimeout
+from .deployment_runs import (
+    RunNotSubmitted,
+    RunRefused,
+    RunResultExpired,
+    RunResultLost,
+    RunSubmissionUncertain,
+    RunWaitTimeout,
+)
 from .execution import DeployedProgram, RetryableProviderError, RunCancelled, RunFailed
 from .exporter import flush, flush_exporter, sender_health, shutdown_exporter
 from .lm_configuration import HostedLM, SystemOne, configure_lm
@@ -147,6 +154,7 @@ __all__ = [
     "RunRefused",
     "RunWaitTimeout",
     "RunResultExpired",
+    "RunResultLost",
     "RunFailed",
     "RunCancelled",
     "DeployedProgram",

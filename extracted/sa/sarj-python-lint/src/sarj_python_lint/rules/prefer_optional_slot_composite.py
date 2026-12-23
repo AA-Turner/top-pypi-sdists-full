@@ -1,6 +1,6 @@
 import ast
 from collections.abc import Sequence
-from itertools import combinations
+from itertools import combinations, product
 from typing import TYPE_CHECKING, NamedTuple, final, override
 
 from sarj_python_lint.rule_base import (
@@ -13,7 +13,9 @@ from sarj_python_lint.rule_base import (
     RuleExample,
     Severity,
 )
+from sarj_python_lint.rules._annotation_origins import AnnotationOrigins
 from sarj_python_lint.rules._ast_names import is_none, self_field
+from sarj_python_lint.rules._nullable_outcome import nullable_annotation
 from sarj_python_lint.rules._paths import is_test_path
 from sarj_python_lint.rules._state_machine_ast import (
     dataclass_field_defaults,
@@ -277,15 +279,20 @@ class PreferOptionalSlotComposite(Rule):
                 "outside `__init__`, every block that assigns either assigns both, `True` beside a non-placeholder "
                 "value and `False` beside the placeholder, and at least one block sets them. Augmented updates of the "
                 "slot are allowed. It is reported on the first `if`, conditional expression or boolean chain that "
-                "tests the flag and reads the slot."
+                "tests the flag and reads the slot. A flag is kept when "
+                "the value may itself be `None`: a conditional expression with a `None` branch, a call to a method "
+                "of the same class whose return annotation includes `None`, or a parameter annotated with `None` "
+                "that the method never compares with `None`."
             ),
             (
                 "Two local variables also pair when a function's top-level statements initialize both to `None`, "
                 "every block that assigns either assigns both, at least one block assigns both a non-`None` value, "
                 "they are reset to `None` in the same blocks, and a check `a is not None and b is not None` (or "
-                "`a is None or b is None`) reads them together. Parameters, and locals also bound by tuple "
+                "`a is None or b is None`) reads them together. The second check may sit one level deeper, as in "
+                "`a is None or (b is not None and x < b)`. Parameters, and locals also bound by tuple "
                 "unpacking, augmented assignment, loops, `with`, walrus, `match` captures, `del` or `nonlocal`, "
-                "are not paired. One diagnostic per function, on the first joint check."
+                "are not paired, nor are locals whose assigned value may itself be `None` as described for flags. "
+                "One diagnostic per function, on the first joint check."
             ),
         ),
         examples={
@@ -371,7 +378,7 @@ class PreferOptionalSlotComposite(Rule):
             return []
         diagnostics: list[Diagnostic] = []
         for cls in context.nodes(ast.ClassDef):
-            finding = _class_finding(cls)
+            finding = _class_finding(cls, context)
             if (
                 finding is None
                 or context.suppressions.is_suppressed(finding.node.lineno, self.code)
@@ -389,7 +396,7 @@ class PreferOptionalSlotComposite(Rule):
                 )
             )
         for function in context.nodes(ast.FunctionDef, ast.AsyncFunctionDef):
-            finding = _local_pair_finding(function)
+            finding = _local_pair_finding(function, context)
             if (
                 finding is None
                 or context.suppressions.is_suppressed(finding.node.lineno, self.code)
@@ -409,7 +416,7 @@ class PreferOptionalSlotComposite(Rule):
         return diagnostics
 
 
-def _local_pair_finding(function: _Method) -> _Finding | None:
+def _local_pair_finding(function: _Method, context: PythonFileContext) -> _Finding | None:
     initial = _none_locals(function)
     if len(initial) < _PAIR:
         return None
@@ -423,7 +430,7 @@ def _local_pair_finding(function: _Method) -> _Finding | None:
         (expression, pair)
         for expression in scope_expressions(function.body)
         for pair in pairs
-        if _joint_local_check(expression, pair)
+        if _joint_local_check(expression, pair) and not _local_may_hold_none(function, pair, context)
     ]
     if not checks:
         return None
@@ -432,6 +439,16 @@ def _local_pair_finding(function: _Method) -> _Finding | None:
         node,
         f"always assigns `{pair.first}` and `{pair.second}` together but re-checks them separately. Hold both in "
         "one optional value (a tuple or a frozen record) so a half-set pair cannot exist.",
+    )
+
+
+def _local_may_hold_none(function: _Method, pair: _Pair, context: PythonFileContext) -> bool:
+    owner = context.parents.get(function)
+    methods = _methods(owner) if isinstance(owner, ast.ClassDef) else []
+    writes = [_plain_local_write(statement) for statement in scope_statements(function.body)]
+    return any(
+        write is not None and write.target.id in pair and _may_be_none(write.value, function, methods, context)
+        for write in writes
     )
 
 
@@ -506,11 +523,20 @@ def _joint_local_check(expression: ast.expr, pair: _Pair) -> bool:
     match expression:
         case ast.BoolOp(op=ast.And(), values=values):
             op: type[ast.Is | ast.IsNot] = ast.IsNot
+            nested_op: type[ast.Is | ast.IsNot] = ast.Is
         case ast.BoolOp(op=ast.Or(), values=values):
-            op = ast.Is
+            op, nested_op = ast.Is, ast.IsNot
         case _:
             return False
-    return {pair.first, pair.second} <= {_none_compared_name(value, op) for value in values}
+    names = {pair.first, pair.second}
+    checked = names & {_none_compared_name(value, op) for value in values}
+    nested = {
+        _none_compared_name(operand, nested_op)
+        for value in values
+        if isinstance(value, ast.BoolOp)
+        for operand in value.values
+    }
+    return bool(checked) and names <= checked | nested
 
 
 def _none_compared_name(value: ast.expr, op: type[ast.Is | ast.IsNot]) -> str | None:
@@ -523,15 +549,19 @@ def _none_compared_name(value: ast.expr, op: type[ast.Is | ast.IsNot]) -> str | 
             return None
 
 
-def _class_finding(cls: ast.ClassDef) -> _Finding | None:
+def _class_finding(cls: ast.ClassDef, context: PythonFileContext) -> _Finding | None:
     if is_skipped_stateful_class(cls):
         return None
-    methods = [item for item in cls.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    methods = _methods(cls)
     others = [method for method in methods if method.name != "__init__"]
     if not others:
         return None
-    findings = [*_slot_pair_findings(cls, methods, others), *_flag_findings(cls, methods, others)]
+    findings = [*_slot_pair_findings(cls, methods, others), *_flag_findings(cls, methods, others, context)]
     return min(findings, key=lambda item: (item.node.lineno, item.node.col_offset), default=None)
+
+
+def _methods(cls: ast.ClassDef) -> list[_Method]:
+    return [item for item in cls.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))]
 
 
 def _slot_pair_findings(cls: ast.ClassDef, methods: Sequence[_Method], others: Sequence[_Method]) -> Iterator[_Finding]:
@@ -568,22 +598,25 @@ def _first_population(methods: Sequence[_Method], pair: frozenset[str]) -> ast.e
     return min(values, key=lambda value: (value.lineno, value.col_offset), default=None)
 
 
-def _flag_findings(cls: ast.ClassDef, methods: Sequence[_Method], others: Sequence[_Method]) -> Iterator[_Finding]:
+def _flag_findings(
+    cls: ast.ClassDef, methods: Sequence[_Method], others: Sequence[_Method], context: PythonFileContext
+) -> Iterator[_Finding]:
     initial = _initial_values(cls, methods)
     flags = sorted(attr for attr, value in initial.items() if _is_bool(value))
     payloads = sorted(attr for attr, value in initial.items() if _is_placeholder(value))
     if not flags or not payloads:
         return
     blocks = _block_assignments(others, frozenset((*flags, *payloads)))
-    for flag in flags:
-        for payload in payloads:
-            if _moves_with_flag(blocks, flag, payload) and (node := _guarded_read(others, flag, payload)) is not None:
-                yield _Finding(
-                    node,
-                    f"sets `self.{flag}` exactly when it fills `self.{payload}` and clears both together, so the flag "
-                    f"only repeats whether `self.{payload}` holds a value. Drop the flag and keep the value in one "
-                    "optional slot whose presence is the state.",
-                )
+    for flag, payload in product(flags, payloads):
+        if not _moves_with_flag(blocks, flag, payload) or _may_hold_none(others, payload, context):
+            continue
+        if (node := _guarded_read(others, flag, payload)) is not None:
+            yield _Finding(
+                node,
+                f"sets `self.{flag}` exactly when it fills `self.{payload}` and clears both together, so the flag "
+                f"only repeats whether `self.{payload}` holds a value. Drop the flag and keep the value in one "
+                "optional slot whose presence is the state.",
+            )
 
 
 def _initial_values(cls: ast.ClassDef, methods: Sequence[_Method]) -> dict[str, ast.expr]:
@@ -633,6 +666,48 @@ def _moves_with_flag(blocks: Sequence[dict[str, ast.expr | None]], flag: str, pa
             case _:
                 return False
     return sets > 0
+
+
+def _may_hold_none(methods: Sequence[_Method], payload: str, context: PythonFileContext) -> bool:
+    return any(
+        _may_be_none(write.value, method, methods, context)
+        for method in methods
+        for write in _block_writes([method], frozenset({payload}))
+    )
+
+
+def _may_be_none(
+    value: ast.expr | None, function: _Method, methods: Sequence[_Method], context: PythonFileContext
+) -> bool:
+    match value:
+        case ast.Await(value=inner):
+            return _may_be_none(inner, function, methods, context)
+        case ast.IfExp(body=body, orelse=orelse):
+            return any(is_none(branch) or _may_be_none(branch, function, methods, context) for branch in (body, orelse))
+        case ast.Call(func=ast.Attribute(value=ast.Name(id="self"), attr=name)):
+            return any(
+                method.name == name
+                and method.returns is not None
+                and nullable_annotation(method.returns, AnnotationOrigins(context))
+                for method in methods
+            )
+        case ast.Name(id=name):
+            return _is_unchecked_nullable_parameter(name, function, context)
+        case _:
+            return False
+
+
+def _is_unchecked_nullable_parameter(name: str, function: _Method, context: PythonFileContext) -> bool:
+    arguments = function.args
+    return any(
+        argument.arg == name
+        and argument.annotation is not None
+        and nullable_annotation(argument.annotation, AnnotationOrigins(context))
+        for argument in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs)
+    ) and not any(
+        name in {_none_compared_name(expression, ast.Is), _none_compared_name(expression, ast.IsNot)}
+        for expression in scope_expressions(function.body)
+    )
 
 
 def _guarded_read(methods: Sequence[_Method], flag: str, payload: str) -> ast.expr | ast.stmt | None:

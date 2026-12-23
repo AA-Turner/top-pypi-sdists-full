@@ -79,6 +79,7 @@
 #include "a11/obs/tracer.h"
 #include "a11/percent.h"
 #include "a11/process/process.h"
+#include "a11/process/terminal.h"
 #include "a11/service/service.h"
 #include "a11/service/session.h"
 #include "a11/status.h"
@@ -129,6 +130,7 @@ bool A11HeadersCompileWithoutExceptions() {
 #include "a11/search/tree.h"
 #endif
 #include "a11/concurrency/blocking_pool.h"
+#include "a11/io/internal/native_path.h"
 #include "a11/io/internal/windows_path.h"
 #include "a11/io/shm/manager.h"
 

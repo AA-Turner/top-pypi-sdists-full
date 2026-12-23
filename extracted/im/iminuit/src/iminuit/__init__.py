@@ -21,9 +21,16 @@ Further information:
 * Docs: https://scikit-hep.org/iminuit
 """
 
-from iminuit.minuit import Minuit
-from iminuit.minimize import minimize
-from iminuit.util import describe
-from iminuit._version import version as __version__
+__lazy_modules__ = {
+    "iminuit._minimize",
+    "iminuit._version",
+    "iminuit.minuit",
+    "iminuit.util",
+}
 
-__all__ = ["Minuit", "minimize", "describe", "__version__"]
+from iminuit._minimize import minimize
+from iminuit._version import version as __version__
+from iminuit.minuit import Minuit
+from iminuit.util import describe
+
+__all__ = ["Minuit", "__version__", "describe", "minimize"]

@@ -1,7 +1,17 @@
-from .pdg_format import _round, _strip
-from iminuit._optional_dependencies import optional_module_for
+__lazy_modules__ = {
+    "iminuit._optional_dependencies",
+    "iminuit.pdg_format",
+    "numpy",
+    "re",
+}
+
 import re
+
 import numpy as np
+
+from iminuit._optional_dependencies import optional_module_for
+
+from .pdg_format import _round, _strip
 
 
 def pdg_format(value, *errors):
@@ -22,7 +32,7 @@ def pdg_format(value, *errors):
                     s = m.group(1) + "0"
             suffix = ""
             if not m:
-                suffix = "e%i" % nexp
+                suffix = f"e{nexp}"
             s += suffix
             strings[i] = s
     return strings
@@ -31,8 +41,8 @@ def pdg_format(value, *errors):
 def format_row(widths, *args) -> str:
     return (
         "".join(
-            ("│{0:^%i}" % w if w > 0 else "│ {0:%i}" % (-w - 1)).format(a)
-            for (w, a) in zip(widths, args)
+            (f"│{a:^{w}}" if w > 0 else f"│ {a:{-w - 1}}")
+            for (w, a) in zip(widths, args, strict=False)
         )
         + "│"
     )
@@ -40,7 +50,7 @@ def format_row(widths, *args) -> str:
 
 def format_line(widths, edges):
     s = edges[0]
-    for w, e in zip(widths, edges[1:]):
+    for w, e in zip(widths, edges[1:], strict=False):
         s += "─" * abs(w)
         s += e
     return s
@@ -110,7 +120,8 @@ def fmin(fm):
     l5 = format_line(w, "├┼┤")
     v3 = format_row(w, *ff[9:])
     l6 = format_line(w, "└┴┘")
-    return "\n".join((l1, i1, l2, i2, i3, l3, v1, l4, v2, l5, v3, l6))
+    lines = [l1, i1, l2, i2, i3, l3, v1, l4, v2, l5, v3, l6]
+    return "\n".join(lines)
 
 
 def params(mps):
@@ -153,8 +164,8 @@ def params(mps):
                 err,
                 mel,
                 meu,
-                "%g" % mp.lower_limit if mp.lower_limit is not None else "",
-                "%g" % mp.upper_limit if mp.upper_limit is not None else "",
+                f"{mp.lower_limit:g}" if mp.lower_limit is not None else "",
+                f"{mp.upper_limit:g}" if mp.upper_limit is not None else "",
                 "yes" if mp.is_fixed else "CONST" if mp.is_const else "",
             )
         )
@@ -172,33 +183,29 @@ def merrors(mes):
     ws = [10] + [11] * (2 * n)
     l2 = format_line(ws, "├" + "┼┬" * n + "┤")
     l3 = format_line(ws, "└" + "┴" * n * 2 + "┘")
-    x = []
-    for m in mes:
-        mel, meu = pdg_format(None, m.lower, m.upper)
-        x.append(mel)
-        x.append(meu)
-    error = format_row(ws, "Error", *x)
-    x = []
-    for m in mes:
-        x.append(str(m.lower_valid))
-        x.append(str(m.upper_valid))
-    valid = format_row(ws, "Valid", *x)
-    x = []
-    for m in mes:
-        x.append(str(m.at_lower_limit))
-        x.append(str(m.at_upper_limit))
-    at_limit = format_row(ws, "At Limit", *x)
-    x = []
-    for m in mes:
-        x.append(str(m.at_lower_max_fcn))
-        x.append(str(m.at_upper_max_fcn))
-    max_fcn = format_row(ws, "Max FCN", *x)
-    x = []
-    for m in mes:
-        x.append(str(m.lower_new_min))
-        x.append(str(m.upper_new_min))
-    new_min = format_row(ws, "New Min", *x)
-    return "\n".join((l1, header, l2, error, valid, at_limit, max_fcn, new_min, l3))
+    error = format_row(
+        ws, "Error", *(x for m in mes for x in pdg_format(None, m.lower, m.upper))
+    )
+    valid = format_row(
+        ws, "Valid", *(str(x) for m in mes for x in (m.lower_valid, m.upper_valid))
+    )
+    at_limit = format_row(
+        ws,
+        "At Limit",
+        *(str(x) for m in mes for x in (m.at_lower_limit, m.at_upper_limit)),
+    )
+    max_fcn = format_row(
+        ws,
+        "Max FCN",
+        *(str(x) for m in mes for x in (m.at_lower_max_fcn, m.at_upper_max_fcn)),
+    )
+    new_min = format_row(
+        ws,
+        "New Min",
+        *(str(x) for m in mes for x in (m.lower_new_min, m.upper_new_min)),
+    )
+    lines = [l1, header, l2, error, valid, at_limit, max_fcn, new_min, l3]
+    return "\n".join(lines)
 
 
 def matrix(arr):
@@ -216,9 +223,9 @@ def matrix(arr):
 
     first_row_width = max(len(v) for v in names)
     row_width = max(first_row_width, max(len(v) for v in nums))
-    v_names = [("{:>%is}" % first_row_width).format(x) for x in names]
-    h_names = [("{:>%is}" % row_width).format(x) for x in names]
-    val_fmt = ("{:>%is}" % row_width).format
+    v_names = [f"{x:>{first_row_width}}" for x in names]
+    h_names = [f"{x:>{row_width}}" for x in names]
+    nums = [f"{x:>{row_width}}" for x in nums]
 
     w = (first_row_width + 2, (row_width + 1) * len(names) + 1)
     l1 = format_line(w, "┌┬┐")
@@ -229,7 +236,7 @@ def matrix(arr):
     lines = [l1, header, l2]
 
     for i, vn in enumerate(v_names):
-        lines.append(row_fmt([vn] + [val_fmt(nums[n * i + j]) for j in range(n)]))
+        lines.append(row_fmt([vn] + nums[n * i : n * (i + 1)]))
     lines.append(l3)
     return "\n".join(lines)
 

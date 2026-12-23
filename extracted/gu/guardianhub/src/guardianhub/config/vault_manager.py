@@ -115,7 +115,7 @@ class VaultManager:
                         # Read from Vault with fallback
                         service_data = self._read_vault_with_fallback(client, tenant_path, system_path)
                         if not service_data:
-                            logger.warning(
+                            logger.debug(
                                 f"   ⚠️  [Vault Empty] No backend structures retrieved for route mapping back to '{service_name}'. Skipping configuration step.")
                             continue
 

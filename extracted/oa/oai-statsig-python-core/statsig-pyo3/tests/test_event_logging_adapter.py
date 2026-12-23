@@ -28,11 +28,14 @@ def test_event_logging_adapter_receives_sdk_exposures(httpserver: HTTPServer):
         "/v2/download_config_specs", response=dcs_content, method="GET"
     )
     mock_scrapi.stub("/v1/log_event", response='{"success": true}', method="POST")
+    mock_scrapi.stub("/v1/get_id_lists", response="{}", method="POST")
 
     adapter = CapturingEventLoggingAdapter()
 
     options = StatsigOptions(
         specs_url=mock_scrapi.url_for_endpoint("/v2/download_config_specs"),
+        log_event_url=mock_scrapi.url_for_endpoint("/v1/log_event"),
+        id_lists_url=mock_scrapi.url_for_endpoint("/v1/get_id_lists"),
         event_logging_adapter=adapter,
         output_log_level="none",
     )
@@ -58,34 +61,21 @@ def test_event_logging_adapter_receives_sdk_exposures(httpserver: HTTPServer):
     finally:
         statsig.shutdown().wait()
 
-    exposure_request = None
-    exposure_events = []
+    events = []
     for request in adapter.requests:
-        exposure_events = [
-            event
-            for event in request.payload["events"]
-            if event.get("eventName") == "statsig::gate_exposure"
-        ]
-        if exposure_events:
-            exposure_request = request
-            break
+        assert request.event_count == len(request.payload["events"])
+        assert request.retries == 0
+        assert request.payload["statsigMetadata"]["sdkType"] == (
+            "statsig-server-core-python"
+        )
+        events.extend(request.payload["events"])
 
-    assert exposure_request is not None
-    assert len(exposure_events) == 1
-    assert exposure_events[0]["user"]["userID"] == "my_user"
-    assert exposure_events[0]["metadata"]["gate"] == "test_public"
-    assert exposure_request.event_count == len(exposure_request.payload["events"])
-    assert exposure_request.retries == 0
-    assert exposure_request.payload["statsigMetadata"]["sdkType"] == (
-        "statsig-server-core-python"
-    )
+    exposures = [e for e in events if e.get("eventName") == "statsig::gate_exposure"]
+    assert len(exposures) == 1
+    assert exposures[0]["user"]["userID"] == "my_user"
+    assert exposures[0]["metadata"]["gate"] == "test_public"
 
-    custom_events = [
-        event
-        for request in adapter.requests
-        for event in request.payload["events"]
-        if event.get("eventName") == "custom_event"
-    ]
+    custom_events = [e for e in events if e.get("eventName") == "custom_event"]
     assert len(custom_events) == 1
     assert custom_events[0]["value"] == 42.0
     assert custom_events[0]["metadata"] == {

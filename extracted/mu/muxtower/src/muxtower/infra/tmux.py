@@ -3,10 +3,12 @@
 import logging
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import NamedTuple
@@ -137,6 +139,14 @@ def own_scope(cgroup: Path = Path("/proc/self/cgroup")) -> list[str]:
 STARTUP_SECONDS = 1.5  # an agent that exits within this of starting failed to start (`started`)
 
 
+def _is_launched(pane: PaneRef, now: PaneInfo) -> bool:
+    """Whether a pane is still the one just started. tmux 3.8 gives no pid for a dead one: known by the rest."""
+    if pane.launch_identity is None:
+        return False
+    server, pid, session = pane.launch_identity
+    return (server, session) == (now.server_id, now.session_id) and (pid == now.pid or (now.dead and not now.pid))
+
+
 def _pane_info(socket: str, line: str) -> PaneInfo | None:
     parts = line.split("\t")
     if len(parts) != 15:
@@ -233,7 +243,7 @@ class TmuxCli:
         configured = False
         while True:
             current = self.pane_info(pane)
-            if not current or pane.launch_identity != (current.server_id, current.pid, current.session_id):
+            if not current or not _is_launched(pane, current):
                 return "its pane disappeared or changed"
             if current.dead:
                 break
@@ -390,7 +400,7 @@ class TmuxCli:
 
     def paste(self, pane: PaneRef, text: str) -> None:
         """As a paste (bracketed, when the app asked for it): Claude Code takes a pasted image path for the
-        image itself."""
+        image itself. The caller has taken out what could end the paste early (`terminal/as_sent.py`)."""
         buffer = f"mxt-{pane.pane_id.lstrip('%')}"
         self._run(pane.socket, "load-buffer", "-b", buffer, "-", stdin=text)
         self._run(pane.socket, "paste-buffer", "-p", "-d", "-b", buffer, "-t", pane.pane_id)
@@ -433,6 +443,14 @@ class TmuxCli:
     def keep_failed(self, pane: PaneInfo) -> None:
         self._if_same(pane, f"set-option -p -t {pane.pane_id} remain-on-exit failed")
 
+    def catch_up(self, pane: PaneInfo) -> None:
+        # tmux 3.4 can miss the SIGCHLD of a pane's process: a zombie, until the next one. Harmless to anything
+        # else that has the server's pid by now: SIGCHLD is ignored unless asked for.
+        pid = pane.server_id.partition(":")[0]
+        if pid.isdecimal() and int(pid) > 1:
+            with suppress(ProcessLookupError, PermissionError):
+                os.kill(int(pid), signal.SIGCHLD)
+
     def discard_dead(self, pane: PaneInfo) -> None:
         if pane.dead:
             self._if_same(pane, f"kill-pane -t {pane.pane_id}")
@@ -444,14 +462,14 @@ class TmuxCli:
         if not (
             server.isdecimal()
             and started.isdecimal()
-            and pane.pid
+            and (pane.pid or pane.dead)  # tmux 3.8 gives none for a dead pane: then none is expected
             and pane.session_id.isalnum()
             and pane.pane_id.startswith("%")
             and pane.pane_id[1:].isdecimal()
         ):
             return ""
         actual = "#{pid}:#{start_time}/#{pane_id}/#{pane_pid}/#{pane_dead}/#{MUXTOWER_SESSION_ID}"
-        expected = f"{pane.server_id}/{pane.pane_id}/{pane.pid}/{int(pane.dead)}/{pane.session_id}"
+        expected = f"{pane.server_id}/{pane.pane_id}/{pane.pid or ''}/{int(pane.dead)}/{pane.session_id}"
         return self._run(
             pane.socket,
             "if-shell",

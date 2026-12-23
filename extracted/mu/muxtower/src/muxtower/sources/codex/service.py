@@ -17,9 +17,10 @@ from typing import Any
 
 from muxtower.errors import Conflict, Invalid, NotFound, Unavailable
 from muxtower.infra.bus import EventBus
+from muxtower.runtimes.errors import Errors
 from muxtower.runtimes.models import AgentState
 from muxtower.sessions.models import Conversation, ConversationNews, Session
-from muxtower.sources.codex.ports import AppServerPort, Message
+from muxtower.sources.codex.ports import AppServerPort, Message, PictureStore
 from muxtower.sources.codex.requests import QUESTIONS, answer, refusal
 from muxtower.sources.codex.store import FileThreadStore
 from muxtower.sources.codex.thread import KEYS, RUNTIME, Applied, CodexThread, apply, to_session, waiting_flag
@@ -34,12 +35,17 @@ RETRY_SECONDS = 15.0
 class CodexSource:
     runtime = RUNTIME  # the runtime it starts headless (`HeadlessStarter`)
     shared = False  # its threads are muxtower's own (`SharedCodexSource`: those of Codex's own app-server)
+    takes_images = True  # `send_text` names them to the app-server
     headless = True  # it starts sessions without a terminal (`HeadlessStarter`); they say so (`Capabilities.headless`)
     loop_name = "codex-headless"  # its loop's task, as the logs name it
 
-    def __init__(self, port: AppServerPort, store: FileThreadStore, options: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self, port: AppServerPort, store: FileThreadStore, pictures: PictureStore, options: dict[str, Any] | None = None
+    ) -> None:
         self.port = port
         self.store = store
+        self.pictures = pictures  # where a message's pictures are saved for the app-server to read
+        self.errors: Errors | None = None  # how its runtime reads a failed turn's error
         self.options = {"approvalPolicy": "on-request", "sandbox": "workspace-write", **(options or {})}  # thread/start
         self.threads: dict[str, CodexThread] = {}
         self._lock = threading.Lock()
@@ -62,17 +68,20 @@ class CodexSource:
 
     def views(self) -> list[Session]:
         with self._lock:
-            return [to_session(t, self.shared) for t in self.threads.values()]
+            return [to_session(t, self.shared, self.errors) for t in self.threads.values()]
 
     def get(self, session_id: str) -> Session:
         with self._lock:
-            return to_session(self._thread(session_id), self.shared)
+            return to_session(self._thread(session_id), self.shared, self.errors)
 
     def conversation(self, session_id: str, after: int, limit: int) -> Conversation:
         with self._lock:
             items = self._thread(session_id).items
             return Conversation(
-                session_id=session_id, items=items.after(after, limit), latest_seq=max(items.items, default=0)
+                session_id=session_id,
+                items=items.after(after, limit),
+                latest_seq=max(items.items, default=0),
+                numbering=items.numbering,
             )
 
     # --- the app-server's messages ------------------------------------------------------------
@@ -173,7 +182,7 @@ class CodexSource:
         with self._lock:
             thread = self._adopt(raw, [])
             self.store.save(list(self.threads))
-            return to_session(thread, self.shared)
+            return to_session(thread, self.shared, self.errors)
 
     def _request(self, session_id: str, option: str | None) -> tuple[AgentState, str]:
         with self._lock:
@@ -196,8 +205,11 @@ class CodexSource:
         return (pending.state if pending else AgentState.IDLE), picked or refusal(request)
 
     def approve(
-        self, session_id: str, option: str | None, answers: list[list[str]] | None = None, expected: str | None = None
-    ) -> tuple[AgentState, str]:
+        self, session_id: str, option: str | None, answers: list[list[str]] | None = None, expected: str | None = None,
+        typed: list[str | None] | None = None,
+    ) -> tuple[AgentState, str]:  # fmt: skip
+        if typed is not None:
+            raise Invalid("this session's questions take only the answers they offer")
         if answers is not None:
             raise Invalid("pick an option: a Codex question is answered one at a time")
         return self._request(session_id, option)
@@ -211,13 +223,25 @@ class CodexSource:
         return state
 
     def send_text(self, session_id: str, text: str, images: list[ImageInput] | None = None) -> None:
+        message = [{"type": "localImage", "path": path} for path in self._saved(images or [])]
+        if text.strip() or not message:  # a picture alone goes without words
+            message.append({"type": "text", "text": text})
         with self._lock:
             turn_id = self._thread(session_id).turn_id
-        message = [{"type": "text", "text": text}]
         if turn_id:  # working: add to the turn in flight
             self.port.request("turn/steer", {"threadId": session_id, "expectedTurnId": turn_id, "input": message})
         else:
             self.port.request("turn/start", {"threadId": session_id, "input": message})
+
+    def _saved(self, images: list[ImageInput]) -> list[str]:
+        """The pictures' paths, each saved before anything is sent: the app-server reads the files itself, from a
+        working folder of its own (so absolute), and a turn whose file is missing goes on without it, telling only
+        the model."""
+        try:
+            return [str(self.pictures.save(image).absolute()) for image in images]
+        except OSError as exc:
+            logger.warning("a picture for a codex thread could not be saved: %s", exc)
+            raise Unavailable("the picture could not be saved: nothing was sent") from exc
 
     def send_key(self, session_id: str, key: str) -> None:
         if key not in KEYS:

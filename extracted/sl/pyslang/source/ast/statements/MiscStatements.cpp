@@ -253,15 +253,18 @@ Statement& ImmediateAssertionStatement::fromSyntax(Compilation& compilation,
         // Immediate (non-deferred) assertions require a procedural context.
         // The isFromAssertion flag identifies synthetic procedural blocks created for
         // module-level assertion members, which are not valid for immediate assertions.
+        // The action blocks of concurrent assertions can also contain them [16.14.1].
         auto proc = context.getProceduralBlock();
         bool inRealProcBlock = proc && !proc->isFromAssertion;
-        if (!context.scope->isProceduralContext() && !inRealProcBlock) {
+        if (!context.scope->isProceduralContext() && !inRealProcBlock &&
+            !context.flags.has(ASTFlags::ConcurrentAssertActionBlock)) {
             context.addDiag(diag::ImmediateAssertNotInProc, syntax.sourceRange());
             return badStmt(compilation, nullptr);
         }
     }
 
-    auto& cond = Expression::bind(*syntax.expr->expression, context);
+    auto& cond = Expression::bind(*syntax.expr->expression, context,
+                                  ASTFlags::ImmediateAssertionCond);
     bool bad = cond.bad();
 
     if (!bad && !context.requireBooleanConvertible(cond))
@@ -546,13 +549,20 @@ Statement& EventTriggerStatement::fromSyntax(Compilation& compilation,
     if (auto sym = target.getSymbolReference())
         compilation.noteReference(*sym, /* isLValue */ true);
 
+    // The timing control on a nonblocking event trigger doesn't block the
+    // statement [15.5.1], so like a nonblocking assignment's it isn't counted
+    // as a blocking timing control.
+    bool isNonBlocking = syntax.kind == SyntaxKind::NonblockingEventTriggerStatement;
     const TimingControl* timing = nullptr;
     if (syntax.timing) {
-        timing = &TimingControl::bind(*syntax.timing, context);
-        stmtCtx.observeTiming(*timing);
-    }
+        ASTContext timingCtx = context;
+        if (isNonBlocking)
+            timingCtx.flags |= ASTFlags::NonBlockingTimingControl;
 
-    bool isNonBlocking = syntax.kind == SyntaxKind::NonblockingEventTriggerStatement;
+        timing = &TimingControl::bind(*syntax.timing, timingCtx);
+        if (!isNonBlocking)
+            stmtCtx.observeTiming(*timing);
+    }
 
     return *compilation.emplace<EventTriggerStatement>(target, timing, isNonBlocking,
                                                        syntax.sourceRange());
@@ -589,9 +599,11 @@ static bool isValidAssignLVal(const Expression& expr) {
     }
 }
 
-// [10.6.2] disallows both a select of a variable and a net with a user-defined nettype
-// as a force / release target. Neither leaves the statement unusable, so both are
-// reported here and the statement is kept.
+// [10.6.2] disallows a select of a variable or of a net with a user-defined nettype
+// as a force / release target; a whole net of a user-defined nettype is fine [6.6.7].
+// Selects of such nets are already reported as partial drivers when the target is
+// checked as an lvalue, so only variable selects are diagnosed here. That doesn't
+// leave the statement unusable, so the statement is kept.
 static bool isValidForceLVal(const Expression& expr, const ASTContext& context,
                              const Expression* select) {
     switch (expr.kind) {
@@ -600,8 +612,6 @@ static bool isValidForceLVal(const Expression& expr, const ASTContext& context,
             if (auto sym = expr.getSymbolReference()) {
                 if (select && VariableSymbol::isKind(sym->kind))
                     context.addDiag(diag::BadProceduralForce, select->sourceRange);
-                else if (sym->kind == SymbolKind::Net && !sym->as<NetSymbol>().netType.isBuiltIn())
-                    context.addDiag(diag::BadForceNetType, expr.sourceRange);
             }
             return true;
         case ExpressionKind::MemberAccess:

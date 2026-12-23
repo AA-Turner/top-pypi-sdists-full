@@ -47,10 +47,10 @@ class Argument(SubWikiText):
         _span: SpanData | None = None,
         _type: str | int | None = None,
         _parent: SubWikiTextWithArgs | None = None,
-    ):
+    ) -> None:
         super().__init__(string, _type_to_spans, _span, _type)
         self._parent = _parent or self
-        self._shadow_match_cache: tuple[bytearray | None, str | None] = (
+        self._shadow_match_cache: tuple[Match[bytes] | None, str | None] = (
             None,
             None,
         )
@@ -64,7 +64,8 @@ class Argument(SubWikiText):
         spand_data = self._span_data
         parent = self._parent
         ps = parent._span_data.start
-        shadow_match = ARG_SHADOW_FULLMATCH(
+        # pyrefly: ignore[bad-assignment]
+        shadow_match: Match[bytes] = ARG_SHADOW_FULLMATCH(
             parent._shadow[spand_data.start - ps : spand_data.end - ps]
         )
         self._shadow_match_cache = shadow_match, self_string
@@ -162,7 +163,7 @@ class Argument(SubWikiText):
             self[1:] = newvalue
 
     @property
-    def _lists_shadow_ss(self):
+    def _lists_shadow_ss(self) -> tuple[bytearray, int]:
         shadow_match = self._shadow_match
         if shadow_match['eq']:
             post_eq = shadow_match['post_eq']
@@ -364,7 +365,9 @@ class SubWikiTextWithArgs(SubWikiText):
         )
 
         def _delete(target: Argument) -> None:
+            nonlocal any_deleted
             del target[0 : len(target.string)]
+            any_deleted = True
 
         # Traverse right-to-left so that at each step we know all arguments
         # to the right of the current one (the ones that would override it).
@@ -372,9 +375,7 @@ class SubWikiTextWithArgs(SubWikiText):
             name = arg.name.strip(WS)
             positional = arg.positional
             # True if any argument was removed during this iteration.
-            any_deleted = False
-            # True if `arg` itself was removed during this iteration.
-            current_arg_deleted = False
+            any_deleted: bool = False
 
             if positional:
                 # --- Positional argument ---
@@ -392,7 +393,6 @@ class SubWikiTextWithArgs(SubWikiText):
                         # could shift later positional args and change
                         # which argument is effective.)
                         _delete(arg)
-                        any_deleted = current_arg_deleted = True
                         highest_positional_idx -= 1
                     else:
                         # Otherwise, try to delete matching or empty later
@@ -414,7 +414,6 @@ class SubWikiTextWithArgs(SubWikiText):
                             ):
                                 _delete(later.arg)
                                 later_keywords.pop(index)
-                                any_deleted = True
                             else:
                                 index += 1
 
@@ -427,7 +426,6 @@ class SubWikiTextWithArgs(SubWikiText):
                                 and int(name) == highest_positional_idx
                             ):
                                 _delete(arg)
-                                any_deleted = current_arg_deleted = True
                                 highest_positional_idx -= 1
                             else:
                                 # Couldn't delete either side. Tag the
@@ -457,7 +455,6 @@ class SubWikiTextWithArgs(SubWikiText):
                 if not stripped_value and (later_keywords or later_positional):
                     # Empty and overridden by a later arg: delete it.
                     _delete(arg)
-                    any_deleted = current_arg_deleted = True
                 elif not later_keywords and not later_positional:
                     # Non-empty, no later arg of this name: record it.
                     keyword_args_to_right[name] = [
@@ -473,16 +470,14 @@ class SubWikiTextWithArgs(SubWikiText):
                         for later in list(later_keywords):
                             if later.value == stripped_value:
                                 _delete(arg)
-                                any_deleted = current_arg_deleted = True
                                 break
                             if not later.value:
                                 _delete(later.arg)
                                 later_keywords.pop(index)
-                                any_deleted = True
                             else:
                                 index += 1
 
-                    if later_positional and not current_arg_deleted:
+                    if later_positional and len(arg):
                         # A later positional arg of the same name exists.
                         if (
                             not later_positional.value
@@ -493,13 +488,11 @@ class SubWikiTextWithArgs(SubWikiText):
                             # positional: delete it instead of the current.
                             _delete(later_positional.arg)
                             del positional_arg_to_right[name]
-                            any_deleted = True
                             highest_positional_idx -= 1
                         elif later_positional.value == stripped_value:
                             # Later positional has the same value: delete
                             # the current keyword arg.
                             _delete(arg)
-                            any_deleted = current_arg_deleted = True
 
                     if not any_deleted and tag and not arg.value.endswith(tag):
                         # Nothing could be removed without changing
@@ -507,7 +500,7 @@ class SubWikiTextWithArgs(SubWikiText):
                         # tooling knows duplicates existed.
                         arg.value += tag
 
-                    if not current_arg_deleted:
+                    if len(arg):
                         keyword_args_to_right.setdefault(name, []).append(
                             _SeenArg(arg, stripped_value)
                         )
@@ -746,6 +739,7 @@ class SubWikiTextWithArgs(SubWikiText):
 
             arg_value = arg.value
             before_values.append(arg_value[: -len(arg_value.lstrip(WS))])
+            # pyrefly: ignore[unsupported-operation]
             after_values.append(ENDING_WS_MATCH(arg_value)[0])
 
         return ArgSpacing(

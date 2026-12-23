@@ -226,6 +226,22 @@ fn assert_backing_counts(receiver: &mut Receiver<OpsStatsEvent>, mmap: f64, non_
     );
 }
 
+fn take_seed_metrics(receiver: &mut Receiver<OpsStatsEvent>) -> Vec<String> {
+    let mut outcomes = Vec::new();
+    while let Ok(event) = receiver.try_recv() {
+        let OpsStatsEvent::Observability(event) = event else {
+            continue;
+        };
+        if event.metric_name != CONFIG_PROTO_MAP_SEED_COUNT_METRIC {
+            continue;
+        }
+        let mut tags = event.tags.unwrap();
+        assert_eq!(tags.len(), 1);
+        outcomes.push(tags.remove(CONFIG_PROTO_UPDATE_OUTCOME_TAG).unwrap());
+    }
+    outcomes
+}
+
 fn assert_delta_failure_counts(receiver: &mut Receiver<OpsStatsEvent>, expected: &[f64]) {
     let mut counts = Vec::new();
     while let Ok(event) = receiver.try_recv() {
@@ -748,10 +764,26 @@ async fn removing_a_withheld_roots_mapping_keeps_its_destination_private() {
 
 #[tokio::test]
 async fn protobuf_deltas_keep_unchanged_proofs_and_clear_replaced_or_deleted_configs() {
+    check_protobuf_delta_proofs(false).await;
+}
+
+#[tokio::test]
+async fn protobuf_map_reuse_preserves_hydrated_blob_proofs() {
+    check_protobuf_delta_proofs(true).await;
+}
+
+async fn check_protobuf_delta_proofs(reuse: bool) {
     let server = MockServer::start().await;
     let blob = Blob::new("snapshot-protobuf-delta");
     blob.mount(&server, 1).await;
-    let store = store("secret-snapshot-proto-delta");
+    let key = if reuse {
+        "secret-snapshot-proto-delta-reuse"
+    } else {
+        "secret-snapshot-proto-delta"
+    };
+    let mut store = store(key);
+    store.protobuf_map_reuse = reuse.then(ProtobufMapReuse::default);
+    let mut seed_metrics = store.ops_stats.subscribe_for_test();
     let mut receiver = store.ops_stats.subscribe_for_test();
     let hydration = hydration(&store, &server);
     store
@@ -797,7 +829,173 @@ async fn protobuf_deltas_keep_unchanged_proofs_and_clear_replaced_or_deleted_con
         .unwrap();
     assert!(store.load_data().verified_remote_values.is_empty());
     assert_backing_counts(&mut receiver, 0.0, 0.0);
+    if reuse {
+        assert_eq!(take_seed_metrics(&mut seed_metrics), ["copied", "reused"]);
+    } else {
+        assert!(take_seed_metrics(&mut seed_metrics).is_empty());
+    }
     server.verify().await;
+}
+
+#[tokio::test]
+async fn protobuf_map_reuse_skips_stores_with_lazy_config_reconciliation() {
+    let server = MockServer::start().await;
+    let key = "secret-lazy-reuse";
+    let mut store = store(key);
+    store.protobuf_map_reuse = Some(ProtobufMapReuse::default());
+    store.lazy_config_resolver = Some(LazyConfigResolver::new(
+        key,
+        &StatsigOptions::default(),
+        Arc::clone(&store.ops_stats),
+    ));
+    let hydration = hydration(&store, &server);
+    let mut observer = store.ops_stats.subscribe_for_test();
+    let mut previous = None;
+    for time in 1..=3 {
+        let config = inline_proto(json!({"revision": time}));
+        let update = proto_update(time, vec![("a", time as u32, config)], time > 1, &[], time);
+        store
+            .set_values_with_protobuf_hydration(update, &hydration)
+            .await
+            .unwrap();
+        if let Some(old) = previous {
+            assert!(Weak::upgrade(&old).is_none());
+        }
+        let data = store.load_data();
+        assert_eq!(config_default(&data, "a"), Some(json!({"revision": time})));
+        previous = Some(Arc::downgrade(&data.snapshot));
+    }
+    assert!(take_seed_metrics(&mut observer).is_empty());
+}
+
+#[tokio::test]
+async fn protobuf_map_reuse_moves_only_unpinned_maps_and_survives_rejected_delta() {
+    let server = MockServer::start().await;
+    let mut store = store("secret-protobuf-map-reuse");
+    store.protobuf_map_reuse = Some(ProtobufMapReuse::default());
+    let mut observer = store.ops_stats.subscribe_for_test();
+    let hydration = hydration(&store, &server);
+    let entity = |marker| inline_proto(json!({"marker": marker}));
+    let unchanged_address = || {
+        let data = store.load_data();
+        std::ptr::from_ref(
+            &data.snapshot.dynamic_configs.0[&InternedString::from_str_ref("stable")],
+        )
+    };
+
+    store
+        .set_values_with_protobuf_hydration(
+            proto_update(
+                1,
+                vec![
+                    ("stable", 1, entity(1)),
+                    ("a", 11, entity(11)),
+                    ("b", 12, entity(12)),
+                    ("sentinel", 3, entity(3)),
+                ],
+                false,
+                &[],
+                27,
+            ),
+            &hydration,
+        )
+        .await
+        .unwrap();
+    let first_address = unchanged_address();
+
+    store
+        .set_values_with_protobuf_hydration(
+            proto_update(
+                2,
+                vec![("a", 13, entity(13)), ("c", 17, entity(17))],
+                true,
+                &["b"],
+                34,
+            ),
+            &hydration,
+        )
+        .await
+        .unwrap();
+    let pinned = store.load_data();
+    let pinned_address = unchanged_address();
+    assert_ne!(pinned_address, first_address);
+
+    store
+        .set_values_with_protobuf_hydration(proto_update(3, vec![], true, &[], 34), &hydration)
+        .await
+        .unwrap();
+    assert!(Arc::ptr_eq(&pinned.snapshot, &store.load_data().snapshot));
+    assert_eq!(store.load_data().lcut(), 3);
+
+    store
+        .set_values_with_protobuf_hydration(
+            proto_update(4, vec![("a", 19, entity(19))], true, &["c"], 23),
+            &hydration,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        unchanged_address(),
+        first_address,
+        "the retired map allocation was reused"
+    );
+    assert_eq!(
+        config_default(&store.load_data(), "a"),
+        Some(json!({"marker": 19}))
+    );
+    assert!(config_default(&store.load_data(), "b").is_none());
+    assert!(config_default(&store.load_data(), "c").is_none());
+    assert_eq!(config_default(&pinned, "a"), Some(json!({"marker": 13})));
+    assert_eq!(config_default(&pinned, "c"), Some(json!({"marker": 17})));
+
+    store
+        .set_values_with_protobuf_hydration(
+            proto_update(5, vec![("a", 23, entity(23))], true, &[], 27),
+            &hydration,
+        )
+        .await
+        .unwrap();
+    assert_ne!(
+        unchanged_address(),
+        pinned_address,
+        "a held map cannot be moved"
+    );
+    assert_eq!(config_default(&pinned, "a"), Some(json!({"marker": 13})));
+    drop(pinned);
+
+    let before_error = store.load_data();
+    let failed = store
+        .set_values_with_protobuf_hydration(
+            proto_update(6, vec![("a", 29, entity(29))], true, &[], 1234),
+            &hydration,
+        )
+        .await;
+    assert!(matches!(failed, Err(StatsigErr::ChecksumFailure(_))));
+    assert!(Arc::ptr_eq(
+        &before_error.snapshot,
+        &store.load_data().snapshot
+    ));
+    assert_eq!(
+        config_default(&before_error, "a"),
+        Some(json!({"marker": 23}))
+    );
+
+    store
+        .set_values_with_protobuf_hydration(
+            proto_update(6, vec![("a", 29, entity(29))], true, &[], 33),
+            &hydration,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        config_default(&store.load_data(), "a"),
+        Some(json!({"marker": 29}))
+    );
+
+    assert_eq!(
+        take_seed_metrics(&mut observer),
+        ["copied", "reused", "copied", "copied"]
+    );
 }
 
 #[tokio::test]
@@ -1411,6 +1609,30 @@ async fn protobuf_cursor_advance_emits_one_snapshot_gauge_pair() {
 }
 
 rusty_fork_test! {
+    #[test]
+    fn protobuf_map_reuse_requires_a_compact_build_and_opt_in_at_store_creation() {
+        const ENV: &str = "STATSIG_ENABLE_PROTOBUF_MAP_REUSE";
+        // Avoid starting SDK worker threads while this child changes its environment.
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let _guard = runtime.enter();
+        std::env::remove_var(ENV);
+        assert!(store("secret-unset").protobuf_map_reuse.is_none());
+        for value in ["", "0", "false", "True", " true "] {
+            std::env::set_var(ENV, value);
+            assert!(store("secret-disabled").protobuf_map_reuse.is_none(), "{value:?}");
+        }
+        for value in ["1", "true"] {
+            std::env::set_var(ENV, value);
+            let enabled = store("secret-enabled");
+            std::env::remove_var(ENV);
+            assert_eq!(
+                enabled.protobuf_map_reuse.is_some(),
+                cfg!(feature = "experimental_compact_conditions"),
+                "{value:?}"
+            );
+        }
+    }
+
     #[test]
     fn partial_blob_publication_is_latched_when_the_store_is_created() {
         const ENV: &str = "STATSIG_ENABLE_PARTIAL_BLOB_PUBLICATION";

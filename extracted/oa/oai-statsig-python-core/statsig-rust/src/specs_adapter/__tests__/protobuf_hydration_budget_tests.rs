@@ -1,5 +1,6 @@
 use crate::interned_string::InternedString;
 
+use super::super::download::VerifiedBody;
 use super::super::metadata::{ReferenceTotals, insert_reference};
 use super::*;
 
@@ -110,7 +111,13 @@ async fn download_deadline_defers_only_unresolved_full_and_delta_values() {
     let retry = PartialBlobRefresh::new(Some(&previous));
     let mut metadata = valid_metadata(ready_sha.clone(), 2);
     metadata.compression = super::super::metadata::RemoteCompression::Gzip;
-    let other = Arc::new(VerifiedRemoteValue::from_verified_body(metadata, b"{}").unwrap());
+    let other = Arc::new(
+        VerifiedRemoteValue::from_verified_body(
+            metadata.clone(),
+            &VerifiedBody::for_test(b"{}", &metadata),
+        )
+        .unwrap(),
+    );
     let mut session = hydrator.begin_protobuf_hydration(SOURCE_URL);
     session.retain_previous_configs(&retry);
     session.set_previous_values(HashMap::from([(ready_sha, other)]));
@@ -236,7 +243,13 @@ async fn protobuf_mmap_fallback_requires_exact_metadata_and_preserves_local_mism
     // when its transport metadata differs from this response.
     let mut metadata = valid_metadata(sha.clone(), body.len() as u64);
     metadata.compression = RemoteCompression::Gzip;
-    let current = Arc::new(VerifiedRemoteValue::from_verified_body(metadata, body).unwrap());
+    let current = Arc::new(
+        VerifiedRemoteValue::from_verified_body(
+            metadata.clone(),
+            &VerifiedBody::for_test(body, &metadata),
+        )
+        .unwrap(),
+    );
     let mut session = hydrator.begin_protobuf_hydration(SOURCE_URL);
     session.set_previous_values(HashMap::from([(sha.clone(), current)]));
     session.set_previous_mmap_values(Some(mmap_values));

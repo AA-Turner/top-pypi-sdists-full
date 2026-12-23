@@ -1,10 +1,10 @@
-from typing import Any, Dict, Union, TextIO, Optional
+from typing import Any, Dict, Union, TextIO, Optional, cast
 import sys
 import logging
 
 from dlt.common.runtime.collector import LogCollector
 from dlt.common.schema.typing import TTableSchema
-from dlt.common.pipeline import SupportsPipeline
+from dlt.common.pipeline import SupportsPipeline, SupportsPipelineTrace
 from dlt.common.utils import RowCounts
 from dlt.pipeline.trace import PipelineTrace, PipelineStepTrace
 
@@ -61,7 +61,7 @@ class PlusLogCollector(LogCollector):
         self,
         trace: PipelineTrace,
         step: PipelineStepTrace,
-        pipeline: SupportsPipeline,
+        pipeline: SupportsPipelineTrace,
         step_info: Any,
         send_state: bool,
     ) -> None:
@@ -74,7 +74,10 @@ class PlusLogCollector(LogCollector):
             if _has_schema_changes(trace):
                 changes_by_schema = get_combined_schema_updates(trace)
                 for schema_name, changes in changes_by_schema.items():
-                    self.on_schema_change(pipeline, trace, schema_name, changes)
+                    # the callback keeps the pipeline type that user collectors declare
+                    self.on_schema_change(
+                        cast(SupportsPipeline, pipeline), trace, schema_name, changes
+                    )
 
     # these are the methods that a user should implement for their own callbacks
     def on_schema_change(

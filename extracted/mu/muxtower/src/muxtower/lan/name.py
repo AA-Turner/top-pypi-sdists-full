@@ -11,8 +11,8 @@ import re
 import socket
 import sys
 
+from muxtower.lan.commands import Run, ScanError, run_command
 from muxtower.lan.config import host_name
-from muxtower.lan.scan import Run, ScanError, run_command
 
 AVAHI = [
     "busctl", "call", "--system", "org.freedesktop.Avahi", "/", "org.freedesktop.Avahi.Server", "GetHostNameFqdn",
@@ -43,8 +43,8 @@ def _output(run: Run, argv: list[str]) -> str | None:
         return None  # not there (no avahi, no system bus, no systemd-resolved): the next way, or no name
 
 
-def local_name(platform: str = sys.platform, run: Run = run_command, hostname: str | None = None) -> str | None:
-    if platform == "darwin":
+def local_name(platform: str | None = None, run: Run = run_command, hostname: str | None = None) -> str | None:
+    if (platform or sys.platform) == "darwin":
         output = _output(run, ["/usr/sbin/scutil", "--get", "LocalHostName"])
         return _local(output.strip() + ".local") if output else None
     if (output := _output(run, AVAHI)) is not None:

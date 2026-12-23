@@ -70,6 +70,7 @@ try:
 except ImportError:
     has_pillow = False
 from types import SimpleNamespace
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Annotated, Any, AsyncIterator, Awaitable, Callable, Union, Optional, List, cast
 
 if TYPE_CHECKING:
@@ -94,7 +95,13 @@ from g4f.client import AsyncClient
 from g4f.client.stubs import ChatCompletion, ImagesResponse
 from g4f.providers.response import BaseConversation, JsonConversation
 from g4f.client.helper import filter_none
-from g4f.config import DEFAULT_PORT, DEFAULT_TIMEOUT, is_internal_trusted
+from g4f.config import (
+    AUTHENTICATED_HEADER,
+    AUTHENTICATED_TOKEN,
+    DEFAULT_PORT,
+    DEFAULT_TIMEOUT,
+    is_internal_trusted,
+)
 from g4f.image import EXTENSIONS_MAP, is_data_an_media, process_image, is_safe_url
 from g4f.image.copy_images import get_media_dir, copy_media, get_source_url, secure_filename
 from g4f.providers.retry_after import retry_after_header
@@ -106,7 +113,14 @@ from g4f.errors import (
     NoValidHarFileError,
     MissingRequirementsError,
     RateLimitError,
+    BadRequestError,
+    CloudflareError,
+    ModelNotAllowedError,
+    PaymentRequiredError,
+    ProviderNotWorkingError,
+    RetryNoProviderError,
 )
+from g4f.errors import TimeoutError as G4FTimeoutError
 from g4f.cookies import read_cookie_files, get_cookies_dir, get_cache_path
 from g4f.providers.types import ProviderType
 from g4f.providers.response import AudioResponse
@@ -164,6 +178,65 @@ def _log_exception(exception: Exception) -> None:
     else:
         logger.exception(exception)
 
+
+def exception_status_code(exception: BaseException) -> int:
+    """HTTP status for a provider/client exception on the OpenAI routes.
+
+    One mapping for every route (chat, images, transcriptions, speech):
+    previously only chat mapped RateLimitError to 429, so the same
+    upstream rate limit surfaced as a 500 from the other routes and
+    OpenAI clients raised InternalServerError instead of backing off.
+    """
+    if isinstance(exception, (ModelNotFoundError, ProviderNotFoundError)):
+        return int(HTTP_404_NOT_FOUND)
+    if isinstance(exception, (MissingAuthError, NoValidHarFileError)):
+        return int(HTTP_401_UNAUTHORIZED)
+    if isinstance(exception, RateLimitError):
+        return int(HTTP_429_TOO_MANY_REQUESTS)
+    if isinstance(exception, PaymentRequiredError):
+        return 402
+    if isinstance(exception, BadRequestError):
+        return int(HTTP_400_BAD_REQUEST)
+    if isinstance(exception, ModelNotAllowedError):
+        return int(HTTP_403_FORBIDDEN)
+    if isinstance(exception, G4FTimeoutError):
+        return 504
+    if isinstance(
+        exception, (ProviderNotWorkingError, RetryNoProviderError, CloudflareError)
+    ):
+        return 503
+    return int(HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+def error_type_and_code(
+    exception: Union[BaseException, str, None], status_code: int
+) -> tuple[str, str]:
+    """OpenAI-style ``error.type``/``error.code`` for an error response.
+
+    Mirrors the harness routes (harness_routes._protocol_error), which
+    already emit type/code/param; the main /v1 routes only sent a
+    message, so SDKs could not distinguish e.g. a rate limit or a
+    missing model from a generic server error by body alone.
+    """
+    if isinstance(exception, ModelNotFoundError):
+        return "invalid_request_error", "model_not_found"
+    if isinstance(exception, ProviderNotFoundError):
+        return "invalid_request_error", "provider_not_found"
+    if isinstance(exception, RateLimitError):
+        return "rate_limit_error", "rate_limit_exceeded"
+    if isinstance(exception, (MissingAuthError, NoValidHarFileError)):
+        return "authentication_error", "authentication_error"
+    if status_code == 402:
+        return "payment_required", "payment_required"
+    if status_code == HTTP_429_TOO_MANY_REQUESTS:
+        return "rate_limit_error", "rate_limit_exceeded"
+    if status_code == HTTP_401_UNAUTHORIZED:
+        return "authentication_error", "authentication_error"
+    if status_code < 500:
+        return "invalid_request_error", "invalid_request_error"
+    return "server_error", "server_error"
+
+
 V1_LANDING_PAGE = """<!doctype html>
 <html lang="en">
 <head>
@@ -207,7 +280,97 @@ _SENSITIVE_HEADERS = {
     "cookie",
     "set-cookie",
     "x-api-key",
+    "x-goog-api-key",
+    "x-secret",
+    "x-workspace-secret",
 }
+# Exact-name lists miss custom secret-bearing headers (x-workspace-secret,
+# x-secret, x-goog-api-key, provider-specific tokens, ...), so any header
+# whose name contains one of these fragments is redacted as well.
+_SENSITIVE_HEADER_FRAGMENTS = (
+    "secret",
+    "token",
+    "api-key",
+    "apikey",
+    "authorization",
+    "auth",
+    "cookie",
+    "credential",
+    "password",
+    "passwd",
+    "session",
+)
+_SENSITIVE_BODY_KEY_FRAGMENTS = (
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "api-key",
+    "authorization",
+    "credential",
+    "password",
+    "passwd",
+)
+_SENSITIVE_QUERY_PARAMS = {"key", "api_key", "apikey", "api-key", "token",
+                           "secret", "access_token", "auth"}
+
+
+def _is_sensitive_header(name: str) -> bool:
+    lowered = name.lower()
+    return lowered in _SENSITIVE_HEADERS or any(
+        fragment in lowered for fragment in _SENSITIVE_HEADER_FRAGMENTS
+    )
+
+
+def _redact_sensitive_body(body: Any) -> Any:
+    """Copy a parsed JSON body with secret-bearing fields redacted."""
+    if isinstance(body, dict):
+        return {
+            key: (
+                "***"
+                if any(
+                    fragment in str(key).lower()
+                    for fragment in _SENSITIVE_BODY_KEY_FRAGMENTS
+                )
+                else _redact_sensitive_body(value)
+            )
+            for key, value in body.items()
+        }
+    if isinstance(body, list):
+        return [_redact_sensitive_body(item) for item in body]
+    return body
+
+
+def _redact_query_string(query: str) -> str:
+    """Redact secret-bearing query parameters (e.g. Gemini's ?key=)."""
+    if not query:
+        return query
+    parts = []
+    for part in query.split("&"):
+        name, sep, _value = part.partition("=")
+        if sep and (
+            name.lower() in _SENSITIVE_QUERY_PARAMS
+            or any(
+                fragment in name.lower()
+                for fragment in ("secret", "token", "credential", "password")
+            )
+        ):
+            parts.append(f"{name}=***")
+        else:
+            parts.append(part)
+    return "&".join(parts)
+
+
+def _redact_url_query(url: str) -> str:
+    if "?" not in url:
+        return url
+    base, _, query = url.partition("?")
+    fragment = ""
+    if "#" in query:
+        query, _, fragment = query.partition("#")
+        fragment = "#" + fragment
+    return f"{base}?{_redact_query_string(query)}{fragment}"
+
 
 _request_log: deque[dict[str, Any]] = deque(maxlen=_MAX_LOG_ENTRIES)
 _log_id_counter: int = 0
@@ -239,7 +402,7 @@ def _request_credits(request: Request) -> Optional[dict[str, Any]]:
 
 def _sanitize_headers(headers: dict[str, Any]) -> dict[str, Any]:
     return {
-        k: ("***" if k.lower() in _SENSITIVE_HEADERS else v) for k, v in headers.items()
+        k: ("***" if _is_sensitive_header(k) else v) for k, v in headers.items()
     }
 
 
@@ -259,9 +422,9 @@ def _record_outgoing_request(entry: dict[str, Any]) -> None:
         or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "method": str(entry.get("method") or "GET").upper(),
         "path": parsed.path or "/",
-        "url": url or None,
+        "url": _redact_url_query(url) or None,
         "host": parsed.netloc or None,
-        "query": parsed.query or None,
+        "query": _redact_query_string(parsed.query) or None,
         "status": entry.get("status") if entry.get("status") is not None else 0,
         "duration_ms": entry.get("duration_ms", 0),
         "user": None,
@@ -435,17 +598,17 @@ def _save_har_entry(
             path = os.path.join(day_dir, f"{base}_{suffix}.har")
             suffix += 1
 
-        req_headers = entry.get("request_headers") or {}
-        resp_headers = entry.get("response_headers") or {}
-        req_text = _body_to_text(request_body)
-        resp_text = _body_to_text(response_body)
+        req_headers = _sanitize_headers(entry.get("request_headers") or {})
+        resp_headers = _sanitize_headers(entry.get("response_headers") or {})
+        req_text = _body_to_text(_redact_sensitive_body(request_body))
+        resp_text = _body_to_text(_redact_sensitive_body(response_body))
         try:
             version = g4f.version.utils.current_version
         except Exception:
             version = ""
         request_entry = {
             "method": entry.get("method"),
-            "url": url,
+            "url": _redact_url_query(url),
             "headers": _headers_to_har(req_headers),
             "cookies": [],
         }
@@ -485,13 +648,18 @@ def _save_har_entry(
         debug.log("Failed to save HAR request log:", e)
         return None
 
-def _save_request_har(request: Request, entry: dict[str, Any]) -> Optional[str]:
+def _save_request_har(
+    request: Request,
+    entry: dict[str, Any],
+    request_body: Any = None,
+    response_body: Any = None,
+) -> Optional[str]:
     """Save an incoming API request/response pair as a HAR file."""
     return _save_har_entry(
         entry,
         str(request.url),
-        entry.get("request_body"),
-        entry.get("response_body"),
+        entry.get("request_body") if request_body is None else request_body,
+        entry.get("response_body") if response_body is None else response_body,
     )
 
 def _read_har_request_body(path: str) -> Any:
@@ -700,6 +868,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 _LOG_SKIP_PREFIXES = ("/api/logs/", "/images/", "/media/", "/thumbnail/", "/dist/", "/.well-known/")
 _LOG_SKIP_EXACT = {"/api/logs", "/logs", "/favicon.ico"}
+# Secret-conversation routes carry workspace secrets and encrypted/private
+# payloads: keep only metadata in the log, never bodies (audit or HAR).
+_SECRET_PATH_PREFIX = "/v1/secret/"
+
+
+def _is_secret_path(path: str) -> bool:
+    return path == "/v1/secret" or path.startswith(_SECRET_PATH_PREFIX)
+
+
 # POST requests that stay in the in-memory request log but are never written
 # to HAR files: MCP tool calls and the GUI's usage reports are frequent,
 # carry workspace/tool payloads, and are not useful for debugging providers.
@@ -791,6 +968,7 @@ def create_app() -> FastAPI:
         "x-requested-with",
         "x-workspace-secret",
         "x-raw-blob",
+        "x-secret-request-token",
         # MCP Streamable HTTP transport (POST /mcp from browser clients).
         "Mcp-Protocol-Version",
         "Mcp-Session-Id",
@@ -832,24 +1010,28 @@ def create_app() -> FastAPI:
         ):
             return await call_next(request)
 
-        qs = f"?{request.url.query}" if request.url.query else ""
+        qs = f"?{_redact_query_string(request.url.query)}" if request.url.query else ""
         user = request.headers.get("x-user", "")
         user_info = f" user={user}" if user else ""
         logger.debug("→ %s %s%s%s", request.method, path, qs, user_info)
 
+        # Bodies enter the in-memory log only on explicit audit opt-in.
         audit_body = os.environ.get("G4F_ENABLE_AUDIT_LOG", "").lower() in ("1", "true", "yes")
+        secret_path = _is_secret_path(path)
         # In debug mode, request/response pairs are saved as HAR files
         # (see _save_request_har) so they can be inspected later.
-        har_log_enabled = g4f.debug.logging and not _skip_file_log(request)
+        har_log_enabled = (
+            g4f.debug.logging and not secret_path and not _skip_file_log(request)
+        )
         har_min_status = _har_log_min_status()
-        capture_body = audit_body or har_log_enabled
+        capture_body = (audit_body or har_log_enabled) and not secret_path
         req_body = None
         if capture_body:
             req_body_bytes = await request.body()
-            req_body = _try_parse_body(
+            req_body = _redact_sensitive_body(_try_parse_body(
                 req_body_bytes, request.headers.get("content-type", ""),
                 request.headers.get("content-encoding", ""),
-            )
+            ))
 
         start = time.monotonic()
         response = await call_next(request)
@@ -867,10 +1049,10 @@ def create_app() -> FastAPI:
                 async for chunk in response.body_iterator:
                     chunks.append(chunk)
                 resp_body_bytes = b"".join(chunks)
-                resp_body = _try_parse_body(
+                resp_body = _redact_sensitive_body(_try_parse_body(
                     resp_body_bytes, resp_content_type,
                     response.headers.get("content-encoding", ""),
-                )
+                ))
                 # Reconstruct response so it can still be sent to the client
                 resp_headers = {
                     k: v
@@ -897,10 +1079,11 @@ def create_app() -> FastAPI:
                         yield chunk
                     # After iteration completes, parse and store the full SSE body
                     raw = b"".join(sse_chunks)
-                    parsed = _try_parse_body(
+                    parsed = _redact_sensitive_body(_try_parse_body(
                         raw, "text/plain", response.headers.get("content-encoding", "")
-                    )
-                    log_entry["response_body"] = parsed
+                    ))
+                    if audit_body:
+                        log_entry["response_body"] = parsed
                     # Streaming errors arrive as 200 responses with error
                     # chunks inside the SSE body – save those HARs too.
                     has_stream_error = _sse_body_has_error(raw)
@@ -909,7 +1092,10 @@ def create_app() -> FastAPI:
                     if har_log_enabled and (
                         response.status_code >= har_min_status or has_stream_error
                     ):
-                        _save_request_har(request, log_entry)
+                        _save_request_har(
+                            request, log_entry,
+                            request_body=req_body, response_body=parsed,
+                        )
 
                 response.body_iterator = tee_iterator()
 
@@ -932,7 +1118,7 @@ def create_app() -> FastAPI:
                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "method": request.method,
                 "path": path,
-                "query": request.url.query or None,
+                "query": _redact_query_string(request.url.query) or None,
                 "status": response.status_code,
                 "duration_ms": duration_ms,
                 "user": user or None,
@@ -940,9 +1126,11 @@ def create_app() -> FastAPI:
                 "direction": "incoming",
                 "streaming": is_streaming,
                 "request_headers": _sanitize_headers(dict(request.headers)),
-                "request_body": req_body,
+                # HAR/debug capture alone must not expose bodies via
+                # /api/logs; that requires explicit audit opt-in.
+                "request_body": req_body if audit_body else None,
                 "response_headers": resp_headers_log,
-                "response_body": resp_body,  # None for SSE until iterator completes
+                "response_body": resp_body if audit_body else None,
             }
         )
         _request_log.append(log_entry)
@@ -952,7 +1140,10 @@ def create_app() -> FastAPI:
         if har_log_enabled and not is_streaming and (
             response.status_code >= har_min_status or body_has_error
         ):
-            _save_request_har(request, log_entry)
+            _save_request_har(
+                request, log_entry,
+                request_body=req_body, response_body=resp_body,
+            )
 
         return response
 
@@ -1003,7 +1194,9 @@ def create_app() -> FastAPI:
         from .backend_ws import register_backend_ws
 
         register_backend_ws(app)
-        app.mount("/", gui_app)
+        # a2wsgi's __call__ typing is narrower than Starlette's ASGIApp,
+        # but WSGIMiddleware is an ASGI app at runtime.
+        app.mount("/", cast(Any, gui_app))
 
     # Register authorization after the domain router so HTTP requests for
     # host-routed apps pass through the same API-key check before the router
@@ -1039,7 +1232,8 @@ def create_app_with_gui_and_debug() -> FastAPI:
     g4f.debug.logging = True
     AppConfig.dev = True
     AppConfig.gui = True
-    os.environ["G4F_ENABLE_AUDIT_LOG"] = os.environ.get("G4F_ENABLE_AUDIT_LOG", "1")
+    # Audit body logging stays explicit opt-in (G4F_ENABLE_AUDIT_LOG);
+    # GUI+debug (the Docker default) must not enable it implicitly.
     return create_app()
 
 
@@ -1065,33 +1259,51 @@ class ErrorResponse(Response):
         # Pass the upstream's Retry-After on, so clients back off too.
         retry_after = retry_after_header(exception)
         headers = {"Retry-After": retry_after} if retry_after else None
-        return cls(format_exception(exception, config), status_code, headers=headers)
+        return cls(
+            format_exception(exception, config, status_code=status_code),
+            status_code,
+            headers=headers,
+        )
 
     @classmethod
     def from_message(
         cls,
         message: str,
         status_code: int = HTTP_500_INTERNAL_SERVER_ERROR,
-        headers: Optional[dict[str, str]] = None,
+        headers: Optional[Mapping[str, str]] = None,
     ) -> ErrorResponse:
         if not isinstance(message, str):
             message = "An error occurred"
-        return cls(format_exception(message), status_code, headers=headers)
+        return cls(
+            format_exception(message, status_code=status_code),
+            status_code,
+            headers=headers,
+        )
 
     def render(self, content: Any) -> bytes:
         return str(content).encode(errors="ignore")
 
 
 def update_headers(
-    request: Request, user: Optional[str] = None, remove_authorization_header: bool = False
+    request: Request,
+    user: Optional[str] = None,
+    remove_authorization_header: bool = False,
+    authenticated: bool = False,
 ) -> Request:
     new_headers = request.headers.mutablecopy()
     if user:
         new_headers["x-user"] = user
     if remove_authorization_header and "authorization" in new_headers:
         del new_headers["authorization"]
+    # The authenticated marker is only ever stamped here, after the API
+    # key was validated; an incoming value is never trusted.
+    if AUTHENTICATED_HEADER in new_headers:
+        del new_headers[AUTHENTICATED_HEADER]
+    if authenticated:
+        new_headers[AUTHENTICATED_HEADER] = AUTHENTICATED_TOKEN
     request.scope["headers"] = new_headers.raw
-    delattr(request, "_headers")
+    if hasattr(request, "_headers"):
+        delattr(request, "_headers")
     return request
 
 
@@ -1138,6 +1350,51 @@ def _api_key_matches(candidate: Optional[str], expected: str) -> bool:
     )
 
 
+def _is_loopback_client(request: Request) -> bool:
+    host = request.client.host if request.client else ""
+    return host == "::1" or host.startswith("127.")
+
+
+def _logs_access_error(request: Request) -> Optional[JSONResponse]:
+    """Gate /logs and /api/logs*: they expose other requests' metadata
+    (and, with audit opt-in, bodies), so they are admin-only.
+
+    With G4F_API_KEY configured the key is required (the authorization
+    middleware normally enforces it first; this is defense in depth).
+    Without a key, only loopback clients may read or clear logs, matching
+    the /v1/upload_cookies rule. Note a reverse proxy on loopback makes
+    remote clients look local; set G4F_API_KEY in that deployment.
+    """
+    if is_internal_trusted(request.headers):
+        return None
+    api_key = AppConfig.g4f_api_key
+    if api_key:
+        candidate = (
+            request.headers.get("x-api-key")
+            or request.headers.get("x-goog-api-key")
+            or _api_key_from_headers(request.headers)
+        )
+        if getattr(request.state, "g4f_authenticated", False) or _api_key_matches(
+            candidate, api_key
+        ):
+            return None
+        return JSONResponse(
+            {"error": "API key required to access logs"},
+            status_code=HTTP_401_UNAUTHORIZED,
+            headers={"Cache-Control": "no-store"},
+        )
+    if _is_loopback_client(request):
+        return None
+    return JSONResponse(
+        {
+            "error": "Logs require an API key when accessed remotely; "
+            "set G4F_API_KEY or access from localhost"
+        },
+        status_code=HTTP_403_FORBIDDEN,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 class ApiKeyWebSocketMiddleware:
     """Enforce G4F_API_KEY for WebSocket handshakes.
 
@@ -1150,16 +1407,28 @@ class ApiKeyWebSocketMiddleware:
         self.app = app
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] == "websocket" and AppConfig.g4f_api_key:
-            headers = {
-                key.decode("latin-1").lower(): value.decode("latin-1")
+        if scope["type"] == "websocket":
+            # Never trust an incoming authenticated marker.
+            scope = dict(scope)
+            scope["headers"] = [
+                (key, value)
                 for key, value in scope.get("headers") or ()
-            }
-            if not _api_key_matches(
-                _api_key_from_headers(headers), AppConfig.g4f_api_key
-            ):
-                await send({"type": "websocket.close", "code": 1008})
-                return
+                if key.decode("latin-1").lower() != AUTHENTICATED_HEADER
+            ]
+            if AppConfig.g4f_api_key:
+                headers = {
+                    key.decode("latin-1").lower(): value.decode("latin-1")
+                    for key, value in scope.get("headers") or ()
+                }
+                if not _api_key_matches(
+                    _api_key_from_headers(headers), AppConfig.g4f_api_key
+                ):
+                    await send({"type": "websocket.close", "code": 1008})
+                    return
+                scope["headers"] = list(scope["headers"]) + [
+                    (AUTHENTICATED_HEADER.encode("latin-1"),
+                     AUTHENTICATED_TOKEN.encode("latin-1"))
+                ]
         await self.app(scope, receive, send)
 
 
@@ -1178,9 +1447,10 @@ class Api:
         """Lazily create the shared MCP server used by the /mcp route.
 
         Demo mode always enables safe mode. Otherwise ``--mcp-safe-mode``
-        (``AppConfig.mcp_safe_mode``) decides; when unset, safe mode is
-        disabled automatically inside a detected sandbox and enabled on a
-        normal host, unless ``G4F_MCP_SAFE_MODE`` overrides the decision.
+        (``AppConfig.mcp_safe_mode``) decides; when unset, safe mode stays
+        on unless ``G4F_MCP_SAFE_MODE=0`` opts out.  Container detection
+        never disables safe mode or enables the shell tool (that needs
+        ``G4F_MCP_SHELL=1``).
         """
         if self._mcp_server is None:
             from g4f.mcp.server import MCPServer
@@ -1199,7 +1469,7 @@ class Api:
         api_key = AppConfig.g4f_api_key
         # An empty key means authentication is disabled. Never accept an empty
         # Basic password as a valid credential.
-        if api_key and secrets.compare_digest(
+        if credentials is not None and api_key and secrets.compare_digest(
             credentials.password.encode(), api_key.encode()
         ):
             return str(credentials.username)
@@ -1220,6 +1490,9 @@ class Api:
         async def authorization(
             request: Request, call_next: Callable[[Request], Awaitable[Any]]
         ) -> Any:
+            if AUTHENTICATED_HEADER in request.headers:
+                # Never trust an incoming authenticated marker.
+                request = update_headers(request)
             user = request.headers.get("x-user")
             if user and user.startswith("XX:") and request.headers.get("cf-ipcountry"):
                 user = f"{request.headers.get('cf-ipcountry')}:{user[3:]}"
@@ -1227,6 +1500,8 @@ class Api:
             api_key = AppConfig.g4f_api_key
             # Requests the backend WebSocket dispatches in-process were
             # authorized at its handshake (ApiKeyWebSocketMiddleware).
+            if is_internal_trusted(request.headers):
+                request.state.g4f_authenticated = True
             if request.method != "OPTIONS" and api_key and not is_internal_trusted(request.headers):
                 try:
                     user_g4f_api_key = await self.get_g4f_api_key(request)
@@ -1251,11 +1526,18 @@ class Api:
                         if new_user:
                             remove_authorization_header = True
                             user = new_user
+                            # Server-validated identity for /v1/secret/*:
+                            # unlike the client-supplied x-user/x-user-id
+                            # headers, the ASGI scope cannot be spoofed.
+                            request.scope["g4f_authenticated_user"] = new_user
                     except HTTPException as e:
                         return ErrorResponse.from_message(
                             e.detail, e.status_code, e.headers
                         )
-                request = update_headers(request, user, remove_authorization_header)
+                request.state.g4f_authenticated = True
+                request = update_headers(
+                    request, user, remove_authorization_header, authenticated=True
+                )
             response = await call_next(request)
             return response
 
@@ -1279,9 +1561,54 @@ class Api:
                         "type": error["type"],
                     }
                 )
+            # Keep the FastAPI-style "detail" list (existing clients and
+            # the GUI read it), and add the OpenAI-style "error" object
+            # so OpenAI SDKs surface a typed error instead of a bare 422.
+            first = modified_details[0] if modified_details else {}
+            loc = [part for part in first.get("loc", ()) if part != "body"]
+            param = ".".join(str(part) for part in loc) or None
+            message = first.get("message") or "Invalid request"
+            if param:
+                message = f"{param}: {message}"
             return JSONResponse(
                 status_code=HTTP_422_UNPROCESSABLE_CONTENT,
-                content=jsonable_encoder({"detail": modified_details}),
+                content=jsonable_encoder(
+                    {
+                        "error": {
+                            "message": message,
+                            "type": "invalid_request_error",
+                            "param": param,
+                            "code": first.get("type") or "invalid_request_error",
+                        },
+                        "detail": modified_details,
+                    }
+                ),
+            )
+
+        @self.app.exception_handler(HTTPException)
+        async def http_exception_handler(
+            request: Request, exc: HTTPException
+        ) -> JSONResponse:
+            # Starlette's default body is {"detail": ...} only, which
+            # OpenAI clients cannot parse as an error. Keep "detail"
+            # for existing callers, add the OpenAI-style "error".
+            # (GUI-mounted paths are unaffected: the mount answers its
+            # own 404s without raising here.)
+            detail = exc.detail
+            message = detail if isinstance(detail, str) else "Request failed"
+            error_type, error_code = error_type_and_code(None, exc.status_code)
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={
+                    "error": {
+                        "message": message,
+                        "type": error_type,
+                        "param": None,
+                        "code": error_code,
+                    },
+                    "detail": detail,
+                },
+                headers=getattr(exc, "headers", None),
             )
 
     def register_routes(self) -> None:
@@ -1357,8 +1684,9 @@ class Api:
         )
         async def provider_models(
             provider: str,
+            refresh: bool = False,
             credentials: Annotated[
-                HTTPAuthorizationCredentials, Depends(Api.security)
+                Optional[HTTPAuthorizationCredentials], Depends(Api.security)
             ] = None,
         ) -> RouteResult:
             try:
@@ -1368,7 +1696,9 @@ class Api:
             from g4f.providers.provider_router import ProviderRouter
 
             provider_api_key = credentials.credentials if credentials and len(credentials.credentials) > 7 else None
-            provider_models = await ProviderRouter.get_provider_models(provider_cls, provider_api_key, refresh=True)
+            # Cached (keyed, expiring) by default; only an explicit
+            # ?refresh=true forces a fresh upstream fetch.
+            provider_models = await ProviderRouter.get_provider_models(provider_cls, provider_api_key, refresh=refresh)
 
             def format_model(model: Any) -> dict[str, Any]:
                 model_id: Any = model.get("id") if isinstance(model, dict) else model
@@ -1406,7 +1736,7 @@ class Api:
         async def provider_quota(
             provider: str,
             credentials: Annotated[
-                HTTPAuthorizationCredentials, Depends(Api.security)
+                Optional[HTTPAuthorizationCredentials], Depends(Api.security)
             ] = None,
         ) -> RouteResult:
             try:
@@ -1422,7 +1752,8 @@ class Api:
                     usage = await provider_cls.get_quota(api_key=credentials.credentials)
                 else:
                     usage = await provider_cls.get_quota()
-                return usage
+                # Per-api-key payload: never shared-cacheable.
+                return JSONResponse(usage, headers={"Cache-Control": "private, no-store"})
             except MissingAuthError:
                 return ErrorResponse.from_message(
                     "MissingAuthError: Authentication required", HTTP_401_UNAUTHORIZED
@@ -1443,7 +1774,7 @@ class Api:
         async def provider_health(
             provider: str,
             credentials: Annotated[
-                HTTPAuthorizationCredentials, Depends(Api.security)
+                Optional[HTTPAuthorizationCredentials], Depends(Api.security)
             ] = None,
         ) -> RouteResult:
             try:
@@ -1459,7 +1790,8 @@ class Api:
                     usage = await provider_cls.get_health(api_key=credentials.credentials)
                 else:
                     usage = await provider_cls.get_health()
-                return usage
+                # Per-api-key payload: never shared-cacheable.
+                return JSONResponse(usage, headers={"Cache-Control": "private, no-store"})
             except MissingAuthError:
                 return ErrorResponse.from_message(
                     "MissingAuthError: Authentication required", HTTP_401_UNAUTHORIZED
@@ -1526,9 +1858,9 @@ class Api:
         )
         async def chat_completions(
             config: ChatCompletionsConfig,
-            request: Request = None,
+            request: Request,
             credentials: Annotated[
-                HTTPAuthorizationCredentials, Depends(Api.security)
+                Optional[HTTPAuthorizationCredentials], Depends(Api.security)
             ] = None,
             mode: str | None = None,
             provider: str | None = None,
@@ -1712,28 +2044,12 @@ class Api:
                 return StreamingResponse(
                     streaming(), media_type="text/event-stream", headers=headers
                 )
-            except (ModelNotFoundError, ProviderNotFoundError) as e:
-                _log_exception(e)
-                trace.record_error(e)
-                trace.finish()
-                return ErrorResponse.from_exception(e, config, HTTP_404_NOT_FOUND)
-            except (MissingAuthError, NoValidHarFileError) as e:
-                _log_exception(e)
-                trace.record_error(e)
-                trace.finish()
-                return ErrorResponse.from_exception(e, config, HTTP_401_UNAUTHORIZED)
-            except RateLimitError as e:
-                trace.record_error(e)
-                trace.finish()
-                return ErrorResponse.from_exception(
-                    e, config, HTTP_429_TOO_MANY_REQUESTS
-                )
             except Exception as e:
                 _log_exception(e)
                 trace.record_error(e)
                 trace.finish()
                 return ErrorResponse.from_exception(
-                    e, config, HTTP_500_INTERNAL_SERVER_ERROR
+                    e, config, exception_status_code(e)
                 )
 
         # ------------------------------------------------------------------ #
@@ -1762,7 +2078,7 @@ class Api:
             config: ImageGenerationConfig,
             provider: str = None,  # type: ignore[assignment]  # FastAPI reads this default at runtime
             credentials: Annotated[
-                HTTPAuthorizationCredentials, Depends(Api.security)
+                Optional[HTTPAuthorizationCredentials], Depends(Api.security)
             ] = None,
         ) -> RouteResult:
             provider_arg: Any = provider
@@ -1793,16 +2109,10 @@ class Api:
                     if hasattr(image, "url") and image.url and image.url.startswith("/"):
                         image.url = f"{request.base_url}{image.url.lstrip('/')}"
                 return response
-            except (ModelNotFoundError, ProviderNotFoundError) as e:
-                _log_exception(e)
-                return ErrorResponse.from_exception(e, config, HTTP_404_NOT_FOUND)
-            except MissingAuthError as e:
-                _log_exception(e)
-                return ErrorResponse.from_exception(e, config, HTTP_401_UNAUTHORIZED)
             except Exception as e:
                 _log_exception(e)
                 return ErrorResponse.from_exception(
-                    e, config, HTTP_500_INTERNAL_SERVER_ERROR
+                    e, config, exception_status_code(e)
                 )
     
         @self.app.get("/screenshot", responses=responses)
@@ -2012,8 +2322,11 @@ class Api:
             """
             from g4f.mcp.pa_provider import resolve_workspace_path
 
-            # Extract user_id and workspace_secret from headers if available
-            user_id = request.headers.get("x-user-id", "")
+            # A validated Basic-auth username wins over the claimed
+            # x-user-id; the workspace secret keys the namespace either way.
+            user_id = request.scope.get("g4f_authenticated_user") or request.headers.get(
+                "x-user-id", ""
+            )
             workspace_secret = request.headers.get("x-workspace-secret", "")
 
             # Normalise and check for traversal
@@ -2098,7 +2411,7 @@ class Api:
                 # Storable (back/forward cache, offline reloads) but checked
                 # with the server before each use, so edited workspace files
                 # still show at once.
-                "Cache-Control": "no-cache",
+                "Cache-Control": "must-revalidate, max-age=60",
             }
 
             return FileResponse(
@@ -2110,6 +2423,29 @@ class Api:
         # ------------------------------------------------------------------ #
         # Secret conversation endpoints (per-user, stored in secret workspace) #
         # ------------------------------------------------------------------ #
+        # Identity is derived from proof, never from the bare x-user-id
+        # header alone (#3653): a validated Basic-auth username (set in the
+        # ASGI scope by the authorization middleware) wins over x-user-id,
+        # and storage is namespaced by hash(user_id, workspace_secret), so
+        # listing, deleting or fetching the raw blob of a secret-protected
+        # user requires the workspace secret too.  Without either proof the
+        # request lands in the plaintext/local namespace for that user id,
+        # which keeps single-user local installs working but is not access
+        # control — see g4f.mcp.pa_provider._secret_namespace_dir.
+
+        def _secret_identity(
+            request: Request,
+        ) -> tuple[str, Optional[str], Optional[str]]:
+            authenticated_user = request.scope.get("g4f_authenticated_user") or None
+            user_id = authenticated_user or request.headers.get("x-user-id", "")
+            workspace_secret = request.headers.get("x-workspace-secret", "") or None
+            return user_id, workspace_secret, authenticated_user
+
+        def _secret_user_required() -> RouteResult:
+            return ErrorResponse.from_message(
+                "User ID is required (provide x-user-id header)",
+                HTTP_401_UNAUTHORIZED,
+            )
 
         @self.app.get(
             "/v1/secret/conversations",
@@ -2119,16 +2455,17 @@ class Api:
             },
         )
         async def list_secret_conversations_endpoint(request: Request) -> RouteResult:
-            """List all secret conversations for the authenticated user."""
+            """List all secret conversations for the proved identity."""
             from g4f.mcp.pa_provider import list_secret_conversations
 
-            user_id = request.headers.get("x-user-id", "")
+            user_id, workspace_secret, authenticated_user = _secret_identity(request)
             if not user_id:
-                return ErrorResponse.from_message(
-                    "User ID is required (provide x-user-id header)",
-                    HTTP_401_UNAUTHORIZED,
+                return _secret_user_required()
+            return {
+                "conversations": list_secret_conversations(
+                    user_id, workspace_secret, authenticated_user
                 )
-            return {"conversations": list_secret_conversations(user_id)}
+            }
 
         @self.app.post(
             "/v1/secret/conversations",
@@ -2141,18 +2478,18 @@ class Api:
             """Save a conversation to the user's secret workspace."""
             from g4f.mcp.pa_provider import save_secret_conversation
 
-            user_id = request.headers.get("x-user-id", "")
+            user_id, workspace_secret, authenticated_user = _secret_identity(request)
             if not user_id:
-                return ErrorResponse.from_message(
-                    "User ID is required (provide x-user-id header)",
-                    HTTP_401_UNAUTHORIZED,
-                )
-            workspace_secret = request.headers.get("x-workspace-secret", "")
+                return _secret_user_required()
             try:
                 body = await request.json()
             except Exception:
-                return ErrorResponse.from_message("Invalid JSON body")
-            result = save_secret_conversation(user_id, body, workspace_secret or None)
+                return ErrorResponse.from_message(
+                    "Invalid JSON body", HTTP_400_BAD_REQUEST
+                )
+            result = save_secret_conversation(
+                user_id, body, workspace_secret, authenticated_user
+            )
             return result
 
         @self.app.post(
@@ -2166,22 +2503,22 @@ class Api:
             """Sync (upload) multiple conversations to the user's secret workspace."""
             from g4f.mcp.pa_provider import save_secret_conversation
 
-            user_id = request.headers.get("x-user-id", "")
+            user_id, workspace_secret, authenticated_user = _secret_identity(request)
             if not user_id:
-                return ErrorResponse.from_message(
-                    "User ID is required (provide x-user-id header)",
-                    HTTP_401_UNAUTHORIZED,
-                )
-            workspace_secret = request.headers.get("x-workspace-secret", "")
+                return _secret_user_required()
             try:
                 body = await request.json()
             except Exception:
-                return ErrorResponse.from_message("Invalid JSON body")
+                return ErrorResponse.from_message(
+                    "Invalid JSON body", HTTP_400_BAD_REQUEST
+                )
             conversations = body.get("conversations", []) if isinstance(body, dict) else body
             saved = 0
             errors = []
             for conv in conversations:
-                res = save_secret_conversation(user_id, conv, workspace_secret or None)
+                res = save_secret_conversation(
+                    user_id, conv, workspace_secret, authenticated_user
+                )
                 if res.get("saved"):
                     saved += 1
                 else:
@@ -2202,21 +2539,22 @@ class Api:
             """Retrieve a single secret conversation by ID.
 
             End-to-end clients send ``x-raw-blob: true`` to receive the stored
-            ciphertext untouched so they can decrypt it locally.
+            ciphertext untouched so they can decrypt it locally.  The raw
+            blob is namespace-scoped like every other operation: without the
+            workspace secret (or Basic auth) it is not found.
             """
             from g4f.mcp.pa_provider import (
                 get_secret_conversation,
                 get_secret_conversation_blob,
             )
 
-            user_id = request.headers.get("x-user-id", "")
+            user_id, workspace_secret, authenticated_user = _secret_identity(request)
             if not user_id:
-                return ErrorResponse.from_message(
-                    "User ID is required (provide x-user-id header)",
-                    HTTP_401_UNAUTHORIZED,
-                )
+                return _secret_user_required()
             if request.headers.get("x-raw-blob", "").lower() == "true":
-                blob = get_secret_conversation_blob(user_id, conversation_id)
+                blob = get_secret_conversation_blob(
+                    user_id, conversation_id, workspace_secret, authenticated_user
+                )
                 if blob is None:
                     return ErrorResponse.from_message(
                         f"Conversation '{conversation_id}' not found",
@@ -2227,8 +2565,9 @@ class Api:
                     media_type="application/octet-stream",
                     headers={"Cache-Control": "no-store"},
                 )
-            workspace_secret = request.headers.get("x-workspace-secret", "")
-            conv = get_secret_conversation(user_id, conversation_id, workspace_secret or None)
+            conv = get_secret_conversation(
+                user_id, conversation_id, workspace_secret, authenticated_user
+            )
             if conv is None:
                 return ErrorResponse.from_message(
                     f"Conversation '{conversation_id}' not found",
@@ -2247,16 +2586,15 @@ class Api:
         async def delete_secret_conversation_endpoint(
             conversation_id: str, request: Request
         ) -> RouteResult:
-            """Delete a secret conversation by ID."""
+            """Delete a secret conversation by ID (namespace-scoped)."""
             from g4f.mcp.pa_provider import delete_secret_conversation
 
-            user_id = request.headers.get("x-user-id", "")
+            user_id, workspace_secret, authenticated_user = _secret_identity(request)
             if not user_id:
-                return ErrorResponse.from_message(
-                    "User ID is required (provide x-user-id header)",
-                    HTTP_401_UNAUTHORIZED,
-                )
-            deleted = delete_secret_conversation(user_id, conversation_id)
+                return _secret_user_required()
+            deleted = delete_secret_conversation(
+                user_id, conversation_id, workspace_secret, authenticated_user
+            )
             if not deleted:
                 return ErrorResponse.from_message(
                     f"Conversation '{conversation_id}' not found",
@@ -2265,6 +2603,10 @@ class Api:
             return {"deleted": True, "id": conversation_id}
 
         # ── Cross-device workspace secret sharing ───────────────────────────
+        # Creating a request needs no secret (the new device does not have
+        # it yet) and returns a one-time creator token; polling/cancelling
+        # requires that token (x-secret-request-token header), and listing
+        # or confirming requires proof of the workspace secret.
 
         @self.app.post(
             "/v1/secret/request",
@@ -2277,12 +2619,9 @@ class Api:
             """Create a pending secret-sharing request from a new device."""
             from g4f.mcp.pa_provider import create_secret_request
 
-            user_id = request.headers.get("x-user-id", "")
+            user_id, _, _ = _secret_identity(request)
             if not user_id:
-                return ErrorResponse.from_message(
-                    "User ID is required (provide x-user-id header)",
-                    HTTP_401_UNAUTHORIZED,
-                )
+                return _secret_user_required()
             body = {}
             try:
                 body = await request.json()
@@ -2296,25 +2635,30 @@ class Api:
             responses={
                 HTTP_200_OK: {},
                 HTTP_401_UNAUTHORIZED: {"model": ErrorResponseModel},
+                HTTP_403_FORBIDDEN: {"model": ErrorResponseModel},
             },
         )
         async def list_secret_requests_endpoint(request: Request) -> RouteResult:
             """List pending secret-sharing requests for the online device."""
             from g4f.mcp.pa_provider import list_secret_requests
 
-            user_id = request.headers.get("x-user-id", "")
+            user_id, workspace_secret, authenticated_user = _secret_identity(request)
             if not user_id:
-                return ErrorResponse.from_message(
-                    "User ID is required (provide x-user-id header)",
-                    HTTP_401_UNAUTHORIZED,
+                return _secret_user_required()
+            try:
+                requests = list_secret_requests(
+                    user_id, workspace_secret, authenticated_user
                 )
-            return {"requests": list_secret_requests(user_id)}
+            except PermissionError as exc:
+                return ErrorResponse.from_message(str(exc), HTTP_403_FORBIDDEN)
+            return {"requests": requests}
 
         @self.app.post(
             "/v1/secret/request/confirm",
             responses={
                 HTTP_200_OK: {},
                 HTTP_401_UNAUTHORIZED: {"model": ErrorResponseModel},
+                HTTP_403_FORBIDDEN: {"model": ErrorResponseModel},
                 HTTP_404_NOT_FOUND: {"model": ErrorResponseModel},
             },
         )
@@ -2322,12 +2666,9 @@ class Api:
             """Confirm a secret request by sending the workspace secret."""
             from g4f.mcp.pa_provider import confirm_secret_request
 
-            user_id = request.headers.get("x-user-id", "")
+            user_id, _, authenticated_user = _secret_identity(request)
             if not user_id:
-                return ErrorResponse.from_message(
-                    "User ID is required (provide x-user-id header)",
-                    HTTP_401_UNAUTHORIZED,
-                )
+                return _secret_user_required()
             try:
                 body = await request.json()
             except Exception:
@@ -2339,7 +2680,12 @@ class Api:
                     "request_id and workspace_secret are required",
                     HTTP_400_BAD_REQUEST,
                 )
-            result = confirm_secret_request(user_id, request_id, workspace_secret)
+            try:
+                result = confirm_secret_request(
+                    user_id, request_id, workspace_secret, authenticated_user
+                )
+            except PermissionError as exc:
+                return ErrorResponse.from_message(str(exc), HTTP_403_FORBIDDEN)
             if "error" in result:
                 return ErrorResponse.from_message(result["error"], HTTP_404_NOT_FOUND)
             return result
@@ -2349,43 +2695,57 @@ class Api:
             responses={
                 HTTP_200_OK: {},
                 HTTP_401_UNAUTHORIZED: {"model": ErrorResponseModel},
+                HTTP_403_FORBIDDEN: {"model": ErrorResponseModel},
             },
         )
         async def poll_secret_request_endpoint(
             request_id: str, request: Request
         ) -> RouteResult:
-            """Poll a secret request to check if it has been confirmed."""
+            """Poll a secret request; requires the creator token header."""
             from g4f.mcp.pa_provider import poll_secret_request
 
-            user_id = request.headers.get("x-user-id", "")
+            user_id, _, _ = _secret_identity(request)
             if not user_id:
+                return _secret_user_required()
+            result = poll_secret_request(
+                user_id,
+                request_id,
+                request.headers.get("x-secret-request-token") or None,
+            )
+            if result.get("status") == "forbidden":
                 return ErrorResponse.from_message(
-                    "User ID is required (provide x-user-id header)",
-                    HTTP_401_UNAUTHORIZED,
+                    "Secret request token is required", HTTP_403_FORBIDDEN
                 )
-            return poll_secret_request(user_id, request_id)
+            return result
 
         @self.app.delete(
             "/v1/secret/request/{request_id}",
             responses={
                 HTTP_200_OK: {},
                 HTTP_401_UNAUTHORIZED: {"model": ErrorResponseModel},
+                HTTP_403_FORBIDDEN: {"model": ErrorResponseModel},
                 HTTP_404_NOT_FOUND: {"model": ErrorResponseModel},
             },
         )
         async def delete_secret_request_endpoint(
             request_id: str, request: Request
         ) -> RouteResult:
-            """Cancel / delete a secret-sharing request."""
+            """Cancel a secret-sharing request (creator token or secret proof)."""
             from g4f.mcp.pa_provider import delete_secret_request
 
-            user_id = request.headers.get("x-user-id", "")
+            user_id, workspace_secret, authenticated_user = _secret_identity(request)
             if not user_id:
-                return ErrorResponse.from_message(
-                    "User ID is required (provide x-user-id header)",
-                    HTTP_401_UNAUTHORIZED,
+                return _secret_user_required()
+            try:
+                deleted = delete_secret_request(
+                    user_id,
+                    request_id,
+                    request.headers.get("x-secret-request-token") or None,
+                    workspace_secret,
+                    authenticated_user,
                 )
-            deleted = delete_secret_request(user_id, request_id)
+            except PermissionError as exc:
+                return ErrorResponse.from_message(str(exc), HTTP_403_FORBIDDEN)
             if not deleted:
                 return ErrorResponse.from_message(
                     "Request not found", HTTP_404_NOT_FOUND
@@ -2434,16 +2794,10 @@ class Api:
                     "model": response.model,
                     "provider": response.provider,
                 }
-            except (ModelNotFoundError, ProviderNotFoundError) as e:
-                _log_exception(e)
-                return ErrorResponse.from_exception(e, None, HTTP_404_NOT_FOUND)
-            except MissingAuthError as e:
-                _log_exception(e)
-                return ErrorResponse.from_exception(e, None, HTTP_401_UNAUTHORIZED)
             except Exception as e:
                 _log_exception(e)
                 return ErrorResponse.from_exception(
-                    e, None, HTTP_500_INTERNAL_SERVER_ERROR
+                    e, None, exception_status_code(e)
                 )
 
         responses = {
@@ -2516,7 +2870,7 @@ class Api:
             request: Request,
             url: str,
             credentials: Annotated[
-                HTTPAuthorizationCredentials, Depends(Api.security)
+                Optional[HTTPAuthorizationCredentials], Depends(Api.security)
             ] = None,
         ) -> RouteResult:
             """Convert a URL to Markdown using MarkItDown.
@@ -2581,7 +2935,7 @@ class Api:
             config: AudioSpeechConfig,
             provider: Optional[str] = None,
             credentials: Annotated[
-                HTTPAuthorizationCredentials, Depends(Api.security)
+                Optional[HTTPAuthorizationCredentials], Depends(Api.security)
             ] = None,
         ) -> RouteResult:
             api_key = None
@@ -2637,16 +2991,10 @@ class Api:
                     return FileResponse(
                         audio_path, background=BackgroundTask(delete_file)
                     )
-            except (ModelNotFoundError, ProviderNotFoundError) as e:
-                _log_exception(e)
-                return ErrorResponse.from_exception(e, None, HTTP_404_NOT_FOUND)
-            except MissingAuthError as e:
-                _log_exception(e)
-                return ErrorResponse.from_exception(e, None, HTTP_401_UNAUTHORIZED)
             except Exception as e:
                 _log_exception(e)
                 return ErrorResponse.from_exception(
-                    e, None, HTTP_500_INTERNAL_SERVER_ERROR
+                    e, None, exception_status_code(e)
                 )
 
         @self.app.post(
@@ -2659,7 +3007,7 @@ class Api:
             request: Request,
             files: List[UploadFile],
             credentials: Annotated[
-                HTTPAuthorizationCredentials, Depends(Api.security)
+                Optional[HTTPAuthorizationCredentials], Depends(Api.security)
             ] = None,
         ) -> RouteResult:
             # Security: without an API key the middleware allows all origins,
@@ -2843,11 +3191,17 @@ class Api:
             return await get_media(filename, request, True)
 
         @self.app.get("/logs", response_class=HTMLResponse)
-        async def logs_inspector() -> RouteResult:
+        async def logs_inspector(request: Request) -> RouteResult:
+            denied = _logs_access_error(request)
+            if denied is not None:
+                return denied
             return HTMLResponse(_LOGS_HTML)
 
         @self.app.get("/api/logs")
-        async def get_logs(limit: int = 500, offset: int = 0) -> RouteResult:
+        async def get_logs(request: Request, limit: int = 500, offset: int = 0) -> RouteResult:
+            denied = _logs_access_error(request)
+            if denied is not None:
+                return denied
             entries = list(_request_log)
             total = len(entries)
             start = max(0, total - limit - offset)
@@ -2864,7 +3218,10 @@ class Api:
             )
 
         @self.app.get("/api/logs/{entry_id}/request-body")
-        async def get_log_request_body(entry_id: int) -> RouteResult:
+        async def get_log_request_body(entry_id: int, request: Request) -> RouteResult:
+            denied = _logs_access_error(request)
+            if denied is not None:
+                return denied
             entry = next(
                 (e for e in reversed(_request_log) if e.get("id") == entry_id),
                 None,
@@ -2881,17 +3238,31 @@ class Api:
             )
 
         @self.app.delete("/api/logs")
-        async def clear_logs() -> RouteResult:
+        async def clear_logs(request: Request) -> RouteResult:
+            denied = _logs_access_error(request)
+            if denied is not None:
+                return denied
             _request_log.clear()
             return JSONResponse({"status": "cleared"})
 
         # MCP (Model Context Protocol): expose the g4f MCP server on the API
-        # itself. Point any MCP client at POST /mcp (JSON-RPC 2.0). Sandbox
-        # detection (g4f.mcp.sandbox) decides safe mode and whether the
-        # shell/terminal command execution tool is activated.
+        # itself. Point any MCP client at POST /mcp (JSON-RPC 2.0). Safe
+        # mode is on by default and shell_execute needs the explicit
+        # G4F_MCP_SHELL=1 opt-in; container detection never enables it.
+        # Privileged exec/write tools additionally require an authorized
+        # caller (valid G4F_API_KEY or loopback), so the default keyless
+        # Docker deployment does not expose them to the network.
+        def mcp_authorized(request: Request | WebSocket) -> bool:
+            from g4f.mcp.server import caller_authorized
+
+            peer = request.client.host if request.client else None
+            headers = {key.lower(): value for key, value in request.headers.items()}
+            return caller_authorized(peer, headers, AppConfig.g4f_api_key)
+
         @self.app.get("/mcp")
-        async def mcp_info() -> RouteResult:
+        async def mcp_info(request: Request) -> RouteResult:
             server = self.get_mcp_server()
+            authorized = mcp_authorized(request)
             return JSONResponse(
                 {
                     "protocol": "json-rpc-2.0",
@@ -2900,8 +3271,10 @@ class Api:
                     "server": server.server_info,
                     "sandboxed": server.sandboxed,
                     "safe_mode": server.safe_mode,
-                    "shell_execute": server.shell_enabled,
-                    "tools": server.get_tool_list(),
+                    # What this caller may actually use.
+                    "shell_execute": server.shell_enabled and authorized,
+                    "authorized": authorized,
+                    "tools": server.get_tool_list(authorized=authorized),
                 },
                 headers={"Cache-Control": "no-store"},
             )
@@ -2919,6 +3292,7 @@ class Api:
                 origin=_server_origin(request),
                 user_id=request.headers.get("x-user-id"),
                 workspace_secret=request.headers.get("x-workspace-secret"),
+                authorized=mcp_authorized(request),
             )
 
         @self.app.post("/mcp")
@@ -2945,8 +3319,17 @@ class Api:
             if response is None:
                 # JSON-RPC notification: no response body is expected.
                 return Response(status_code=202)
+            from g4f.mcp.server import UNAUTHORIZED_ERROR_CODE
+
+            status_code = (
+                HTTP_401_UNAUTHORIZED
+                if response.error
+                and response.error.get("code") == UNAUTHORIZED_ERROR_CODE
+                else HTTP_200_OK
+            )
             return JSONResponse(
                 response_to_dict(response),
+                status_code=status_code,
                 headers={"access-control-allow-origin": "*"},
             )
 
@@ -3102,17 +3485,37 @@ class Api:
             )
 
 def get_exception_message(e: Union[BaseException, str]) -> str:
+    if isinstance(e, str):
+        # Explicit caller-crafted message (ErrorResponse.from_message):
+        # safe to show as-is. Previously these were swallowed into
+        # "Request execution failed" outside dev mode, so e.g. a 404
+        # "Provider not found: X" never reached the client.
+        return e
     if not AppConfig.dev:
+        # Exception text can carry upstream URLs/credentials: keep the
+        # generic per-class message outside dev mode.
         if isinstance(e, ModelNotFoundError):
             message = "ModelNotFoundError: Model not found"
         elif isinstance(e, ProviderNotFoundError):
             message = "ProviderNotFoundError: Provider not found"
         elif isinstance(e, MissingAuthError):
             message = "MissingAuthError: Authentication required"
+        elif isinstance(e, RateLimitError):
+            message = "RateLimitError: Rate limit exceeded"
+        elif isinstance(e, PaymentRequiredError):
+            message = "PaymentRequiredError: Payment required"
+        elif isinstance(e, BadRequestError):
+            message = "BadRequestError: Bad request"
+        elif isinstance(e, ModelNotAllowedError):
+            message = "ModelNotAllowedError: Model not allowed"
+        elif isinstance(e, G4FTimeoutError):
+            message = "TimeoutError: Request timed out"
+        elif isinstance(e, (ProviderNotWorkingError, RetryNoProviderError)):
+            message = f"{type(e).__name__}: Provider not available"
         else:
             message = "Request execution failed"
     else:
-        message = f"{type(e).__name__}: {str(e)}" if isinstance(e, Exception) else str(e)
+        message = f"{type(e).__name__}: {str(e)}"
     return message
 
 
@@ -3120,6 +3523,7 @@ def format_exception(
     e: Union[Exception, str],
     config: Optional[Union[ChatCompletionsConfig, ImageGenerationConfig]] = None,
     image: bool = False,
+    status_code: Optional[int] = None,
 ) -> str:
     provider = AppConfig.media_provider if image else AppConfig.provider
     model = AppConfig.model
@@ -3128,9 +3532,24 @@ def format_exception(
             provider = config.provider
         if config.model is not None:
             model = config.model
+    if status_code is None:
+        # Streaming error chunks have no HTTP status of their own (the
+        # response is already 200); derive it from the exception so
+        # type/code still match the non-streaming shape.
+        status_code = (
+            exception_status_code(e)
+            if isinstance(e, BaseException)
+            else HTTP_500_INTERNAL_SERVER_ERROR
+        )
+    error_type, error_code = error_type_and_code(e, status_code)
     return json.dumps(
         {
-            "error": {"message": get_exception_message(e)},
+            "error": {
+                "message": get_exception_message(e),
+                "type": error_type,
+                "param": None,
+                "code": error_code,
+            },
             **filter_none(
                 model=model, provider=getattr(provider, "__name__", provider)
             ),

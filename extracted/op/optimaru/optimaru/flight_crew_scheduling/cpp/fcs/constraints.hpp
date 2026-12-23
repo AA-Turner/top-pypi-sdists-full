@@ -4,8 +4,8 @@
 // ---------------------------------------------------------------------------
 // Constraint plugins — umbrella header
 // ---------------------------------------------------------------------------
-// One component per file under constraints/, named after its struct
-// (RequiredSkillCost -> constraints/required_skill_cost.hpp); common.hpp holds
+// One component per file under score/constraint/, named after its struct
+// (RequiredSkillCost -> score/constraint/required_skill_cost.hpp); common.hpp holds
 // what all of them need (the calculator aliases, the per-assignment base and
 // the itinerary base) and carries the pattern's documentation.
 //
@@ -13,13 +13,13 @@
 // to change. Adding a component is a file plus a line here (and a line in
 // defaultConstraints below when it belongs to the default assembly).
 
-#include "fcs/constraints/common.hpp"
-#include "fcs/constraints/employee_unavailability_cost.hpp"
-#include "fcs/constraints/first_assignment_not_departing_from_home_cost.hpp"
-#include "fcs/constraints/flight_conflict_cost.hpp"
-#include "fcs/constraints/last_assignment_not_arriving_at_home_cost.hpp"
-#include "fcs/constraints/required_skill_cost.hpp"
-#include "fcs/constraints/transfer_between_two_flights_cost.hpp"
+#include "fcs/score/constraint/common.hpp"
+#include "fcs/score/constraint/employee_unavailability_cost.hpp"
+#include "fcs/score/constraint/first_assignment_not_departing_from_home_cost.hpp"
+#include "fcs/score/constraint/flight_conflict_cost.hpp"
+#include "fcs/score/constraint/last_assignment_not_arriving_at_home_cost.hpp"
+#include "fcs/score/constraint/required_skill_cost.hpp"
+#include "fcs/score/constraint/transfer_between_two_flights_cost.hpp"
 
 namespace fcs {
 
@@ -35,9 +35,9 @@ namespace fcs {
 //   firstAssignmentNotDepartingFromHomeCost   soft, weight 1000
 //   lastAssignmentNotArrivingAtHomeCost       soft, weight 1000
 //
-// This assembly scores bit-for-bit like ScoreCalculator::score and
-// the monolithic incremental calculator (both read the same kDefaultWeight
-// constants). It is also the domain's constraint catalog: constraint_info()
+// This assembly scores bit-for-bit like ScoreCalculator::score, the full
+// recompute, which reads the same kDefaultWeight constants. A solve without
+// picks scores on it. It is also the domain's constraint catalog: constraint_info()
 // reads the defaults off it, so they live in the component constructors and
 // nowhere else.
 //

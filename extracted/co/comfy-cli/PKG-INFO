@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: comfy-cli
-Version: 1.32.0
+Version: 1.33.0
 Summary: A CLI tool for installing and using ComfyUI.
 Maintainer-email: Yoland Yan <yoland@drip.art>, James Kwon <hongilkwon316@gmail.com>, Robin Huang <robin@drip.art>, "Dr.Lt.Data" <dr.lt.data@gmail.com>
 License: GPL-3.0-only
@@ -33,7 +33,7 @@ Requires-Dist: questionary
 Requires-Dist: requests
 Requires-Dist: rich
 Requires-Dist: ruff
-Requires-Dist: semver~=3.0.2
+Requires-Dist: semver<3.2.0,>=3.0.2
 Requires-Dist: tomlkit<0.16,>=0.13
 Requires-Dist: typer<0.29,>=0.12.5
 Requires-Dist: typing-extensions>=4.7

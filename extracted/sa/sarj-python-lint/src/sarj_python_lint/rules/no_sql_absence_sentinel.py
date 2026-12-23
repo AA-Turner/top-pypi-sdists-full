@@ -165,9 +165,9 @@ def _imports_postgres_driver(context: PythonFileContext) -> bool:
 
 
 def _sql_strings(context: PythonFileContext) -> Iterator[ast.expr]:
-    for node in context.nodes(ast.Constant, ast.JoinedStr):
+    for node in context.nodes(ast.Constant, ast.JoinedStr, ast.TemplateStr):
         if isinstance(node, ast.Constant) and (
-            not isinstance(node.value, str) or isinstance(context.parents.get(node), ast.JoinedStr)
+            not isinstance(node.value, str) or isinstance(context.parents.get(node), ast.JoinedStr | ast.TemplateStr)
         ):
             continue
         yield node
@@ -220,7 +220,7 @@ def _result_columns(statement: exp.Expr) -> Iterator[exp.Expr]:
 def _is_sentinel_coalesce(column: exp.Expr) -> bool:
     from sqlglot import exp  # ruff: ignore[import-outside-top-level] -- only parsed queries need expression types.
 
-    value = sql_child(column, "this") if isinstance(column, exp.Alias) else column
+    value = _unwrapped((sql_child(column, "this") or column) if isinstance(column, exp.Alias) else column)
     if not isinstance(value, exp.Coalesce):
         return False
     arguments = [_unwrapped(argument) for argument in value.iter_expressions()]

@@ -1,6 +1,6 @@
 // This defines the interfaces for the QQmlListPropertyWrapper type.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -45,10 +45,6 @@ typedef struct _qpyqml_QQmlListPropertyWrapper {
 } qpyqml_QQmlListPropertyWrapper;
 
 }
-
-
-// The type object.
-extern PyTypeObject *qpyqml_QQmlListPropertyWrapper_TypeObject;
 
 
 bool qpyqml_QQmlListPropertyWrapper_init_type();

@@ -917,6 +917,17 @@ class TestProgramsTag:
             json={"deployment_id": "d_new000000001", "reason": "ship", "expected_deployment_id": "d_main00000001"},
         )
 
+    def test_tag_keeps_the_move_and_prints_a_frontend_warning(self, mock_client, capsys):
+        _gets(mock_client)
+        mock_client.put.return_value = {
+            "name": "main",
+            "deployment_id": "d_new000000001",
+            "frontend_warning": "Check the frontend factory.",
+        }
+        args = _build_parser().parse_args(["programs", "tag", "trend", "main", "d_new000000001", "--yes"])
+        assert args.func(mock_client, args)["deployment_id"] == "d_new000000001"
+        assert "Check the frontend factory." in capsys.readouterr().err
+
     def test_a_new_tag_expects_none_and_a_script_must_say_yes(self, mock_client, monkeypatch):
         _gets(mock_client)
         monkeypatch.setattr("sys.stdin.isatty", lambda: False)

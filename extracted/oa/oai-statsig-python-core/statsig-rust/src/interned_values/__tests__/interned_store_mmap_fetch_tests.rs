@@ -693,8 +693,10 @@ async fn conditional_fetch_uses_protobuf_body_identity_regardless_of_headers() {
 #[tokio::test]
 async fn fetch_and_write_mmap_hydrates_remote_protobuf_before_publishing() {
     let server = MockServer::start().await;
-    let remote_value = br#"{"large":"mmap"}"#;
-    let sha = lowercase_hex(&Sha256::digest(remote_value));
+    // Exercise the large-value verification path while keeping the archived value simple.
+    let mut remote_value = br#"{"large":"mmap"}"#.to_vec();
+    remote_value.resize(128 * 1024, b' ');
+    let sha = lowercase_hex(&Sha256::digest(&remote_value));
     let download_path = format!("{DOWNLOAD_PATH_PREFIX}{sha}");
 
     Mock::given(method("GET"))
@@ -702,7 +704,7 @@ async fn fetch_and_write_mmap_hydrates_remote_protobuf_before_publishing() {
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("content-type", "application/json")
-                .set_body_bytes(remote_value)
+                .set_body_bytes(remote_value.as_slice())
                 .set_delay(Duration::from_millis(100)),
         )
         .expect(1..=2)
@@ -746,9 +748,21 @@ async fn fetch_and_write_mmap_hydrates_remote_protobuf_before_publishing() {
         "{error}"
     );
 
-    InternedStore::fetch_and_write_mmap_with_specs_url(MMAP_REMOTE_PROTO_SDK_KEY, &specs_url)
-        .await
-        .unwrap();
+    let written = InternedStore::fetch_and_write_mmap_with_flags_if_changed(
+        MMAP_REMOTE_PROTO_SDK_KEY,
+        &specs_url,
+        Some(
+            [
+                "remote_config_batch_sha256".to_owned(),
+                "parallel_remote_value_verification".to_owned(),
+            ]
+            .into(),
+        ),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(written, MmapWriteOutcome::Published(_)));
 
     let file = File::open(mmap_v2_path_for_sdk_key(MMAP_REMOTE_PROTO_SDK_KEY)).unwrap();
     let mmap = unsafe { Mmap::map(&file).unwrap() };

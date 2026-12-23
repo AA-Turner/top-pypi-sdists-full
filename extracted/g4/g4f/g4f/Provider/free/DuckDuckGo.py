@@ -13,14 +13,18 @@ import time
 import uuid
 from typing import Any, Optional, AsyncIterator
 
+# Optional dependency: Any so the None fallback type-checks; _Client
+# refuses to run without curl_cffi.
+sync_requests: Any = None
+AsyncSession: Any = None
 try:
-    from curl_cffi import requests as sync_requests
-    from curl_cffi.requests import AsyncSession
+    from curl_cffi import requests as _sync_requests
+    from curl_cffi.requests import AsyncSession as _AsyncSession
 
+    sync_requests = _sync_requests
+    AsyncSession = _AsyncSession
     has_curl_cffi = True
 except ImportError:
-    sync_requests = None
-    AsyncSession = None
     has_curl_cffi = False
 
 from ...providers.retry_after import parse_retry_after
@@ -125,9 +129,9 @@ async def _solve(challenge_b64: str, profile: dict[str, Any]) -> tuple[Any, ...]
         node = shutil.which("node") or shutil.which("nodejs")
         if not node:
             raise RuntimeError(
-                "DuckDuckGo provider requires pythonmonkey or Node.js on PATH. "
-                "Install pythonmonkey with 'pip install pythonmonkey' or install "
-                "Node.js (for sandbox environments: 'sandbox-cli install nodejs')."
+                "DuckDuckGo provider requires Node.js on PATH or pythonmonkey. "
+                "Install Node.js (for sandbox environments: 'sandbox-cli install nodejs') "
+                "or pythonmonkey with 'pip install -U \"g4f[duckduckgo]\"' (building it needs npm)."
             )
         result = await _solve_with_node(node, raw_js, profile)
     else:
@@ -371,7 +375,7 @@ class _Client:
                 "DuckDuckGo provider requires 'curl_cffi' — install it with: pip install curl_cffi"
             )
         self.proxy = proxy
-        self.session = AsyncSession(impersonate=_IMPERSONATE)
+        self.session: Any = AsyncSession(impersonate=_IMPERSONATE)
         self.public_key = _fresh_public_key()
         self.hash1: Optional[str] = None
         self.vqd4 = None
@@ -680,6 +684,10 @@ class DuckDuckGo(AsyncGeneratorProvider, ProviderModelMixin):
     supports_system_message = True
     supports_message_history = True
 
+    # Fallback list; live catalog probed 2026-12-16 returned exactly
+    # these ids.  Some are Plus/Pro-only: get_models() filters the live
+    # catalog by entityHasAccess so anonymous users only see models
+    # they can actually call.
     default_model = "gpt-6-luna"
     models = [
         "gpt-6.1-terra",
@@ -725,9 +733,26 @@ class DuckDuckGo(AsyncGeneratorProvider, ProviderModelMixin):
                 timeout=15,
             )
             if response.status_code == 200:
-                models = [m["id"] for m in response.json().get("models", [])]
+                entries = [
+                    m
+                    for m in response.json().get("models", [])
+                    if isinstance(m, dict) and m.get("id")
+                ]
+                # Drop models the anonymous entity cannot access
+                # (Plus/Pro-only entries carry entityHasAccess=False);
+                # entries without the field are kept.
+                accessible = [
+                    m for m in entries if m.get("entityHasAccess") is not False
+                ]
+                models = [m["id"] for m in accessible]
                 if models:
                     cls._live_models = models
+                    if any("supportsImageUpload" in m for m in accessible):
+                        cls.vision_models = [
+                            m["id"]
+                            for m in accessible
+                            if m.get("supportsImageUpload")
+                        ]
                     return models
         except Exception:
             pass

@@ -34,6 +34,12 @@ class McpConnection:
         spend_cap_minor (int | None | Unset): Optional per-window budget (integer minor units) for AI-triggered paid
             actions. Null = no cap.
         spend_currency (str | Unset): ISO 4217 currency code (money is minor units + this code). Example: USD.
+        site_ids (list[UUID] | Unset): per-site agent keys. The sites this key may act on; empty = every site in the
+            org. Each must be a site of the key's org, otherwise `422`.
+        dry_run (bool | Unset): dry run. Every write or paid tool returns its plan (tool, arguments, cost) and changes
+            nothing; reads still run.
+        expires_at (datetime.datetime | None | Unset): key expiry. After this instant the key stops working (`401`,
+            message "This MCP key has expired"). Null = never expires. Must be in the future when set, otherwise `422`.
         last_used_at (datetime.datetime | None | Unset):
         revoked_at (datetime.datetime | None | Unset):
     """
@@ -50,6 +56,9 @@ class McpConnection:
     oauth_client_name: None | str | Unset = UNSET
     spend_cap_minor: int | None | Unset = UNSET
     spend_currency: str | Unset = UNSET
+    site_ids: list[UUID] | Unset = UNSET
+    dry_run: bool | Unset = UNSET
+    expires_at: datetime.datetime | None | Unset = UNSET
     last_used_at: datetime.datetime | None | Unset = UNSET
     revoked_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -89,6 +98,23 @@ class McpConnection:
 
         spend_currency = self.spend_currency
 
+        site_ids: list[str] | Unset = UNSET
+        if not isinstance(self.site_ids, Unset):
+            site_ids = []
+            for site_ids_item_data in self.site_ids:
+                site_ids_item = str(site_ids_item_data)
+                site_ids.append(site_ids_item)
+
+        dry_run = self.dry_run
+
+        expires_at: None | str | Unset
+        if isinstance(self.expires_at, Unset):
+            expires_at = UNSET
+        elif isinstance(self.expires_at, datetime.datetime):
+            expires_at = self.expires_at.isoformat()
+        else:
+            expires_at = self.expires_at
+
         last_used_at: None | str | Unset
         if isinstance(self.last_used_at, Unset):
             last_used_at = UNSET
@@ -127,6 +153,12 @@ class McpConnection:
             field_dict["spend_cap_minor"] = spend_cap_minor
         if spend_currency is not UNSET:
             field_dict["spend_currency"] = spend_currency
+        if site_ids is not UNSET:
+            field_dict["site_ids"] = site_ids
+        if dry_run is not UNSET:
+            field_dict["dry_run"] = dry_run
+        if expires_at is not UNSET:
+            field_dict["expires_at"] = expires_at
         if last_used_at is not UNSET:
             field_dict["last_used_at"] = last_used_at
         if revoked_at is not UNSET:
@@ -180,6 +212,34 @@ class McpConnection:
 
         spend_currency = d.pop("spend_currency", UNSET)
 
+        _site_ids = d.pop("site_ids", UNSET)
+        site_ids: list[UUID] | Unset = UNSET
+        if _site_ids is not UNSET:
+            site_ids = []
+            for site_ids_item_data in _site_ids:
+                site_ids_item = UUID(site_ids_item_data)
+
+                site_ids.append(site_ids_item)
+
+        dry_run = d.pop("dry_run", UNSET)
+
+        def _parse_expires_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                expires_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return expires_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        expires_at = _parse_expires_at(d.pop("expires_at", UNSET))
+
         def _parse_last_used_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -227,6 +287,9 @@ class McpConnection:
             oauth_client_name=oauth_client_name,
             spend_cap_minor=spend_cap_minor,
             spend_currency=spend_currency,
+            site_ids=site_ids,
+            dry_run=dry_run,
+            expires_at=expires_at,
             last_used_at=last_used_at,
             revoked_at=revoked_at,
         )

@@ -4,19 +4,19 @@
 // ---------------------------------------------------------------------------
 // Constraint plugins — umbrella header
 // ---------------------------------------------------------------------------
-// One component per file under constraints/, named after its struct
-// (BinCapacityCost -> constraints/bin_capacity_cost.hpp); common.hpp holds
+// One component per file under score/constraint/, named after its struct
+// (BinCapacityCost -> score/constraint/bin_capacity_cost.hpp); common.hpp holds
 // what all of them need (the calculator aliases and the "prepare() has run"
 // guard) and carries the pattern's documentation.
 //
 // Adding a component is a file plus a line here (and a line in
 // defaultConstraints below when it belongs to the default assembly).
 
-#include "bp/constraints/bin_capacity_cost.hpp"
-#include "bp/constraints/color_conflict_cost.hpp"
-#include "bp/constraints/common.hpp"
-#include "bp/constraints/item_conflict_cost.hpp"
-#include "bp/constraints/used_bins_cost.hpp"
+#include "bp/score/constraint/bin_capacity_cost.hpp"
+#include "bp/score/constraint/color_conflict_cost.hpp"
+#include "bp/score/constraint/common.hpp"
+#include "bp/score/constraint/item_conflict_cost.hpp"
+#include "bp/score/constraint/used_bins_cost.hpp"
 
 namespace bp {
 
@@ -30,9 +30,9 @@ namespace bp {
 //   itemConflictCost    hard, weight 1
 //   usedBinsCost        soft, weight 1   (global: the bin count)
 //
-// This assembly scores bit-for-bit like ScoreCalculator::score and
-// the monolithic incremental calculator (both read the same kDefaultWeight
-// constants). It is also the domain's constraint catalog: constraint_info()
+// This assembly scores bit for bit like ScoreCalculator::score (both read
+// the same kDefaultWeight constants), and every solve searches on it or the
+// caller's. It is also the domain's constraint catalog: constraint_info()
 // reads the defaults off it, so they live in the component constructors and
 // nowhere else. The problem carries no weights, so a weight comes only from
 // the assembly.

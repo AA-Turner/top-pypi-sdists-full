@@ -1,16 +1,17 @@
 # Specify the build system requirements.
 [build-system]
-requires = ["sip >=6.8, <7", "PyQt-builder >=1.9, <2"]
+requires = ["sip >=6.17, <7", "PyQt-builder >=1.20, <2"]
 build-backend = "sipbuild.api"
 
 [project]
 name = "PyQtWebEngine"
-version = "5.15.7"
+version = "5.15.8"
 description = "Python bindings for the Qt WebEngine framework"
 readme = "README.md"
 urls.homepage = "https://www.riverbankcomputing.com/software/pyqtwebengine/"
 dependencies = ["PyQt5 (>=5.15.4)"]
-license = {text = "GPL v3"}
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
 
 [[project.authors]]
 name = "Riverbank Computing Limited"

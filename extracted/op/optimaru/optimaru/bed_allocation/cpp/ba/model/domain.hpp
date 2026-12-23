@@ -29,10 +29,10 @@ namespace ba {
 // the soft level inside the engine's double (exact up to 2^53), preserving
 // the hard / medium / soft lexicographic order. |soft| is bounded by
 // ~228 * totalStayNights at the default weights (the components'
-// kDefaultWeight, ba/constraints/*.hpp), so the mapping is exact for any
+// kDefaultWeight, ba/score/constraint/*.hpp), so the mapping is exact for any
 // instance with fewer than ~4.3 million stay-nights.
 //
-// The fold is declared ONCE, here: toEngineScore below packs the monolithic
+// The fold is declared ONCE, here: toEngineScore below packs the domain's
 // Score with it, and the MediumFoldOf<BedPlan> specialization at the end of
 // this header hands the same constant to the decomposed calculator, which
 // keeps a separate medium accumulator. A medium constraint's weight is

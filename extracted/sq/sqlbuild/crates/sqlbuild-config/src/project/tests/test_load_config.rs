@@ -24,7 +24,7 @@ fn given_project_files_when_loading_then_rejections_match_python_loader() {
             description: "a valid project and local file load",
             project: "name = 'orders'\nadapter = 'duckdb'\n[settings]\nconcurrency = 4\n\
                       [targets.dev]\nschema = 'analytics'\n[event_sinks.lifecycle]\nshutdown_timeout = '10m'\n",
-            local: "target = 'dev'\n[settings]\nmax_concurrency = 2\n",
+            local: "target = 'dev'\n[settings]\nconcurrency = 2\n",
             expected_failure: None,
         },
         ProjectFailureTestCase {
@@ -333,6 +333,21 @@ fn given_project_files_when_loading_then_rejections_match_python_loader() {
                     "remove allow_warehouse_round_trips from sqlbuild_local.toml\n  = help: to \
                      change the policy for everyone, set this in sqlbuild_project.toml:\n            \
                      [settings]\n\x20           allow_warehouse_round_trips = true",
+                ),
+            ),
+        },
+        ProjectFailureTestCase {
+            description: "a local file cannot let inferred columns widen",
+            project: PROJECT,
+            local: "[settings]\nauto_widen = true\n",
+            expected_failure: failure_at(
+                ConfigFile::Local,
+                "cannot set [settings] auto_widen; it is a shared project policy that only \
+                 sqlbuild_project.toml can set",
+                Some(
+                    "remove auto_widen from sqlbuild_local.toml\n  = help: to change the policy \
+                     for everyone, set this in sqlbuild_project.toml:\n            [settings]\n\
+                     \x20           auto_widen = true",
                 ),
             ),
         },

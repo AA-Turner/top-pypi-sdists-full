@@ -1930,7 +1930,7 @@ class BitfabRetellIntegration:
         client: Any,
         trace_function_key: str,
         retell_client: Any = None,
-        mock_tools_on_replay: MockToolsOnReplay = True,
+        mock_tools_on_replay: MockToolsOnReplay = False,
     ) -> None:
         self._client = client
         self._trace_function_key = trace_function_key
@@ -2447,9 +2447,9 @@ class BitfabRetellIntegration:
         register it in a ``ReplayRegistry``. For each recorded turn it sends
         the conversation recorded before the turn, plus the caller's words,
         to Retell's playground completion, which runs the agent for one reply
-        and saves nothing. Tool calls return their recorded results without
-        reaching the real tool (configure with ``mock_tools_on_replay``;
-        ``client.replay(..., mock="all")`` mocks every tool regardless); a
+        and saves nothing. Tool calls reach the real tool unless
+        ``mock_tools_on_replay`` mocks them, which returns their recorded
+        results instead (``client.replay(..., mock="all")`` mocks every tool regardless); a
         mocked tool call with no recording fails the replay item (under
         ``"recorded-or-placeholder"`` it gets a placeholder result instead,
         named in the replay trace's ``bitfab.unrecorded_tools`` metadata, with
@@ -2566,9 +2566,10 @@ class BitfabRetellIntegration:
         completion. Each turn starts from the node or state the replay left
         the agent on, at the time the caller spoke then, with the variables
         the call started with plus those the replay's own tool results and
-        extractions set. Tool calls are answered from every tool result the
-        call recorded, as for :meth:`run_turn`, and an unrecorded one fails
-        the replay at that turn unless ``mock_tools_on_replay`` is
+        extractions set. Tool calls reach the real tool unless
+        ``mock_tools_on_replay`` mocks them. A mocked one is answered from
+        every tool result the call recorded, as for :meth:`run_turn`, and one
+        with no recording fails the replay at that turn unless ``mock_tools_on_replay`` is
         ``"recorded-or-placeholder"``.
 
         When the replay ends or transfers the call before the recorded

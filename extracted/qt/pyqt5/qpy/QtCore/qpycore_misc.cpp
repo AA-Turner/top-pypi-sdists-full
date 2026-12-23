@@ -1,6 +1,6 @@
 // This contains the implementation of various odds and ends.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -27,13 +27,12 @@
 
 
 // Return true if the given type was wrapped for PyQt5.
-bool qpycore_is_pyqt_class(const sipTypeDef *td)
+bool qpycore_is_pyqt_class(sipTypeID td)
 {
     return sipCheckPluginForType(td, "PyQt5.QtCore");
 }
 
 
-#if PY_MAJOR_VERSION >= 3
 // Python v3 doesn't have the Unicode equivalent of Python v2's
 // PyString_ConcatAndDel().
 void qpycore_Unicode_ConcatAndDel(PyObject **string, PyObject *newpart)
@@ -52,4 +51,3 @@ void qpycore_Unicode_ConcatAndDel(PyObject **string, PyObject *newpart)
 
     Py_XDECREF(newpart);
 }
-#endif

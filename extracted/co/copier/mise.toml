@@ -1,0 +1,42 @@
+[settings]
+experimental = true
+lockfile = true
+
+[tools]
+biome = "2.6.11"
+difftastic = "0.72.0"
+editorconfig-checker = "4.1.0"
+prek = "0.6.2"
+rumdl = "v0.4.3"
+tombi = "1.12.1"
+typos = "1.53.0"
+uv = "0.14.0"
+zizmor = "1.33.1"
+
+[deps.uv]
+auto = true
+run = "uv sync --locked --all-groups"
+
+[env]
+GIT_EXTERNAL_DIFF = "difft"
+
+[tasks.changelog]
+description = "Prepend a release section for unreleased changes to CHANGELOG.md"
+run = "git-cliff --unreleased --bump --prepend CHANGELOG.md"
+
+[tasks.changelog.env]
+GIT_CLIFF_OFFLINE = "{% if get_env(name='GITHUB_TOKEN', default='') == '' %}true{% else %}false{% endif %}"
+
+[tasks.changelog.tools]
+git-cliff = "2.14.2"
+
+[tasks.test]
+description = "Run tests"
+run = "uv run --no-sync poe test"
+
+[tasks.test.env]
+GIT_AUTHOR_EMAIL = "copier@example.com"
+GIT_AUTHOR_NAME = "copier"
+GIT_COMMITTER_EMAIL = "copier@example.com"
+GIT_COMMITTER_NAME = "copier"
+PYTHONOPTIMIZE = ""

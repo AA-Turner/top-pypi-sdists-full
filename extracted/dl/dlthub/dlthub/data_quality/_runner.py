@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import functools
 import warnings
 from collections.abc import Collection, Hashable, Mapping, Sequence
@@ -16,6 +17,7 @@ from typing import (
     Tuple,
     TypeVar,
     Union,
+    cast,
     overload,
 )
 
@@ -23,12 +25,17 @@ import dlt
 from dlt.common.data_types import TDataType
 from dlt.common.data_types.type_helpers import coerce_value, py_type_to_sc_type
 from dlt.common.destination import AnyDestination
+from dlt.common.destination.capabilities import DestinationCapabilitiesContext
 from dlt.common.exceptions import DltException, ValueErrorWithKnownValues
 from dlt.common.normalizers.naming import NamingConvention
+from dlt.common.schema.utils import new_table
+from dlt.common.storages.exceptions import CurrentLoadPackageStateNotAvailable
+from dlt.destinations.job_client_impl import SqlJobClientBase
 from dlt.extract import DltResource
 
 import dlthub
 from dlthub.common.license.decorators import require_license
+from dlthub.common.naming import find_storage_name, make_storage_name, select_direct_naming
 from dlthub.data_quality import _engine
 from dlthub.data_quality._info import DataQualityInfo, _get_data_quality_load_ids
 from dlthub.data_quality._pipeline import get_checked_schemas, run_dq_source
@@ -40,11 +47,14 @@ from dlthub.data_quality.checks._base import (
     check_id,
 )
 from dlthub.data_quality.checks._definitions import (
+    ensure_check_columns,
     get_check_definitions_from_schema,
     get_check_definitions_from_schema_hints,
+    rename_check,
 )
 from dlthub.data_quality.metrics._base import (
     DatasetMetricDefinition,
+    TRenameName,
     TTableMetricDefinition,
     _BaseMetricDefinition,
     metric_id,
@@ -52,10 +62,12 @@ from dlthub.data_quality.metrics._base import (
 from dlthub.data_quality.metrics._definitions import (
     flatten_metric_definitions,
     get_metric_definitions_from_schema,
+    rename_metric,
 )
 from dlthub.data_quality.metrics.table import row_count
 from dlthub.data_quality.storage import (
-    CHECKED_LOAD_ID_COL,
+    CREATED_AT_COL,
+    CHECK_SEVERITY_COL,
     CHECK_DATA_TYPE_COL,
     CHECK_DESCRIPTION_COL,
     CHECK_ID_COL,
@@ -109,12 +121,10 @@ def compute_metrics(
     dataset: dlt.Dataset,
     table_name: str,
     metric_defs: Sequence[Tuple[Optional[str], TTableMetricDefinition]],
-    checked_load_id: Optional[str] = None,
 ) -> List[TMetricsResult]:
     """Computes `metric_defs`, pairs of column name and metric, in a single scan of `table_name`.
 
-    Returns results in the order of `metric_defs`. `checked_load_id` is the latest load of the
-    dataset, read from it when not passed.
+    Returns results in the order of `metric_defs`.
 
     Raises:
         UnsupportedMeasureException: If any of the metrics can't be computed on the destination.
@@ -124,15 +134,12 @@ def compute_metrics(
     relation = dataset.table(table_name)
     measures = _build_measures(_engine.MeasureContext(relation), table_name, metric_defs)
     with dataset:
-        if checked_load_id is None:
-            checked_load_id = dataset.latest_load_id()
         values = _engine.compute(relation, measures)
     return [
         _metric_result(
             metric_def,
             values[idx],
             measures[idx].data_type["data_type"],
-            checked_load_id,
             dataset.schema.name,
             table_name,
             column_name,
@@ -144,16 +151,12 @@ def compute_metrics(
 def compute_dataset_metrics(
     dataset: dlt.Dataset,
     metric_defs: Sequence[DatasetMetricDefinition],
-    checked_load_id: Optional[str] = None,
 ) -> List[TMetricsResult]:
-    """Computes dataset-level `metric_defs` of `dataset`. `checked_load_id` is the latest load
-    of the dataset, read from it when not passed."""
+    """Computes dataset-level `metric_defs` of `dataset`."""
     results: List[TMetricsResult] = []
     if not metric_defs:
         return results
     with dataset:
-        if checked_load_id is None:
-            checked_load_id = dataset.latest_load_id()
         for metric_def in metric_defs:
             value = metric_def.expr(dataset)
             data_type = metric_def.return_type
@@ -165,9 +168,7 @@ def compute_dataset_metrics(
                 raise UnsupportedMetricTypeException({
                     _build_metric_path(None, None, metric_def): data_type
                 })
-            results.append(
-                _metric_result(metric_def, value, data_type, checked_load_id, dataset.schema.name)
-            )
+            results.append(_metric_result(metric_def, value, data_type, dataset.schema.name))
     return results
 
 
@@ -177,21 +178,30 @@ def compute_table_quality(
     *,
     metric_defs: Sequence[Tuple[Optional[str], TTableMetricDefinition]] = (),
     checks: Collection[LazyCheck] = (),
-    checked_load_id: Optional[str] = None,
+    load_package_created_at: Optional[datetime.datetime] = None,
+    storage_caps: Optional[DestinationCapabilitiesContext] = None,
 ) -> Tuple[List[Dict[str, Any]], List[TMetricsResult]]:
     """Computes metrics and checks of `table_name`.
 
     A metric that is declared and used by a check, or used by several checks, is computed and
     returned once. Checks that bind to other tables are not computed. Returns rows of the checks
-    results table and the metrics. `checked_load_id` is the latest load of the dataset, read
-    from it when not passed.
+    results table and the metrics. Checks measure time from `load_package_created_at` and store
+    it in their rows; by default it is the creation time of the load package being extracted, or
+    the current time outside of a pipeline. `storage_caps` are passed for a reflected table: its
+    columns are found as the destination resolves them.
     """
-    checks = bind_checks(dataset.schema, {table_name: checks}).get(table_name, [])
+    if load_package_created_at is None:
+        load_package_created_at = _get_load_package_created_at()
     naming = dataset.schema.naming
+    rename_column = _create_rename_column(dataset.schema, table_name, storage_caps)
+    checks = [rename_check(check, rename_column, naming.normalize_tables_path) for check in checks]
+    checks = bind_checks(dataset.schema, {table_name: checks}).get(table_name, [])
     unique: Dict[TMetricKey, Tuple[Optional[str], TTableMetricDefinition]] = {}
 
     def _add(column_name: Optional[str], metric_def: _BaseMetricDefinition) -> TMetricKey:
-        column_name = naming.normalize_path(column_name) if column_name else None
+        # built-in metrics requested by custom checks are named as the schema names them
+        metric_def = rename_metric(metric_def, rename_column, naming.normalize_tables_path)
+        column_name = rename_column(column_name) if column_name else None
         key: TMetricKey = (metric_def.level, column_name, metric_def.qualified_name)
         _, existing = unique.setdefault(key, (column_name, metric_def))  # type: ignore[arg-type]
         if dict(existing.arguments) != dict(metric_def.arguments):
@@ -204,7 +214,7 @@ def compute_table_quality(
     for column_name, metric_def in metric_defs:
         _add(column_name, metric_def)
     if not checks:
-        return [], compute_metrics(dataset, table_name, list(unique.values()), checked_load_id)
+        return [], compute_metrics(dataset, table_name, list(unique.values()))
 
     # success counts of row checks need the number of rows, checks on values don't
     row_count_key = (
@@ -214,21 +224,23 @@ def compute_table_quality(
         [_add(_metric_column_name(metric_def), metric_def) for metric_def in check.metrics()]
         for check in checks
     ]
-    metric_results = compute_metrics(dataset, table_name, list(unique.values()), checked_load_id)
+    metric_results = compute_metrics(dataset, table_name, list(unique.values()))
     result_by_key = dict(zip(unique, metric_results))
 
     total: Optional[int] = (
         result_by_key[row_count_key]["metric_value"] if row_count_key is not None else None
     )
-    checked_load_id = metric_results[0].get("checked_load_id")
     schema_name = dataset.schema.name
-    ctx = CheckContext(table_name=table_name, checked_load_id=checked_load_id, row_count=total)
+    ctx = CheckContext(
+        table_name=table_name, load_package_created_at=load_package_created_at, row_count=total
+    )
     check_rows: List[Dict[str, Any]] = []
     for check, keys in zip(checks, check_keys):
-        evaluation = check.evaluate([result_by_key[key]["metric_value"] for key in keys], ctx)
+        values = [result_by_key[key]["metric_value"] for key in keys]
+        evaluation = check.evaluate(values, ctx)
         success_count: Optional[int] = None
-        if isinstance(check, RowCheck) and total is not None and evaluation.check_value is not None:
-            success_count = total - evaluation.check_value
+        if isinstance(check, RowCheck) and total is not None:
+            success_count = total - check.count_failed_rows(values)
         # never null: results tables of older versions declare it not nullable
         success_rate = (
             success_count / total
@@ -242,7 +254,6 @@ def compute_table_quality(
             ROW_COUNT_COL: total,
             CHECK_SUCCESS_COUNT_COL: success_count,
             CHECK_SUCCESS_RATE_COL: success_rate,
-            CHECKED_LOAD_ID_COL: checked_load_id,
             SCHEMA_NAME_COL: schema_name,
             CHECK_ID_COL: check_id(schema_name, table_name, check),
             METRIC_ID_COL: metric_ids[0],
@@ -252,6 +263,8 @@ def compute_table_quality(
             CHECK_THRESHOLD_COL: _to_text(evaluation.threshold),
             CHECK_DATA_TYPE_COL: evaluation.data_type,
             CHECK_DESCRIPTION_COL: check.description,
+            CHECK_SEVERITY_COL: check.severity,
+            CREATED_AT_COL: load_package_created_at,
         })
     return check_rows, metric_results
 
@@ -263,8 +276,11 @@ class TableQuality(NamedTuple):
     table_name: str
     metric_defs: List[TTableMetricDefinition]
     checks: List[LazyCheck]
-    checked_load_id: Optional[str]
-    """Latest completed load of `schema` when the run started"""
+    dataset_name: str
+    """Name of the dataset to compute the table in, as the destination stores it for a table that
+    dlt did not load"""
+    storage_caps: Optional[DestinationCapabilitiesContext]
+    """Capabilities to find stored names with, only for a table that dlt did not load"""
 
 
 class DatasetQuality(NamedTuple):
@@ -272,7 +288,6 @@ class DatasetQuality(NamedTuple):
 
     schema: dlt.Schema
     metric_defs: List[DatasetMetricDefinition]
-    checked_load_id: Optional[str]
 
 
 def resolve_data_quality(
@@ -290,17 +305,36 @@ def resolve_data_quality(
 
     Each schema of `dataset` is resolved on its own, see `data_quality_source` for the
     arguments. A table passed in `checks` or `metrics` belongs to the first schema that has it.
-    Passed `dataset_metrics` are computed on the default schema.
+    A passed table that no schema has is reflected from the destination into a schema of its own
+    with the names the destination stores. Passed `dataset_metrics` are computed on the default
+    schema. Names of columns and tables in built-in checks and metrics are normalized with the
+    naming convention of their schema.
+
+    Raises:
+        ValueErrorWithKnownValues: If a passed table is not found or a built-in check names a
+            column that its table does not have.
     """
-    schemas = get_checked_schemas(dataset)
-    passed_checks = _assign_to_schemas(schemas, checks) if include_checks else {}
-    passed_metrics = _assign_to_schemas(schemas, metrics) if include_metrics else {}
+    passed_tables = [
+        *((checks or {}) if include_checks else {}),
+        *((metrics or {}) if include_metrics else {}),
+    ]
+    caps = dataset.destination.capabilities()
+    checked_schemas = get_checked_schemas(dataset)
+    reflected = reflect_tables(dataset, checked_schemas, passed_tables, caps)
+    schemas = [*checked_schemas, reflected] if reflected else checked_schemas
+    passed_checks = _assign_to_schemas(schemas, checks, reflected, caps) if include_checks else {}
+    passed_metrics = (
+        _assign_to_schemas(schemas, metrics, reflected, caps) if include_metrics else {}
+    )
     tables: List[TableQuality] = []
     datasets: List[DatasetQuality] = []
-    for schema in schemas:
-        table_checks: Dict[str, List[LazyCheck]] = {}
+    for idx, schema in enumerate(schemas):
+        storage_caps = caps if schema is reflected else None
+        bound_checks: Dict[str, List[LazyCheck]] = {}
         if include_checks:
-            # derived checks first, registered and passed ones replace them by name
+            # derived checks first, registered and passed ones replace them by the name they
+            # are bound with: checks declared on a table may run on other tables of the schema
+            # ie. references
             for checks_by_table in (
                 (
                     get_check_definitions_from_schema_hints(schema)["tables"]
@@ -308,9 +342,14 @@ def resolve_data_quality(
                     else {}
                 ),
                 get_check_definitions_from_schema(schema)["tables"] if include_registered else {},
-                passed_checks.get(schema.name, {}),
+                passed_checks.get(idx, {}),
             ):
-                _merge_by_table(table_checks, checks_by_table, _get_qualified_name)
+                renamed_checks = rename_definitions(
+                    schema, checks_by_table, rename_check, storage_caps
+                )
+                _merge_by_table(
+                    bound_checks, bind_checks(schema, renamed_checks), _get_qualified_name
+                )
 
         table_metrics: Dict[str, List[TTableMetricDefinition]] = {}
         schema_dataset_metrics: List[DatasetMetricDefinition] = []
@@ -320,37 +359,54 @@ def resolve_data_quality(
                 registered, schema_dataset_metrics = flatten_metric_definitions(
                     get_metric_definitions_from_schema(schema)
                 )
-                _merge_by_table(table_metrics, registered, metric_key)
-            _merge_by_table(table_metrics, passed_metrics.get(schema.name, {}), metric_key)
-            if dataset_metrics and schema is schemas[0]:
+                renamed_metrics = rename_definitions(
+                    schema, registered, rename_metric, storage_caps
+                )
+                _merge_by_table(table_metrics, renamed_metrics, metric_key)
+            renamed_metrics = rename_definitions(
+                schema, passed_metrics.get(idx, {}), rename_metric, storage_caps
+            )
+            _merge_by_table(table_metrics, renamed_metrics, metric_key)
+            if dataset_metrics and schema is schemas[0] and schema is not reflected:
                 schema_dataset_metrics = _merge_definitions(
                     schema_dataset_metrics, dataset_metrics, metric_key
                 )
 
-        # checks declared on a table may run on other tables of the schema ie. references
-        bound_checks = bind_checks(schema, table_checks)
+        for table_name, table_bound_checks in bound_checks.items():
+            for check in table_bound_checks:
+                ensure_check_columns(check, schema, table_name)
         table_names = [
             name
             for name in dict.fromkeys([*table_metrics, *bound_checks])
             if table_metrics.get(name) or bound_checks.get(name)
         ]
-        if not table_names and not schema_dataset_metrics:
-            continue
-        # read once, so all results of a schema describe the same load
-        checked_load_id = dataset.latest_load_id(schema_name=schema.name)
-        tables.extend(
-            TableQuality(
-                schema,
-                name,
-                table_metrics.get(name, []),
-                bound_checks.get(name, []),
-                checked_load_id,
-            )
-            for name in table_names
+        # the destination stores a dataset of tables that dlt did not load under its own name
+        dataset_name = (
+            get_storage_dataset_name(dataset, caps) if schema is reflected else dataset.dataset_name
         )
+        for name in table_names:
+            tables.append(
+                TableQuality(
+                    schema,
+                    name,
+                    table_metrics.get(name, []),
+                    bound_checks.get(name, []),
+                    dataset_name,
+                    storage_caps,
+                )
+            )
         if schema_dataset_metrics:
-            datasets.append(DatasetQuality(schema, schema_dataset_metrics, checked_load_id))
+            datasets.append(DatasetQuality(schema, schema_dataset_metrics))
     return tables, datasets
+
+
+def _get_load_package_created_at() -> datetime.datetime:
+    """Creation time of the load package being extracted, the current time when a resource is
+    iterated outside of a pipeline"""
+    try:
+        return dlt.current.load_package_state()["state"]["created_at"]
+    except CurrentLoadPackageStateNotAvailable:
+        return datetime.datetime.now(datetime.timezone.utc)
 
 
 def _create_table_quality_resource(
@@ -363,16 +419,18 @@ def _create_table_quality_resource(
         parallelized=True,
     )
     def table_quality_resource(dataset: dlt.Dataset, *, table: TableQuality) -> Iterator[Any]:
+        created_at = _get_load_package_created_at()
         check_rows, metric_rows = compute_table_quality(
             dataset,
             table.table_name,
             metric_defs=[(_metric_column_name(m), m) for m in table.metric_defs],
             checks=table.checks,
-            checked_load_id=table.checked_load_id,
+            load_package_created_at=created_at,
+            storage_caps=table.storage_caps,
         )
         if metric_rows:
             yield dlt.mark.with_table_name(
-                [build_metric_row(row) for row in metric_rows],
+                [build_metric_row(row, created_at) for row in metric_rows],
                 DLT_METRICS_TABLE_NAME,
                 _resource_name=DLT_METRICS_TABLE_NAME,
             )
@@ -391,14 +449,13 @@ def _create_dataset_quality_resource(
     def dataset_quality_resource(
         dataset: dlt.Dataset, *, schema_datasets: Sequence[Tuple[dlt.Dataset, DatasetQuality]]
     ) -> Iterator[Any]:
+        created_at = _get_load_package_created_at()
         # `dataset` is the input of the transformation. dataset metrics of a schema count the
         # tables of that schema only, so each schema is computed on a dataset of its own
         for schema_dataset, dataset_quality in schema_datasets:
-            metric_rows = compute_dataset_metrics(
-                schema_dataset, dataset_quality.metric_defs, dataset_quality.checked_load_id
-            )
+            metric_rows = compute_dataset_metrics(schema_dataset, dataset_quality.metric_defs)
             yield dlt.mark.with_table_name(
-                [build_metric_row(row) for row in metric_rows],
+                [build_metric_row(row, created_at) for row in metric_rows],
                 DLT_METRICS_TABLE_NAME,
                 _resource_name=DLT_METRICS_TABLE_NAME,
             )
@@ -432,22 +489,24 @@ def data_quality_resources(
         return []
     destination = dataset.destination
 
-    def _create_schema_dataset(schema: dlt.Schema) -> dlt.Dataset:
+    def _create_schema_dataset(schema: dlt.Schema, dataset_name: str) -> dlt.Dataset:
         # resources run in parallel, a dataset of their own does not share a connection
-        return dlt.dataset(destination, dataset.dataset_name, schema=schema)
+        return dlt.dataset(destination, dataset_name, schema=schema)
 
     # the stored results schema must not depend on which results tables a run writes
     mark_results_seen_data(dlt.current.source_schema())
     resources: List[DltResource] = [
-        _create_table_quality_resource(_create_schema_dataset(table.schema), table)
+        _create_table_quality_resource(
+            _create_schema_dataset(table.schema, table.dataset_name), table
+        )
         for table in tables
     ]
     if dataset_qualities:
-        resources.append(
-            _create_dataset_quality_resource(
-                dataset, [(_create_schema_dataset(q.schema), q) for q in dataset_qualities]
-            )
-        )
+        schema_datasets = [
+            (_create_schema_dataset(quality.schema, dataset.dataset_name), quality)
+            for quality in dataset_qualities
+        ]
+        resources.append(_create_dataset_quality_resource(dataset, schema_datasets))
     # deselected resources that own the results tables. rows are marked with them, so the stored
     # results schema does not depend on which resources write them
     resources.extend(
@@ -474,14 +533,18 @@ def data_quality_source(
     Each schema of `dataset` is computed on its own. Each table is scanned once in a resource of
     its own, and resources run in parallel. A metric that is declared and used by a check is
     computed and stored once. The source has no resources when there is nothing to compute.
+    Names of columns and tables in built-in checks and metrics are normalized with the naming
+    convention of their schema.
 
     Args:
         dataset (dlt.Dataset): Dataset to compute metrics and checks on.
         checks (Optional[Mapping[str, Collection[LazyCheck]]]): Checks to run per table with the
             registered checks. A check replaces the registered one with the same qualified name.
+            A table that no schema has is read from the destination.
         metrics (Optional[Mapping[str, Collection[TTableMetricDefinition]]]): Column and table
             metrics to compute per table with the registered metrics. A metric replaces the
-            registered one with the same qualified name.
+            registered one with the same qualified name. A table that no schema has is read from
+            the destination.
         dataset_metrics (Optional[Collection[DatasetMetricDefinition]]): Dataset metrics to
             compute on the default schema of `dataset` with the registered ones.
         include_metrics (bool): Compute metrics. When `False`, only the metrics that checks are
@@ -571,9 +634,11 @@ def run__pipeline(
             schemas.
         checks (Optional[Mapping[str, Collection[LazyCheck]]]): Checks to run per table with the
             registered checks. A check replaces the registered one with the same qualified name.
+            A table that no schema has is read from the destination.
         metrics (Optional[Mapping[str, Collection[TTableMetricDefinition]]]): Column and table
             metrics to compute per table with the registered metrics. A metric replaces the
-            registered one with the same qualified name.
+            registered one with the same qualified name. A table that no schema has is read from
+            the destination.
         dataset_metrics (Optional[Collection[DatasetMetricDefinition]]): Dataset metrics to
             compute on the default schema with the registered ones.
         include_metrics (bool): Compute metrics. When `False`, only the metrics that checks are
@@ -586,14 +651,14 @@ def run__pipeline(
         results_pipeline (Optional[dlt.Pipeline]): Pipeline that loads the results to its
             destination and dataset. By default an internal pipeline writes them to the dataset
             of `obj`.
-        raise_on_failed_checks (bool): Raise when a check fails.
+        raise_on_failed_checks (bool): Raise when a check of severity `error` fails.
 
     Returns:
         DataQualityInfo: Checks and metrics results of the run.
 
     Raises:
-        DataQualityChecksFailed: If a check failed and `raise_on_failed_checks` is set. Results
-            are written before it is raised.
+        DataQualityChecksFailed: If a check of severity `error` failed and
+            `raise_on_failed_checks` is set. Results are written before it is raised.
     """
     dataset = obj.dataset()
     return _run_dq_source(
@@ -728,7 +793,6 @@ def _metric_result(
     metric_def: _BaseMetricDefinition,
     value: Any,
     data_type: Optional[TDataType],
-    checked_load_id: Optional[str],
     schema_name: str,
     table_name: Optional[str] = None,
     column_name: Optional[str] = None,
@@ -741,7 +805,6 @@ def _metric_result(
         "column_name": column_name,
         "metric_name": metric_def.qualified_name,
         "metric_value": value,
-        "checked_load_id": checked_load_id,
         "schema_name": schema_name,
         "metric_id": metric_id(schema_name, table_name, column_name, metric_def),
         "metric_description": metric_def.description,
@@ -796,17 +859,132 @@ def _merge_by_table(
         merged[table_name] = _merge_definitions(merged.get(table_name, []), table_definitions, key)
 
 
+def get_storage_dataset_name(dataset: dlt.Dataset, caps: DestinationCapabilitiesContext) -> str:
+    """Name of `dataset` as the destination stores it. dlt normalizes the name of a dataset it
+    loads, another tool creates it unquoted."""
+    # a dataset where dlt finds no schema gets a new one
+    if all(schema.is_new for schema in get_checked_schemas(dataset)):
+        return make_storage_name(dataset.dataset_name, False, caps)
+    client = dataset.sql_client
+    return client.capabilities.casefold_identifier(client.dataset_name)
+
+
+def reflect_tables(
+    dataset: dlt.Dataset,
+    schemas: Sequence[dlt.Schema],
+    table_names: Collection[str],
+    caps: DestinationCapabilitiesContext,
+) -> Optional[dlt.Schema]:
+    """Schema of the tables of `table_names` that no schema of `schemas` has, read from the
+    destination under the names it stores. It is named like the first of `schemas`, or after the
+    dataset when there is none, and lives only for the run. None when no table is missing or the
+    destination can't read the columns of a table."""
+    missing = [
+        table_name
+        for table_name in dict.fromkeys(table_names)
+        if not any(find_table(schema, table_name) for schema in schemas)
+    ]
+    if not missing:
+        return None
+    # tables that can't be read are reported as unknown by `_assign_to_schemas`
+    if not isinstance(dataset.destination_client, SqlJobClientBase):
+        return None
+    schema = dlt.Schema(
+        schemas[0].name if schemas else dataset.dataset_name,
+        normalizers={"names": select_direct_naming(caps)},
+    )
+    reflection_dataset = dlt.dataset(
+        dataset.destination, get_storage_dataset_name(dataset, caps), schema=schema
+    )
+    client = cast(SqlJobClientBase, reflection_dataset.destination_client)
+    with client:
+        for table_name in missing:
+            # as written or as the destination stores the name unquoted
+            for storage_name in dict.fromkeys((
+                table_name,
+                make_storage_name(table_name, False, caps),
+            )):
+                ((_, storage_columns),) = client.get_storage_tables([storage_name])
+                if storage_columns:
+                    schema.update_table(
+                        new_table(storage_name, columns=list(storage_columns.values()))
+                    )
+                    break
+    return schema
+
+
+def find_table(
+    schema: dlt.Schema,
+    table_name: str,
+    storage_caps: Optional[DestinationCapabilitiesContext] = None,
+) -> Optional[str]:
+    """The table of `schema` that `table_name` names: normalized with the naming convention of
+    `schema` or, with `storage_caps` of a reflected schema, as the destination resolves it."""
+    if storage_caps is not None:
+        return find_storage_name(table_name, schema.data_table_names(), storage_caps)
+    normalized = schema.naming.normalize_tables_path(table_name)
+    return normalized if normalized in schema.data_table_names() else None
+
+
+def _find_reflected_column(
+    column_name: str,
+    storage_names: Sequence[str],
+    naming: NamingConvention,
+    caps: DestinationCapabilitiesContext,
+) -> str:
+    """The column of a reflected table that `column_name` names, `column_name` normalized when
+    none does"""
+    return find_storage_name(column_name, storage_names, caps) or naming.normalize_path(column_name)
+
+
+def _create_rename_column(
+    schema: dlt.Schema, table_name: str, storage_caps: Optional[DestinationCapabilitiesContext]
+) -> TRenameName:
+    """Function that names a column of `table_name` as `schema` does or, with `storage_caps` of a
+    reflected schema, as the destination resolves it"""
+    if storage_caps is None:
+        return schema.naming.normalize_path
+    return functools.partial(
+        _find_reflected_column,
+        storage_names=list(schema.get_table_columns(table_name)),
+        naming=schema.naming,
+        caps=storage_caps,
+    )
+
+
+def rename_definitions(
+    schema: dlt.Schema,
+    definitions: Mapping[str, Collection[TDefinition]],
+    rename: Callable[[TDefinition, TRenameName, TRenameName], TDefinition],
+    storage_caps: Optional[DestinationCapabilitiesContext],
+) -> Dict[str, List[TDefinition]]:
+    """`definitions` per table with names of columns and tables renamed as `schema` names them.
+    With `storage_caps`, columns of a reflected table are renamed as the destination resolves
+    them."""
+    renamed: Dict[str, List[TDefinition]] = {}
+    for table_name, table_definitions in definitions.items():
+        rename_column = _create_rename_column(schema, table_name, storage_caps)
+        renamed[table_name] = [
+            rename(definition, rename_column, schema.naming.normalize_tables_path)
+            for definition in table_definitions
+        ]
+    return renamed
+
+
 def _assign_to_schemas(
-    schemas: Sequence[dlt.Schema], definitions: Optional[Mapping[str, Collection[TDefinition]]]
-) -> Dict[str, Dict[str, List[TDefinition]]]:
-    """Definitions per normalized table name, grouped by the name of the first schema that has
-    the table"""
-    assigned: Dict[str, Dict[str, List[TDefinition]]] = {}
+    schemas: Sequence[dlt.Schema],
+    definitions: Optional[Mapping[str, Collection[TDefinition]]],
+    reflected: Optional[dlt.Schema],
+    caps: DestinationCapabilitiesContext,
+) -> Dict[int, Dict[str, List[TDefinition]]]:
+    """Definitions per table of the first schema that has the table, by the position of the
+    schema in `schemas`. Definitions of tables that name the same table are merged."""
+    assigned: Dict[int, Dict[str, List[TDefinition]]] = {}
     for table_name, table_definitions in (definitions or {}).items():
-        for schema in schemas:
-            normalized = schema.naming.normalize_tables_path(table_name)
-            if normalized in schema.data_table_names():
-                assigned.setdefault(schema.name, {})[normalized] = list(table_definitions)
+        for idx, schema in enumerate(schemas):
+            found = find_table(schema, table_name, caps if schema is reflected else None)
+            if found:
+                assigned.setdefault(idx, {}).setdefault(found, []).extend(table_definitions)
                 break
         else:
             known = [name for schema in schemas for name in schema.data_table_names()]

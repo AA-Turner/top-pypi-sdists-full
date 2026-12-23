@@ -1,53 +1,144 @@
-"""The order statistics: ``median``, ``quantile`` and ``percentile`` select the
-value at a rank from the block of every group (O(n) on average) instead of
-sorting it.
-
-The answers have the dtype of the input - a number of the values' dtype, an
-integer tick - and where the stubs of numpy know no element type (the element
-is ``Any`` there, and ``typing.cast`` is not compiled in nopython mode) the
-few places that read such an element state the type of the local instead.
+"""``median``, ``quantile`` and ``percentile``: the value at a rank is
+selected from the block of every group (O(n) on average), not sorted.
+The result is float64 for integer and boolean input and keeps the dtype of
+inexact input and of durations; the tick kernels return int64 ticks.
 """
 
 import functools
+import math
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 import numpy.typing as npt
 
 from numpy_groupies.functions import ExtraSlot
-from numpy_groupies.npg_numba.grouped.drivers import block_scratch, group_driver_factories, no_scratch
+from numpy_groupies.npg_numba.grouped.drivers import ScratchFactory, block_scratch, group_driver_factories, no_scratch
 from numpy_groupies.npg_numba.grouped.select import (
-    holds_nat_tick,
+    count_valid_nan_factory,
+    count_valid_plain,
+    has_nat_tick,
     select_value,
-    valid_nan,
-    valid_nan_scan_factory,
-    valid_plain,
 )
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import (
     build_custom_kernel,
 )
 from numpy_groupies.npg_numba.kernel.rules import rule_float, rule_int64
-from numpy_groupies.npg_numba.kernel.temporal import TickKernel
+from numpy_groupies.npg_numba.kernel.temporal import TickKernel, cut_towards_zero_c
 from numpy_groupies.npg_numba.ordering import is_less
 from numpy_groupies.temporal import NAT_TICK
+from numpy_groupies.validation import INTERPOLATION_FRACTION_OUT_OF_RANGE
+
+# the two neighbours of an interpolation are of one type; constrained so the
+# 64-bit integer branch of _interpolate types both
+_Neighbour = TypeVar("_Neighbour", np.bool_, np.int64, np.uint64, np.integer, np.floating, np.complexfloating)
+
+
+@njit_stable
+def _words(value: int | np.integer) -> tuple[np.int64, np.int64]:
+    """The high and the low 32 bits of a 64-bit integer, as int64 - the value
+    is ``high * 2**32 + low`` for a signed and an unsigned one alike."""
+    return np.int64(value >> 32), np.int64(value & 0xFFFFFFFF)
+
+
+@njit_stable
+def _difference_of_words(lower: int | np.integer, upper: int | np.integer) -> float:
+    """``upper - lower`` of two 64-bit integers rounded once to float64 (a
+    float of each end rounds twice, and the difference may leave int64); both
+    word differences are exact floats."""
+    lower_high, lower_low = _words(lower)
+    upper_high, upper_low = _words(upper)
+    return np.float64(upper_high - lower_high) * 4294967296.0 + np.float64(upper_low - lower_low)
+
+
+@njit_stable
+def _middle_of_words(lower: int | np.integer, upper: int | np.integer) -> float:
+    """``(lower + upper) / 2`` of two 64-bit integers rounded once (the sum may leave int64)."""
+    lower_high, lower_low = _words(lower)
+    upper_high, upper_low = _words(upper)
+    return np.float64(lower_high + upper_high) * 2147483648.0 + np.float64(lower_low + upper_low) * 0.5
+
+
+@njit_stable(name="interpolate")
+def _interpolate(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.number:
+    """The value a fraction ``gamma`` of the way from ``lower`` to ``upper``;
+    complex neighbours part by part (C99 Annex G, mixed-mode arithmetic), so
+    that a nan or an infinity stays in its part."""
+    if isinstance(lower, (complex, np.complex64)):
+        between: np.number = np.complex128(
+            complex(_interpolate_real(lower.real, upper.real, gamma), _interpolate_real(lower.imag, upper.imag, gamma))
+        )
+        return between
+    return _interpolate_real(lower, upper, gamma)
+
+
+@njit_stable(name="interpolate_real")
+def _interpolate_real(lower: _Neighbour, upper: _Neighbour, gamma: float) -> np.number:
+    """The value a fraction ``gamma`` of the way from the real ``lower`` to
+    ``upper`` - ``numpy_groupies.interpolation`` compiled."""
+    if isinstance(lower, np.int64) or isinstance(lower, np.uint64):  # noqa: SIM101 - the two calls numba resolves
+        # 64-bit integers: exact like the python integers of the numpy implementation
+        if gamma == 0.5:
+            middle: np.number = np.float64(_middle_of_words(lower, upper))
+            return middle
+        diff: float | np.number = _difference_of_words(lower, upper)
+    else:
+        # * 1.0 promotes narrow integers to float64 (int8 100 - (-100) overflows)
+        diff = upper * 1.0 - lower * 1.0
+        if not np.isfinite(diff):
+            # a difference that overflows: the weighted sum does not
+            weighted: np.number = lower * (1.0 - gamma) + upper * gamma
+            return weighted
+    # numpy's _lerp: grow from lower below 0.5, shrink from upper after
+    if gamma < 0.5:
+        interpolated: np.number = lower * 1.0 + diff * gamma
+        return interpolated
+    extrapolated: np.number = upper * 1.0 - diff * (1 - gamma)
+    return extrapolated
+
+
+@njit_stable
+def _largest_ahead(a_sorted: npt.NDArray[Any], begin: int, count: int) -> Any:
+    """The largest of ``a_sorted[begin:begin+count]``: the neighbour below the
+    value a selection placed at ``begin + count``."""
+    lower = a_sorted[begin]
+    for i in range(begin + 1, begin + count):
+        if is_less(lower, a_sorted[i]):
+            lower = a_sorted[i]
+    return lower
+
+
+@njit_stable
+def _rank_positions(q: float, m: int, method: str) -> tuple[int, int, float]:
+    """The positions of the two neighbours of the quantile ``q`` of ``m``
+    values and the fraction between them, by numpy's ``method``: the virtual
+    index ``q * (m - 1)`` rounded down and up (``lower``, ``higher``: both the
+    same one; ``nearest``: halves to even), the fraction 0.5 for ``midpoint``.
+    """
+    pos = q * (m - 1)
+    if method == "lower":
+        lower_index = int(np.floor(pos))
+        return lower_index, lower_index, 0.0
+    if method == "higher":
+        upper_index = min(int(np.ceil(pos)), m - 1)
+        return upper_index, upper_index, 0.0
+    if method == "nearest":
+        nearest_index = min(int(np.round(pos)), m - 1)
+        return nearest_index, nearest_index, 0.0
+    lower_index = int(np.floor(pos))
+    upper_index = min(int(np.ceil(pos)), m - 1)
+    return lower_index, upper_index, 0.5 if method == "midpoint" else pos - lower_index
 
 
 @functools.lru_cache(maxsize=2)
 def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
-    """the middle value(s) of the block at ``a_sorted[begin:begin+m]``.
+    """The middle value of ``a_sorted[begin:begin+m]``, selected in place.
 
-    No sorting: the wanted element is selected in place, the median does not
-    care about the order the selection leaves.
-
-    An even group takes the mean of the two middles, and the two flavours
-    differ in it: the numbers promote to float64, like np.median promotes
-    before averaging (summing in their own dtype overflows - int64
-    2**62 + 2**62 - and adds bool as a logical or), the ticks keep an exact
-    int64 mean, where a pair around the epoch carries more bits than the 53
-    of a float64 mantissa.  The flag is a constant of the closure, so the
-    branch that does not belong to the call is not even typed.
+    An even block averages its two middles: numbers through ``_interpolate``
+    (a float: summing in the dtype overflows), ticks through
+    ``_tick_pair_average`` (exact int64, cut towards zero).  ``ticks`` is a
+    closure constant, so the other branch is not typed.
     """
 
     @njit_stable(name=f"{'tick_' if ticks else ''}median_middle")
@@ -56,208 +147,195 @@ def _middle_factory(ticks: bool) -> Callable[..., np.number | int]:
         upper = select_value(a_sorted, begin, begin + m, begin + k)
         if m % 2 == 1:
             return upper
-        # the lower middle is the largest of the left half, which the
-        # selection left in place
-        lower = a_sorted[begin]
-        for i in range(begin + 1, begin + k):
-            if is_less(lower, a_sorted[i]):
-                lower = a_sorted[i]
+        lower = _largest_ahead(a_sorted, begin, k)
         if ticks:
-            # the ticks are integers - the exact mean of two of them is one
             return _tick_pair_average(int(lower), int(upper))
-        # the mean of the two middles, in float64
-        average: np.number = (lower * 1.0 + upper) / 2
+        average: np.number = _interpolate(lower, upper, 0.5)
         return average
 
     return middle
 
 
-_middle = _middle_factory(False)
-
-
+@njit_stable(name="tick_pair_average")
 def _tick_pair_average(lower: int, upper: int) -> int:
-    """The exact mean of two ticks, rounded half to even.
+    """The mean of two ticks cut towards zero, exact over the whole int64 range.
 
-    No plain sum: two ticks of one end of the int64 range sum past it, the
-    wraparound would answer a tick of no value of the group.  From the bits
-    instead - ``a & b`` are the shared bits (in the mean once), ``a ^ b`` the
-    differing ones (halved, and the shift of a negative number floors like
-    the mean asks) - so ``q = (a & b) + ((a ^ b) >> 1)`` is
-    ``floor((a + b) / 2)`` over the whole int64 range.  An odd sum leaves a
-    half, and half to even takes the even neighbour: the low bit of ``a ^ b``
-    is the sum's parity, the low bit of ``q`` the floor's - when both are
-    set, the floor is odd and the neighbour above is taken.  Measured against
-    a python ``Fraction`` over the corners of int64 and the ties
-    (test_temporal, the bare kernel of the tick median).
+    ``(a & b) + ((a ^ b) >> 1)`` is ``floor((a + b) / 2)`` without the
+    overflow of ``a + b``; an odd sum (low bit of ``a ^ b``) is cut back
+    towards zero.
     """
     q = (lower & upper) + ((lower ^ upper) >> 1)
-    if (lower ^ upper) & 1 and q & 1:
-        q += 1
-    return q
-
-
-_tick_pair_average = njit_stable(_tick_pair_average, name="tick_pair_average")
+    cut: int = cut_towards_zero_c(q, (lower ^ upper) & 1 != 0)
+    return cut
 
 
 @functools.lru_cache(maxsize=4)
-def _median_group_factory(ticks: bool, nans: bool) -> Callable[..., None]:
-    """the median of one group of the placed values.
-
-    One body with two closure flags - the flavours (numbers/ticks) and the
-    variants (plain/nan) - compiled into the four combinations, the branches
-    that do not belong to the call not even typed.  The flavours differ in
-    the middle of the block and in the missing value, the variants in what a
-    missing value does to the group.  The signature is the one of every
-    group function of ``_group_drivers``: ``buf`` is the scratch of the nan
-    variant, and the median has no argument of its own to find in ``extra``.
-    """
+def _median_reduce_group_factory(ticks: bool, nans: bool) -> Callable[..., None]:
+    """The median of one group of the placed values; ``ticks`` (int64 ticks,
+    NaT as missing value) and ``nans`` (leave missing values out) are closure
+    flags."""
     middle = _middle_factory(ticks)
-    valid_nan = valid_nan_scan_factory(ticks)
+    count_valid_nan = count_valid_nan_factory(ticks)
 
-    @njit_stable(name=f"{'nan' if nans else ''}{'tick_' if ticks else ''}median_group")
-    def group(
+    @njit_stable(name=f"{'nan' if nans else ''}{'tick_' if ticks else ''}median_reduce_group")
+    def reduce_group(
         g: int,
         a_sorted: npt.NDArray[np.number],
         counts: npt.NDArray[np.int64],
         starts: npt.NDArray[np.int64],
         out: npt.NDArray[np.number],
-        fill_value: Any,
+        fill_value: float,
         buf: npt.NDArray[np.number],
         extra: ExtraSlot,
     ) -> None:
         if counts[g] == 0:
             return  # untouched group, keeps the fill value
         if nans:
-            # the nan variant: the missing values are left out, a group of
-            # nothing but them keeps the fill value
-            m = valid_nan(g, a_sorted, counts, starts, buf)
+            m = count_valid_nan(g, a_sorted, counts, starts, buf)
             if m == 0:
                 out[g] = fill_value
             else:
                 out[g] = middle(buf, 0, m)
         elif ticks:
-            # the plain variant of the ticks: a NaT tick takes the group over,
-            # the answer of such a group is the NaT of the unit
-            if holds_nat_tick(a_sorted, starts[g], counts[g]):
+            if has_nat_tick(a_sorted, starts[g], counts[g]):
                 out[g] = NAT_TICK
             else:
                 out[g] = middle(a_sorted, starts[g], counts[g])
         else:
-            # the plain variant of the numbers: a nan poisons the group - the
-            # poison is shaped like the output (a plain nan in a complex
-            # column would leave its imaginary part at zero), so the cell's
-            # fill value of the output dtype is multiplied by nan
-            m = valid_plain(g, a_sorted, counts, starts)
+            # a nan poisons the group: a nan of the kind of the values, so
+            # that real values in a complex dtype answer nan+0j
+            m = count_valid_plain(g, a_sorted, counts, starts)
             if m == 0:
-                out[g] = out[g] * np.nan
+                out[g] = a_sorted[starts[g]] * np.nan
             else:
                 out[g] = middle(a_sorted, starts[g], m)
 
-    return group
+    return reduce_group
 
 
+@njit_stable(name="quantile_at")
 def _quantile_at(a_sorted: npt.NDArray[np.number], begin: int, m: int, q: float, method: str) -> np.number:
-    """the quantile q of the block at ``a_sorted[begin:begin+m]``.
-
-    The virtual index q * (m - 1) names the position between two of the
-    values, the two around it are interpolated the way numpy does.  All five
-    methods of numpy run here - the branch on the method happens once per
-    group, and a group costs far more than the branch.
-    """
-    pos = q * (m - 1)
-    if method == "lower":
-        return select_value(a_sorted, begin, begin + m, begin + int(np.floor(pos)))
-    if method == "higher":
-        return select_value(a_sorted, begin, begin + m, begin + min(int(np.ceil(pos)), m - 1))
-    if method == "nearest":
-        # numpy rounds the position to the nearest element, halves to even
-        return select_value(a_sorted, begin, begin + m, begin + min(int(np.round(pos)), m - 1))
-    lower_index = int(np.floor(pos))
-    upper_index = min(int(np.ceil(pos)), m - 1)
+    """The quantile ``q`` of ``a_sorted[begin:begin+m]``, interpolated between
+    its neighbours as numpy does (all five methods)."""
+    lower_index, upper_index, gamma = _rank_positions(q, m, method)
     upper = select_value(a_sorted, begin, begin + m, begin + upper_index)
     if lower_index == upper_index:
-        # the quantile is one of the values of the group
         return upper
-    # the value below: the largest of the elements the selection left in
-    # front of the one it picked - the ones below it
-    lower = a_sorted[begin]
-    for i in range(begin + 1, begin + lower_index + 1):
-        if is_less(lower, a_sorted[i]):
-            lower = a_sorted[i]
-    # numpy's own ``_lerp`` branches: below a half the answer grows from the
-    # lower value, from a half on it shrinks from the upper one.  The 1.0
-    # promotes integral input to float64, like np.quantile promotes - the
-    # subtraction in its own dtype overflows (int8 100 - (-100))
-    diff = upper * 1.0 - lower * 1.0
-    if method == "midpoint":
-        gamma = 0.5
-    else:
-        gamma = pos - lower_index
-    if gamma < 0.5:
-        # the quantile, interpolated from the lower neighbour
-        interpolated: np.number = lower * 1.0 + diff * gamma
-        return interpolated
-    # the quantile, interpolated from the upper one
-    extrapolated: np.number = upper - diff * (1 - gamma)
-    return extrapolated
+    lower = _largest_ahead(a_sorted, begin, upper_index)
+    between: np.number = _interpolate(lower, upper, gamma)
+    return between
 
 
-_quantile_at = njit_stable(_quantile_at, name="quantile_quantile_at")
+# 2**63 as a uint64: the offset of ``_bias_tick``
+_SIGN_BIT = np.uint64(9223372036854775808)
 
 
-def _quantile_at_ticks(a_sorted: npt.NDArray[np.int64], begin: int, m: int, q: float, method: str) -> int:
-    """The quantile q of the ticks of the block at ``a_sorted[begin:begin+m]``.
+@njit_stable(name="bias_tick")
+def _bias_tick(tick: int) -> np.uint64:
+    """``tick + 2**63`` as a uint64 (order-preserving; the distance of two is
+    exact).  Built from two halves: a cast of a negative int64 is refused by numpy."""
+    if tick >= 0:
+        return np.uint64(tick) + _SIGN_BIT
+    # (tick + 2**63 - 1 + 1: the first sum is -1 at the least, the second 0)
+    return np.uint64(tick + 9223372036854775807 + 1)
 
-    numpy's own rule for a temporal value: the difference of the two ticks
-    around the position is a duration, its product with the fraction of the
-    way is truncated towards zero, the answer a tick again - below a half it
-    grows from the lower neighbour, from a half on it shrinks from the upper
-    one.  The product is taken in float64, like numpy takes it (the
-    difference of the two ticks leaves the exactly-representable float64
-    window early, and numpy rounds there).  ``lower``, ``higher``,
-    ``nearest`` (halves to even) and ``midpoint`` name the neighbours in
-    numpy's way.
+
+@njit_stable(name="unbias_tick")
+def _unbias_tick(biased: np.uint64) -> int:
+    """The inverse of ``_bias_tick``; taken one short and one added, since
+    2**63 does not fit int64."""
+    if biased >= _SIGN_BIT:
+        return int(np.int64(biased - _SIGN_BIT))
+    return -int(np.int64(_SIGN_BIT - biased - np.uint64(1))) - 1
+
+
+@njit_stable(name="multiply_words")
+def _multiply_words(a: np.uint64, b: np.uint64) -> tuple[np.uint64, np.uint64]:
+    """The 128-bit product of two uint64 as (high, low), from the products of
+    their 32-bit words; the shifts drop high bits on purpose."""
+    word = np.uint64(32)
+    mask = np.uint64(0xFFFFFFFF)
+    a_high, a_low = a >> word, a & mask
+    b_high, b_low = b >> word, b & mask
+    low_low = a_low * b_low
+    high_low = a_high * b_low
+    low_high = a_low * b_high
+    middle = (low_low >> word) + (high_low & mask) + (low_high & mask)
+    low = (low_low & mask) | (middle << word)
+    high = a_high * b_high + (high_low >> word) + (low_high >> word) + (middle >> word)
+    return high, low
+
+
+@njit_stable(name="interpolate_ticks")
+def _interpolate_ticks(lower: int, upper: int, gamma: float) -> int:
+    """``lower + (upper - lower) * gamma`` exactly, the fraction of a tick cut
+    towards zero (the result of ``exact.interpolate_ticks``, in 64-bit words).
+
+    ``gamma`` outside [0, 1] or nan: ``ValueError``.  0, 1 and 0.5 answer the
+    ends and ``_tick_pair_average``; else ``gamma = mantissa * 2**-shift`` and
+    the product with the exact uint64 distance is held in two words.
     """
-    pos = q * (m - 1)
-    if method == "lower":
-        return int(select_value(a_sorted, begin, begin + m, begin + int(np.floor(pos))))
-    if method == "higher":
-        return int(select_value(a_sorted, begin, begin + m, begin + min(int(np.ceil(pos)), m - 1)))
-    if method == "nearest":
-        return int(select_value(a_sorted, begin, begin + m, begin + min(int(np.round(pos)), m - 1)))
-    lower_index = int(np.floor(pos))
-    upper_index = int(np.ceil(pos))
+    if not 0.0 <= gamma <= 1.0:
+        raise ValueError(INTERPOLATION_FRACTION_OUT_OF_RANGE)
+    if gamma == 0.0:
+        return lower
+    if gamma == 1.0:
+        return upper
+    if gamma == 0.5:
+        return _tick_pair_average(lower, upper)
+    # 0 < gamma < 1: mantissa below 2**53, shift at least 53
+    fraction, exponent = math.frexp(gamma)
+    mantissa = np.uint64(fraction * 9007199254740992.0)
+    shift = 53 - exponent
+    biased_lower, biased_upper = _bias_tick(lower), _bias_tick(upper)
+    descending = biased_upper < biased_lower
+    distance = biased_lower - biased_upper if descending else biased_upper - biased_lower
+    high, low = _multiply_words(distance, mantissa)
+    zero = np.uint64(0)
+    one = np.uint64(1)
+    if shift >= 128:
+        whole = zero
+        has_remainder = (high | low) != zero
+    elif shift >= 64:
+        cut = np.uint64(shift - 64)
+        whole = high >> cut
+        has_remainder = low != zero or (high & ((one << cut) - one)) != zero
+    else:
+        cut = np.uint64(shift)
+        whole = (low >> cut) | (high << (np.uint64(64) - cut))
+        has_remainder = (low & ((one << cut) - one)) != zero
+    if descending:
+        # down from lower: the floor is one further down where a fraction is left
+        floor = _unbias_tick(biased_lower - whole - (one if has_remainder else zero))
+    else:
+        floor = _unbias_tick(biased_lower + whole)
+    interpolated: int = cut_towards_zero_c(floor, has_remainder)
+    return interpolated
+
+
+@njit_stable(name="tick_quantile_at")
+def _quantile_at_ticks(a_sorted: npt.NDArray[np.int64], begin: int, m: int, q: float, method: str) -> int:
+    """The quantile of the ticks: the exact value between the two ticks
+    around the position, cut towards zero, so the quantile at 0.5 is the
+    median.  Deviates from numpy's (numpy/numpy#33692).
+    """
+    lower_index, upper_index, gamma = _rank_positions(q, m, method)
     upper = int(select_value(a_sorted, begin, begin + m, begin + upper_index))
     if lower_index == upper_index:
-        # the quantile is one of the ticks of the group
         return upper
-    # the tick below: the largest of the elements the selection left in
-    # front of the one it picked
-    lower = int(a_sorted[begin])
-    for i in range(begin + 1, begin + lower_index + 1):
-        lower = max(lower, int(a_sorted[i]))
-    difference = upper - lower
-    gamma = 0.5 if method == "midpoint" else pos - lower_index
-    if gamma < 0.5:
-        return lower + int(np.float64(difference) * np.float64(gamma))
-    return upper - int(np.float64(difference) * np.float64(1 - gamma))
-
-
-_quantile_at_ticks = njit_stable(_quantile_at_ticks, name="tick_quantile_at")
+    lower = int(_largest_ahead(a_sorted, begin, upper_index))
+    return _interpolate_ticks(lower, upper, gamma)
 
 
 @functools.lru_cache(maxsize=4)
-def _quantile_group_factory(nans: bool, scale: float) -> Callable[..., None]:
-    """the quantile of one group of the placed values, the nan values of the
-    group left out by the nan variant.
+def _quantile_reduce_group_factory(nans: bool, divisor: float) -> Callable[..., None]:
+    """The quantile of one group; the argument divided by ``divisor`` is the
+    quantile (by 100 for the percentile, as numpy divides it)."""
+    unit = "percentile" if divisor != 1.0 else "quantile"
+    count_valid_nan = count_valid_nan_factory(False)
 
-    ``scale`` is the unit of the argument: the percentile takes it in percent
-    and scales it down before it reaches the selection.
-    """
-    unit = "percentile" if scale != 1.0 else "quantile"
-
-    @njit_stable(name=f"{'nan' if nans else ''}{unit}_group")
-    def group(
+    @njit_stable(name=f"{'nan' if nans else ''}{unit}_reduce_group")
+    def reduce_group(
         g: int,
         a_sorted: npt.NDArray[np.number],
         counts: npt.NDArray[np.int64],
@@ -271,32 +349,30 @@ def _quantile_group_factory(nans: bool, scale: float) -> Callable[..., None]:
             return  # untouched group, keeps the fill value
         q, method = extra
         if nans:
-            m = valid_nan(g, a_sorted, counts, starts, buf)
+            m = count_valid_nan(g, a_sorted, counts, starts, buf)
             if m == 0:
                 out[g] = fill_value
             else:
-                out[g] = _quantile_at(buf, 0, m, q * scale, method)
+                out[g] = _quantile_at(buf, 0, m, q / divisor, method)
         else:
-            m = valid_plain(g, a_sorted, counts, starts)
+            # a nan of the kind of the values poisons the group, as in the median
+            m = count_valid_plain(g, a_sorted, counts, starts)
             if m == 0:
-                out[g] = out[g] * np.nan
+                out[g] = a_sorted[starts[g]] * np.nan
             else:
-                out[g] = _quantile_at(a_sorted, starts[g], m, q * scale, method)
+                out[g] = _quantile_at(a_sorted, starts[g], m, q / divisor, method)
 
-    return group
+    return reduce_group
 
 
-def _tick_quantile_group_factory(nans: bool) -> Callable[..., None]:
-    """The quantile of one group of the ticks, the way numpy computes it.
+@functools.lru_cache(maxsize=2)
+def _tick_quantile_reduce_group_factory(nans: bool) -> Callable[..., None]:
+    """The quantile of one group of ticks; plain: a NaT tick poisons the
+    group; nan: NaT left out."""
+    count_valid_nan = count_valid_nan_factory(True)
 
-    The plain variant takes the group over like the plain variant of the
-    numbers takes the group of a nan over; the nan variant leaves the NaT
-    tick out, as every nan variant leaves the nan out.
-    """
-    valid_nan = valid_nan_scan_factory(True)
-
-    @njit_stable(name=f"{'nan' if nans else ''}tick_quantile_group")
-    def group(
+    @njit_stable(name=f"{'nan' if nans else ''}tick_quantile_reduce_group")
+    def reduce_group(
         g: int,
         a_sorted: npt.NDArray[np.int64],
         counts: npt.NDArray[np.int64],
@@ -310,57 +386,56 @@ def _tick_quantile_group_factory(nans: bool) -> Callable[..., None]:
             return  # untouched group, keeps the fill value
         q, method = extra
         if nans:
-            m = valid_nan(g, a_sorted, counts, starts, buf)
+            m = count_valid_nan(g, a_sorted, counts, starts, buf)
             if m == 0:
                 out[g] = fill_value
             else:
                 out[g] = _quantile_at_ticks(buf, 0, m, q, method)
         else:
-            # plain ticks: a NaT tick takes the group over, the answer of
-            # such a group is the NaT of the unit
-            if holds_nat_tick(a_sorted, starts[g], counts[g]):
+            if has_nat_tick(a_sorted, starts[g], counts[g]):
                 out[g] = NAT_TICK
             else:
                 out[g] = _quantile_at_ticks(a_sorted, starts[g], counts[g], q, method)
 
-    return group
+    return reduce_group
 
 
-# the cost per value of the sequential selection (see ``grouped.drivers``):
-# 7 to 8 ns over groups of 500 values and more, more over smaller ones - the
-# cheaper end, so a small call stays sequential rather too long than too short
+# ns per value of the sequential selection: 7-8 ns over groups of 500 and more,
+# more over smaller ones; a low figure keeps small calls sequential
 NS_PER_VALUE_SELECT = 8.0
 
 
-def _selection_scratch_factory(nans: bool) -> Callable[..., Any]:
-    """the scratch of the selections: the nan variant filters the missing
-    values out into a buffer of its own, the plain one needs none"""
+def _selection_scratch_factory(nans: bool) -> ScratchFactory:
+    """A buffer for the nan variant (it filters missing values into it), none for the plain one."""
     return block_scratch if nans else no_scratch
 
 
 _tick_median_driver_factory, _tick_median_mt_driver_factory = group_driver_factories(
-    "tick_median", lambda nans: _median_group_factory(True, nans), _selection_scratch_factory, NS_PER_VALUE_SELECT
+    "tick_median",
+    lambda nans: _median_reduce_group_factory(True, nans),
+    _selection_scratch_factory,
+    NS_PER_VALUE_SELECT,
 )
 _median_driver_factory, _median_mt_driver_factory = group_driver_factories(
-    "median", lambda nans: _median_group_factory(False, nans), _selection_scratch_factory, NS_PER_VALUE_SELECT
+    "median", lambda nans: _median_reduce_group_factory(False, nans), _selection_scratch_factory, NS_PER_VALUE_SELECT
 )
 _tick_quantile_driver_factory, _tick_quantile_mt_driver_factory = group_driver_factories(
-    "tick_quantile", _tick_quantile_group_factory, _selection_scratch_factory, NS_PER_VALUE_SELECT
+    "tick_quantile", _tick_quantile_reduce_group_factory, _selection_scratch_factory, NS_PER_VALUE_SELECT
 )
 _quantile_driver_factory, _quantile_mt_driver_factory = group_driver_factories(
-    "quantile", lambda nans: _quantile_group_factory(nans, 1.0), _selection_scratch_factory, NS_PER_VALUE_SELECT
+    "quantile", lambda nans: _quantile_reduce_group_factory(nans, 1.0), _selection_scratch_factory, NS_PER_VALUE_SELECT
 )
 # the percentile takes its argument in percent
 _percentile_driver_factory, _percentile_mt_driver_factory = group_driver_factories(
-    "percentile", lambda nans: _quantile_group_factory(nans, 0.01), _selection_scratch_factory, NS_PER_VALUE_SELECT
+    "percentile",
+    lambda nans: _quantile_reduce_group_factory(nans, 100.0),
+    _selection_scratch_factory,
+    NS_PER_VALUE_SELECT,
 )
 
 
 tick_median_k = build_custom_kernel(
     "tick_median",
-    # the numeric median's driver and parallel passes with the tick bodies:
-    # the exact int64 middle, and the NaT tick as the missing value - the
-    # answer stays on the tick grid
     driver_factory=_tick_median_driver_factory,
     mt_driver_factory=_tick_median_mt_driver_factory,
     rule=rule_int64,
@@ -376,21 +451,18 @@ median_k = build_custom_kernel(
     rule=rule_float,
     fill_default=np.nan,
     doc="Median of the values of every group",
-    # the median of the temporal input is the median of the ticks
-    tick=TickKernel(tick_median_k),
+    # the temporal input runs the kernel of the ticks
+    tick_kernel=TickKernel(tick_median_k),
 )
 
 
 tick_quantile_k = build_custom_kernel(
     "tick_quantile",
-    # the median's counting sort and selection, with numpy's rule of the
-    # interpolation on the ticks - the branch on the method happens once per
-    # group
     driver_factory=_tick_quantile_driver_factory,
     mt_driver_factory=_tick_quantile_mt_driver_factory,
     rule=rule_int64,
     fill_default=0,
-    doc="Quantile of the ticks of every group, the way numpy computes it - the tick of a NaT poisons its group, and the nan form leaves it out",
+    doc="Quantile of the ticks of every group, the exact value cut towards zero - the tick of a NaT poisons its group, and the nan form leaves it out",
 )
 
 
@@ -401,28 +473,21 @@ quantile_k = build_custom_kernel(
     rule=rule_float,
     fill_default=np.nan,
     doc="Quantile of the values of every group",
-    # the quantile of the temporal input is the quantile of the ticks
-    tick=TickKernel(tick_quantile_k),
+    tick_kernel=TickKernel(tick_quantile_k),
 )
 
 
 percentile_k = build_custom_kernel(
     "percentile",
-    # the driver and the parallel passes of the quantile, with the argument
-    # scaled down: the percentile is the quantile in percent
     driver_factory=_percentile_driver_factory,
     mt_driver_factory=_percentile_mt_driver_factory,
     rule=rule_float,
     fill_default=np.nan,
     doc="Percentile of the values of every group - the quantile in percent",
-    # the percentile of the temporal input is the percentile of the ticks
-    # the percentile is the quantile in percent: the same kernel of the ticks
-    tick=TickKernel(tick_quantile_k, scale=0.01),
+    tick_kernel=TickKernel(tick_quantile_k, divisor=100.0),
 )
 
 
-# the kernels of the module by the name of their function: the table the
-# backend is put together from
 KERNELS = {
     "median": median_k,
     "quantile": quantile_k,

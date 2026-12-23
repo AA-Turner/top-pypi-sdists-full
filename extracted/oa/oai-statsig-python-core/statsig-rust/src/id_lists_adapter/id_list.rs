@@ -1,6 +1,6 @@
 use super::PreparedIdListUpdate;
+use super::file_format::{FILE_PREFIX, KeyEncoding};
 use super::id_list_ids::CompactionPolicy;
-use super::shared_id_list_format::IdListImage;
 use serde::Serialize;
 
 use crate::{
@@ -28,6 +28,16 @@ pub struct IdListFileVersion<'a> {
 }
 
 impl IdListMetadata {
+    pub(crate) fn key_encoding(&self) -> KeyEncoding {
+        KeyEncoding::for_file(self.file_id.as_deref())
+    }
+
+    pub(crate) fn is_encoded_file(&self) -> bool {
+        self.file_id
+            .as_deref()
+            .is_some_and(|s| s.starts_with(FILE_PREFIX))
+    }
+
     pub(crate) fn file_version(&self) -> IdListFileVersion<'_> {
         IdListFileVersion {
             file_id: self.file_id.as_deref(),
@@ -79,6 +89,7 @@ impl IdListFileVersion<'_> {
         Some(IdListFileUpdate {
             start,
             end: self.size,
+            encoding: KeyEncoding::for_file(self.file_id),
         })
     }
 
@@ -97,13 +108,15 @@ impl IdListFileVersion<'_> {
 pub struct IdListFileUpdate {
     pub(super) start: u64,
     end: u64,
+    encoding: KeyEncoding,
 }
 
 impl IdListFileUpdate {
     /// Build a new membership snapshot from a body starting at byte zero. For
     /// an append, supply the membership used to plan this update. Extra bytes
-    /// past the target size are left for a future update. As in the SDK refresh
-    /// path, the changeset must be UTF-8 and unrecognized lines are skipped.
+    /// past the target size are left for a future update. Versioned replays
+    /// verify the header against the file ID. Appends require an installed
+    /// file prefix of the expected length and encoding.
     pub fn apply_to_membership(
         &self,
         name: &str,
@@ -114,14 +127,25 @@ impl IdListFileUpdate {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         let mut members = if self.start == 0 {
-            IdListMembership::default()
+            IdListMembership::empty(self.encoding)
         } else {
-            previous.cloned().ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "missing membership for ID-list append",
-                )
-            })?
+            if let KeyEncoding::Versioned(format) = self.encoding {
+                format
+                    .strip_header(&body[..self.end as usize])
+                    .ok_or(io::ErrorKind::InvalidData)?;
+            }
+            previous
+                .filter(|old| {
+                    old.ids.encoding() == self.encoding
+                        && (self.encoding == KeyEncoding::Legacy || old.cursor == self.start)
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "missing or incompatible membership for ID-list append",
+                    )
+                })?
         };
         // Both offsets fit in usize because start <= end <= body.len().
         members.apply(name, &body[self.start as usize..self.end as usize])?;
@@ -129,19 +153,37 @@ impl IdListFileUpdate {
     }
 }
 
-/// A resident 48-bit ordinary ID list using the SDK's private Elias–Fano update policy.
+/// A resident ID list using the SDK's private Elias–Fano update policy.
 /// Clones share their current contents and can subsequently be updated independently.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct IdListMembership {
     ids: Arc<IdListIds>,
+    cursor: u64,
+    probe: fn(&IdListIds, &str) -> bool,
+}
+
+impl Default for IdListMembership {
+    fn default() -> Self {
+        Self::empty(KeyEncoding::Legacy)
+    }
 }
 
 impl IdListMembership {
+    fn empty(encoding: KeyEncoding) -> Self {
+        Self {
+            ids: Arc::new(IdListIds::for_encoding(encoding)),
+            cursor: 0,
+            probe: encoding.bind(),
+        }
+    }
+
     /// Apply a complete signed changeset for this list. Start with an empty instance
     /// for a replacement file and pass only the new records when appending.
     /// Pass a `Vec<u8>` to let the initial index build reuse its allocation.
     /// Appends can be read directly from a borrowed `&[u8]`.
-    /// As in SDK refresh, apply signed, nonblank IDs and skip unrecognized lines.
+    /// A default instance uses the legacy format and skips unrecognized lines.
+    /// To establish an encoded file's encoding, use [IdListFileUpdate::apply_to_membership].
+    /// Subsequent edits must be complete records in that encoding.
     /// Invalid UTF-8 rejects the entire changeset before any edits are applied.
     pub fn apply<'a>(&mut self, name: &str, changeset: impl Into<Cow<'a, [u8]>>) -> io::Result<()> {
         let body = match changeset.into() {
@@ -152,14 +194,28 @@ impl IdListMembership {
                 Cow::Owned(String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData)?)
             }
         };
+        let encoding = self.ids.encoding();
+        if encoding != KeyEncoding::Legacy {
+            encoding.validate(self.cursor, &body)?;
+            self.cursor = self
+                .cursor
+                .checked_add(body.len() as u64)
+                .ok_or(io::ErrorKind::InvalidData)?;
+        }
         self.ids
             .apply_changeset(name, body, IdListEncoding::EliasFano);
         Ok(())
     }
 
-    /// Check a key encoded with `IdListFingerprintWidth::Bits48`.
-    pub fn contains(&self, hashed_id: &str) -> bool {
-        self.ids.contains(hashed_id)
+    /// Check an encoded file key (the text after the sign on a membership record).
+    pub fn contains(&self, key: &str) -> bool {
+        self.ids.contains(key)
+    }
+
+    /// Check the original ID using the comparison chosen when the file was loaded.
+    #[inline]
+    pub fn contains_id(&self, id: &str) -> bool {
+        (self.probe)(&self.ids, id)
     }
 }
 
@@ -179,6 +235,13 @@ impl IdListEncoding {
 }
 
 impl IdList {
+    #[inline]
+    pub(crate) fn contains_value(&self, id: &str) -> bool {
+        self.ids
+            .encoding()
+            .matches(id, |key| self.ids.contains(key))
+    }
+
     pub(crate) fn select_base<'a>(
         installed: Option<&'a IdList>,
         snapshot: Option<&'a IdList>,
@@ -220,13 +283,12 @@ impl IdList {
             && Arc::ptr_eq(&self.ids, &other.ids)
     }
 
-    pub fn new(metadata: IdListMetadata) -> Self {
-        let mut local_metadata = metadata;
-        local_metadata.size = 0;
-
+    /// Start an empty list in the encoding declared by the selected file ID.
+    pub fn new(mut metadata: IdListMetadata) -> Self {
+        metadata.size = 0;
         Self {
-            metadata: local_metadata,
-            ids: Arc::new(IdListIds::new()),
+            ids: Arc::new(IdListIds::for_encoding(metadata.key_encoding())),
+            metadata,
         }
     }
 
@@ -250,18 +312,12 @@ impl IdList {
             return;
         }
         if target.requires_full_replay(current) {
-            self.update_metadata(updated_meta);
+            *self = Self::new(updated_meta);
         }
 
         self.ids
             .apply_changeset(&self.metadata.name, changeset_data.into(), encoding);
         self.metadata.size += consumed;
-    }
-
-    fn update_metadata(&mut self, metadata: IdListMetadata) {
-        self.metadata = metadata;
-        self.metadata.size = 0;
-        self.ids = Arc::new(IdListIds::new());
     }
 }
 
@@ -274,30 +330,23 @@ impl IdListIds {
     ) {
         match encoding {
             IdListEncoding::Hash => self.apply_edits(&changeset, CompactionPolicy::Immediate),
-            IdListEncoding::EliasFano => self.apply_private_elias_fano_changes(name, changeset),
+            IdListEncoding::EliasFano => {
+                self.apply_private_elias_fano_changes(name, self.encoding().ef_records(changeset))
+            }
         }
     }
 
     fn apply_private_elias_fano_changes(
         self: &mut Arc<Self>,
         name: &str,
-        mut changeset_data: Cow<'_, str>,
+        changeset_data: Cow<'_, str>,
     ) {
         if changeset_data.is_empty() {
             return;
         }
-        if self.is_empty() {
-            match IdListImage::try_heap_from_adds(&[0; 32], name, changeset_data) {
-                Ok(image) => {
-                    *self = Arc::new(IdListIds::from_image(image));
-                    return;
-                }
-                Err(body) => changeset_data = body,
-            }
-            if self.try_initial_image(name, edits(&changeset_data)) {
-                return;
-            }
-        }
+        let Err(changeset_data) = self.try_initial_image(name, changeset_data) else {
+            return;
+        };
 
         self.apply_edits(&changeset_data, CompactionPolicy::Batch);
         self.finish_private_batch(name);
@@ -316,7 +365,7 @@ impl IdListIds {
 
 // Eight-byte IDs dominate raw replay. Check a whole LF-terminated record
 // at once, falling back to ordinary line splitting for all other lengths.
-fn edits(mut body: &str) -> impl Iterator<Item = (&str, bool)> {
+pub(super) fn edits(mut body: &str) -> impl Iterator<Item = (&str, bool)> {
     std::iter::from_fn(move || {
         loop {
             if body.is_empty() {

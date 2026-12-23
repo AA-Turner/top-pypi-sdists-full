@@ -51,7 +51,7 @@ pub(crate) enum SpecsBody {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SpecsRequestKind {
-    Poll,
+    Poll(u32),
     Full,
     DeltaOnly,
 }
@@ -66,6 +66,10 @@ mod grpc_delta_http;
 #[cfg(test)]
 #[path = "__tests__/state_read_retry_tests.rs"]
 mod state_read_retry_tests;
+
+#[cfg(all(test, not(feature = "custom_network_provider")))]
+#[path = "__tests__/standard_dcs_negotiation_tests.rs"]
+mod standard_dcs_negotiation_tests;
 
 #[cfg(test)]
 #[path = "__tests__/response_metrics_reuse_tests.rs"]
@@ -120,10 +124,11 @@ pub struct StatsigHttpSpecsAdapter {
     shutdown_notify: Arc<Notify>,
     allow_dcs_deltas: bool,
     accept_no_update_204: bool,
-    // Datastore-backed adapters stay on Brotli until a follow-up rollout opts
-    // them into the codec-aware datastore path. The same statsig-zstd token
-    // covers both full and delta protobuf responses.
-    allow_dcs_zstd: bool,
+    // Without a zstd-capable datastore, negotiated zstd must be cached as Brotli.
+    allow_zstd_passthrough: bool,
+    allow_standard_dcs_zstd: bool,
+    // Explicit URLs (including all fallback routes) and origins that returned 406 need both hints.
+    requires_legacy_proto_hints: AtomicBool,
     use_deltas_next_request: AtomicBool,
     background_sync_failure_count: RefreshFailureTracker,
 }
@@ -187,14 +192,9 @@ impl StatsigHttpSpecsAdapter {
             .init_timeout_ms
             .unwrap_or(DEFAULT_INIT_REQUEST_TIMEOUT_MS);
 
-        let specs_url = match override_url {
-            Some(url) => url,
-            None => options_ref
-                .specs_url
-                .as_ref()
-                .map(|u| u.to_string())
-                .unwrap_or(DEFAULT_CDN_SPECS_URL.to_string()),
-        };
+        let explicit_url = override_url.or_else(|| options_ref.specs_url.clone());
+        let requires_legacy_proto_hints = AtomicBool::new(explicit_url.is_some());
+        let specs_url = explicit_url.unwrap_or_else(|| DEFAULT_CDN_SPECS_URL.to_owned());
 
         // only fallback when the spec_url is not the default CDN specs URL
         let fallback_url = if options_ref.fallback_to_statsig_api.unwrap_or(false)
@@ -210,7 +210,7 @@ impl StatsigHttpSpecsAdapter {
             options_ref.service_name.as_deref(),
         );
         let enable_dcs_deltas = options_ref.enable_dcs_deltas.unwrap_or(false);
-        let allow_dcs_zstd = options_ref.data_store.is_none()
+        let allow_zstd_passthrough = options_ref.data_store.is_none()
             || options_ref
                 .experimental_flags
                 .as_ref()
@@ -250,7 +250,12 @@ impl StatsigHttpSpecsAdapter {
                 std::env::var("STATSIG_ACCEPT_NO_UPDATE_204").as_deref(),
                 Ok("true" | "1")
             ),
-            allow_dcs_zstd,
+            allow_zstd_passthrough,
+            allow_standard_dcs_zstd: options_ref
+                .experimental_flags
+                .as_ref()
+                .is_some_and(|flags| flags.contains("enable_dcs_standard_zstd")),
+            requires_legacy_proto_hints,
             use_deltas_next_request: AtomicBool::new(enable_dcs_deltas),
             background_sync_failure_count: RefreshFailureTracker::default(),
         }
@@ -320,7 +325,15 @@ impl StatsigHttpSpecsAdapter {
         fallback: bool,
         index: u32,
     ) -> Result<NetworkResponse, (NetworkError, bool)> {
-        let mut request_args = self.get_request_args(current_specs_info, trigger, supports_proto);
+        let mut request_args = self
+            .build_request_args(
+                current_specs_info,
+                trigger,
+                supports_proto,
+                SpecsRequestKind::Poll(index),
+            )
+            .expect("ordinary polling can always fall back to a full request");
+        let standard_proto = supports_proto && self.allow_standard_dcs_zstd;
         if fallback {
             self.network.log_fallback("config_specs", true);
             request_args.url = config_specs_url(self.fallback_url.as_deref().unwrap());
@@ -339,7 +352,15 @@ impl StatsigHttpSpecsAdapter {
                 index,
             )
             .await
-            .map_err(|error| (error, requested_deltas))?;
+            .map_err(|error| {
+                // Remember a full request's 406 even on the last attempt. Explicit URLs
+                // already require the hints, so this only changes the default CDN policy.
+                if standard_proto && !requested_deltas && error.status_code() == Some(406) {
+                    self.requires_legacy_proto_hints
+                        .store(true, Ordering::Relaxed);
+                }
+                (error, requested_deltas)
+            })?;
         let invalid_response = |reason: &str| {
             (
                 NetworkError::RequestFailed(url.clone(), response.status_code, reason.into()),
@@ -354,6 +375,13 @@ impl StatsigHttpSpecsAdapter {
             return Err(invalid_response("Unconfirmed 204 config response"));
         }
         data.confirmed_no_update = unchanged;
+        if standard_proto && !unchanged {
+            crate::specs_response::proto_compression::classify_dcs_response(
+                &mut data,
+                self.allow_zstd_passthrough,
+            )
+            .map_err(|error| invalid_response(&error.to_string()))?;
+        }
         Ok(NetworkResponse {
             data,
             loggable_api: api_from_url(&url),
@@ -438,6 +466,7 @@ impl StatsigHttpSpecsAdapter {
             .await
     }
 
+    #[cfg(test)]
     fn get_request_args(
         &self,
         current_specs_info: &SpecsInfo,
@@ -448,9 +477,9 @@ impl StatsigHttpSpecsAdapter {
             current_specs_info,
             trigger,
             supports_proto,
-            SpecsRequestKind::Poll,
+            SpecsRequestKind::Poll(0),
         )
-        .expect("ordinary polling can always fall back to a full request")
+        .unwrap()
     }
 
     fn build_request_args(
@@ -474,9 +503,6 @@ impl StatsigHttpSpecsAdapter {
         };
         let mut params = HashMap::new();
 
-        if supports_proto {
-            params.insert("supports_proto".to_string(), "true".to_string());
-        }
         if let Some(lcut) = current_specs_info.lcut {
             if lcut > 0 {
                 params.insert("sinceTime".to_string(), lcut.to_string());
@@ -492,7 +518,7 @@ impl StatsigHttpSpecsAdapter {
         };
 
         if let Some(cs) = &current_specs_info.checksum {
-            let checksum = if kind == SpecsRequestKind::Poll {
+            let checksum = if matches!(kind, SpecsRequestKind::Poll(_)) {
                 percent_encode(cs.as_bytes(), percent_encoding::NON_ALPHANUMERIC).to_string()
             } else {
                 // The recovery transport encodes query values once.
@@ -505,7 +531,7 @@ impl StatsigHttpSpecsAdapter {
             && !needs_full
             && self.use_deltas_next_request.load(Ordering::SeqCst);
         if use_deltas_next_req {
-            if kind == SpecsRequestKind::Poll {
+            if matches!(kind, SpecsRequestKind::Poll(_)) {
                 params.insert("accept_deltas".to_string(), "true".to_string());
             }
             if let (true, Some(HttpSpecsListener::Store(store))) = (supports_proto, listener) {
@@ -517,23 +543,40 @@ impl StatsigHttpSpecsAdapter {
                 }
             }
         }
+        let retries = self.retry_policy(trigger).attempts - 1;
         let headers = if supports_proto {
-            let accept_encoding = if self.allow_dcs_zstd {
-                DCS_ZSTD_ACCEPT_ENCODING
+            let mut headers = HashMap::new();
+            let accept_encoding = if self.allow_standard_dcs_zstd {
+                headers.insert(
+                    "accept".to_string(),
+                    "application/x-protobuf, application/octet-stream;q=0.9, application/json;q=0.8".to_string(),
+                );
+                format!("zstd, {DCS_ZSTD_ACCEPT_ENCODING}")
+            } else if self.allow_zstd_passthrough {
+                DCS_ZSTD_ACCEPT_ENCODING.to_string()
             } else {
-                "statsig-br, gzip, deflate, br"
+                "statsig-br, gzip, deflate, br".to_string()
             };
-            Some(HashMap::from([
-                ("statsig-supports-proto".to_string(), "true".to_string()),
-                ("accept-encoding".to_string(), accept_encoding.to_string()),
-            ]))
+            headers.insert("accept-encoding".to_string(), accept_encoding);
+            // A legacy origin can reject requests without hints. Try omitting
+            // them only once, and only when the policy allows a retry.
+            let omit_legacy_hints = self.allow_standard_dcs_zstd
+                && kind == SpecsRequestKind::Poll(0)
+                && retries > 0
+                && !use_deltas_next_req
+                && !self.requires_legacy_proto_hints.load(Ordering::Relaxed);
+            if !omit_legacy_hints {
+                params.insert("supports_proto".to_string(), "true".to_string());
+                headers.insert("statsig-supports-proto".to_string(), "true".to_string());
+            }
+            Some(headers)
         } else {
             None
         };
 
         Some(RequestArgs {
             url: config_specs_url(self.specs_url.as_str()),
-            retries: self.retry_policy(trigger).attempts - 1,
+            retries,
             query_params: Some(params),
             deltas_enabled: kind == SpecsRequestKind::DeltaOnly || use_deltas_next_req,
             accept_gzip_response: true,
@@ -762,8 +805,13 @@ impl StatsigHttpSpecsAdapter {
                     .try_read_for(std::time::Duration::from_secs(5))
                 {
                     Some(lock) => match lock.as_ref() {
-                        Some(listener) if update.data.confirmed_no_update && !listener.as_listener().supports_bodyless_no_update() => {
-                            Err(StatsigErr::InvalidOperation("Specs listener changed during bodyless poll".into()))
+                        Some(listener)
+                            if update.data.confirmed_no_update
+                                && !listener.as_listener().supports_bodyless_no_update() =>
+                        {
+                            Err(StatsigErr::InvalidOperation(
+                                "Specs listener changed during bodyless poll".into(),
+                            ))
                         }
                         Some(listener) => Ok(listener.clone()),
                         None => Err(StatsigErr::UnstartedAdapter("Listener not set".to_string())),
@@ -776,39 +824,38 @@ impl StatsigHttpSpecsAdapter {
                         Err(err)
                     }
                 };
-                let body_metrics = metrics.filter(|_| {
-                    ConfigSyncResponseType::from_headers(&update.data).is_none()
-                });
+                let body_metrics = metrics
+                    .filter(|_| ConfigSyncResponseType::from_headers(&update.data).is_none());
                 let result = match (listener, body_metrics) {
                     (Ok(HttpSpecsListener::Store(store)), Some(metrics))
-                        if !crate::specs_response::proto_compression::is_compressed_protobuf_response(
+                        if !crate::specs_response::proto_compression::is_protobuf_response(
                             &update.data,
                         ) =>
                     {
                         let has_updates = Arc::new(AtomicBool::new(true));
                         if let Some(metrics) = metrics.lock().as_mut() {
-                            metrics.response_type = ConfigSyncResponseType::JsonBody(has_updates.clone());
+                            metrics.response_type =
+                                ConfigSyncResponseType::JsonBody(has_updates.clone());
                         }
                         store
-                            .set_values_with_json_hydration_metrics(
-                                update,
-                                hydration,
-                                &has_updates,
-                            )
+                            .set_values_with_json_hydration_metrics(update, hydration, &has_updates)
                             .await
                     }
                     (listener, metrics) => {
                         if let Some(metrics) = metrics {
-                            let response_type = ConfigSyncResponseType::from_response_data(&mut update.data);
+                            let response_type =
+                                ConfigSyncResponseType::from_response_data(&mut update.data);
                             if let Some(metrics) = metrics.lock().as_mut() {
                                 metrics.response_type = response_type;
                             }
                         }
                         match listener {
-                            Ok(listener) => listener
-                                .as_listener()
-                                .did_receive_specs_update_async(update, Some(hydration))
-                                .await,
+                            Ok(listener) => {
+                                listener
+                                    .as_listener()
+                                    .did_receive_specs_update_async(update, Some(hydration))
+                                    .await
+                            }
                             Err(error) => Err(error),
                         }
                     }

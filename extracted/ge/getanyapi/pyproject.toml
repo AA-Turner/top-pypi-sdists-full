@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "getanyapi"
-version = "0.269.0"
+version = "0.274.1"
 description = "Official typed Python SDK for AnyAPI: any API, one wallet, USD, no subscriptions."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,7 +21,7 @@ classifiers = [
 ]
 dependencies = [
   "httpx>=0.27",
-  "pydantic>=2.5",
+  "pydantic>=2.6",
   "typing_extensions>=4.7",
 ]
 

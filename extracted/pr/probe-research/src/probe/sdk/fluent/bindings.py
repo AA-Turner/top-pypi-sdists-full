@@ -292,7 +292,7 @@ def _owned_here(binding: _Binding, *, ended_task_counts: bool) -> bool:
     return ended_task_counts and (owner_task is None or owner_task.done())
 
 
-def _previous_in_scope() -> "_Binding | None":
+def _previous_in_scope(*, should_retire: bool = True) -> "_Binding | None":
     """The run a second :func:`init` here replaces, or None.
 
     Visible is not enough. A worker thread sees the main thread's run through
@@ -304,7 +304,9 @@ def _previous_in_scope() -> "_Binding | None":
     A finished task's run counts only when it is in THIS context -- a notebook
     keeps its context across cells, each cell a task that has ended by the
     next. Through the process default alone it would be a sibling task's
-    (``asyncio.gather``), whose run is still that caller's to use."""
+    (``asyncio.gather``), whose run is still that caller's to use.
+
+    ``should_retire`` False only looks: retiring a run closed by its handle may send what it still holds."""
     for candidate, ended_task_counts in ((_current.get(), True), (_process_default, False)):
         if candidate is None or candidate.owner[0] != os.getpid():
             continue  # another process's: never ours to close or release
@@ -312,7 +314,8 @@ def _previous_in_scope() -> "_Binding | None":
             # Closed through its own handle (`with probe.init()`, run.finish(),
             # `run.execute()`) and never unbound: finish that close, and let go
             # of the client init built for it.
-            _retire(candidate)
+            if should_retire:
+                _retire(candidate)
             continue
         if _owned_here(candidate, ended_task_counts=ended_task_counts):
             return candidate

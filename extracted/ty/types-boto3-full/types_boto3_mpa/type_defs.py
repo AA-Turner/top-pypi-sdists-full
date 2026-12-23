@@ -55,6 +55,7 @@ __all__ = (
     "CreateIdentitySourceResponseTypeDef",
     "DeleteIdentitySourceRequestTypeDef",
     "DeleteInactiveApprovalTeamVersionRequestTypeDef",
+    "DeletionFailureDetailTypeDef",
     "EmptyResponseMetadataTypeDef",
     "FilterTypeDef",
     "GetApprovalTeamRequestTypeDef",
@@ -151,6 +152,14 @@ class DeleteIdentitySourceRequestTypeDef(TypedDict):
 class DeleteInactiveApprovalTeamVersionRequestTypeDef(TypedDict):
     Arn: str
     VersionId: str
+
+
+DeletionFailureDetailTypeDef = TypedDict(
+    "DeletionFailureDetailTypeDef",
+    {
+        "ServiceName": NotRequired[str],
+    },
+)
 
 
 class FilterTypeDef(TypedDict):
@@ -595,6 +604,7 @@ class GetApprovalTeamResponseTypeDef(TypedDict):
     Policies: list[PolicyReferenceTypeDef]
     LastUpdateTime: datetime
     PendingUpdate: PendingUpdateTypeDef
+    DeletionFailureDetails: list[DeletionFailureDetailTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
 
 

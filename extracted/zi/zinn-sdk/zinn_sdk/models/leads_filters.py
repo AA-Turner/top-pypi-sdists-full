@@ -8,7 +8,9 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.leads_filters_audiences_item import LeadsFiltersAudiencesItem
+from ..models.leads_filters_fresh_days import LeadsFiltersFreshDays
 from ..models.leads_filters_grades_item import LeadsFiltersGradesItem
+from ..models.leads_filters_sources_item import LeadsFiltersSourcesItem
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="LeadsFilters")
@@ -34,6 +36,11 @@ class LeadsFilters:
         has_title (bool | Unset): Only leads with a job title.
         title (str | Unset): Job title contains (case-insensitive).
         company (str | Unset): Company name or domain contains.
+        sources (list[LeadsFiltersSourcesItem] | Unset): Where the lead was found (any of): `new_stores` (newly launched
+            shops), `makers` (app, plugin and package authors), `launches` (product launch boards), `registers` (public
+            company registers), `directories`, `web_search`, `site_footers` (contact details published on a business's own
+            site), `jobs` (public job adverts), `data_partners`.
+        fresh_days (LeadsFiltersFreshDays | Unset): Only leads first found within this many days.
         lead_ids (list[UUID] | Unset): Only these rows (the `id` of result rows the buyer ticked). With other filters, a
             row must also match them. On a purchase, `quantity` is the number of ticked rows.
     """
@@ -51,6 +58,8 @@ class LeadsFilters:
     has_title: bool | Unset = UNSET
     title: str | Unset = UNSET
     company: str | Unset = UNSET
+    sources: list[LeadsFiltersSourcesItem] | Unset = UNSET
+    fresh_days: LeadsFiltersFreshDays | Unset = UNSET
     lead_ids: list[UUID] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -101,6 +110,17 @@ class LeadsFilters:
 
         company = self.company
 
+        sources: list[str] | Unset = UNSET
+        if not isinstance(self.sources, Unset):
+            sources = []
+            for sources_item_data in self.sources:
+                sources_item = sources_item_data.value
+                sources.append(sources_item)
+
+        fresh_days: int | Unset = UNSET
+        if not isinstance(self.fresh_days, Unset):
+            fresh_days = self.fresh_days.value
+
         lead_ids: list[str] | Unset = UNSET
         if not isinstance(self.lead_ids, Unset):
             lead_ids = []
@@ -137,6 +157,10 @@ class LeadsFilters:
             field_dict["title"] = title
         if company is not UNSET:
             field_dict["company"] = company
+        if sources is not UNSET:
+            field_dict["sources"] = sources
+        if fresh_days is not UNSET:
+            field_dict["fresh_days"] = fresh_days
         if lead_ids is not UNSET:
             field_dict["lead_ids"] = lead_ids
 
@@ -185,6 +209,22 @@ class LeadsFilters:
 
         company = d.pop("company", UNSET)
 
+        _sources = d.pop("sources", UNSET)
+        sources: list[LeadsFiltersSourcesItem] | Unset = UNSET
+        if _sources is not UNSET:
+            sources = []
+            for sources_item_data in _sources:
+                sources_item = LeadsFiltersSourcesItem(sources_item_data)
+
+                sources.append(sources_item)
+
+        _fresh_days = d.pop("fresh_days", UNSET)
+        fresh_days: LeadsFiltersFreshDays | Unset
+        if isinstance(_fresh_days, Unset):
+            fresh_days = UNSET
+        else:
+            fresh_days = LeadsFiltersFreshDays(_fresh_days)
+
         _lead_ids = d.pop("lead_ids", UNSET)
         lead_ids: list[UUID] | Unset = UNSET
         if _lead_ids is not UNSET:
@@ -208,6 +248,8 @@ class LeadsFilters:
             has_title=has_title,
             title=title,
             company=company,
+            sources=sources,
+            fresh_days=fresh_days,
             lead_ids=lead_ids,
         )
 

@@ -19,25 +19,18 @@ end and a run of loads):
   the bit. The basis grows by two per halved feed on both sides, so the break
   ran (a gate whose route never broke the basis would see the off answer);
 - the same hook with the feature off prints what the slot prints off;
-- the executables themselves, when MOMWIRE_NEC42_STANDALONE_EXE (nec42-bs2)
-  or MOMWIRE_RAZOR2P_STANDALONE_EXE with MOMWIRE_STANDALONE_BASIS=bs2
-  (nec5-bs2) names one. The feature's reach is 1, so a release build refuses
-  the variable with its one sentence (exit 2) and that is checked; a
-  certification build (CMake MW_EXE_CERTIFY=feed_break) answers every deck
-  as its launcher does, byte for byte under the time mask, line 2 naming
-  `+feed_break uncertified on this platform` on both. Each executable test
-  skips with the build kind it did not find.
+- the executables themselves are held to their launchers where the
+  standalone jobs build them: nec5-bs2 and nec5-razor2p in
+  tests/test_standalone_nopython.py, nec42-bs2 (and nec42-sinusoidal's
+  refusal) in tests/test_standalone_nec42.py. The feature's reach is 9
+  since 2026-12-21, so a release build runs it; the certification build
+  that held those bytes at reach 1 (MW_EXE_CERTIFY=feed_break) is gone.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import os
-import re
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -70,7 +63,7 @@ GROWTH = {
 
 acc = _accel.acc
 pytestmark = [
-    pytest.mark.reach(1),
+    pytest.mark.reach(9),
     pytest.mark.skipif(
         sys.version_info < (3, 12),
         reason="the reader copies CPython 3.12's float rules",
@@ -165,108 +158,275 @@ def test_the_cxx_slot_printout_off_is_pythons(deck, monkeypatch):
     assert rc.arrays_difference(py_solves, cxx_solves) is None
 
 
-# ---- the executables -----------------------------------------------------------
+# ---- no cache crosses the switch ----------------------------------------------
+#
+# The break changes the basis, and on a centre feed the solved segments, while
+# every plan cache in the fill (bs2's split plans, the pair-reuse plans, the
+# exact kernel's line plans, Python's basis and array-operator caches) is
+# keyed by what it reads. A key that missed the break would hand a broken
+# answer to an unbroken call, or the reverse, once both ran in one process
+# (44b50059 fixed two such Python keys). So in ONE process: on (the variable
+# "1", the hook asked), then off (the default), then on again, through the
+# Python slot and the C++ hook alike, each printout and every solve's arrays equal to a FRESH process's:
+# the operator Z and the port columns B (the fill, where every plan cache
+# lives) and the masked printout to the bit; the solve's coefficients X and
+# Y within 1e-12 of the fresh ones, each nearer its own side than the other
+# side is by over 1e-6. The solve's bits are not a property of the call: a
+# warm process's LAPACK solve of the SAME Z and B lands ~1e-14 from a cold
+# one's, flag on or off alike (measured: the third of three identical
+# flag-off calls, 1.1e-14 on rf8_crossing; pre-existing, not the switch), so a
+# bit gate there fails on process history, not on a crossed cache.
+# The decks: a Sommerfeld-ground loaded dipole, the crossing field the stable
+# corpus pins (bs2's split plans), and a wire long enough for pair reuse's
+# plan (MOMWIRE_X_PAIR_REUSE=1, its own case).
 
-FILL = re.compile(rb"^( {24}FILL=)[ 0-9.]{9}( SEC\.,  FACTOR=)[ 0-9.]{9}( SEC\.)$")
-RUN_TIME = re.compile(rb"^( RUN TIME =)[ 0-9.]{10}$")
-REFUSAL = (
-    b"feed_break is not certified for this executable; it runs only in the "
-    b"Python route\n"
+_CACHE_DECKS = {
+    "dipole_loaded_gn2": DATA / "dipole_loaded_gn2.nec",
+    "rf8_crossing": ROOT
+    / "tests"
+    / "fixtures"
+    / "stable_path_b1_2298"
+    / "rf8_crossing.nec",
+    "longwire401": None,
+}
+_LONG = (
+    "CM momwire#2407 invented 401-segment centre-fed wire, for pair reuse\n"
+    "CE\nGW 1,401,0.,-20.,10.,0.,20.,10.,.001\nGE 0,-1\nFR 0,1,0,0,14.\n"
+    "GN -1\nEX 0,1,201,0,1.,0.\nXQ 0\nEN\n"
 )
 
+_FRESH = r"""
+import hashlib, importlib.util, json, os, sys
+from threadpoolctl import threadpool_limits
+spec = importlib.util.spec_from_file_location("rc", sys.argv[1])
+rc = importlib.util.module_from_spec(spec); spec.loader.exec_module(rc)
+from momwire import _accel, _features
+text = open(sys.argv[2], encoding="latin-1").read()
+route, off = sys.argv[3], sys.argv[4] == "off"
+with threadpool_limits(limits=1):
+    if route == "python":
+        printout, solves = rc.py_arrays(text)
+    else:
+        version, variant, overlay = rc.pc.stamp()
+        tail = _features.stamp(solver=_features.basis_solver("bs2"))
+        marker = " ".join(p for p in (overlay, tail) if p)
+        _ok, printout, solves = _accel.acc.bspline_nec4_printout(
+            text.encode("latin-1"), rc.blas_addresses("bs2"), version, variant,
+            marker, arrays=True, features=[] if off else ["feed_break"])
+print(json.dumps(_digest(printout, solves)))
+"""
 
-def _mask(printout: bytes) -> bytes:
-    out = []
-    for line in re.split(rb"(\r\n|\n)", printout):
-        m = FILL.match(line)
-        if m:
-            line = m.group(1) + b"<t>" + m.group(2) + b"<t>" + m.group(3)
-        else:
-            m = RUN_TIME.match(line)
-            if m:
-                line = m.group(1) + b"<t>"
-        out.append(line)
-    return b"".join(out)
+_DIGEST = r"""
+def _digest(printout, solves):
+    import hashlib
+    import numpy as np
+    h, v = [], []
+    for s in solves:
+        for i, x in enumerate(s):
+            a = np.ascontiguousarray(np.asarray(x))
+            if np.iscomplexobj(a) and not np.any(a.imag):
+                a = np.ascontiguousarray(a.real)
+            if i < 2:  # Z and B: the fill, to the bit
+                h.append(hashlib.sha256(a.tobytes()).hexdigest())
+            else:  # X and Y: the solve, by value
+                c = np.asarray(a, dtype=complex).ravel()
+                v.append([c.real.tolist(), c.imag.tolist()])
+    return [rc.mask(printout)[0], h, v]
+"""
 
 
-def _exes():
-    out = []
-    nec42 = os.environ.get("MOMWIRE_NEC42_STANDALONE_EXE")
-    if nec42:
-        out.append(pytest.param(nec42, "momwire-nec42", id="nec42-bs2"))
-    nec5 = os.environ.get("MOMWIRE_RAZOR2P_STANDALONE_EXE")
-    if nec5 and os.environ.get("MOMWIRE_STANDALONE_BASIS") == "bs2":
-        out.append(pytest.param(nec5, "momwire-nec5-bs2", id="nec5-bs2"))
-    return out or [
-        pytest.param(
-            None,
-            None,
-            marks=pytest.mark.skip(reason="no bs2 standalone executable named"),
-            id="none",
-        )
-    ]
+def _digest(printout, solves):
+    ns = {"rc": rc}
+    exec(_DIGEST, ns)
+    return ns["_digest"](printout, solves)
 
 
-# A private resident server per module (one started by another environment
-# would answer with that environment's features).
-_RUNTIME = tempfile.mkdtemp(prefix="mw-feed-break-exe-")
+def _solve_vectors(d):
+    import numpy as np
+
+    return [np.asarray(re) + 1j * np.asarray(im) for re, im in d[2]]
 
 
-def _env(on: bool) -> dict:
-    env = dict(
-        os.environ,
-        MOMWIRE_THREADS="1",
-        MOMWIRE_PORTAL_RUNTIME_DIR=_RUNTIME,
-        MOMWIRE_BELOW_ANCHORS="off",
-    )
-    env.pop(ENV, None)
-    if on:
-        env[ENV] = "1"
+def _rel(a, b) -> float:
+    import numpy as np
+
+    return float(np.max(np.abs(a - b)) / np.max(np.abs(b)))
+
+
+def _same_side(got, fresh, other, who) -> None:
+    """`got` is `fresh`'s answer and not `other`'s: the printout and the
+    fill's bits equal, each solve vector within 1e-12 of fresh's and over
+    1e-6 from the other side's."""
+    assert got[0] == fresh[0], (who, "printout")
+    assert got[1] == fresh[1], (who, "Z/B bits")
+    for g, f, o in zip(
+        _solve_vectors(got), _solve_vectors(fresh), _solve_vectors(other), strict=True
+    ):
+        assert g.shape == f.shape, who
+        assert _rel(g, f) <= 1e-12, (who, _rel(g, f))
+        if g.shape == o.shape:
+            assert _rel(g, o) > 1e-6, (who, "the other side's", _rel(g, o))
+
+
+def _env(extra):
+    import os
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MOMWIRE_X_")}
+    env["MOMWIRE_BELOW_ANCHORS"] = "off"
+    env["MOMWIRE_SOMM_CACHE"] = "0"
+    env.update(extra)
     return env
 
 
-def _run(prog, deck, out, on):
-    return subprocess.run(
-        [prog, str(deck), str(out)], env=_env(on), capture_output=True, check=False
+def _fresh(deck, route, off, extra, tmp_path):
+    import json
+    import subprocess
+
+    script = tmp_path / "fresh.py"
+    script.write_text(_DIGEST + _FRESH, encoding="utf-8")
+    env = _env(extra)
+    if not off:
+        env[ENV] = "1"
+    out = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            str(ROOT / "scripts" / "core_split" / "nec4_run_compare.py"),
+            str(deck),
+            route,
+            "off" if off else "on",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
     )
+    return json.loads(out.stdout.strip().splitlines()[-1])
 
 
-def _launcher(name):
-    found = shutil.which(name) or str(Path(sys.executable).parent / name)
-    assert Path(found).exists(), found
-    return found
-
-
-def _certification_build(exe, tmp_path) -> bool:
-    r = _run(exe, DECKS[0], tmp_path / "probe.out", True)
-    if r.returncode == 2:
-        assert r.stderr == REFUSAL, r.stderr
-        assert not (tmp_path / "probe.out").exists()
-        return False
-    assert r.returncode == 0, r
-    return True
-
-
-@pytest.mark.parametrize(("exe", "launcher"), _exes())
-def test_a_release_executable_refuses_the_variable(exe, launcher, tmp_path):
-    if _certification_build(exe, tmp_path):
-        pytest.skip("a certification build (MW_EXE_CERTIFY=feed_break) runs it")
-
-
-@pytest.mark.parametrize("deck", DECKS, ids=lambda p: p.stem)
-@pytest.mark.parametrize(("exe", "launcher"), _exes())
-def test_a_certification_executable_answers_as_its_launcher(
-    exe, launcher, deck, tmp_path
+@pytest.mark.parametrize("name", sorted(_CACHE_DECKS))
+def test_no_cache_serves_one_side_of_the_switch_to_the_other(
+    name, monkeypatch, tmp_path
 ):
-    if not _certification_build(exe, tmp_path):
-        pytest.skip("a release build: feed_break's reach (1) leaves it refused")
-    got, want = tmp_path / "exe.out", tmp_path / "launcher.out"
-    r = _run(exe, deck, got, True)
-    assert (r.returncode, r.stdout) == (0, b""), r
-    q = _run(_launcher(launcher), deck, want, True)
-    assert (q.returncode, q.stdout) == (0, b""), q
-    a, b = got.read_bytes(), want.read_bytes()
-    assert b"not served by this build" not in a
-    line2 = a.splitlines()[1]
-    assert b"+feed_break uncertified on this platform" in line2, line2
-    assert _mask(a) == _mask(b)
+    from threadpoolctl import threadpool_limits
+
+    blas = _blas()
+    deck = _CACHE_DECKS[name]
+    extra = {}
+    if deck is None:
+        deck = tmp_path / "longwire401.nec"
+        deck.write_text(_LONG, encoding="latin-1")
+        extra = {"MOMWIRE_X_PAIR_REUSE": "1"}
+    text = deck.read_text(encoding="latin-1")
+    for k in [k for k in __import__("os").environ if k.startswith("MOMWIRE_X_")]:
+        monkeypatch.delenv(k)
+    monkeypatch.setenv("MOMWIRE_BELOW_ANCHORS", "off")
+    monkeypatch.setenv("MOMWIRE_SOMM_CACHE", "0")
+    for k, v in extra.items():
+        monkeypatch.setenv(k, v)
+    fresh = {
+        (route, off): _fresh(deck, route, off, extra, tmp_path)
+        for route in ("python", "cxx")
+        for off in (False, True)
+    }
+    # the break acts here, so the two sides differ (else the gate is empty)
+    for route in ("python", "cxx"):
+        assert fresh[(route, False)][1:] != fresh[(route, True)][1:], route
+    books = getattr(acc, "bspline_serve_bookkeeping", None)
+    if books is not None:
+        books(True)
+    with threadpool_limits(limits=1):
+        for off in (False, True, False):
+            if off:
+                monkeypatch.delenv(ENV, raising=False)
+            else:
+                monkeypatch.setenv(ENV, "1")
+            got_py = _digest(*rc.py_arrays(text))
+            ok, cxx, cxx_solves = _cxx(text, [] if off else FEATURES, blas)
+            assert ok, cxx
+            got_cxx = _digest(cxx, cxx_solves)
+            for route, got in (("python", got_py), ("cxx", got_cxx)):
+                _same_side(got, fresh[(route, off)], fresh[(route, not off)], route)
+    # the caches were there to cross: the crossing deck's C++ split plans
+    # were read back in this process, and pair reuse serves the long wire
+    # (the slot's own served note, `momwire._served`)
+    if name == "rf8_crossing" and books is not None:
+        assert books(False)["plan_hits"] > 0
+    if name == "longwire401":
+        from momwire.dropin.nec5 import _shell
+
+        served = _shell.render(text, basis="bs2", dialect="nec4").split("\n")[2]
+        assert served == " momwire: pair_reuse used", served
+
+
+_KNOT = r"""
+import json, sys
+import numpy as np
+from momwire import BSplineSolver
+def solve(fb, n, ground, reuse):
+    kw = {} if ground is None else {"ground_z": ground}
+    s = BSplineSolver(
+        wires=[np.array([(0.0, -20.0, 10.0), (0.0, 20.0, 10.0)])],
+        n_per_edge_per_wire=[[n]], feeds=[(0, 20.0, 1.0 + 0j)],
+        wavelength=299.792458 / 14.0, wire_radius=1e-3, feed_break=fb,
+        pair_reuse=reuse, **kw)
+    y = np.asarray(s.compute_y_matrix(), dtype=complex).ravel()
+    return [y.real.tolist(), y.imag.tolist()], s.pair_reuse_declined
+if __name__ == "__main__":
+    n, ground, reuse = json.loads(sys.argv[2])
+    print(json.dumps(solve(sys.argv[1] == "on", n, ground, reuse)[0]))
+"""
+
+
+@pytest.mark.parametrize(
+    ("n", "ground", "reuse"),
+    [
+        (40, None, False),
+        # pair reuse's plan serves a 200-segment wire over a perfect ground
+        pytest.param(200, 0.0, True, marks=pytest.mark.slow),
+    ],
+    ids=["plain", "pair_reuse_pec"],
+)
+def test_a_knot_feed_keeps_the_solved_mesh_and_no_cache_crosses(
+    n, ground, reuse, tmp_path
+):
+    """A knot feed (an even count fed at its middle knot) breaks the basis
+    without halving a segment, so on and off solve the SAME segments: the
+    case a segment-keyed cache would alias. On, off (the default), on in one
+    process, each Y is a fresh process's (within 1e-12: the solve's last
+    bits follow process history, see above) and over 1e-6 from the other
+    side's."""
+    import numpy as np
+
+    import json
+    import subprocess
+
+    script = tmp_path / "knot.py"
+    script.write_text(_KNOT, encoding="utf-8")
+    env = _env({})
+    args = json.dumps([n, ground, reuse])
+    fresh = {
+        fb: json.loads(
+            subprocess.run(
+                [sys.executable, str(script), "on" if fb else "off", args],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            .stdout.strip()
+            .splitlines()[-1]
+        )
+        for fb in (True, False)
+    }
+    vec = {fb: np.asarray(re) + 1j * np.asarray(im) for fb, (re, im) in fresh.items()}
+    assert _rel(vec[True], vec[False]) > 1e-6
+    ns: dict = {}
+    exec(_KNOT, ns)
+    for fb in (True, False, True):
+        (re, im), declined = ns["solve"](fb, n, ground, reuse)
+        y = np.asarray(re) + 1j * np.asarray(im)
+        assert _rel(y, vec[fb]) <= 1e-12, (fb, _rel(y, vec[fb]))
+        assert _rel(y, vec[not fb]) > 1e-6, fb
+        if reuse:
+            assert declined is None, declined  # the plan served

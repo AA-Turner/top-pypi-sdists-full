@@ -113,7 +113,7 @@ class EventsAggregateParamsTypedDict(TypedDict):
     entity_id: NotRequired[str]
     r"""Entity ID to filter aggregated events for (e.g., per-seat or per-resource limits)"""
     group_by: NotRequired[str]
-    r"""Property to group events by (e.g. \"properties.region\"), or \"$customer_id\" / \"$entity_id\" / \"$plan_id\" to group by those columns. When aggregate_on is \"deducted\", \"$feature_id\" groups deductions by the tracked feature that consumed each balance. With account_id, \"$account_member_id\" splits usage, counts and deductions per customer in the account."""
+    r"""Property to group events by (e.g. \"properties.region\"), or \"$customer_id\" / \"$entity_id\" / \"$plan_id\" to group by those columns. When aggregate_on is \"deducted\", \"$feature_id\" groups deductions by the tracked feature that consumed each balance. With account_id, \"$account_member_id\" splits usage, counts and deductions per customer in the account. Groups add up to the ungrouped figure: usage with no entity, or without the property, is returned under the group \"null\"."""
     range: NotRequired[AggregateEventsRange]
     r"""Time range to aggregate events for. Either range or custom_range must be provided"""
     bin_size: NotRequired[AggregateEventsBinSize]
@@ -146,7 +146,7 @@ class EventsAggregateParams(BaseModel):
     r"""Entity ID to filter aggregated events for (e.g., per-seat or per-resource limits)"""
 
     group_by: Optional[str] = None
-    r"""Property to group events by (e.g. \"properties.region\"), or \"$customer_id\" / \"$entity_id\" / \"$plan_id\" to group by those columns. When aggregate_on is \"deducted\", \"$feature_id\" groups deductions by the tracked feature that consumed each balance. With account_id, \"$account_member_id\" splits usage, counts and deductions per customer in the account."""
+    r"""Property to group events by (e.g. \"properties.region\"), or \"$customer_id\" / \"$entity_id\" / \"$plan_id\" to group by those columns. When aggregate_on is \"deducted\", \"$feature_id\" groups deductions by the tracked feature that consumed each balance. With account_id, \"$account_member_id\" splits usage, counts and deductions per customer in the account. Groups add up to the ungrouped figure: usage with no entity, or without the property, is returned under the group \"null\"."""
 
     range: Optional[AggregateEventsRange] = None
     r"""Time range to aggregate events for. Either range or custom_range must be provided"""
@@ -210,7 +210,7 @@ class AggregateEventsListTypedDict(TypedDict):
     values: Dict[str, float]
     r"""Aggregated values per feature: { [featureId]: number }"""
     grouped_values: NotRequired[Dict[str, Dict[str, float]]]
-    r"""Values broken down by group (only present when group_by is used): { [featureId]: { [groupValue]: number } }"""
+    r"""Values broken down by group (only present when group_by is used): { [featureId]: { [groupValue]: number } }. The groups add up to `values`; usage with no entity, or without the grouped property, is under the group \"null\"."""
 
 
 class AggregateEventsList(BaseModel):
@@ -221,7 +221,7 @@ class AggregateEventsList(BaseModel):
     r"""Aggregated values per feature: { [featureId]: number }"""
 
     grouped_values: Optional[Dict[str, Dict[str, float]]] = None
-    r"""Values broken down by group (only present when group_by is used): { [featureId]: { [groupValue]: number } }"""
+    r"""Values broken down by group (only present when group_by is used): { [featureId]: { [groupValue]: number } }. The groups add up to `values`; usage with no entity, or without the grouped property, is under the group \"null\"."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):
@@ -431,7 +431,7 @@ class AggregateEventsDeductionTypedDict(TypedDict):
     values: Dict[str, ValuesTypedDict]
     r"""Keyed by the feature that OWNS the balance drawn from, not the feature that was tracked."""
     grouped_values: NotRequired[Dict[str, Dict[str, GroupedValuesTypedDict]]]
-    r"""Present only when group_by is used. Keyed by balance_id, then by group value — the only way to attribute a shared balance to the entity that spent from it."""
+    r"""Present only when group_by is used. Keyed by balance_id, then by group value — the only way to attribute a shared balance to the entity that spent from it. The groups add up to the balance; deductions with no entity, or without the grouped property, are under the group \"null\"."""
 
 
 class AggregateEventsDeduction(BaseModel):
@@ -442,7 +442,7 @@ class AggregateEventsDeduction(BaseModel):
     r"""Keyed by the feature that OWNS the balance drawn from, not the feature that was tracked."""
 
     grouped_values: Optional[Dict[str, Dict[str, GroupedValues]]] = None
-    r"""Present only when group_by is used. Keyed by balance_id, then by group value — the only way to attribute a shared balance to the entity that spent from it."""
+    r"""Present only when group_by is used. Keyed by balance_id, then by group value — the only way to attribute a shared balance to the entity that spent from it. The groups add up to the balance; deductions with no entity, or without the grouped property, are under the group \"null\"."""
 
     @model_serializer(mode="wrap")
     def serialize_model(self, handler):

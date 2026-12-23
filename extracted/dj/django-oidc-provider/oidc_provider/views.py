@@ -144,7 +144,8 @@ class AuthorizeView(View):
                         )
                     else:
                         django_user_logout(request)
-                        return redirect_to_login(full_path, settings.get("OIDC_LOGIN_URL"))
+                        next_page = strip_prompt_login(full_path)
+                        return redirect_to_login(next_page, settings.get("OIDC_LOGIN_URL"))
 
                 # With prompt=none the client expects the user of its id_token_hint;
                 # another user is logged in (OIDC Core 3.1.2.1).
@@ -218,7 +219,7 @@ class AuthorizeView(View):
                     raise AuthorizeError(
                         authorize.params["redirect_uri"], "login_required", authorize.grant_type
                     )
-                if "login" in authorize.params["prompt"]:
+                if {"login", "select_account"} & authorize.params["prompt"]:
                     next_page = strip_prompt_login(full_path)
                     return redirect_to_login(next_page, settings.get("OIDC_LOGIN_URL"))
 
@@ -460,6 +461,18 @@ class ProviderInfoView(View):
         dic["response_types_supported"] = self.types_supported
         dic["response_modes_supported"] = ["query", "fragment", "form_post"]
 
+        # Without it, clients assume only authorization_code and implicit (OIDC Discovery 3).
+        grant_types = ["authorization_code", "implicit", "refresh_token", "client_credentials"]
+        if settings.get("OIDC_GRANT_TYPE_PASSWORD_ENABLE"):
+            grant_types.append("password")
+        dic["grant_types_supported"] = grant_types
+
+        # PKCE (RFC 7636). Clients like MCP clients refuse to continue without it.
+        pkce_methods = ["S256"]
+        if settings.get("OIDC_PKCE_PLAIN_ENABLE"):
+            pkce_methods.append("plain")
+        dic["code_challenge_methods_supported"] = pkce_methods
+
         dic["jwks_uri"] = site_url + reverse("oidc_provider:jwks")
 
         dic["id_token_signing_alg_values_supported"] = ["HS256", "RS256"]
@@ -612,9 +625,9 @@ class EndSessionView(View):
                             }
                         )
                     )
-            elif self.client.post_logout_redirect_uris:
-                self.post_logout_redirect_uri = self.client.post_logout_redirect_uris[0]
             else:
+                # Only the post_logout_redirect_uri sent by the RP is a redirection target,
+                # never a registered one it didn't ask for (RP-Initiated Logout 1.0, 3).
                 logout_uris = self.logout_user(
                     request,
                     self.id_token_hint,
@@ -689,15 +702,10 @@ class EndSessionPromptView(TemplateView):
         return super().dispatch(request, *args, **kwargs)
 
     def get(self, request, *args, **kwargs):
-        # If user is not authenticated, we should redirect to client post logout uri if exists,
-        # otherwhise, just raise a not found error.
         if not get_attr_or_callable(request.user, "is_authenticated"):
-            if self.client and self.client.post_logout_redirect_uris:
-                return redirect(self.client.post_logout_redirect_uris[0])
-            else:
-                return render(
-                    request, "oidc_provider/end_session_completed.html", {"client": self.client}
-                )
+            return render(
+                request, "oidc_provider/end_session_completed.html", {"client": self.client}
+            )
 
         return super().get(request, *args, **kwargs)
 
@@ -717,32 +725,18 @@ class EndSessionPromptView(TemplateView):
         return context
 
     def post(self, request, *args, **kwargs):
-        allowed = request.POST.get("allow")
-        next_page = (
-            self.client.post_logout_redirect_uris[0]
-            if self.client and self.client.post_logout_redirect_uris
-            else None
-        )
-
-        # Only logout users if they allow it.
-        if allowed:
-            logout_uris = EndSessionView.logout_user(
-                request, client=self.client, next_page=next_page
-            )
-            if logout_uris:
-                return EndSessionView.frontchannel_logout_response(
-                    request, logout_uris, next_page, self.client
-                )
-
-        # Redirect to post logout uri if client is present.
-        if next_page:
-            return redirect(next_page)
-        elif allowed:
-            return render(
-                request, "oidc_provider/end_session_completed.html", {"client": self.client}
-            )
-        else:
+        # The prompt never redirects back to the RP: it is shown when there is no valid
+        # id_token_hint or the post_logout_redirect_uri was rejected, and then the OP
+        # MUST NOT perform post-logout redirection (RP-Initiated Logout 1.0, 3 and 4).
+        if not request.POST.get("allow"):
             return render(request, "oidc_provider/end_session_failed.html", {"client": self.client})
+
+        logout_uris = EndSessionView.logout_user(request, client=self.client)
+        if logout_uris:
+            return EndSessionView.frontchannel_logout_response(
+                request, logout_uris, client=self.client
+            )
+        return render(request, "oidc_provider/end_session_completed.html", {"client": self.client})
 
 
 class CheckSessionIframeView(View):

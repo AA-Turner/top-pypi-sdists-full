@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -20,6 +20,7 @@ from muxtower.agents.account_models import AccountBinding, AccountInfo
 from muxtower.agents.account_readers import AccountReaders
 from muxtower.agents.accounts import Accounts
 from muxtower.agents.home import AgentHome
+from muxtower.agents.sign_ins import SignIns
 from muxtower.concierge.store import CONCIERGE_FILES
 from muxtower.continuing.login import check_login
 from muxtower.errors import Conflict, ConflictCode, Invalid, NotFound, Unauthorized, Unavailable
@@ -37,12 +38,13 @@ from muxtower.runtimes.models import ATTENTION_STATES, AgentState
 from muxtower.runtimes.spec import Runtime, RuntimeConfig
 from muxtower.security.models import FailureKind, NotAGuess
 from muxtower.sessions import pane_threads
+from muxtower.sessions.failures import FailedTurn, TurnMark, after_event, after_linked, after_mark, after_screen
 from muxtower.sessions.interrupted import stored_options
 from muxtower.sessions.launch import launch_args
 from muxtower.sessions.launch_files import LAUNCH_FILE_MAX_AGE, LaunchFiles
 from muxtower.sessions.link_files import LinkFiles
 from muxtower.sessions.linking import Linker
-from muxtower.sessions.live import Effective, HookState, LiveSession, merge
+from muxtower.sessions.live import Effective, HookState, LiveSession, merge, news
 from muxtower.sessions.models import CreateSession, Session, UpdateSession
 from muxtower.sessions.names import MUXTOWER, SessionNames
 from muxtower.sessions.ports import SessionRecord, SessionRepository, SessionSource
@@ -124,6 +126,7 @@ class SessionService:
         self.config = config
         self.accounts = accounts
         self.default_accounts = Accounts(runtimes={name: runtime.config for name, runtime in runtimes.items()})
+        self.sign_ins = SignIns(self.default_accounts)
         self.account_readers: AccountReaders | None = None
         self.archived_accounts: Callable[[str, str], list[AccountBinding | None]] = lambda _runtime, _agent: []
         self.live: dict[str, LiveSession] = {}
@@ -136,7 +139,8 @@ class SessionService:
         # Its pane gone: whether it was started again moments ago and is put back instead (`recovery/`).
         self.ended_early: Callable[[SessionRecord], bool] = lambda _: False
         # its agent said a typed prompt went in (a runtime's `submit.hook_events`): `terminal/submit.py`
-        self.prompt_submitted: Callable[[str], None] = lambda _: None
+        # (the prompt as the hook gives it; None when it does not).
+        self.prompt_submitted: Callable[[str, str | None], None] = lambda _id, _prompt: None
         # A runtime's default permission mode and arguments (`[launch]`), set by the app.
         self.launch_defaults: Callable[[str], tuple[str, list[str]]] = lambda _: ("agent", [])
         # Where a session given no folder starts (`[sessions] default_cwd`, read each time): home, unset.
@@ -182,6 +186,8 @@ class SessionService:
             raw = self.repo.load_hook_state(session_id)
             if record := self.repo.get(session_id):
                 pane_threads.restore(fresh, record, self.transcript_key(record.runtime), raw)
+                if (kept := self.repo.load_failed_turn(session_id)) is not None:
+                    fresh.failure = fresh.kept_failure = FailedTurn.load(kept)
             # One per session even when two threads ask at once (a hook, a link): its `writing` lock is shared.
             live = self.live.setdefault(session_id, fresh)
         return live
@@ -199,9 +205,12 @@ class SessionService:
             return merge(live.hook, None, time.monotonic())
         runtime = self.runtime_of(record)
         if runtime is None:
-            return merge(live.hook, live.screen, time.monotonic(), linked=live.linked)
-        c = runtime.config
-        return merge(live.hook, live.screen, time.monotonic(), c.busy_stale_seconds, c.busy_stale_hidden, live.linked)
+            return merge(live.hook, live.screen, time.monotonic(), linked=live.linked, failure=live.failure)
+        c, now = runtime.config, time.monotonic()
+        if not live.linked:  # kept: an error can leave the screen (a tall draft) with nothing after it
+            live.failure = after_screen(live.failure, live.hook, live.screen, runtime.errors, now)
+        stale = c.busy_stale_seconds, c.busy_stale_hidden
+        return merge(live.hook, live.screen, now, *stale, live.linked, live.failure, live.turn_runs)
 
     def view(self, record: SessionRecord) -> Session:
         return session_view(self, record)
@@ -464,6 +473,7 @@ class SessionService:
             # A conflicting metadata upsert deliberately leaves activity alone. Only a successful
             # archive reopen advances it here, and never over a newer hook received during launch.
             self.repo.save_hook_state(session_id, None, now if not again.interrupted_at else None)
+            self.repo.save_failed_turn(session_id, None)
             self.live.pop(session_id, None)
             record = self.record(session_id)
         if password is not None and self.linker is not None:
@@ -733,15 +743,21 @@ class SessionService:
                 live.hook_transcript = event.transcript_path
             if runtime and runtime.config.submit and event.hook_event_name in runtime.config.submit.hook_events:
                 if not live.conflict:  # the box typed into may have been the other thread's
-                    self.prompt_submitted(session_id)
+                    self.prompt_submitted(session_id, event.prompt_text)
             if event.hook_event_name == "SessionStart" and self.fresh_starts is not None:
                 self.fresh_starts.session_started(session_id, event)
             if isinstance(event, LocalReport) and record.account is None and record.launch_home is None:
                 live.hook_transcript = event.remember(self.hook_files / f"{record.id}.events", live.hook_transcript)
             previous = live.hook
             live.hook = apply_event(live.hook, event, hooks.asking) if hooks else apply_event(live.hook, event)
+            if live.hook is not None and live.hook is not previous and runtime is not None:
+                for question in live.hook.questions:  # only where its row is known, to be typed into
+                    question.free_text = bool(runtime.free_text)
+            errors = runtime.errors if runtime else None
+            live.heard(event)
+            live.failure = after_event(live.failure, event, errors, time.monotonic())
             if live.hook is not None and live.hook.last_message:
-                live.last_message = live.hook.last_message
+                live.said(live.hook)
             active = (
                 live.hook is not previous
                 and event.hook_event_name not in ("SessionStart", "SessionEnd")
@@ -811,13 +827,63 @@ class SessionService:
             before = self.effective(record).state
             live.hook = apply_linked(live.hook if live.linked else None, event)
             live.linked = event is not None
+            runtime = self.runtime_of(record)
+            errors = runtime.errors if runtime else None
+            live.failure = after_linked(live.failure, event, errors, time.monotonic())
+            if resync and live.hook is not None:  # what it said before the link was up: no turn ended now
+                live.hook.replied_at = live.replied[1] if live.replied else None
             if live.hook is not None and live.hook.last_message:
-                live.last_message = live.hook.last_message
+                live.said(live.hook)
             self._save_hook(session_id, live, event is not None and not resync)
             return self.refresh(record, live, before)
+
+    def turn_marked(self, record: SessionRecord, live: LiveSession, mark: TurnMark) -> tuple[bool, bool]:
+        """The last turn mark of its transcript, taken once: (whether its state changed, whether it now needs the
+        owner). Held off while a hook's report is being written: asked again at the next capture."""
+        if mark == live.mark or live.linked or not live.writing.acquire(blocking=False):
+            return False, False
+        try:
+            before = self.effective(record)
+            runtime = self.runtime_of(record)
+            errors = runtime.errors if runtime else None
+            live.mark = mark
+            live.failure = after_mark(live.failure, mark, live.hook, errors, time.monotonic())
+            entered = self.refresh(record, live, before.state)
+            # Not for one that failed before this daemon knew the session: no alerts for old errors at startup.
+            fresh = live.failure is not None and live.failure.at >= live.known_since
+            return live.effective != before, entered and fresh
+        finally:
+            live.writing.release()
+
+    def look_at_sign_in(self, record: SessionRecord, live: LiveSession, login_closed: bool) -> bool:
+        """Of one signed out: whether its sign-in changed since, so its owner may have mended it (a refresh of its token
+        counts too): its login file, read again only once it changed, or its own login dialog closed. Told once a
+        change; the failure stands until a turn starts."""
+        failure = live.failure
+        if failure is None or not live.writing.acquire(blocking=False):
+            return False
+        try:
+            marker = self.sign_ins.marker(record)
+            known = live.sign_in[1] if live.sign_in and live.sign_in[0] == failure.since else None
+            if marker is not None:
+                live.sign_in = failure.since, marker
+            mended = marker is not None and known is not None and marker != known
+            if not login_closed and not (mended and self.sign_ins.present(record)):
+                return False
+            live.failure = replace(failure, signed_in_at=datetime.now(UTC))
+            self.refresh(record, live, AgentState.ERROR)
+            return True
+        finally:
+            live.writing.release()
 
     def refresh(self, record: SessionRecord, live: LiveSession, before: AgentState) -> bool:
         effective = self._merge(record, live)
         live.effective = effective
+        if live.failure is not None and live.failure.prompt is None and live.prompt is not None:
+            live.failure = replace(live.failure, prompt=live.prompt)  # a prompt since would have ended it
+            live.effective = effective = self._merge(record, live)
+        if live.failure != live.kept_failure:
+            self.repo.save_failed_turn(record.id, live.failure.dump() if live.failure else None)
+            live.kept_failure = live.failure
         after = effective.state
-        return after != before and after in ATTENTION_STATES
+        return news(live, effective, after != before and after in ATTENTION_STATES)

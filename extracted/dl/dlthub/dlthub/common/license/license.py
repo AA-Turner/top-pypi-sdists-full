@@ -46,6 +46,10 @@ KNOWN_SCOPES = {
         "Change tracking for MSSQL",
         "https://dlthub.com/docs/hub/ecosystem/ms-sql",
     ),
+    "dlthub.sources.oracle_replication": (
+        "Change data capture for Oracle with LogMiner",
+        "https://dlthub.com/docs/hub/ingestion/oracle-replication",
+    ),
     "dlthub.project": (
         "Declarative yaml interface for dlt",
         "https://dlthub.com/docs/hub/features/project/",

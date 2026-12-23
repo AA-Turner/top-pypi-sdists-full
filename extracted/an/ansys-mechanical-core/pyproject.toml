@@ -6,7 +6,7 @@ build-backend = "pdm.backend"
 
 [project]
 name = "ansys-mechanical-core"
-version = "0.13.5"
+version = "0.14.0"
 description = "A python wrapper for Ansys Mechanical"
 readme = "README.rst"
 requires-python = ">=3.12,<4.0"
@@ -66,7 +66,7 @@ tests = [
     "pytest-print>=1.2.0,<2",
 ]
 doc = [
-    "sphinx>=8.2.3,<9",
+    "sphinx>=8.2.3,<10",
     "ansys-sphinx-theme[autoapi,changelog]>=1.12.0,<2",
     "imageio-ffmpeg>=0.6.0,<1",
     "imageio>=2.37.2,<3",
@@ -220,7 +220,7 @@ output = ".cov/coverage.xml"
 
 [tool.pytest.ini_options]
 minversion = "7.1"
-addopts = "-ra -s --durations=0 --cov=ansys.mechanical --cov-report html:.cov/html --cov-report xml:.cov/xml --cov-report term --cov-append -vv --print --print-relative-time"
+addopts = "-ra -s --strict-markers --durations=0 --cov=ansys.mechanical --cov-report html:.cov/html --cov-report xml:.cov/xml --cov-report term --cov-append -vv --print --print-relative-time"
 testpaths = [
     "tests",
 ]

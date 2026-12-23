@@ -403,11 +403,9 @@ async fn mapping_to_ready_target_does_not_require_the_original_lazy_value() {
     mount_dcs(&server, body).await;
     let sdk = Statsig::new(SDK_KEY, Some(options_for(&server)));
     sdk.initialize().await.unwrap();
-    assert!(
-        sdk.get_dynamic_config(&StatsigUser::with_user_id("test"), CONFIG_NAME)
-            .value
-            .is_empty()
-    );
+    // Prepare only the selected target; a cold sync getter now starts its load.
+    assert_eq!(original.requests(&server).await, 0);
+    assert_eq!(target.requests(&server).await, 0);
     sdk.get_context()
         .spec_store
         .resolve_dynamic_config_for_testing("target")

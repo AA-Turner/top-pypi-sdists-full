@@ -4,7 +4,7 @@
 // ---------------------------------------------------------------------------
 // Constraint plugins -- umbrella header
 // ---------------------------------------------------------------------------
-// One component per file under constraints/, named after its struct
+// One component per file under score/constraint/, named after its struct
 // (<subject>_cost.hpp); common.hpp holds what all of them need (the calculator
 // aliases and the route chain walk) and carries the pattern's documentation.
 //
@@ -14,32 +14,33 @@
 
 #include <stdexcept>
 
-#include "vrp/constraints/backhaul_order_cost.hpp"
-#include "vrp/constraints/common.hpp"
-#include "vrp/constraints/enclosing_circle_radius_cost.hpp"
-#include "vrp/constraints/latency_cost.hpp"
-#include "vrp/constraints/max_end_time_cost.hpp"
-#include "vrp/constraints/max_route_duration_cost.hpp"
-#include "vrp/constraints/max_route_radius_cost.hpp"
-#include "vrp/constraints/max_stops_cost.hpp"
-#include "vrp/constraints/max_travel_time_cost.hpp"
-#include "vrp/constraints/min_capacity_utilization_cost.hpp"
-#include "vrp/constraints/profile_forbidden_visit_cost.hpp"
-#include "vrp/constraints/profile_preferred_visit_cost.hpp"
-#include "vrp/constraints/profile_visit_table.hpp"
-#include "vrp/constraints/route_duration_cost.hpp"
-#include "vrp/constraints/route_geometry.hpp"
-#include "vrp/constraints/route_sums.hpp"
-#include "vrp/constraints/travel_distance_cost.hpp"
-#include "vrp/constraints/travel_time_cost.hpp"
-#include "vrp/constraints/unassigned_visits_cost.hpp"
-#include "vrp/constraints/vehicle_break_cost.hpp"
-#include "vrp/constraints/vehicle_capacities_cost.hpp"
-#include "vrp/constraints/vehicle_capacity_cost.hpp"
-#include "vrp/constraints/vehicle_fixed_cost.hpp"
-#include "vrp/constraints/vehicle_max_end_time_cost.hpp"
-#include "vrp/constraints/visit_group_cost.hpp"
-#include "vrp/constraints/visit_order_cost.hpp"
+#include "vrp/score/constraint/backhaul_order_cost.hpp"
+#include "vrp/score/constraint/common.hpp"
+#include "vrp/score/constraint/enclosing_circle_radius_cost.hpp"
+#include "vrp/score/constraint/latency_cost.hpp"
+#include "vrp/score/constraint/late_curve_cost.hpp"
+#include "vrp/score/constraint/max_end_time_cost.hpp"
+#include "vrp/score/constraint/max_route_duration_cost.hpp"
+#include "vrp/score/constraint/max_route_radius_cost.hpp"
+#include "vrp/score/constraint/max_stops_cost.hpp"
+#include "vrp/score/constraint/max_travel_time_cost.hpp"
+#include "vrp/score/constraint/min_capacity_utilization_cost.hpp"
+#include "vrp/score/constraint/profile_forbidden_visit_cost.hpp"
+#include "vrp/score/constraint/profile_preferred_visit_cost.hpp"
+#include "vrp/score/constraint/profile_visit_table.hpp"
+#include "vrp/score/constraint/route_duration_cost.hpp"
+#include "vrp/score/constraint/route_geometry.hpp"
+#include "vrp/score/constraint/route_sums.hpp"
+#include "vrp/score/constraint/travel_distance_cost.hpp"
+#include "vrp/score/constraint/travel_time_cost.hpp"
+#include "vrp/score/constraint/unassigned_visits_cost.hpp"
+#include "vrp/score/constraint/vehicle_break_cost.hpp"
+#include "vrp/score/constraint/vehicle_capacities_cost.hpp"
+#include "vrp/score/constraint/vehicle_capacity_cost.hpp"
+#include "vrp/score/constraint/vehicle_fixed_cost.hpp"
+#include "vrp/score/constraint/vehicle_max_end_time_cost.hpp"
+#include "vrp/score/constraint/visit_group_cost.hpp"
+#include "vrp/score/constraint/visit_order_cost.hpp"
 
 namespace vrp {
 
@@ -47,10 +48,12 @@ namespace vrp {
 // Standard assembly
 // ---------------------------------------------------------------------------
 // The full provider plus the route policies, each at its component's
-// kDefaultWeight / kDefaultLevel. This assembly scores bit-for-bit like
-// ScoreCalculator::score on a plan without route policies, without
-// visit groups and without profile visit lists (the policy, group and profile
-// components cost 0 there, the opt-in objectives weigh 0). Units come before the globals in
+// kDefaultWeight / kDefaultLevel. Solver::solve(plan) and calculateScore
+// score on it. It scores bit-for-bit like the reference ScoreCalculator::score
+// on a plan without route policies other than Vehicle::maxEndTime (which
+// ScoreCalculator scores too), without visit groups and without profile visit
+// lists (the policy, group and profile components cost 0 there, the opt-in
+// objectives weigh 0); the tests hold the two to that. Units come before the globals in
 // list_constraints() / constraint_info(), so visitGroupCost and unassignedVisitsCost are listed
 // last.
 //

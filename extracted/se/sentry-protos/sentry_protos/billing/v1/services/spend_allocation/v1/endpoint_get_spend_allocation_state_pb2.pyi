@@ -48,6 +48,7 @@ class GetSpendAllocationStateResponse(google.protobuf.message.Message):
 
     USAGES_FIELD_NUMBER: builtins.int
     SIMULATED_USAGE_FIELD_NUMBER: builtins.int
+    UNALLOCATED_USAGES_FIELD_NUMBER: builtins.int
     @property
     def usages(self) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[sentry_protos.billing.v1.services.spend_allocation.v1.spend_allocation_usage_pb2.SpendAllocationUsage]:
         """Empty when the contract has no spend allocations."""
@@ -60,13 +61,20 @@ class GetSpendAllocationStateResponse(google.protobuf.message.Message):
         returned unchanged when the contract has no spend allocations.
         """
 
+    @property
+    def unallocated_usages(self) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[sentry_protos.billing.v1.services.spend_allocation.v1.spend_allocation_usage_pb2.UnallocatedUsage]:
+        """One entry for each line item on the contract's package. With a snapshot_id,
+        empty when the contract has no spend allocations.
+        """
+
     def __init__(
         self,
         *,
         usages: collections.abc.Iterable[sentry_protos.billing.v1.services.spend_allocation.v1.spend_allocation_usage_pb2.SpendAllocationUsage] | None = ...,
         simulated_usage: sentry_protos.billing.v1.services.usage.v1.endpoint_usage_pb2.GetUsageResponse | None = ...,
+        unallocated_usages: collections.abc.Iterable[sentry_protos.billing.v1.services.spend_allocation.v1.spend_allocation_usage_pb2.UnallocatedUsage] | None = ...,
     ) -> None: ...
     def HasField(self, field_name: typing.Literal["simulated_usage", b"simulated_usage"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["simulated_usage", b"simulated_usage", "usages", b"usages"]) -> None: ...
+    def ClearField(self, field_name: typing.Literal["simulated_usage", b"simulated_usage", "unallocated_usages", b"unallocated_usages", "usages", b"usages"]) -> None: ...
 
 global___GetSpendAllocationStateResponse = GetSpendAllocationStateResponse

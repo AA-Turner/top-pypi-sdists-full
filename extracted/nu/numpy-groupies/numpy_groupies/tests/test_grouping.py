@@ -1,58 +1,86 @@
 """The groupby over named columns, without a dataframe library: a mapping of arrays."""
 
-from __future__ import annotations
-
+import re
 import subprocess
 import sys
+import textwrap
 
 import numpy as np
 import pytest
 
 import numpy_groupies as npg
 from numpy_groupies.grouping import KeyColumn, label_keys
+from numpy_groupies.validation import (
+    FUNCTION_TAKES_NO_ARGUMENT,
+    FUNCTIONS_TAKE_NO_ARGUMENT,
+    GROUPBY_FUNCTION_UNKNOWN,
+    GROUPBY_TYPE_UNKNOWN,
+    LABEL_KEYS_NOT_LABELS,
+    NEGATIVE_INDICES,
+    OBJECT_COLUMN_NOT_STRINGS,
+)
 
 DATA = {
     "key": np.array(["b", "a", "b", "c", "a"]),
     "num": np.array([2, 1, 2, 1, 2]),
     "x": np.array([1.0, 2.0, np.nan, 4.0, 5.0]),
     "i": np.array([1, 2, 3, 4, 5]),
+    "word": np.array(["pear", None, "fig", np.nan, "apple"], dtype=object),
 }
 
 
 def test_groupby_single_key():
-    result = npg.groupby(DATA, "key")["i"].sum()
-    assert result["key"].tolist() == ["a", "b", "c"]
-    assert result["i"].tolist() == [7, 4, 4]
+    actual = npg.groupby(DATA, "key")["i"].sum()
+    assert actual["key"].tolist() == ["a", "b", "c"]
+    assert actual["i"].tolist() == [7, 4, 4]
 
 
 def test_groupby_first_appearance_order():
-    result = npg.groupby(DATA, "key", sort=False)["i"].sum()
-    assert result["key"].tolist() == ["b", "a", "c"]
-    assert result["i"].tolist() == [4, 7, 4]
+    actual = npg.groupby(DATA, "key", sort=False)["i"].sum()
+    assert actual["key"].tolist() == ["b", "a", "c"]
+    assert actual["i"].tolist() == [4, 7, 4]
 
 
-def test_groupby_several_keys():
-    result = npg.groupby(DATA, ["key", "num"])["i"].sum()
-    assert result["key"].tolist() == ["a", "a", "b", "c"]
-    assert result["num"].tolist() == [1, 2, 2, 1]
-    assert result["i"].tolist() == [2, 5, 4, 4]
+@pytest.mark.parametrize("byteorder", ["=", ">"])
+def test_groupby_several_keys(byteorder):
+    # keys of another byte order, labelled ("key") and taken as labels ("num"), answer as the native ones
+    data = {name: DATA[name].astype(DATA[name].dtype.newbyteorder(byteorder)) for name in ("key", "num", "i")}
+    actual = npg.groupby(data, ["key", "num"])["i"].sum()
+    assert actual["key"].tolist() == ["a", "a", "b", "c"]
+    assert actual["num"].tolist() == [1, 2, 2, 1]
+    assert actual["i"].tolist() == [2, 5, 4, 4]
+    assert actual["key"].dtype.isnative and actual["num"].dtype.isnative
 
 
 def test_groupby_keys_as_array():
-    result = npg.groupby(DATA, DATA["num"] % 2)["i"].sum()
-    assert result["key_0"].tolist() == [0, 1]
-    assert result["i"].tolist() == [9, 6]
+    actual = npg.groupby(DATA, DATA["num"] % 2)["i"].sum()
+    assert actual["key_0"].tolist() == [0, 1]
+    assert actual["i"].tolist() == [9, 6]
 
 
 def test_groupby_all_columns_leaves_keys_and_non_numeric_out():
-    result = npg.groupby(DATA, "num").mean()
-    assert list(result) == ["num", "x", "i"]
+    actual = npg.groupby(DATA, "num").mean()
+    assert list(actual) == ["num", "x", "i"]
 
 
-@pytest.mark.parametrize("skipna, sums", [(True, [7.0, 1.0, 4.0]), (False, [7.0, np.nan, 4.0])])
-def test_groupby_skipna(skipna, sums):
-    np.testing.assert_array_equal(npg.groupby(DATA, "key", skipna=skipna)["x"].sum()["x"], sums)
-    np.testing.assert_array_equal(npg.groupby(DATA, "key")["x"].sum(skipna=skipna)["x"], sums)
+@pytest.mark.parametrize(
+    "name, func, skipna, desired",
+    [
+        ("x", "sum", True, [7.0, 1.0, 4.0]),
+        ("x", "sum", False, [7.0, np.nan, 4.0]),
+        # a missing string (None, nan) is skipped as well; the answer is one of numpy strings, masked
+        # (None here) for a group of missing ones
+        ("word", "min", True, ["apple", "fig", None]),
+        ("word", "min", False, [None, "fig", None]),
+    ],
+)
+def test_groupby_skipna(name, func, skipna, desired):
+    for actual in (
+        getattr(npg.groupby(DATA, "key", skipna=skipna)[name], func)()[name],
+        getattr(npg.groupby(DATA, "key")[name], func)(skipna=skipna)[name],
+    ):
+        assert actual.dtype.kind in "fU"
+        np.testing.assert_array_equal(np.ma.asarray(actual).tolist(), desired)
 
 
 def test_groupby_count_and_size():
@@ -90,10 +118,19 @@ def test_groupby_dropna(sort):
     assert npg.groupby(data, ["other", "key"], sort=sort, dropna=False).ngroups == 5
 
 
-def test_groupby_object_keys_with_none():
-    data = {"key": np.array(["b", None, "a", "b"], dtype=object), "i": np.arange(4)}
-    assert npg.groupby(data, "key")["i"].sum()["key"].tolist() == ["a", "b"]
-    assert npg.groupby(data, "key", dropna=False)["i"].sum()["key"].tolist() == ["a", "b", None]
+@pytest.mark.parametrize("sort", [True, False])
+@pytest.mark.parametrize(
+    "make_missing",
+    [lambda: None, lambda: np.nan, lambda: pytest.importorskip("pandas").NA],
+    ids=["None", "nan", "pandas NA"],
+)
+def test_groupby_object_keys_with_missing(make_missing, sort):
+    missing = make_missing()
+    data = {"key": np.array(["b", missing, "a", "b"], dtype=object), "i": np.arange(4)}
+    dropped = npg.groupby(data, "key", sort=sort)["i"].sum()["key"].tolist()
+    assert dropped == (["a", "b"] if sort else ["b", "a"])
+    kept = npg.groupby(data, "key", sort=sort, dropna=False)["i"].sum()["key"].tolist()
+    assert kept == (["a", "b", missing] if sort else ["b", missing, "a"])
 
 
 def test_label_keys_restores_codes():
@@ -111,10 +148,10 @@ def test_groupby_takes_integer_keys_as_labels():
     data = {"key": np.array([3, 0, 3, 5, 0]), "i": np.arange(5)}
     grouped = npg.groupby(data, "key")
     assert grouped.grouping.group_idx is data["key"]
-    result = grouped["i"].sum()
+    actual = grouped["i"].sum()
     # the labels no row has are no groups
-    assert result["key"].tolist() == [0, 3, 5]
-    assert result["i"].tolist() == [5, 2, 3]
+    assert actual["key"].tolist() == [0, 3, 5]
+    assert actual["i"].tolist() == [5, 2, 3]
     assert grouped.size()["size"].tolist() == [2, 2, 1]
     unsorted = npg.groupby(data, "key", sort=False)
     assert unsorted.grouping.group_idx is data["key"]
@@ -123,28 +160,32 @@ def test_groupby_takes_integer_keys_as_labels():
 
 def test_groupby_takes_several_integer_keys_without_labelling():
     data = {"a": np.array([1, 0, 1, 1]), "b": np.array([True, False, True, False]), "i": np.arange(4)}
-    result = npg.groupby(data, ["a", "b"])["i"].sum()
-    assert result["a"].tolist() == [0, 1, 1]
-    assert result["b"].tolist() == [False, False, True]
-    assert result["i"].tolist() == [1, 3, 2]
+    actual = npg.groupby(data, ["a", "b"])["i"].sum()
+    assert actual["a"].tolist() == [0, 1, 1]
+    assert actual["b"].tolist() == [False, False, True]
+    assert actual["i"].tolist() == [1, 3, 2]
     assert npg.groupby(data, ["a", "b"]).grouping.size == 4
 
 
-@pytest.mark.parametrize("keys", [[-1, 0, 1], [0, 10**9, 0], [0.0, 1.0, 0.0]], ids=["negative", "far", "floats"])
-def test_groupby_labels_keys_that_are_no_labels(keys):
+@pytest.mark.parametrize(
+    ("keys", "refusal"),
+    [([-1, 0, 1], NEGATIVE_INDICES), ([0, 10**9, 0], LABEL_KEYS_NOT_LABELS), ([0.0, 1.0, 0.0], LABEL_KEYS_NOT_LABELS)],
+    ids=["negative", "far", "floats"],
+)
+def test_groupby_labels_keys_that_are_no_labels(keys, refusal):
     data = {"key": np.array(keys), "i": np.arange(3)}
     grouped = npg.groupby(data, "key")
     assert grouped.grouping.group_idx is not data["key"]
     assert grouped["i"].sum()["key"].tolist() == sorted(set(keys))
-    with pytest.raises(ValueError, match="label=False|negative indices"):
+    with pytest.raises(ValueError, match=re.escape(refusal)):
         npg.groupby(data, "key", label=False).sum()
 
 
 @pytest.mark.parametrize("sort", [True, False])
 def test_groupby_labels_negative_keys_among_several(sort):
     data = {"a": np.array([1, -1, 1, -1]), "b": np.array([0, 3, 0, 2]), "i": np.arange(4)}
-    result = npg.groupby(data, ["a", "b"], sort=sort)["i"].sum()
-    assert sorted(zip(result["a"].tolist(), result["b"].tolist(), result["i"].tolist())) == [
+    actual = npg.groupby(data, ["a", "b"], sort=sort)["i"].sum()
+    assert sorted(zip(actual["a"].tolist(), actual["b"].tolist(), actual["i"].tolist())) == [
         (-1, 2, 3),
         (-1, 3, 1),
         (1, 0, 2),
@@ -172,12 +213,29 @@ def test_groupby_labels_once():
 
 
 def test_groupby_refuses_bad_input():
-    with pytest.raises(TypeError, match="no grouping"):
+    with pytest.raises(TypeError, match=re.escape(GROUPBY_TYPE_UNKNOWN.format(type_name="list"))):
         npg.groupby([1, 2], "key")
     with pytest.raises(KeyError):
         npg.groupby(DATA, "key")["nope"]
-    with pytest.raises(ValueError, match="unknown function"):
+    with pytest.raises(
+        ValueError, match=re.escape(GROUPBY_FUNCTION_UNKNOWN.partition("{known}")[0].format(func="cumsum"))
+    ):
         npg.groupby(DATA, "key")["i"].agg("cumsum")
+    # a keyword goes to the functions that take it, and is named by the function the caller wrote, not
+    # by the nan form a skipping groupby computes
+    with pytest.raises(TypeError, match=re.escape(FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="ddof"))):
+        npg.groupby(DATA, "key")["x"].sum(ddof=0)
+    with pytest.raises(TypeError, match=re.escape(FUNCTION_TAKES_NO_ARGUMENT.format(func="sum", argument="ddof"))):
+        npg.groupby(DATA, "key").agg({"x": "sum", "i": "sum"}, ddof=0)
+    with pytest.raises(
+        TypeError, match=re.escape(FUNCTIONS_TAKE_NO_ARGUMENT.format(funcs="std and sum", argument="ddfo"))
+    ):
+        npg.groupby(DATA, "key").agg({"x": "std", "i": "sum"}, ddfo=0)
+    # the NA of pandas is no missing string of a mapping, and refused by its type
+    pd = pytest.importorskip("pandas")
+    data = {"key": [0, 0, 1], "word": np.array(["pear", pd.NA, "fig"], dtype=object)}
+    with pytest.raises(TypeError, match=re.escape(OBJECT_COLUMN_NOT_STRINGS.format(type_name="NAType"))):
+        npg.groupby(data, "key")["word"].first()
 
 
 def test_aliases():
@@ -187,11 +245,11 @@ def test_aliases():
 
 
 def test_package_does_not_import_pandas():
-    code = (
-        "import sys, numpy_groupies as npg\n"
-        "npg.groupby({'k': [1, 1, 2], 'x': [1., 2., 3.]}, 'k').sum()\n"
-        "assert 'pandas' not in sys.modules\n"
-    )
+    code = textwrap.dedent("""\
+        import sys, numpy_groupies as npg
+        npg.groupby({'k': [1, 1, 2], 'x': [1., 2., 3.]}, 'k').sum()
+        assert 'pandas' not in sys.modules
+        """)
     subprocess.run([sys.executable, "-c", code], check=True)
 
 

@@ -1,6 +1,6 @@
 // This contains the implementation of the pyqtMethodProxy type.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -29,10 +29,9 @@
 
 #include "qpycore_chimera.h"
 #include "qpycore_pyqtmethodproxy.h"
+#include "qpycore_state.h"
 
-
-// The type object.
-PyTypeObject *qpycore_pyqtMethodProxy_TypeObject;
+#include "sipAPIQtCore.h"
 
 
 // Forward declarations.
@@ -47,7 +46,6 @@ static void parse_arg(PyObject *args, int arg_nr,
         Chimera::Storage **storage, bool &failed, const char *py_name);
 
 
-#if PY_VERSION_HEX >= 0x03040000
 // Define the slots.
 static PyType_Slot qpycore_pyqtMethodProxy_Slots[] = {
     {Py_tp_new,         (void *)PyType_GenericNew},
@@ -65,65 +63,6 @@ static PyType_Spec qpycore_pyqtMethodProxy_Spec = {
     Py_TPFLAGS_DEFAULT,
     qpycore_pyqtMethodProxy_Slots
 };
-#else
-// Define the type.
-static PyTypeObject qpycore_pyqtMethodProxy_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-#if PY_VERSION_HEX >= 0x02050000
-    "PyQt5.QtCore.pyqtMethodProxy", /* tp_name */
-#else
-    const_cast<char *>("PyQt5.QtCore.pyqtMethodProxy"), /* tp_name */
-#endif
-    sizeof (qpycore_pyqtMethodProxy),   /* tp_basicsize */
-    0,                      /* tp_itemsize */
-    pyqtMethodProxy_dealloc,    /* tp_dealloc */
-    0,                      /* tp_print */
-    0,                      /* tp_getattr */
-    0,                      /* tp_setattr */
-    0,                      /* tp_compare */
-    0,                      /* tp_repr */
-    0,                      /* tp_as_number */
-    0,                      /* tp_as_sequence */
-    0,                      /* tp_as_mapping */
-    0,                      /* tp_hash */
-    pyqtMethodProxy_call,   /* tp_call */
-    0,                      /* tp_str */
-    0,                      /* tp_getattro */
-    0,                      /* tp_setattro */
-    0,                      /* tp_as_buffer */
-    Py_TPFLAGS_DEFAULT,     /* tp_flags */
-    0,                      /* tp_doc */
-    0,                      /* tp_traverse */
-    0,                      /* tp_clear */
-    0,                      /* tp_richcompare */
-    0,                      /* tp_weaklistoffset */
-    0,                      /* tp_iter */
-    0,                      /* tp_iternext */
-    0,                      /* tp_methods */
-    0,                      /* tp_members */
-    0,                      /* tp_getset */
-    0,                      /* tp_base */
-    0,                      /* tp_dict */
-    0,                      /* tp_descr_get */
-    0,                      /* tp_descr_set */
-    0,                      /* tp_dictoffset */
-    0,                      /* tp_init */
-    0,                      /* tp_alloc */
-    PyType_GenericNew,      /* tp_new */
-    0,                      /* tp_free */
-    0,                      /* tp_is_gc */
-    0,                      /* tp_bases */
-    0,                      /* tp_mro */
-    0,                      /* tp_cache */
-    0,                      /* tp_subclasses */
-    0,                      /* tp_weaklist */
-    0,                      /* tp_del */
-    0,                      /* tp_version_tag */
-#if PY_VERSION_HEX >= 0x03040000
-    0,                      /* tp_finalize */
-#endif
-};
-#endif
 
 
 // The type dealloc slot.
@@ -299,19 +238,12 @@ static void parse_arg(PyObject *args, int arg_nr,
 // Initialise the type and return true if there was no error.
 bool qpycore_pyqtMethodProxy_init_type()
 {
-#if PY_VERSION_HEX >= 0x03040000
-    qpycore_pyqtMethodProxy_TypeObject = (PyTypeObject *)PyType_FromSpec(
+    QtCoreState *ms = get_qtcore_state();
+
+    ms->pyqtMethodProxy_Type = (PyTypeObject *)PyType_FromSpec(
             &qpycore_pyqtMethodProxy_Spec);
 
-    return qpycore_pyqtMethodProxy_TypeObject;
-#else
-    if (PyType_Ready(&qpycore_pyqtMethodProxy_Type) < 0)
-        return false;
-
-    qpycore_pyqtMethodProxy_TypeObject = &qpycore_pyqtMethodProxy_Type;
-
-    return true;
-#endif
+    return ms->pyqtMethodProxy_Type;
 }
 
 
@@ -319,10 +251,11 @@ bool qpycore_pyqtMethodProxy_init_type()
 PyObject *qpycore_pyqtMethodProxy_New(QObject *qobject, int method_index,
         const QByteArray &py_name)
 {
+    QtCoreState *ms = get_qtcore_state();
     qpycore_pyqtMethodProxy *mp;
 
     mp = (qpycore_pyqtMethodProxy *)PyType_GenericAlloc(
-            qpycore_pyqtMethodProxy_TypeObject, 0);
+            ms->pyqtMethodProxy_Type, 0);
 
     if (!mp)
         return 0;

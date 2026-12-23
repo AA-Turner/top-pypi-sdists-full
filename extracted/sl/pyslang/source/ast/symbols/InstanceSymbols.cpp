@@ -1416,6 +1416,13 @@ bool InstanceBodySymbol::hasSameType(const InstanceBodySymbol& other) const {
     if (&definition != &other.definition)
         return false;
 
+    // Make sure both bodies are elaborated before resolving parameter values.
+    // Otherwise a lookup from within a parameter initializer can trigger elaboration,
+    // which resolves port types that may in turn refer back to that same parameter,
+    // resulting in a spurious recursive definition error.
+    ensureElaborated();
+    other.ensureElaborated();
+
     auto getSym = std::views::transform([](auto& paramBase) { return &paramBase->symbol; });
     return ParameterSymbolBase::allMatching(parameters | getSym, other.parameters | getSym);
 }
@@ -1953,8 +1960,11 @@ std::span<const Expression* const> PrimitiveInstanceSymbol::getPortConnections()
         SLANG_ASSERT(syntax && scope);
 
         auto& comp = scope->getCompilation();
+        // An interconnect net connected to a primitive terminal is treated
+        // as though it were a scalar wire [23.3.3.7.2].
         ASTContext context(*scope, LookupLocation::after(*this),
-                           ASTFlags::NonProcedural | ASTFlags::DisallowUDNT);
+                           ASTFlags::NonProcedural | ASTFlags::DisallowUDNT |
+                               ASTFlags::AllowInterconnect);
         context.setInstance(*this);
 
         SmallVector<const ExpressionSyntax*> conns;

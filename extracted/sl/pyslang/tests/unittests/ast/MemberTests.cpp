@@ -15,6 +15,7 @@
 #include "slang/ast/symbols/MemberSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
 #include "slang/ast/symbols/PortSymbols.h"
+#include "slang/ast/symbols/SpecifySymbols.h"
 #include "slang/ast/symbols/SubroutineSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/NetType.h"
@@ -32,6 +33,29 @@ endmodule
     Compilation compilation;
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Single-bit vectored and scalared nets with a packed dimension") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef logic [0:0] vec_t;
+
+    wire vectored [0:0] a;
+    wire scalared [0:0] b;
+    wire vectored vec_t c;
+
+    wire scalared d;
+    wire vectored logic e;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::VectoredWithoutPackedDim);
+    CHECK(diags[1].code == diag::VectoredWithoutPackedDim);
 }
 
 TEST_CASE("Invalid nets") {
@@ -56,7 +80,7 @@ endmodule
     CHECK(diags[0].code == diag::InvalidNetType);
     CHECK(diags[1].code == diag::InvalidNetType);
     CHECK(diags[2].code == diag::InvalidNetType);
-    CHECK(diags[3].code == diag::SingleBitVectored);
+    CHECK(diags[3].code == diag::VectoredWithoutPackedDim);
     CHECK(diags[4].code == diag::UndeclaredIdentifier);
     CHECK(diags[5].code == diag::DelayNotNumeric);
 }
@@ -268,6 +292,48 @@ endmodule
     CHECK(diags[5].code == diag::VarDeclWithDelay);
     CHECK(diags[6].code == diag::UserDefPartialDriver);
     CHECK(diags[7].code == diag::UserDefPartialDriver);
+}
+
+TEST_CASE("Driving whole elements of arrays of user-defined nettype nets") {
+    auto tree = SyntaxTree::fromText(R"(
+nettype real rnet;
+typedef int ia_t[2];
+nettype ia_t anet;
+typedef struct { int a; } s_t;
+nettype s_t snet;
+nettype logic [3:0] vnet;
+
+module drv(output real o);
+    assign o = 1.0;
+endmodule
+
+module m;
+    rnet r [2][3];
+    anet a [2];
+    anet b;
+    snet s [2];
+    vnet v [2];
+
+    assign r[0][1] = 1.0;
+    drv d(r[1][2]);
+    assign a[0] = '{1, 2};
+    assign s[1] = '{a: 1};
+    assign v[1] = 4'd1;
+
+    assign a[1][0] = 1;
+    assign b[0] = 1;
+    assign s[0].a = 1;
+    assign v[0][1] = 1;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    for (auto& diag : diags)
+        CHECK(diag.code == diag::UserDefPartialDriver);
 }
 
 TEST_CASE("Attributes") {
@@ -741,6 +807,29 @@ endmodule
     CHECK(diags[0].code == diag::ConstVarNoInitializer);
 }
 
+TEST_CASE("Const variable without initializer can be downgraded") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    function automatic int get_value();
+        const static int value;
+        return value;
+    endfunction
+
+    localparam int p = get_value();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    CHECK(m.find<ParameterSymbol>("p").getValue().integer() == 0);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConstVarNoInitializer);
+}
+
 TEST_CASE("specparams") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -813,6 +902,49 @@ endmodule
     Compilation compilation;
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Default clocking inherited by nested declarations") {
+    auto tree = SyntaxTree::fromText(R"(
+module top(input logic clk, input logic clk2);
+    default clocking cb @(posedge clk); endclocking
+
+    interface ifc;
+        initial ##1 $display("ifc");
+    endinterface
+
+    module inner;
+        default clocking cb2 @(posedge clk2); endclocking
+        initial ##1 $display("inner");
+
+        module innermost;
+            initial ##1 $display("innermost");
+        endmodule
+        innermost m();
+    endmodule
+
+    if (1) begin : g
+        inner i();
+    end
+    ifc f();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    auto getClocking = [&](std::string_view path) {
+        auto& inst = root.lookupName<InstanceSymbol>(path);
+        auto sym = compilation.getDefaultClocking(inst.body);
+        REQUIRE(sym);
+        return sym->name;
+    };
+
+    CHECK(getClocking("top.f") == "cb");
+    CHECK(getClocking("top.g.i") == "cb2");
+    CHECK(getClocking("top.g.i.m") == "cb2");
 }
 
 TEST_CASE("Clocking block errors") {
@@ -1041,6 +1173,52 @@ endmodule : m
     CHECK(diags[3].code == diag::RecursiveLet);
     CHECK(diags[4].code == diag::UndeclaredIdentifier);
     CHECK(diags[5].code == diag::LetHierarchical);
+}
+
+TEST_CASE("Let typed formals accept bit-stream castable actuals") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef struct { int a; } us_t;
+    typedef struct { int a; int b; } big_t;
+    let fi(int x) = x;
+    let fus(us_t x) = x.a;
+    let fb(big_t x) = x.a;
+
+    localparam us_t u = '{a: 7};
+    localparam int a1 = fi(u);
+    localparam int a2 = fus(5);
+    int q[$];
+    int a3;
+    int a4 = fb(5);
+    initial a3 = fi(q);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter(DefaultIgnoreWarnings);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::AssertionArgTypeMismatch);
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("m.a1").getValue().integer() == 7);
+    CHECK(root.lookupName<ParameterSymbol>("m.a2").getValue().integer() == 5);
+}
+
+TEST_CASE("Let event actuals inside always_comb") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input logic clk, input logic a);
+    logic w, v;
+    let ro(x, event e) = $rose(x, @(e));
+    always_comb w = ro(a, posedge clk);
+    always_comb v = $rose(a, @(posedge clk));
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
 }
 
 TEST_CASE("Let with invalid typed argument in constant expression") {
@@ -1354,6 +1532,54 @@ endmodule
     REQUIRE(diags.size() == 2);
     CHECK(diags[0].code == diag::InterconnectReference);
     CHECK(diags[1].code == diag::InterconnectReference);
+}
+
+TEST_CASE("Interconnect nets connected to primitive terminals") {
+    auto tree = SyntaxTree::fromText(R"(
+primitive u_inv(output o, input i);
+    table
+        0 : 1;
+        1 : 0;
+    endtable
+endprimitive
+
+module top;
+    interconnect w1, w2, w3, w4;
+    wire x, y, z;
+    buf g1(x, w1);
+    buf g2(w2, y);
+    tran s1(w3, z);
+    u_inv p1(w4, x);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Net alias of struct member selects") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef struct packed { logic a; logic [1:0] b; } ps_t;
+    wire ps_t s;
+    wire c;
+    wire [1:0] e;
+    logic v;
+    alias c = s.a;
+    alias e = s.b;
+    alias s.a = v;
+    alias s.b = s.b;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::NetAliasNotANet);
+    CHECK(diags[1].code == diag::NetAliasSelf);
 }
 
 TEST_CASE("Net alias on interconnect nets") {
@@ -1761,6 +1987,26 @@ endmodule
     CHECK(diags[17].code == diag::InvalidSpecifyDest);
 }
 
+TEST_CASE("Module parameter in state-dependent path condition") {
+    auto tree = SyntaxTree::fromText(R"(
+module m #(parameter P = 1) (input a, output [1:0] b, output c);
+    localparam int L = 2;
+    specify
+        if (P) (a *> b) = 1;
+        if (L == 2 && a) (a => c) = 2;
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::SpecifyBlockParam);
+    CHECK(diags[1].code == diag::SpecifyBlockParam);
+}
+
 TEST_CASE("Pathpulse specparams") {
     auto tree = SyntaxTree::fromText(R"(
 module m(input foo, output bar);
@@ -1902,6 +2148,49 @@ endmodule
     CHECK(diags[12].code == diag::NoChangeEdgeRequired);
 }
 
+TEST_CASE("System timing check invalid event terminals") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input a);
+    real p;
+    specify
+        $setup(posedge p &&& a, negedge a, 1);
+        $period(edge [01, x1] p, 1);
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InvalidSpecifyType);
+    CHECK(diags[1].code == diag::InvalidSpecifyType);
+
+    auto& block =
+        compilation.getRoot().topInstances[0]->body.membersOfType<SpecifyBlockSymbol>().front();
+    size_t numChecks = 0;
+    for (auto& check : block.membersOfType<SystemTimingCheckSymbol>()) {
+        numChecks++;
+        auto args = check.getArguments();
+        REQUIRE_FALSE(args.empty());
+        CHECK(args[0].expr == nullptr);
+        CHECK(args[0].condition == nullptr);
+        CHECK(args[0].edge == EdgeKind::None);
+        CHECK(args[0].edgeDescriptors.empty());
+        if (check.timingCheckKind == SystemTimingCheckKind::Setup) {
+            REQUIRE(args.size() == 3);
+            CHECK(args[1].expr != nullptr);
+            CHECK(args[1].edge == EdgeKind::NegEdge);
+            CHECK(args[2].expr != nullptr);
+        }
+        else {
+            REQUIRE(args.size() == 2);
+            CHECK(args[1].expr != nullptr);
+        }
+    }
+    CHECK(numChecks == 2);
+}
+
 TEST_CASE("System timing check implicit nets") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1971,6 +2260,38 @@ endmodule
     CHECK(diags[3].code == diag::DupTimingPath);
     CHECK(diags[4].code == diag::DupTimingPath);
     CHECK(diags[5].code == diag::DupTimingPath);
+}
+
+TEST_CASE("Duplicate timing paths with parallel bit pairing") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input [3:0] a, input [0:3] c, output [3:0] b);
+    specify
+        (a => b) = 1;
+        (a[3] => b[0]) = 2;
+        (a[1] *> b[1]) = 2;
+        (a[2:1] => b[2:1]) = 2;
+        (a[2:1] => b[1:0]) = 2;
+        (c => b) = 1;
+        (c[0] => b[3]) = 1;
+        (c[3] => b[3]) = 1;
+    endspecify
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::DupTimingPath);
+    CHECK(diags[1].code == diag::DupTimingPath);
+    CHECK(diags[2].code == diag::DupTimingPath);
+
+    // Only the paths whose bits actually coincide are duplicates.
+    auto& sm = *compilation.getSourceManager();
+    CHECK(sm.getLineNumber(diags[0].location) == 6);
+    CHECK(sm.getLineNumber(diags[1].location) == 7);
+    CHECK(sm.getLineNumber(diags[2].location) == 10);
 }
 
 TEST_CASE("Invalid pulse style warning") {

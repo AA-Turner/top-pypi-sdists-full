@@ -178,7 +178,8 @@ class ChatConfig(BaseModel):
     # The default kind
     default_kind: str = Field(default="assistant", description="Kind name; a new chat that omits `kind` gets it")
     instructions: str = Field(default="You are a helpful, concise assistant.", description="System instructions of the default kind")
-    about_user: Union[bool, List[Literal["first_name", "language", "member_since", "has_email", "has_phone"]]] = Field(default=True, description="Tell the model who it talks to. True = all five facts, a list = only those, False = nothing. The facts go to the model's provider; the email and the phone themselves never do")
+    about_user: Union[bool, List[Literal["first_name", "language", "member_since", "has_email", "has_phone"]]] = Field(default=True, description="Tell the model who it talks to. True = first name, language, month of joining and whether there is a phone; a list = only those; False = nothing. The facts go to the model's provider; the email and the phone themselves never do")
+    learn_user: Optional[bool] = Field(default=None, description="None = on, and off with about_user=False. What a signed-in person says about themselves in the chat (name, language, phone, company, job) is saved to their profile at once. The email is never touched, a phone only where there is none")
     models: List[str] = Field(default_factory=lambda: ["openai/gpt-4o-mini"], min_length=1, description="Model chain, primary first (OpenRouter slugs)")
     provider: Optional[ChatProviderConfig] = Field(
         default=None, repr=False,
@@ -186,12 +187,14 @@ class ChatConfig(BaseModel):
     )
     title_models: List[str] = Field(default_factory=list, description="Cheap chain that writes the thread title after the first answer; empty = trimmed first message")
     history_window: int = Field(default=20, ge=1, description="Messages the model sees")
+    history_chars: Optional[int] = Field(default=60_000, ge=1000, description="At most this many characters of them, tool calls included; over it the oldest are left out. None = no limit")
     max_tokens: int = Field(default=2000, ge=1, description="Answer length bound")
 
     # Policy
     messages_per_day: Optional[int] = Field(default=200, ge=1, description="User messages per user per UTC day; None = no cap (429 over it)")
     max_text_chars: int = Field(default=4000, ge=1, description="Longest user message (400 over it)")
     daily_token_budget: Optional[int] = Field(default=None, ge=1, description="Legacy site-wide token counter per UTC day; not a monetary reservation. None = no token cap")
+    user_daily_token_budget: Optional[int] = Field(default=None, ge=1, description="Tokens one signed-in person may use per UTC day, questions and answers together (429 over it, until midnight UTC). None = no cap per person")
     spend: Optional[ChatSpendConfig] = Field(default=None, description="Durable finite USD allocation and reviewed full-turn bounds; requires PostgreSQL and an explicitly provisioned allocation. None retains legacy behavior")
 
     # Attachments (off by default; see agent/chat/@docs/chat-attachments.md)
@@ -228,9 +231,16 @@ class ChatConfig(BaseModel):
     visitor_token_days: int = Field(default=7, ge=1, le=90, description="How long a visitor token works")
     visitor_prune_days: Optional[int] = Field(default=14, ge=1, description="Delete visitor threads idle this many days (nightly); None = `prune_days` applies")
     handoff: Optional[ChatHandoffConfig] = Field(default=None, description="Let the model offer a contact form for a person from the team (lead capture); None = off")
+    request_desk: Optional[str] = Field(default=None, min_length=1, description="Dotted path of a `RequestDesk`, or of a function without arguments that returns one: the project's own storage for requests a signed-in person sends from a card. Works without `handoff`; not together with `handoff.from_account`")
     send_rate: Optional[int] = Field(default=None, ge=1, description="Messages per actor per rolling minute (users and visitors); None = no burst cap")
     reap_interval: Optional[int] = Field(default=60, ge=10, description="Seconds between closing answers stuck in `running`; None = not scheduled")
     prune_days: Optional[int] = Field(default=180, ge=1, description="Delete threads idle this many days (nightly 03:17); None = keep forever")
+
+    @model_validator(mode="after")
+    def one_request_desk(self):
+        if self.request_desk is not None and self.handoff is not None and self.handoff.from_account:
+            raise ValueError("Choose request_desk (your storage) or handoff.from_account (the ready one), not both: a card has one receiver.")
+        return self
 
     @model_validator(mode="after")
     def public_audience(self):

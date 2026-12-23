@@ -248,6 +248,14 @@ impl ConditionOperator {
     }
 }
 
+#[cfg(feature = "experimental_compact_conditions")]
+#[path = "compact_condition.rs"]
+mod compact_condition;
+#[cfg(feature = "experimental_compact_conditions")]
+pub use compact_condition::Condition;
+
+// Preserve owned field access and destructuring in the regular Rust SDK.
+#[cfg(not(feature = "experimental_compact_conditions"))]
 #[derive(Serialize, PartialEq, Debug, Clone /* TEMP: Make this an Arc */)] /* DO_NOT_CLONE */
 #[serde(rename_all = "camelCase")]
 pub struct Condition {
@@ -266,6 +274,20 @@ pub struct Condition {
     pub id_type: DynamicString,
     pub checksum: Option<InternedString>,
 }
+
+// Decoders supply the same wire fields for both layouts.
+mod condition_metadata {
+    use super::{HashMap, InternedString};
+
+    #[derive(PartialEq, Debug, Clone)]
+    pub struct ConditionMetadata {
+        pub condition_type: InternedString,
+        pub operator: Option<InternedString>,
+        pub additional_values: Option<HashMap<InternedString, InternedString>>,
+    }
+}
+
+pub(crate) use condition_metadata::ConditionMetadata;
 
 #[skip_serializing_none]
 #[derive(Serialize, Deserialize, PartialEq, Debug)] /* DO_NOT_CLONE */
@@ -332,6 +354,9 @@ pub struct AutoCaptureSettings {
 #[skip_serializing_none]
 #[derive(Serialize, Deserialize, PartialEq, Debug)] /* DO_NOT_CLONE */
 pub struct GCIRConfig {
+    // Optional optimization metadata must never prevent loading a snapshot.
+    pub target_app_max_versions: Option<serde_json::Value>,
+    #[serde(default)]
     pub remove_default_value_gates: bool,
 }
 
@@ -473,6 +498,36 @@ pub struct SpecsResponseNoUpdates {
 }
 
 impl Condition {
+    pub(crate) fn from_parts(
+        metadata: ConditionMetadata,
+        compiled_operator: ConditionOperator,
+        target_value: Option<EvaluatorValue>,
+        field: Option<DynamicString>,
+        id_type: DynamicString,
+        checksum: Option<InternedString>,
+    ) -> Self {
+        let compiled_condition_type = ConditionType::from_str(&metadata.condition_type);
+        let mut condition = Self {
+            #[cfg(feature = "experimental_compact_conditions")]
+            metadata: metadata.shared(compiled_condition_type, compiled_operator),
+            #[cfg(not(feature = "experimental_compact_conditions"))]
+            condition_type: metadata.condition_type,
+            #[cfg(not(feature = "experimental_compact_conditions"))]
+            operator: metadata.operator,
+            #[cfg(not(feature = "experimental_compact_conditions"))]
+            additional_values: metadata.additional_values,
+            compiled_condition_type,
+            compiled_operator,
+            compiled_cron_window: None,
+            target_value,
+            field,
+            id_type,
+            checksum,
+        };
+        condition.compile_cron_window();
+        condition
+    }
+
     pub(crate) fn contradicts_membership(&self, other: &Self) -> bool {
         use ConditionType::{FailGate, PassGate};
         if matches!(
@@ -611,7 +666,6 @@ impl<'de> Deserialize<'de> for WireCondition {
         }
 
         let internal = ConditionInternal::deserialize(deserializer)?;
-        let compiled_condition_type = ConditionType::from_str(internal.condition_type.as_str());
         let compiled_operator = ConditionOperator::from_str(internal.operator.as_deref());
         // The operator determines which spellings the target map must retain.
         // Defer parsing until it is known, regardless of JSON field order.
@@ -641,19 +695,18 @@ impl<'de> Deserialize<'de> for WireCondition {
             }
         }
 
-        let mut condition = Condition {
-            condition_type: internal.condition_type,
-            compiled_condition_type,
-            target_value,
-            operator: internal.operator,
+        let condition = Condition::from_parts(
+            ConditionMetadata {
+                condition_type: internal.condition_type,
+                operator: internal.operator,
+                additional_values: internal.additional_values,
+            },
             compiled_operator,
-            compiled_cron_window: None,
-            field: internal.field,
-            additional_values: internal.additional_values,
-            id_type: internal.id_type,
-            checksum: internal.checksum,
-        };
-        condition.compile_cron_window();
+            target_value,
+            internal.field,
+            internal.id_type,
+            internal.checksum,
+        );
         let has_remote = internal.has_remote_metadata
             || internal
                 .rules
@@ -850,3 +903,7 @@ mod condition_dispatch_tests {
         assert!(!window.is_active_at_millis(millis("2026-09-19T10:00:00Z")));
     }
 }
+
+#[cfg(all(test, feature = "experimental_compact_conditions"))]
+#[path = "__tests__/condition_metadata_tests.rs"]
+mod condition_metadata_tests;

@@ -1068,7 +1068,32 @@ endmodule
     CHECK(diags[2].code == diag::CheckerConstCast);
 }
 
-TEST_CASE("Covergroups in procedural block in checker") {
+TEST_CASE("Checker args with automatic vars, const casts in procedural assertions") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input clk);
+    checker c(a, b, event ev);
+        always_comb begin
+            q1: assert #0 (a);
+            q2: assert final (b);
+        end
+        initial q3: assert (a && b);
+        always_ff @ev q4: assert property (a);
+    endchecker
+
+    logic v;
+    initial begin
+        automatic bit x;
+        c c1(const'(v), x, posedge clk);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Covergroup instances can be used in checker procedures") {
     auto tree = SyntaxTree::fromText(R"(
 module m(input clk);
     checker c;
@@ -1076,8 +1101,10 @@ module m(input clk);
         endgroup
 
         cg cg1 = new;
+        cg cg2;
         always_comb begin
             cg1.sample();
+            cg2 = cg1;
         end
     endchecker
 
@@ -1089,10 +1116,7 @@ endmodule
 
     Compilation compilation;
     compilation.addSyntaxTree(tree);
-
-    auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::CheckerCovergroupProc);
+    NO_COMPILATION_ERRORS;
 }
 
 TEST_CASE("Checker timing control must use event control") {
@@ -1131,6 +1155,62 @@ endmodule
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::InvalidStmtInChecker);
+}
+
+TEST_CASE("Checker procedures with for loop variable declarations") {
+    auto tree = SyntaxTree::fromText(R"(
+checker c(logic a, event e);
+    logic x;
+    logic arr[2];
+    always_comb for (int i = 0; i < 2; i++) x = a;
+    always_ff @e for (int i = 0, j = 1; i < 2; i++) arr[i] <= a;
+endchecker
+
+module m;
+    logic a, clk;
+    c i(a, posedge clk);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Checker variables in generate blocks within checkers") {
+    auto tree = SyntaxTree::fromText(R"(
+checker c(event e);
+    if (1) begin : g
+        rand bit gv;
+        assert property (@e gv == g.gv);
+    end
+    for (genvar i = 0; i < 2; i++) begin : f
+        rand bit fv;
+    end
+    generate
+        rand bit grv;
+    endgenerate
+endchecker
+
+module n;
+    if (1) begin : g
+        rand bit x;
+    end
+endmodule
+
+module m;
+    logic clk;
+    c i(posedge clk);
+    n n1();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::NotAllowedInGenerate);
 }
 
 TEST_CASE("Checker instance array exceeds maximum size") {

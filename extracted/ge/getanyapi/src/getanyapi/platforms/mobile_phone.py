@@ -113,7 +113,7 @@ class MobilePhoneNamespace:
         name.
 
         Example:
-            res = client.mobile_phone.ai_ark(linkedinUrl="https://www.linkedin.com/in/tim-zheng")
+            res = client.mobile_phone.ai_ark(linkedinUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "mobile_phone.ai_ark", dict(input), options
@@ -132,7 +132,7 @@ class MobilePhoneNamespace:
         is a successful, billable result.
 
         Example:
-            res = client.mobile_phone.leadmagic(profileUrl="https://www.linkedin.com/in/tim-zheng")
+            res = client.mobile_phone.leadmagic(profileUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "mobile_phone.leadmagic", dict(input), options
@@ -158,7 +158,7 @@ class AsyncMobilePhoneNamespace:
         name.
 
         Example:
-            res = client.mobile_phone.ai_ark(linkedinUrl="https://www.linkedin.com/in/tim-zheng")
+            res = client.mobile_phone.ai_ark(linkedinUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "mobile_phone.ai_ark", dict(input), options
@@ -177,7 +177,7 @@ class AsyncMobilePhoneNamespace:
         is a successful, billable result.
 
         Example:
-            res = client.mobile_phone.leadmagic(profileUrl="https://www.linkedin.com/in/tim-zheng")
+            res = client.mobile_phone.leadmagic(profileUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "mobile_phone.leadmagic", dict(input), options

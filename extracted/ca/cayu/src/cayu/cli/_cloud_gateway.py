@@ -9,14 +9,20 @@ serves when its operator turns it on (with WorkOS or OIDC sign-in):
   the result, or written to `--key-file`, a new file only its owner can read.
 - `delegations` shows, grants and revokes the allowance an admin gives a member for personal
   keys (`/v1/gateway/delegations/{member_id}`, `_cloud_gateway_delegations`).
+- `providers` lists, adds, removes and turns on or off Cayu and the Organization's own model
+  accounts (`/v1/gateway/providers`, `_cloud_gateway_providers`).
 - `models` reads the catalog (`/v1/gateway/catalog`), the models an Organization, Agent or key
-  may use, and the Runtime's model status for an Agent; `models set` changes the
-  Organization's or an Agent's model policy (`/v1/gateway/policies/{read,edit}`). An
+  may use, and the Runtime's model status for an Agent; `models list|use|reset` reads and
+  chooses the models an Agent names in its code (`_cloud_gateway_agent_models`); `models set`
+  changes the Organization's or an Agent's model policy (`/v1/gateway/policies/{read,edit}`). An
   Organization's policy may follow the catalog (`follows_catalog`) instead of listing models:
   it then admits whatever the catalog serves, so `models show` reads the catalog to say what
   that is. An Agent's policy may follow it too: it then names no models of its own and the
-  Agent may use whatever its Organization's policies allow, as they change. A Cayu Cloud
-  allows either only once its operator turns following the catalog on.
+  Agent may use whatever its Organization's policies allow, as they change. An Agent's new
+  policy follows them unless `models set` gives it its own list; a key's new one copies the
+  models allowed above it, since a key's can't follow. The Organization's policy follows
+  only once the Cloud's operator turns that on; a Cayu Cloud too old for following refuses
+  the edit.
 - `limits` reads and sets spending caps at Organization, Agent and key scope, and alert
   budgets (`/v1/gateway/alerts/configurations`).
 - `usage` reads an Agent's settled requests and spend (`/v1/gateway/agents/{id}/usage`),
@@ -52,6 +58,7 @@ from cayu.cli._cloud_api_keys import ApiKeyFileError
 from cayu.cli._cloud_auth import CloudAuthError
 from cayu.cli._cloud_compass import _invalid_here
 from cayu.cli._cloud_compass_probes import _positive_whole_number
+from cayu.cli._cloud_gateway_agent_models import AGENT_MODEL_ACTIONS, add_agent_models_parsers
 from cayu.cli._cloud_gateway_amounts import (
     capped_amount,
     lifetime_cap,
@@ -74,6 +81,8 @@ from cayu.cli._cloud_gateway_delegations import (
     without_null_limits,
 )
 from cayu.cli._cloud_gateway_month import add_month_parser, month_argument, month_usage
+from cayu.cli._cloud_gateway_providers import WRITES as PROVIDER_WRITES
+from cayu.cli._cloud_gateway_providers import add_providers_parser, providers_command
 from cayu.cli._cloud_gateway_timezone import (
     TimezoneRefused,
     add_timezone_parser,
@@ -98,6 +107,8 @@ _AGENTS = "/v1/gateway/agents"
 #: The periods an admin caps or budgets; a key's `lifetime` cap is set once (`limits set
 #: --lifetime-cap`) and never changed or removed by an edit.
 PERIODS = ("daily", "weekly", "monthly")
+#: The kinds of the Organization's own provider accounts that paid Cayu backup applies to.
+OWN_PROVIDER_KINDS = ("openai", "bedrock-role")
 _LIFETIME = "lifetime"
 # A key's lifetime cap, set as Cloud issues the key (and named in its answer, by some releases).
 _LIFETIME_LIMIT = "lifetime_limit_nano_usd"
@@ -251,6 +262,7 @@ def add_gateway_parser(commands: argparse._SubParsersAction[argparse.ArgumentPar
     _add_keys_parser(areas)
     add_delegations_parser(areas)
     _add_models_parser(areas)
+    add_providers_parser(areas)
     _add_limits_parser(areas)
     add_timezone_parser(areas)
     _add_usage_parser(areas)
@@ -384,14 +396,15 @@ def _add_keys_parser(areas: argparse._SubParsersAction[argparse.ArgumentParser])
 def _add_models_parser(areas: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     models = areas.add_parser(
         "models",
-        help="Read the catalog and set the models the Organization or an Agent may use.",
+        help="Read the catalog, choose an Agent's model and set the models it may use.",
         description=(
             "Read the Gateway's model catalog, the models the Organization, an Agent or a key "
-            "may use, and the Runtime's model status; set the Organization's or an Agent's "
-            "models and default model."
+            "may use, and the Runtime's model status; choose the model an Agent's new sessions "
+            "use; set the Organization's or an Agent's models and default model."
         ),
     )
     actions = models.add_subparsers(dest="gateway_models_command", required=True)
+    add_agent_models_parsers(actions)
     actions.add_parser(
         "catalog",
         help="List the models the Gateway serves, with prices.",
@@ -421,7 +434,7 @@ def _add_models_parser(areas: argparse._SubParsersAction[argparse.ArgumentParser
             "Run cayu cloud gateway models providers to check the resulting order."
         ),
     )
-    fallback.add_argument("provider", choices=["openai", "bedrock-role"])
+    fallback.add_argument("provider", choices=OWN_PROVIDER_KINDS)
     fallback.add_argument("setting", choices=["on", "off"])
     _add_json_argument(fallback)
     pin = actions.add_parser(
@@ -434,9 +447,7 @@ def _add_models_parser(areas: argparse._SubParsersAction[argparse.ArgumentParser
     )
     pin.add_argument("--application", required=True)
     pin.add_argument("--model", required=True)
-    pin.add_argument(
-        "--provider", choices=["openai", "bedrock-role", "cayu", "auto"], required=True
-    )
+    pin.add_argument("--provider", choices=(*OWN_PROVIDER_KINDS, "cayu", "auto"), required=True)
     _add_json_argument(pin)
     show = actions.add_parser(
         "show",
@@ -526,7 +537,8 @@ def _add_limits_parser(areas: argparse._SubParsersAction[argparse.ArgumentParser
         help="Set or remove spending caps.",
         description=(
             "Set caps (--cap monthly=100) or remove them (--remove-cap weekly) at the scope. "
-            "Other periods' caps are kept; zero forbids spend. A key without a lifetime cap can "
+            "Other periods' caps are kept; zero forbids spend. An Agent without a policy gets "
+            "one that follows the Organization's models. A key without a lifetime cap can "
             "be given its first with --lifetime-cap."
         ),
     )
@@ -1167,6 +1179,10 @@ def _delegations(arguments: argparse.Namespace, client: CloudApiClient, _: str |
     return delegations_command(arguments, client)
 
 
+def _own_providers(arguments: argparse.Namespace, client: CloudApiClient, _: str | None) -> Any:
+    return providers_command(arguments, client)
+
+
 def _require_personal_keys(identity: CloudIdentity) -> None:
     """Refuse before asking when Cloud says this install offers no personal keys."""
 
@@ -1603,7 +1619,8 @@ def _set_models(
         if rules.get("model_lock") is True and rules.get("default_model") is None:
             raise _error("invalid_input", "Choose a default model (--default) to lock Agents to.")
         default = rules.get("default_model")
-        # Following the catalog, Cloud decides which defaults it takes.
+        # Following the catalog, Cloud decides which defaults the Organization's takes; an
+        # Agent's is checked against its Organization's models in `_edit_policy`.
         if not _follows({"rules": rules}) and default not in (None, *rules["allowed_models"]):
             raise _error("invalid_input", f"The default model {default} isn't among its models.")
         return rules
@@ -1626,14 +1643,14 @@ def _set_models(
         if scope == "organization":
             explanation = (
                 "Cayu Cloud refused letting the Organization's models follow the catalog, "
-                "and nothing was changed; a Cayu Cloud older than that refuses it too."
+                "and nothing was changed: its operator turns that on, and a Cayu Cloud older "
+                "than that refuses it too."
             )
         else:
             explanation = (
                 "Cayu Cloud refused letting this Agent's models follow its Organization's, "
-                "and nothing was changed. A Cayu Cloud allows that only once its operator "
-                "turns on following the catalog, and an older one refuses it too; until then, "
-                "give the Agent its own list with --model."
+                "and nothing was changed; a Cayu Cloud from before Agent policies could follow "
+                "refuses it. Give the Agent its own list with --model instead."
             )
         raise _with_message(exc, f"{exc} {explanation}") from None
 
@@ -1842,8 +1859,9 @@ def _edit_policy(
     """Read the scope's policy, change one of its policies' rules and send the edit.
 
     The edit names what it read as its `before`, so Cloud refuses it if anything changed in
-    between. A scope without a policy gets a new one; its models are ``new_models`` or, below
-    the Organization, the models every policy above it allows.
+    between. A scope without a policy gets a new one with ``new_models``; without them, an
+    Agent's follows its Organization's models, so models the Organization gains later reach
+    it, and a key's, which can't follow, copies the models every policy above it allows.
     """
 
     configuration = _read_policy(client, organization, scope, scope_id)
@@ -1854,29 +1872,48 @@ def _edit_policy(
     policies = row.get("policies", [])
     policy = _chosen_policy(policies, policy_id)
     operation = str(uuid.uuid4())
+    # An Agent's new policy given no models follows its Organization's.
+    follows_implicitly = policy is None and scope == "agent" and new_models is None
     if policy is None:
-        models = (
-            list(new_models) if new_models is not None else _inherited_models(client, rows, scope)
-        )
-        # No new models is following the catalog (`--follow-catalog`).
-        if not models and new_models is None:
-            raise _error(
-                "invalid_input",
-                "The Organization allows no models yet. " + NO_MODELS_NEXT
-                if scope == "organization"
-                else "No models are allowed above this scope. " + NO_MODELS_NEXT,
-            )
-        rules = {
+        if new_models is not None:
+            models = list(new_models)
+        elif scope == "agent":
+            models = []
+        else:
+            models = _inherited_models(client, rows, scope)
+            if not models:
+                raise _error(
+                    "invalid_input",
+                    "The Organization allows no models yet. " + NO_MODELS_NEXT
+                    if scope == "organization"
+                    else "No models are allowed above this scope. " + NO_MODELS_NEXT,
+                )
+        rules: dict[str, Any] = {
             "schema_version": 1,
             "allowed_models": models,
             "default_model": None,
             "hard_limits": [],
         }
+        # No models is following the catalog: an Agent's, its Organization's models.
+        if not models:
+            rules["follows_catalog"] = True
         new_id = f"cli-{operation}"
     else:
         rules = dict(policy["rules"])
         new_id = policy["binding"]["policy_id"]
     edited = change(rules)
+    default = edited.get("default_model")
+    # Cloud takes a following Agent policy whatever its default and refuses only its requests.
+    if (
+        scope == "agent"
+        and _follows({"rules": edited})
+        and siblings_default is not _UNCHANGED
+        and default is not None
+        and default not in _inherited_models(client, rows, scope)
+    ):
+        raise _error(
+            "invalid_input", f"The default model {default} isn't among its Organization's models."
+        )
     held = _lifetime_caps(policy["rules"]) if policy is not None else []
     if held and _lifetime_caps(edited) != held:
         raise _error(
@@ -1915,7 +1952,17 @@ def _edit_policy(
         "before": {"schema_version": 1, "schedule": configuration["schedule"], "scopes": rows},
         "changes": changes,
     }
-    return _with_operation(client, _POLICY_EDIT, payload)
+    try:
+        return _with_operation(client, _POLICY_EDIT, payload)
+    except CloudApiError as exc:
+        if not follows_implicitly or exc.code != "unsupported_request":
+            raise
+        raise _with_message(
+            exc,
+            f"{exc} This Cayu Cloud doesn't take an Agent policy that follows its "
+            "Organization's models; give the Agent its models first with `cayu cloud gateway "
+            f"models set --application {scope_id} --model MODEL`, then retry.",
+        ) from None
 
 
 def _lifetime_caps(rules: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -2331,12 +2378,17 @@ _ACTIONS: dict[tuple[str, str], tuple[_Action, str]] = {
         for action in ("show", "grant", "revoke")
     },
     ("models", "catalog"): (_catalog, _CATALOG_FLAG),
+    **{("models", action): (run, _POLICY_FLAG) for action, run in AGENT_MODEL_ACTIONS.items()},
     ("models", "providers"): (_providers, _POLICY_FLAG),
     ("models", "fallback"): (_provider_setting, _POLICY_FLAG),
     ("models", "pin"): (_provider_setting, _POLICY_FLAG),
     ("models", "show"): (_show_models, _POLICY_FLAG),
     ("models", "set"): (_set_models, _POLICY_FLAG),
     ("models", "status"): (_model_status, _USAGE_FLAG),
+    **{
+        ("providers", action): (_own_providers, _POLICY_FLAG)
+        for action in ("list", *PROVIDER_WRITES)
+    },
     ("limits", "show"): (_show_limits, _POLICY_FLAG),
     ("limits", "set"): (_set_limits, _POLICY_FLAG),
     ("limits", "alerts"): (_set_alerts, _POLICY_FLAG),

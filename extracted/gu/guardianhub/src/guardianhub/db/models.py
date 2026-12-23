@@ -613,6 +613,12 @@ class ConcreteTool(Tool):
         cascade="all, delete-orphan",
         lazy="selectin"
     )
+    connections: Mapped[List["ToolConnection"]] = relationship(
+        "ToolConnection",
+        back_populates="concrete_tool",
+        cascade="all, delete-orphan",
+        lazy="selectin"
+    )
 
     @validates('path')
     def validate_path(self, key: str, value: Union[str, HttpUrl]) -> str:
@@ -627,6 +633,73 @@ class ConcreteTool(Tool):
 
         result.update({'operations': operations})
         return {k: v for k, v in result.items() if v is not None}
+
+
+class ToolConnection(Base, BaseMixin):
+    """
+    Per-tenant connection configuration for a ConcreteTool.
+    Stores Vault secret references/paths—never raw secrets, keys, or credentials.
+    """
+    __tablename__ = "tool_connections"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "concrete_tool_id", "name", name="uq_tool_connection_tenant_tool_name"),
+        {"extend_existing": True},
+    )
+
+    name: Mapped[str] = mapped_column(
+        String(255),
+        unique=False,
+        nullable=False,
+        index=True,
+        doc="Connection name unique within a tenant and concrete tool"
+    )
+
+    # tenant_id has no ORM ForeignKey to tenants.id (same reason as UserInvitation:
+    # `tenants` is defined in the tenant service, not in this SDK).
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    concrete_tool_id: Mapped[UUIDType] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("concrete_tools.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    endpoint_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    auth_type: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    settings: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+    # Vault reference only; never store raw secret values in the database
+    vault_secret_path: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    vault_secret_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="UNKNOWN", index=True)
+    last_tested_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_test_http_status: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    last_test_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    created_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    updated_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+
+    concrete_tool: Mapped["ConcreteTool"] = relationship("ConcreteTool", back_populates="connections", lazy="selectin")
+
+    async def to_dict(self) -> Dict[str, Any]:
+        base = await super().to_dict()
+        return {
+            **base,
+            "tenant_id": self.tenant_id,
+            "concrete_tool_id": str(self.concrete_tool_id),
+            "endpoint_url": self.endpoint_url,
+            "auth_type": self.auth_type,
+            "settings": self.settings or {},
+            "vault_secret_path": self.vault_secret_path,
+            "vault_secret_key": self.vault_secret_key,
+            "status": self.status,
+            "last_tested_at": self.last_tested_at.isoformat() if self.last_tested_at else None,
+            "last_test_http_status": self.last_test_http_status,
+            "last_test_message": self.last_test_message,
+            "created_by": self.created_by,
+            "updated_by": self.updated_by,
+        }
 
 
 class SemanticTool(Tool):
@@ -1157,7 +1230,7 @@ class GatewayProfile(Base, BaseMixin):
     async def to_dict(self) -> Dict[str, Any]:
         resolved_node_name = None
         if hasattr(self, "ui_node") and self.ui_node:
-            resolved_node_name = getattr(self.ui_node, "title", None) or getattr(self.ui_node, "name", None)
+            resolved_node_name = getattr(self, "ui_node", None).title or getattr(self, "ui_node", None).name
 
         return {
             "id": str(self.id),
@@ -2257,6 +2330,11 @@ class DpdpConsent(Base, BaseMixin):
     consent_given_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The notice the person was shown (DPDP Act s.6(10): the fiduciary proves notice and consent). `notice_version` is
+    # None when the wording shown was not one of the purpose's published versions; the text is kept either way.
+    notice_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    notice_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    notice_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
     principal: Mapped[Optional["DpdpDataPrincipal"]] = relationship("DpdpDataPrincipal", back_populates="consents",
                                                                     lazy="selectin")
@@ -2284,6 +2362,9 @@ class DpdpConsent(Base, BaseMixin):
             "consent_given_at": self.consent_given_at.isoformat() if self.consent_given_at else None,
             "expires_at": self.expires_at.isoformat() if self.expires_at else None,
             "revoked_at": self.revoked_at.isoformat() if self.revoked_at else None,
+            "notice_version": self.notice_version,
+            "notice_text": self.notice_text,
+            "notice_sha256": self.notice_sha256,
         }
 
 
@@ -2316,6 +2397,16 @@ class DpdpPurpose(Base, BaseMixin):
     retention_period_days: Mapped[int] = mapped_column(Integer, nullable=False, default=365)
     allowed_data_categories: Mapped[List[str]] = mapped_column(JSONB, nullable=False, default=list)
     status: Mapped[str] = mapped_column(String(50), nullable=False, default="ACTIVE")
+    # Why the firm may process the data (DPDP Act s.4): consent (s.6) unless an admin names a use under s.7
+    lawful_ground: Mapped[str] = mapped_column(String(40), nullable=False, default="CONSENT", server_default="CONSENT")
+    ground_law: Mapped[Optional[str]] = mapped_column(Text, nullable=True, doc="The law or reason, when not consent")
+    ground_set_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    ground_set_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    documents_node: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True, doc="SDUI node (its name) that asks a person for this purpose's documents")
+    masked_entities: Mapped[Optional[List[str]]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True,
+        doc="Kinds of personal data masked before a model sees them; none listed: the platform's identifiers")
 
     samjna: Mapped[Optional["AshtadhyayiSamjna"]] = relationship("AshtadhyayiSamjna", back_populates="purposes",
                                                                  lazy="selectin")
@@ -2335,7 +2426,13 @@ class DpdpPurpose(Base, BaseMixin):
             "lineage_key": self.lineage_key,
             "retention_period_days": self.retention_period_days,
             "allowed_data_categories": self.allowed_data_categories or [],
-            "status": self.status
+            "status": self.status,
+            "lawful_ground": self.lawful_ground or "CONSENT",
+            "ground_law": self.ground_law,
+            "ground_set_by": self.ground_set_by,
+            "ground_set_at": self.ground_set_at.isoformat() if self.ground_set_at else None,
+            "documents_node": self.documents_node,
+            "masked_entities": self.masked_entities,
         }
 
 
@@ -2373,6 +2470,52 @@ class DpdpNotice(Base, BaseMixin):
             "required_fields": self.required_fields or [],
             "version": self.version
         }
+
+
+class DpdpNoticeVersion(Base):
+    """
+    Every wording of a purpose's notice, one row per version, never changed or deleted (a database trigger refuses it).
+    `dpdp_notices` holds the current one.
+    """
+    __tablename__ = "dpdp_notice_versions"
+    __table_args__ = (UniqueConstraint("tenant_id", "purpose_code", "version", name="uq_dpdp_notice_version"),)
+
+    id: Mapped[UUIDType] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # No foreign key: a version outlives its purpose, as the evidence of what people were told
+    purpose_code: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    notice_text: Mapped[str] = mapped_column(Text, nullable=False)
+    notice_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    required_fields: Mapped[List[Dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    published_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    async def to_dict(self) -> Dict[str, Any]:
+        return {
+            "purpose_code": self.purpose_code,
+            "version": self.version,
+            "notice_text": self.notice_text,
+            "notice_sha256": self.notice_sha256,
+            "required_fields": self.required_fields or [],
+            "published_by": self.published_by,
+            "published_at": self.published_at.isoformat() if self.published_at else None,
+        }
+
+
+for _ddl in ("""
+CREATE OR REPLACE FUNCTION refuse_dpdp_notice_version_change()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'DPDP notice versions are evidence: a published version is never changed or deleted.';
+END;
+$$ LANGUAGE plpgsql;
+""", "DROP TRIGGER IF EXISTS trg_dpdp_notice_versions_append_only ON dpdp_notice_versions;", """
+CREATE TRIGGER trg_dpdp_notice_versions_append_only
+BEFORE UPDATE OR DELETE ON dpdp_notice_versions
+FOR EACH ROW EXECUTE FUNCTION refuse_dpdp_notice_version_change();
+"""):
+    event.listen(DpdpNoticeVersion.__table__, "after_create", DDL(_ddl).execute_if(dialect="postgresql"))
 
 
 class DpdpConsentAuditLog(Base, BaseMixin):

@@ -4,7 +4,8 @@ Codex writes each session to `~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<threa
 `{timestamp, type, payload}` per line. What the owner and the agent said are `event_msg`s
 (`user_message`, `agent_message`); tool calls are `response_item`s (`function_call`, `custom_tool_call`,
 `local_shell_call`, `web_search_call`) whose output arrives later under the same `call_id`; a turn ends
-with `task_complete` (or `turn_complete`, `turn_aborted`). Approval prompts are never written down, so
+with `task_complete` (or `turn_complete`, `turn_aborted`), whose `error` (Codex 0.145 on) says it failed
+and why. Approval prompts are never written down, so
 the file cannot tell a waiting turn from a working one: the screen does.
 
 In "code mode" a tool call is a script (`custom_tool_call` named `exec`) that calls the real tools, as
@@ -20,6 +21,7 @@ from typing import Any
 from muxtower.agent_text import describe_tool_input, truncate
 from muxtower.agents.codex.metadata import child_of
 from muxtower.agents.codex.prompts import Prompts
+from muxtower.agents.codex.turns import ABORTED, TURN_ENDS, failure_of
 from muxtower.matching import DOTALL, BoundedPattern
 from muxtower.sessions.inline import inline_images
 from muxtower.sessions.inline_identity import LocatedImages
@@ -29,8 +31,6 @@ from muxtower.shared.items import as_shared
 MAX_ITEMS = 2000
 TOOL_CALLS = {"function_call", "custom_tool_call", "local_shell_call", "web_search_call"}
 TOOL_OUTPUTS = {"function_call_output", "custom_tool_call_output", "local_shell_call_output"}
-TURN_ENDS = {"task_complete", "turn_complete"}
-ABORTED = {"turn_aborted", "task_aborted"}
 SCRIPT_CALL = BoundedPattern(r'tools\.(\w+)\(\s*(\{.*?\}|"(?:[^"\\]|\\.)*")\s*\)', DOTALL)
 PATCHED_FILE = re.compile(r"\*\*\* (?:Add|Update|Delete) File: (\S+)")
 FAILED = re.compile(r'^(Script failed|Process exited with code [1-9])|Exit code: [1-9]|"exit_code":\s*[1-9]', re.M)
@@ -210,6 +210,8 @@ class RolloutBuilder(LocatedImages):
             if sub == "exec_command_end" and payload.get("exit_code") not in (0, None):
                 return self._finish(payload.get("call_id"), ItemStatus.ERROR)
             if sub in TURN_ENDS:
+                if (why := failure_of(payload)) is not None:
+                    return [self._item(ConversationItemKind.RESULT, at, text=why, status=ItemStatus.ERROR)]
                 return [self._item(ConversationItemKind.RESULT, at, status=ItemStatus.DONE)]
             if sub in ABORTED:
                 reason = str(payload.get("reason") or "interrupted")

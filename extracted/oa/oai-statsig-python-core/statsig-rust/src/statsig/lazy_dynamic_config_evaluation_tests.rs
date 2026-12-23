@@ -85,7 +85,10 @@ async fn removed_resolved_delegate_cannot_become_a_loggable_parent_fallback() {
             "parent",
             false,
             true,
-            &mut Default::default(),
+            &mut DynamicConfigEvaluationState::new(
+                sdk.options.lazy_dynamic_configs_enabled(),
+                sdk.lazy_id_list_load_timeout,
+            ),
         )
         .await;
     assert_eq!(
@@ -111,7 +114,10 @@ async fn removed_resolved_delegate_cannot_become_a_loggable_parent_fallback() {
             true,
             &mut DynamicConfigEvaluationState {
                 required_targets: remembered.to_vec(),
-                ..Default::default()
+                ..DynamicConfigEvaluationState::new(
+                    sdk.options.lazy_dynamic_configs_enabled(),
+                    sdk.lazy_id_list_load_timeout,
+                )
             },
         )
         .await;
@@ -130,7 +136,10 @@ async fn removed_resolved_delegate_cannot_become_a_loggable_parent_fallback() {
             true,
             &mut DynamicConfigEvaluationState {
                 required_targets: remembered.to_vec(),
-                ..Default::default()
+                ..DynamicConfigEvaluationState::new(
+                    sdk.options.lazy_dynamic_configs_enabled(),
+                    sdk.lazy_id_list_load_timeout,
+                )
             },
         )
         .await;
@@ -143,7 +152,10 @@ async fn removed_resolved_delegate_cannot_become_a_loggable_parent_fallback() {
             "parent",
             false,
             true,
-            &mut Default::default(),
+            &mut DynamicConfigEvaluationState::new(
+                sdk.options.lazy_dynamic_configs_enabled(),
+                sdk.lazy_id_list_load_timeout,
+            ),
         )
         .await;
     assert!(pending.is_none());
@@ -171,7 +183,10 @@ async fn removing_the_requested_parent_is_guarded_even_when_the_last_target_surv
             true,
             &mut DynamicConfigEvaluationState {
                 required_targets: remembered.to_vec(),
-                ..Default::default()
+                ..DynamicConfigEvaluationState::new(
+                    sdk.options.lazy_dynamic_configs_enabled(),
+                    sdk.lazy_id_list_load_timeout,
+                )
             },
         )
         .await;
@@ -184,7 +199,10 @@ async fn removing_the_requested_parent_is_guarded_even_when_the_last_target_surv
             "parent",
             false,
             true,
-            &mut Default::default(),
+            &mut DynamicConfigEvaluationState::new(
+                sdk.options.lazy_dynamic_configs_enabled(),
+                sdk.lazy_id_list_load_timeout,
+            ),
         )
         .await;
     assert!(pending.is_none());
@@ -235,7 +253,10 @@ async fn originally_absent_alias_can_resolve_its_selected_lazy_target() {
             "alias",
             false,
             true,
-            &mut Default::default(),
+            &mut DynamicConfigEvaluationState::new(
+                sdk.options.lazy_dynamic_configs_enabled(),
+                sdk.lazy_id_list_load_timeout,
+            ),
         )
         .await;
     assert_eq!(
@@ -251,4 +272,43 @@ async fn originally_absent_alias_can_resolve_its_selected_lazy_target() {
         "alias-target"
     );
     sdk.shutdown().await.unwrap();
+}
+
+#[test]
+fn sync_hydration_retains_intermediate_delegate_dependencies() {
+    let sdk = Statsig::new("secret-sync-probe", Some(Arc::new(options())));
+    let user = StatsigUser::with_user_id("probe");
+    let internal = sdk.internalize_user(&user);
+    let mut middle = parent_config();
+    middle["rules"][0]["configDelegate"] = json!("leaf");
+    publish(
+        &sdk,
+        specs(
+            json!({
+                "parent": parent_config(), "selected": middle,
+                "leaf": pending_config(&"a".repeat(64), 1)
+            }),
+            1,
+        ),
+    );
+    let mut state = DynamicConfigEvaluationState::new(
+        sdk.options.lazy_dynamic_configs_enabled(),
+        sdk.lazy_id_list_load_timeout,
+    );
+    let (_, pending) =
+        sdk.evaluate_lazy_dynamic_config_sync_attempt(&internal, "parent", false, true, &mut state);
+    assert_eq!(pending.as_ref().map(InternedString::as_str), Some("leaf"));
+
+    publish(
+        &sdk,
+        specs(
+            json!({"parent": parent_config(), "leaf": inline_config("ready")}),
+            2,
+        ),
+    );
+    let (outcome, pending) =
+        sdk.evaluate_lazy_dynamic_config_sync_attempt(&internal, "parent", false, true, &mut state);
+    assert!(pending.is_none());
+    assert!(outcome.details.is_blob_unavailable());
+    assert!(outcome.evaluation.is_none());
 }

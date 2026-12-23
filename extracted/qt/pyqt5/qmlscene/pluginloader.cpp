@@ -2,7 +2,7 @@
  * This is the qmlscene plugin that collects all the Python plugins it can
  * find.
  *
- * Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+ * Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
  * 
  * This file is part of PyQt5.
  * 
@@ -52,13 +52,8 @@ PyQt5QmlPlugin::PyQt5QmlPlugin(QObject *parent) : QQmlExtensionPlugin(parent),
 
             getSipAPI();
 
-#ifdef WITH_THREAD
             // Make sure we don't have the GIL.
-#if PY_VERSION_HEX < 0x03070000
-            PyEval_InitThreads();
-#endif
             PyEval_SaveThread();
-#endif
         }
     }
 }
@@ -69,15 +64,11 @@ PyQt5QmlPlugin::~PyQt5QmlPlugin()
 {
     if (Py_IsInitialized())
     {
-#ifdef WITH_THREAD
         PyGILState_STATE gil = PyGILState_Ensure();
-#endif
 
         Py_XDECREF(py_plugin_obj);
 
-#ifdef WITH_THREAD
         PyGILState_Release(gil);
-#endif
     }
 }
 
@@ -88,9 +79,7 @@ void PyQt5QmlPlugin::initializeEngine(QQmlEngine *engine, const char *uri)
     if (!Py_IsInitialized() || !py_plugin_obj || !sip)
         return;
 
-#ifdef WITH_THREAD
     PyGILState_STATE gil = PyGILState_Ensure();
-#endif
 
     const sipTypeDef *td = sip->api_find_type("QQmlEngine");
 
@@ -118,24 +107,9 @@ void PyQt5QmlPlugin::initializeEngine(QQmlEngine *engine, const char *uri)
             if (res_obj != Py_None)
             {
                 if (res_obj)
-#if PY_MAJOR_VERSION >= 3
                     PyErr_Format(PyExc_TypeError,
                             "unexpected result from initializeEngine(): %S",
                             res_obj);
-#else
-                {
-                    PyObject *res_s = PyObject_Str(res_obj);
-
-                    if (res_s != NULL)
-                    {
-                        PyErr_Format(PyExc_TypeError,
-                                "unexpected result from initializeEngine(): %s",
-                                PyString_AsString(res_s));
-
-                        Py_DECREF(res_s);
-                    }
-                }
-#endif
 
                 td = 0;
             }
@@ -147,9 +121,7 @@ void PyQt5QmlPlugin::initializeEngine(QQmlEngine *engine, const char *uri)
     if (!td)
         PyErr_Print();
 
-#ifdef WITH_THREAD
     PyGILState_Release(gil);
-#endif
 }
 
 
@@ -219,16 +191,12 @@ void PyQt5QmlPlugin::registerTypes(const char *uri)
     if (py_plugin.isEmpty())
         return;
 
-#ifdef WITH_THREAD
     PyGILState_STATE gil = PyGILState_Ensure();
-#endif
 
     if (!addToSysPath(py_plugin_dir) || !callRegisterTypes(py_plugin, uri))
         PyErr_Print();
 
-#ifdef WITH_THREAD
     PyGILState_Release(gil);
-#endif
 }
 
 
@@ -296,21 +264,8 @@ bool PyQt5QmlPlugin::callRegisterTypes(const QString &py_plugin,
 
         if (res_obj)
         {
-#if PY_MAJOR_VERSION >= 3
             PyErr_Format(PyExc_TypeError,
                     "unexpected result from registerTypes(): %S", res_obj);
-#else
-            PyObject *res_s = PyObject_Str(res_obj);
-
-            if (res_s != NULL)
-            {
-                PyErr_Format(PyExc_TypeError,
-                        "unexpected result from registerTypes(): %s",
-                        PyString_AsString(res_s));
-
-                Py_DECREF(res_s);
-            }
-#endif
 
             Py_DECREF(res_obj);
         }
@@ -334,7 +289,6 @@ bool PyQt5QmlPlugin::addToSysPath(const QString &py_plugin_dir)
     if (!sys_path)
         return false;
 
-#if PY_VERSION_HEX >= 0x03030000
     PyObject *plugin_dir_obj = PyUnicode_FromKindAndData(PyUnicode_2BYTE_KIND,
             py_plugin_dir.constData(), py_plugin_dir.length());
 
@@ -343,43 +297,6 @@ bool PyQt5QmlPlugin::addToSysPath(const QString &py_plugin_dir)
         Py_DECREF(sys_path);
         return false;
     }
-#elif PY_VERSION_HEX >= 0x03000000
-#if defined(Py_UNICODE_WIDE)
-    QVector<uint> ucs4 = py_plugin_dir.toUcs4();
-
-    PyObject *plugin_dir_obj = PyUnicode_FromUnicode(0, ucs4.size());
-
-    if (!plugin_dir_obj)
-    {
-        Py_DECREF(sys_path);
-        return false;
-    }
-
-    memcpy(PyUnicode_AS_UNICODE(plugin_dir_obj), ucs4.constData(),
-            ucs4.size() * sizeof (Py_UNICODE));
-#else
-    PyObject *plugin_dir_obj = PyUnicode_FromUnicode(0,
-            py_plugin_dir.length());
-
-    if (!plugin_dir_obj)
-    {
-        Py_DECREF(sys_path);
-        return false;
-    }
-
-    memcpy(PyUnicode_AS_UNICODE(plugin_dir_obj), py_plugin_dir.utf16(),
-            py_plugin_dir.length() * sizeof (Py_UNICODE));
-#endif
-#else
-    PyObject *plugin_dir_obj = PyString_FromString(
-            py_plugin_dir.toLatin1().constData());
-
-    if (!plugin_dir_obj)
-    {
-        Py_DECREF(sys_path);
-        return false;
-    }
-#endif
 
     int rc = PyList_Append(sys_path, plugin_dir_obj);
     Py_DECREF(plugin_dir_obj);

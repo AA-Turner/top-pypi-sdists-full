@@ -1,6 +1,6 @@
 // This contains the definitions for the implementation of dataCache.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -47,14 +47,9 @@ struct Array
     // implements the buffer protocol.
     void *data;
 
-#if PY_VERSION_HEX >= 0x02060300
     // The buffer information.  The obj element is a reference to the object
     // that implements the buffer protocol.
     sipBufferInfoDef buffer;
-#else
-    // A reference to the object that implements the buffer protocol.
-    PyObject *buffer;
-#endif
 };
 
 typedef QHash<unsigned, Array *> SecondaryCache;
@@ -90,10 +85,6 @@ typedef struct {
 } qpyopengl_dataCache;
 
 }
-
-
-// The type object.
-extern PyTypeObject *qpyopengl_dataCache_TypeObject;
 
 
 bool qpyopengl_dataCache_init_type();

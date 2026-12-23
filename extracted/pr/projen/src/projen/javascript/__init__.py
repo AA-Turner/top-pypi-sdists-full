@@ -21689,7 +21689,7 @@ class PnpmWorkspaceYamlSchemaUpdate:
         :param changeset: (experimental) When true, pnpm update writes a change intent after updating workspace manifests.
         :param github_actions: (experimental) When true, pnpm update and pnpm outdated also check the GitHub Actions referenced by the repository's workflow files.
         :param github_actions_server: (experimental) The base URL of the GitHub server that hosts the repositories of the GitHub Actions referenced by the workflow files.
-        :param ignore_deps: (experimental) A list of dependency name patterns that pnpm update and pnpm outdated should skip.
+        :param ignore_deps: (experimental) A list of package name patterns that pnpm update and pnpm outdated should skip. Patterns also apply to GitHub Actions checked with update.githubActions or pnpm update --include-github-actions, such as actions/checkout or actions/*. GitHub Actions support was added in pnpm v12.30.0.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchemaUpdate
@@ -21742,7 +21742,9 @@ class PnpmWorkspaceYamlSchemaUpdate:
 
     @builtins.property
     def ignore_deps(self) -> typing.Optional[typing.List[builtins.str]]:
-        '''(experimental) A list of dependency name patterns that pnpm update and pnpm outdated should skip.
+        '''(experimental) A list of package name patterns that pnpm update and pnpm outdated should skip.
+
+        Patterns also apply to GitHub Actions checked with update.githubActions or pnpm update --include-github-actions, such as actions/checkout or actions/*. GitHub Actions support was added in pnpm v12.30.0.
 
         :stability: experimental
         :schema: PnpmWorkspaceYamlSchemaUpdate#ignoreDeps

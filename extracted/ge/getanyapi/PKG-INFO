@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: getanyapi
-Version: 0.269.0
+Version: 0.274.1
 Summary: Official typed Python SDK for AnyAPI: any API, one wallet, USD, no subscriptions.
 Project-URL: Homepage, https://getanyapi.com
 Project-URL: Documentation, https://getanyapi.com/docs
@@ -17,7 +17,7 @@ Classifier: Programming Language :: Python :: 3.13
 Classifier: Typing :: Typed
 Requires-Python: >=3.10
 Requires-Dist: httpx>=0.27
-Requires-Dist: pydantic>=2.5
+Requires-Dist: pydantic>=2.6
 Requires-Dist: typing-extensions>=4.7
 Provides-Extra: dev
 Requires-Dist: mypy>=1.11; extra == 'dev'
@@ -131,8 +131,17 @@ Pass `options=` to shape the response. These trim what comes back but do NOT cha
 ```python
 res = client.google.search(
     query="coffee",
-    options={"fields": ["title", "link"], "max_items": 5, "summary": True},
+    options={"fields": ["title", "link"], "max_items": 5},
 )
+```
+
+`summary` returns an outline instead of the data, so you can see what an API sends before you
+read all of it. It wins over `fields` and `max_items`:
+
+```python
+outline = client.google.search(query="coffee", options={"summary": True})
+print(unwrap(outline))
+# {'_summary': {'itemsField': 'results', 'items': 9, 'itemFields': ['link', 'snippet', 'title', ...], ...}}
 ```
 
 `options` also carries per-call `timeout`, `max_retries`, and `max_in_progress_wait` overrides.

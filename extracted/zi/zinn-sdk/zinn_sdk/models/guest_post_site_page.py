@@ -6,9 +6,12 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.guest_post_site import GuestPostSite
     from ..models.guest_post_site_page_applied import GuestPostSitePageApplied
+    from ..models.guest_post_site_page_niche_options_item import GuestPostSitePageNicheOptionsItem
 
 
 T = TypeVar("T", bound="GuestPostSitePage")
@@ -24,6 +27,8 @@ class GuestPostSitePage:
         per_page (int):
         applied (GuestPostSitePageApplied):
         revealed (bool):
+        niche_options (list[GuestPostSitePageNicheOptionsItem] | Unset): Every niche on a row this caller can see, with
+            its row count (for the picker).
     """
 
     data: list[GuestPostSite]
@@ -32,6 +37,7 @@ class GuestPostSitePage:
     per_page: int
     applied: GuestPostSitePageApplied
     revealed: bool
+    niche_options: list[GuestPostSitePageNicheOptionsItem] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -50,6 +56,13 @@ class GuestPostSitePage:
 
         revealed = self.revealed
 
+        niche_options: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.niche_options, Unset):
+            niche_options = []
+            for niche_options_item_data in self.niche_options:
+                niche_options_item = niche_options_item_data.to_dict()
+                niche_options.append(niche_options_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -62,6 +75,8 @@ class GuestPostSitePage:
                 "revealed": revealed,
             }
         )
+        if niche_options is not UNSET:
+            field_dict["niche_options"] = niche_options
 
         return field_dict
 
@@ -69,6 +84,7 @@ class GuestPostSitePage:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.guest_post_site import GuestPostSite  # noqa: PLC0415
         from ..models.guest_post_site_page_applied import GuestPostSitePageApplied  # noqa: PLC0415
+        from ..models.guest_post_site_page_niche_options_item import GuestPostSitePageNicheOptionsItem  # noqa: PLC0415
 
         d = dict(src_dict)
         data = []
@@ -88,6 +104,15 @@ class GuestPostSitePage:
 
         revealed = d.pop("revealed")
 
+        _niche_options = d.pop("niche_options", UNSET)
+        niche_options: list[GuestPostSitePageNicheOptionsItem] | Unset = UNSET
+        if _niche_options is not UNSET:
+            niche_options = []
+            for niche_options_item_data in _niche_options:
+                niche_options_item = GuestPostSitePageNicheOptionsItem.from_dict(niche_options_item_data)
+
+                niche_options.append(niche_options_item)
+
         guest_post_site_page = cls(
             data=data,
             total=total,
@@ -95,6 +120,7 @@ class GuestPostSitePage:
             per_page=per_page,
             applied=applied,
             revealed=revealed,
+            niche_options=niche_options,
         )
 
         guest_post_site_page.additional_properties = d

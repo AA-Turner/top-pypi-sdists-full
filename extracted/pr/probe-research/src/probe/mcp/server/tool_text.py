@@ -13,7 +13,7 @@ from ..tools.view import VIEW_PURPOSE, _VIEWS, View, _supported_views
 # which is the one regression that pass introduced. The tags caveat especially:
 # a filter that a backend can silently ignore has to say so, or a caller reads an
 # unfiltered tree as a filtered one.
-_BR_STATUS_DOC = """Filter runs by status: `created` (never started), `running` (owner heartbeating), `paused` (held by a pause, still heartbeating), `completed` / `failed` (owner closed it with that verdict), `crashed` (heartbeats stopped, reaper closed it), `canceled`, `untracked` (nothing ever owned it, e.g. a mirrored W&B import)."""
+_BR_STATUS_DOC = """Filter runs by status: `created` (never started), `running` (owner heartbeating), `paused` (held by a pause, still heartbeating), `completed` / `failed` (owner closed it with that verdict), `crashed` (heartbeats stopped, reaper closed it), `canceled`, `untracked` (nothing ever owned it, e.g. a mirrored W&B import). mode=plans: `draft` or `approved`."""
 
 _BR_TAGS_DOC = """Filter runs by tag; repeatable, and a run must carry ALL of them. An empty filtered result never proves absence - list without it to check what exists."""
 
@@ -23,7 +23,7 @@ _BR_DEPTH_DOC = """1 lists one level; 2 also expands children; higher is read as
 
 _BR_LIMIT_DOC = """projects: per level, not per response. Other modes: rows per page (max 50); `next_cursor` continues."""
 
-_BR_MODE_DOC = """What to list. `projects` (default): projects -> experiments -> runs. `runs`: every run filed under a project, flat and newest first. `workspaces`: the team's filing locations, by name. `notes`: the notes catalog. `files`: the Shared folder, or one workspace's. `datasets`: team datasets, plus run-logged dataset files not registered. `checkpoints`: every checkpoint team-wide. `sources`: external sources (Hub ids, buckets, URLs). `branches`: a workspace's lines of work, ranked per metric (needs `workspace_id`). `people`: the team's members with their user ids (pass one as `owner`). `sessions`: agent sessions team-wide, newest first, each with its title, whose it is, the agent, when it was last active and the projects and runs it touched. `decisions`: the team's decisions, oldest first: the choice, why, who, when and what it touched (`name (id:<uuid>)`)."""
+_BR_MODE_DOC = """What to list. `projects` (default): projects -> experiments -> runs. `runs`: every run filed under a project, flat and newest first. `workspaces`: the team's filing locations, by name. `notes`: the notes catalog. `files`: the Shared folder, or one workspace's. `datasets`: team datasets, plus run-logged dataset files not registered. `checkpoints`: every checkpoint team-wide. `sources`: external sources (Hub ids, buckets, URLs). `branches`: a workspace's lines of work, ranked per metric (needs `workspace_id`). `people`: the team's members with their user ids (pass one as `owner`). `sessions`: agent sessions team-wide, newest first, each with its title, whose it is, the agent, when it was last active and the projects and runs it touched. `decisions`: the team's decisions, oldest first: the choice, why, who, when and what it touched (`name (id:<uuid>)`). `plans`: each project's plan, last saved first: its file, state and stages by status; `entity(<ref>, view="plan")` reads the stages."""
 
 _BR_BRANCH_DOC = """mode=branches: one branch in full, by its `ref` from a branches page."""
 
@@ -46,7 +46,7 @@ _BR_LATEST_METRICS_DOC = """mode=runs only: metric keys (at most 50), or true fo
 _BR_QUERY_DOC = """mode=projects / runs / sessions / files / datasets / checkpoints / sources: matches names loosely (typos ok), best first, one page; `query_note` says when none matched. mode=notes: literal text to find in note bodies, titles and project/experiment/run titles -- not a wildcard, not ranked. Omit (or "") to list every note. mode=people: teammates it names by name or email (loosely, as `owner`), best first. mode=decisions: words; a decision matches when ANY of them is in its title or reason (case-insensitive)."""
 
 # -- the data catalog modes' filters (the routes' own query parameters) --------
-_BR_PROJECT_DOC = """One project, by slug or uuid. mode=projects: its experiments and direct runs. mode=runs / datasets / checkpoints: only its."""
+_BR_PROJECT_DOC = """One project, by slug or uuid. mode=projects: its experiments and direct runs. mode=runs / datasets / checkpoints / plans: only its."""
 
 _BR_EXPERIMENT_DOC = """One experiment, by slug or uuid. mode=projects: its runs. mode=runs / checkpoints: only its. Not with `project`."""
 

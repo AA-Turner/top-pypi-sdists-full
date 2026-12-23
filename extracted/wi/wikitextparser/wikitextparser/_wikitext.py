@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right, insort_right
-from collections.abc import Iterable, MutableSequence
+from collections.abc import Callable, Iterable, MutableSequence
 from html import unescape
 from itertools import islice
 from operator import attrgetter
 from typing import (
     TYPE_CHECKING,
-    Callable,
+    Literal,
+    NoReturn,
     overload,
 )
-from warnings import warn
 
 from regex import (
     DOTALL,
@@ -163,7 +163,7 @@ class DeadIndex(int):
 
     __slots__ = ()
 
-    def __add__(self, o):
+    def __add__(self, o: object) -> NoReturn:
         raise DeadIndexError(
             'this usually means that the object has died '
             '(overwritten or deleted) and cannot be mutated'
@@ -171,7 +171,7 @@ class DeadIndex(int):
 
     __radd__ = __add__
 
-    def __repr__(self):
+    def __repr__(self) -> Literal['DeadIndex()']:
         return 'DeadIndex()'
 
 
@@ -289,7 +289,7 @@ class WikiText:
         ssd = self._span_data
         return ssd.start <= vsd.start and ssd.end >= vsd.end
 
-    def __len__(self):
+    def __len__(self) -> int:
         sd = self._span_data
         return sd.end - sd.start
 
@@ -575,7 +575,7 @@ class WikiText:
                     ):
                         span.start += length
 
-    def _nesting_level(self, parent_types) -> int:
+    def _nesting_level(self, parent_types: Iterable[str]) -> int:
         ss, se = (sd := self._span_data).start, sd.end
         level = 0
         type_to_spans = self._type_to_spans
@@ -659,14 +659,14 @@ class WikiText:
         replace_templates: bool | Callable[[Template], str | None] = True,
         replace_parser_functions: bool
         | Callable[[ParserFunction], str | None] = True,
-        replace_parameters=True,
-        replace_tags=True,
-        replace_external_links=True,
-        replace_wikilinks=True,
-        unescape_html_entities=True,
-        replace_bolds_and_italics=True,
+        replace_parameters: bool = True,
+        replace_tags: bool = True,
+        replace_external_links: bool = True,
+        replace_wikilinks: bool = True,
+        unescape_html_entities: bool = True,
+        replace_bolds_and_italics: bool = True,
         replace_tables: Callable[[Table], str | None] | bool = _table_to_text,
-        _is_root_node=False,
+        _is_root_node: bool = False,
     ) -> str:
         # plain_text_doc will be added to __doc__
         """Return a plain text string representation of self."""
@@ -686,7 +686,7 @@ class WikiText:
             parsed = self
         lst: list[str | None] = list(parsed.string)
 
-        def remove(b: int, e: int):
+        def remove(b: int, e: int) -> None:
             lst[b:e] = [None] * (e - b)
 
         for span_data in tts['Comment']:
@@ -754,10 +754,12 @@ class WikiText:
         if replace_wikilinks:
             for w in parsed.wikilinks:
                 b, e = w.span
-                title = w.title
-                if title[:1] != ':' and (
-                    title.partition(':')[2].rpartition('.')[2].lower()
-                    in KNOWN_FILE_EXTENSIONS
+                namespace, _, title = w.title.partition(':')
+                _, dot, extension = title.rpartition('.')
+                if (
+                    namespace
+                    and dot
+                    and extension.lower() in KNOWN_FILE_EXTENSIONS
                 ):
                     remove(b, e)  # image
                 else:
@@ -785,7 +787,9 @@ class WikiText:
             string = unescape(string)
         return string
 
-    def pformat(self, indent: str = '    ', remove_comments=False) -> str:
+    def pformat(
+        self, indent: str = '    ', remove_comments: bool = False
+    ) -> str:
         """Return a pretty-print formatted version of `self.string`.
 
         Try to organize templates and parser functions by indenting, aligning
@@ -1067,7 +1071,7 @@ class WikiText:
             odd_bold_italics = False
             return line
 
-        def process_apostrophes(m) -> bytes:
+        def process_apostrophes(m: Match[bytes]) -> bytes:
             nonlocal odd_italics, odd_bold_italics
             starts = m.starts(1)
             n = len(starts)
@@ -1093,7 +1097,9 @@ class WikiText:
 
         return bytearray(line_sub(process_line, self._shadow))
 
-    def _bolds_italics_recurse(self, result: list, filter_cls: type | None):
+    def _bolds_italics_recurse(
+        self, result: list, filter_cls: type | None
+    ) -> list[Tag] | None:
         for prop in (
             'templates',
             'parser_functions',
@@ -1117,23 +1123,23 @@ class WikiText:
 
     @overload
     def get_bolds_and_italics(
-        self, *, recursive=True, filter_cls: type[Bold]
+        self, *, recursive: bool = True, filter_cls: type[Bold]
     ) -> list[Bold]: ...
 
     @overload
     def get_bolds_and_italics(
-        self, *, recursive=True, filter_cls: type[Italic]
+        self, *, recursive: bool = True, filter_cls: type[Italic]
     ) -> list[Italic]: ...
 
     @overload
     def get_bolds_and_italics(
-        self, *, recursive=True, filter_cls: None = None
+        self, *, recursive: bool = True, filter_cls: None = None
     ) -> list[Bold | Italic]: ...
 
     def get_bolds_and_italics(
         self,
         *,
-        recursive=True,
+        recursive: bool = True,
         filter_cls: type[Bold | Italic] | None = None,
     ) -> list[Bold | Italic] | list[Italic] | list[Bold]:
         """Return a list of bold and italic objects in self.
@@ -1210,7 +1216,7 @@ class WikiText:
             result.sort(key=attrgetter('_span_data'))
         return result
 
-    def get_bolds(self, recursive=True) -> list[Bold]:
+    def get_bolds(self, recursive: bool = True) -> list[Bold]:
         """Return bold parts of self.
 
         :param recursive: if True also look inside templates, parser functions,
@@ -1218,7 +1224,7 @@ class WikiText:
         """
         return self.get_bolds_and_italics(filter_cls=Bold, recursive=recursive)
 
-    def get_italics(self, recursive=True) -> list[Italic]:
+    def get_italics(self, recursive: bool = True) -> list[Italic]:
         """Return italic parts of self.
 
         :param recursive: if True also look inside templates, parser functions,
@@ -1279,7 +1285,7 @@ class WikiText:
         span_tuple_to_span_get = {(s.start, s.end): s for s in spans}.get
         el_shadow = self._ext_link_shadow
 
-        def _extract(start, end):
+        def _extract(start: int | None, end: int | None) -> None:
             for m in EXTERNAL_LINK_FINDITER(el_shadow, start, end):
                 ms, me = m.span()
                 s, e = ss + ms, ss + me
@@ -1328,10 +1334,9 @@ class WikiText:
 
     def get_sections(
         self,
-        *args,
-        include_subsections=True,
-        level=None,
-        top_levels_only=False,
+        include_subsections: bool = True,
+        level: int | None = None,
+        top_levels_only: bool = False,
     ) -> list[Section]:
         """Return a list of sections in current wikitext.
 
@@ -1346,26 +1351,17 @@ class WikiText:
             of other sections. In this mode, level cannot be specified and
             `include_subsections` must be True.
         """
-        if args:
-            warn(
-                'calling get_sections with positional arguments is deprecated',
-                DeprecationWarning,
-                2,
-            )
-            if len(args) == 1:
-                include_subsections = args[0]
-            else:
-                include_subsections, level = args
-
         shadow = self._shadow
         if top_levels_only:
             assert level is None
             assert include_subsections
+            # pyrefly: ignore[bad-assignment]
             full_match: Match[bytes] = SECTIONS_TOP_LEVELS_ONLY(shadow)
             return self._section_spans_to_sections(
                 full_match.spans('section'), shadow
             )
 
+        # pyrefly: ignore[bad-assignment]
         full_match = SECTIONS_FULLMATCH(shadow)
         section_spans = full_match.spans('section')
         levels = [len(eq) for eq in full_match.captures('equals')]
@@ -1391,7 +1387,7 @@ class WikiText:
         """Return a list of all tables."""
         return self.get_tables(True)
 
-    def get_tables(self, recursive=False) -> list[Table]:
+    def get_tables(self, recursive: bool = False) -> list[Table]:
         """Return tables. Include nested tables if `recursive` is `True`."""
         type_to_spans = self._type_to_spans
         lststr = self._lststr
@@ -1405,7 +1401,7 @@ class WikiText:
         return_spans_append = return_spans.append
         shadow_copy_copy = shadow_copy[:]
 
-        def extract_tables_from_shadow():
+        def extract_tables_from_shadow() -> None:
             m = True
             while m:
                 m = False
@@ -1505,7 +1501,7 @@ class WikiText:
         return lists
 
     @property
-    def _extension_tags(self):
+    def _extension_tags(self) -> list[Tag]:
         lststr = self._lststr
         type_to_spans = self._type_to_spans
         return [
@@ -1513,7 +1509,7 @@ class WikiText:
             for span in self._subspans('ExtensionTag')
         ]
 
-    def get_tags(self, name=None) -> list[Tag]:
+    def get_tags(self, name: str | None = None) -> list[Tag]:
         """Return all tags with the given name."""
         lststr = self._lststr
         type_to_spans = self._type_to_spans
@@ -1711,10 +1707,35 @@ def _outer_spans(sorted_spans: list[SpanData]) -> Iterable[SpanData]:
             yield span
 
 
-def remove_markup(s: str, **kwargs) -> str:
+def remove_markup(
+    s: str,
+    *,
+    replace_templates: bool | Callable[[Template], str | None] = True,
+    replace_parser_functions: bool
+    | Callable[[ParserFunction], str | None] = True,
+    replace_parameters: bool = True,
+    replace_tags: bool = True,
+    replace_external_links: bool = True,
+    replace_wikilinks: bool = True,
+    unescape_html_entities: bool = True,
+    replace_bolds_and_italics: bool = True,
+    replace_tables: Callable[[Table], str | None] | bool = _table_to_text,
+    _is_root_node: bool = False,
+) -> str:
     # plain_text_doc will be added to __doc__
     """Return a string with wiki markup removed/replaced."""
-    return WikiText(s).plain_text(**kwargs, _is_root_node=True)
+    return WikiText(s).plain_text(
+        replace_templates=replace_templates,
+        replace_parser_functions=replace_parser_functions,
+        replace_parameters=replace_parameters,
+        replace_tags=replace_tags,
+        replace_external_links=replace_external_links,
+        replace_wikilinks=replace_wikilinks,
+        unescape_html_entities=unescape_html_entities,
+        replace_bolds_and_italics=replace_bolds_and_italics,
+        replace_tables=replace_tables,
+        _is_root_node=True,
+    )
 
 
 plain_text_doc = """

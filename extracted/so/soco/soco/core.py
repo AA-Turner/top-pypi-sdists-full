@@ -2268,13 +2268,13 @@ class SoCo(_SocoSingletonBase):
             track["artist"] = track["artist"] or md_artist or ""
             track["album"] = track["album"] or md_album or ""
 
-            album_art_url = metadata.findtext(
-                ".//{urn:schemas-upnp-org:metadata-1-0/upnp/}albumArtURI"
+        album_art_url = metadata.findtext(
+            ".//{urn:schemas-upnp-org:metadata-1-0/upnp/}albumArtURI"
+        )
+        if album_art_url:
+            track["album_art"] = self.music_library.build_album_art_full_uri(
+                album_art_url
             )
-            if album_art_url is not None:
-                track["album_art"] = self.music_library.build_album_art_full_uri(
-                    album_art_url
-                )
 
         return track
 
@@ -3323,7 +3323,7 @@ class SoCo(_SocoSingletonBase):
             device.get_sonos_playlist_by_attr('item_id', 'SQ:3')
 
         """
-        for sonos_playlist in self.get_sonos_playlists():
+        for sonos_playlist in self.get_sonos_playlists(complete_result=True):
             if getattr(sonos_playlist, attr_name) == match:
                 return sonos_playlist
         raise ValueError(f'No match on "{attr_name}" for value "{match}"')

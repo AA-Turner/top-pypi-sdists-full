@@ -14,6 +14,43 @@ mod net_provider_noop;
 #[cfg(not(feature = "custom_network_provider"))]
 mod pooled_transport_registry;
 
+/// Scope of SDK-managed provider instances and their connection pools.
+/// Custom providers remain caller-owned: both scopes use the registered provider,
+/// which is responsible for its own pooling and compatibility with SDK runtimes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProviderScope {
+    Shared,
+    Isolated,
+}
+
+pub(crate) enum NetworkProviderHandle {
+    Shared(Weak<dyn NetworkProvider>),
+    #[cfg(not(feature = "custom_network_provider"))]
+    Owned(Arc<dyn NetworkProvider>),
+}
+
+impl NetworkProviderHandle {
+    pub(crate) fn upgrade(&self) -> Option<Arc<dyn NetworkProvider>> {
+        match self {
+            Self::Shared(provider) => provider.upgrade(),
+            #[cfg(not(feature = "custom_network_provider"))]
+            Self::Owned(provider) => Some(Arc::clone(provider)),
+        }
+    }
+}
+
+pub(crate) fn get_network_provider_with_scope(scope: ProviderScope) -> NetworkProviderHandle {
+    #[cfg(not(feature = "custom_network_provider"))]
+    if scope == ProviderScope::Isolated {
+        return NetworkProviderHandle::Owned(Arc::new(
+            net_provider_reqwest::NetworkProviderReqwest::new(),
+        ));
+    }
+    #[cfg(feature = "custom_network_provider")]
+    let _ = scope;
+    NetworkProviderHandle::Shared(get_network_provider())
+}
+
 #[cfg(feature = "custom_network_provider")]
 lazy_static::lazy_static! {
     static ref NOOP_NETWORK_PROVIDER: Arc<dyn NetworkProvider> = Arc::new(NetworkProviderNoop {});
@@ -48,3 +85,7 @@ pub(super) fn get_pooled_transport() -> Arc<net_provider_reqwest::PooledTranspor
 pub(crate) fn reset_pooled_transport(previous_global: &Arc<crate::statsig_global::StatsigGlobal>) {
     pooled_transport_registry::reset(previous_global);
 }
+
+#[cfg(test)]
+#[path = "__tests__/provider_scope_tests.rs"]
+mod scope_tests;

@@ -592,6 +592,12 @@ class CannotJoinRun(ValidationError):
         self.can_open_another = can_open_another
 
 
+class CannotAttachByArgument(ValidationError):
+    """`probe.init()` or `client.run()` was asked to attach to an existing run (`run_id=`, `id=`, `resume=`, ...) where
+    it would create a new one, refused before anything was sent: its records would land in a run nobody meant, so it
+    stops the job before training starts (`sdk/guard/DESIGN.md`)."""
+
+
 class TeamFilesReadOnly(RosError):
     """A new file, version or move into the workspace or Shared (outside team datasets), refused here before
     anything is sent or queued: the server's files freeze (C6) refuses every one (`anchors.refuse_team_file_write`)."""

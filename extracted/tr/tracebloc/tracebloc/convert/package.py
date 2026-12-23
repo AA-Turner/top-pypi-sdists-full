@@ -346,25 +346,30 @@ def load_entry_module(written: WrittenPackage, workdir: Path) -> Any:
         sys.modules.update(saved)
 
 
-def state_dict_shapes(written: WrittenPackage) -> dict[str, tuple[int, ...]]:
-    """``{key: shape}`` of the PyTorch ``MyModel`` a written package builds.
+def meta_model(written: WrittenPackage) -> Any:
+    """The PyTorch ``MyModel`` a written package builds, without its weights.
 
     Built on the meta device, which allocates no memory, and on the CPU when
     the model's constructor cannot run there.
     """
     from tracebloc.compat.frameworks import require_module
 
-    torch = require_module("torch", purpose="deriving a converted PyTorch model's head")
+    torch = require_module("torch", purpose="reading a converted PyTorch model")
     with tempfile.TemporaryDirectory(prefix="tracebloc_probe_") as raw:
         module = load_entry_module(written, Path(raw))
         if not callable(getattr(module, "MyModel", None)):
             raise ConverterWiringError(f"{written.entry_file} defines no MyModel")
         try:
             with torch.device("meta"):
-                model = module.MyModel()
+                return module.MyModel()
         except Exception:  # noqa: BLE001 - the model's own constructor; retried on the CPU
-            model = module.MyModel()
-        return {key: tuple(value.shape) for key, value in model.state_dict().items()}
+            return module.MyModel()
+
+
+def state_dict_shapes(written: WrittenPackage) -> dict[str, tuple[int, ...]]:
+    """``{key: shape}`` of the PyTorch ``MyModel`` a written package builds."""
+    model = meta_model(written)
+    return {key: tuple(value.shape) for key, value in model.state_dict().items()}
 
 
 def code_failure(written: WrittenPackage, error: Exception) -> ConversionRefusedError:

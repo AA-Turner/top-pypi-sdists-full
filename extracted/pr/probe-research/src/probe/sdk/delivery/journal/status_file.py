@@ -10,7 +10,7 @@ from typing import Any
 import uuid
 
 from probe.foundation.durable.durable import SYNC_FULL, file_lock, now_iso, write_text_atomic
-from probe.sdk.delivery.status_fields import QueueStatus, StatusField, WrittenStatus
+from probe.sdk.delivery.status_fields import QueueStatus, StatusField, WrittenStatus, get_oldest_awaited
 
 
 #: Counts a root's `read_status` adds up from its delivery namespace, and from its credential queues.
@@ -145,6 +145,11 @@ def _older_block(status: QueueStatus, child: QueueStatus) -> QueueStatus:
     return QueueStatus(blocked_oldest_pending=mine or None, blocked_reason=reason)
 
 
+def _get_older(mine: str | None, theirs: str | None) -> str | None:
+    """The older of two queues' stamps, either of which may be missing."""
+    return min(filter(None, (mine, theirs)), default=None)
+
+
 class StatusFileMixin:
     """Part of Journal: its methods run with `self` the Journal; fold_parts() copies them into Journal."""
 
@@ -167,6 +172,7 @@ class StatusFileMixin:
         pending_delta: int = 0,
         pending_bytes_delta: int = 0,
         enqueued_at: str | None = None,
+        is_awaited: bool = True,
         set_pending: int | None = None,
         known: dict | None = None,
         sync: str = SYNC_FULL,
@@ -175,7 +181,7 @@ class StatusFileMixin:
         discarded_delta: int = 0,
         replaced_delta: int = 0,
         repeated_closes_delta: int = 0,
-        recounted: tuple[int, int, int, str | None] | None = None,
+        recounted: tuple[int, int, int, str | None, str | None] | None = None,
         **extra: Any,
     ) -> int:
         """Rewrite status.json; returns the pending count written. An append carries its own delta
@@ -188,7 +194,7 @@ class StatusFileMixin:
         except (OSError, json.JSONDecodeError):
             pass
         if recount:
-            pending_count, failed_count, pending_bytes, oldest = (
+            pending_count, failed_count, pending_bytes, oldest, awaited = (
                 recounted if recounted is not None else self._count_queue(known)
             )
         else:
@@ -199,12 +205,13 @@ class StatusFileMixin:
             )
             failed_count = int(previous.get(StatusField.FAILED) or 0)
             pending_bytes = max(0, int(previous.get(StatusField.PENDING_BYTES) or 0) + pending_bytes_delta)
-            oldest = previous.get(StatusField.OLDEST_PENDING)
+            oldest, awaited = previous.get(StatusField.OLDEST_PENDING), get_oldest_awaited(previous)
             if pending_count == 0:
-                oldest = None
-            elif not oldest and pending_delta > 0:
+                oldest = awaited = None
+            elif pending_delta > 0:
                 # First op onto an empty queue: this append IS the oldest.
-                oldest = enqueued_at
+                oldest = oldest or enqueued_at
+                awaited = awaited or (enqueued_at if is_awaited else None)
         status = WrittenStatus(
             schema=SCHEMA,
             updated_at=now_iso(),
@@ -243,6 +250,8 @@ class StatusFileMixin:
             discarded_at=now_iso() if discarded_delta > 0 else previous.get(StatusField.DISCARDED_AT),
             generation=uuid.uuid4().hex[:16],
         )
+        if awaited != oldest:
+            status[StatusField.OLDEST_AWAITED] = awaited
         status.update(extra)
         # scanning disabled: if recount or extra:
             # An APPEND's status carries only numbers, timestamps this module minted and fields
@@ -260,9 +269,9 @@ class StatusFileMixin:
         )
         return pending_count
 
-    def _count_queue(self, known: dict | None) -> tuple[int, int, int, str | None]:
-        """(pending, failed, pending bytes, oldest enqueued_at) from the folders, parsing only ops ``known`` misses;
-        what it parses joins ``known``, so a second recount under the lock parses only newer ops."""
+    def _count_queue(self, known: dict | None) -> tuple[int, int, int, str | None, str | None]:
+        """(pending, failed, pending bytes, `oldest_pending`, `oldest_awaited`) from the folders, parsing only
+        ops ``known`` misses; what it parses joins ``known``, so a second recount under the lock parses only newer ops."""
         names = (
             sorted(n for n in os.listdir(self.ops_dir) if n.endswith(".json"))
             if self.ops_dir.exists()
@@ -271,20 +280,23 @@ class StatusFileMixin:
         # A big file's dead letter waits in its own `multipart/failed/` (`settle`): a dead letter all the same.
         failed_count = sum(self._count_dir(folder)[0] for folder in (self.failed_dir, self.multipart_failed_dir))
         pending_bytes = 0
-        oldest = None
+        oldest = awaited = None
+        has_awaited = False
         for index, name in enumerate(names):
             meta = (known or {}).get(name)
             if meta is None:
                 try:
                     meta = _meta_of(json.loads((self.ops_dir / name).read_text()))
                 except (OSError, json.JSONDecodeError, ValueError, AttributeError):
-                    meta = (0, None)
+                    meta = (0, None, False)
                 if known is not None:
                     known[name] = meta
             pending_bytes += meta[0]
             if index == 0:
                 oldest = meta[1]
-        return len(names), failed_count, pending_bytes, oldest
+            if not has_awaited and not meta[2]:
+                awaited, has_awaited = meta[1], True
+        return len(names), failed_count, pending_bytes, oldest, awaited
 
     def write_status(self, **extra: Any) -> None:
         """status.json recounted: ops parsed before the append lock, so under it only newer ones are (T20)."""
@@ -368,12 +380,11 @@ class StatusFileMixin:
                 # queue under an empty root is still a backlog.
                 for field in _SUMMED_FROM_CREDENTIAL_QUEUES:
                     status[field] = int(status.get(field) or 0) + int(child.get(field) or 0)
-                oldest = [
-                    v
-                    for v in (status.get(StatusField.OLDEST_PENDING), child.get(StatusField.OLDEST_PENDING))
-                    if v
-                ]
-                status[StatusField.OLDEST_PENDING] = min(oldest) if oldest else None
+                awaited = _get_older(get_oldest_awaited(status), get_oldest_awaited(child))
+                oldest = _get_older(status.get(StatusField.OLDEST_PENDING), child.get(StatusField.OLDEST_PENDING))
+                status[StatusField.OLDEST_PENDING] = oldest
+                if awaited != oldest or StatusField.OLDEST_AWAITED in status:
+                    status[StatusField.OLDEST_AWAITED] = awaited
                 status.update(_older_block(status, child))
                 status[StatusField.AUTH_BLOCKED_SINCE] = status.get(
                     StatusField.AUTH_BLOCKED_SINCE

@@ -25,7 +25,7 @@ use crate::{
 	syntax::SyntaxSet,
 };
 use delim::{Delim, Neighbor, Offset};
-use pair::{Matches, RangeId, RangeTree, Token, pair};
+use pair::{MatchCursor, Matches, RangeId, RangeTree, Token, pair};
 use tracing::Level;
 
 /// What the top level of a scope holds.
@@ -80,7 +80,8 @@ impl Collect {
 				Element::Delim(delim) => self.delim(*delim, after_url),
 				element => {
 					self.element(element);
-					self.after_url = matches!(element, Element::Link(LinkKind::Detected, _));
+					self.after_url =
+						matches!(element, Element::Link(link) if link.kind == LinkKind::Detected);
 				}
 			}
 		}
@@ -206,7 +207,7 @@ type SeqInfo = Vec<PieceInfo>;
 
 /// The third pass: where each range is wrapped.
 struct Place<'a> {
-	matches: &'a Matches,
+	matches: MatchCursor<'a>,
 	ranges: &'a RangeTree,
 	/// The innermost range open where the walk is.
 	open: Option<RangeId>,
@@ -242,7 +243,7 @@ impl Place<'_> {
 	fn piece<S: Span>(&mut self, node: &Element<'_, S>) -> (Option<Reach>, Vec<SeqInfo>) {
 		match node {
 			Element::Delim(delim) => {
-				let matched = self.matches.of(delim);
+				let matched = self.matches.take(delim);
 				if let Some(&outer) = matched.closes.last() {
 					self.open = self.ranges[outer].parent;
 				}
@@ -270,7 +271,7 @@ impl Place<'_> {
 
 /// The last pass: rebuild the tree with every range applied.
 struct Rebuild<'a> {
-	matches: &'a Matches,
+	matches: MatchCursor<'a>,
 	ranges: &'a RangeTree,
 	allowed: SyntaxSet,
 	/// The id of range zero; range `n` has its `n`th.
@@ -290,7 +291,7 @@ impl<'a> Rebuild<'a> {
 		// claimed before rebuilding, so link text resolved along the way takes ids after these
 		let base = ids.reserve(ranges.len());
 		Self {
-			matches,
+			matches: matches.cursor(),
 			ranges,
 			allowed,
 			base,
@@ -375,10 +376,13 @@ impl<'a> Rebuild<'a> {
 			// here -- gets a paragraph, with the ranges around it inside.
 			value => {
 				let around = self.around(info.wrap, applied);
-				let inline = self.inline(Spanned {
-					value,
-					span: span.clone(),
-				})?;
+				let inline = self.inline(
+					Spanned {
+						value,
+						span: span.clone(),
+					},
+					None,
+				)?;
 				Block::Paragraph(Spanned {
 					value: wrap(
 						vec![(inline, around)],
@@ -418,18 +422,8 @@ impl<'a> Rebuild<'a> {
 		// the delimiters directly in this sequence, whose spans a node wrapped here takes in
 		let mut delimiters: HashMap<RangeId, Vec<S>> = HashMap::new();
 		for (piece, info) in seq.into_iter().zip(info) {
-			if let Element::Delim(delim) = &piece.value {
-				let matched = self.matches.of(delim);
-				for &range in matched.opens.iter().chain(&matched.closes) {
-					delimiters
-						.entry(range)
-						.or_default()
-						.push(piece.span.clone());
-				}
-			}
-
 			let around = self.around(info.wrap, applied);
-			if let Some(inline) = self.inline(piece) {
+			if let Some(inline) = self.inline(piece, Some(&mut delimiters)) {
 				items.push((inline, around));
 			}
 		}
@@ -455,11 +449,18 @@ impl<'a> Rebuild<'a> {
 	fn inline<'data, S: Span>(
 		&mut self,
 		piece: SpannedElement<'data, S>,
+		delimiters: Option<&mut HashMap<RangeId, Vec<S>>>,
 	) -> Option<SpannedInline<'data, S>> {
 		let Spanned { value, span } = piece;
 		let value = match value {
 			Element::Delim(delim) => {
-				let leftover = self.matches.of(&delim).leftover;
+				let matched = self.matches.take(&delim);
+				if let Some(delimiters) = delimiters {
+					for &range in matched.opens.iter().chain(&matched.closes) {
+						delimiters.entry(range).or_default().push(span.clone());
+					}
+				}
+				let leftover = matched.leftover;
 				if leftover == 0 {
 					return None;
 				}
@@ -469,7 +470,7 @@ impl<'a> Rebuild<'a> {
 			Element::Timestamp(timestamp) => Inline::Timestamp(timestamp),
 			Element::Mention(mention) => Inline::Mention(mention),
 			// link text is a scope of its own
-			Element::Link(_, link) => Inline::Link(resolve_link(link, self.allowed, self.ids)),
+			Element::Link(link) => Inline::Link(resolve_link(link, self.allowed, self.ids)),
 			Element::Code(code) => Inline::Code(code),
 			Element::CodeBlock(code_block) => Inline::CodeBlock(code_block),
 			Element::Text(text) => Inline::Text(text),
@@ -547,6 +548,8 @@ fn resolve_link<'data, S: Span>(
 	ids: &mut Ids,
 ) -> Link<S, Inline<'data, S>> {
 	Link {
+		kind: link.kind,
+		bracketed: link.bracketed,
 		text: link.text.map(|text| Spanned {
 			value: resolve_inline(text.value, allowed, ids),
 			span: text.span,
@@ -613,11 +616,12 @@ fn place<S: Span>(
 	}
 
 	let mut place = Place {
-		matches: &matches,
+		matches: matches.cursor(),
 		ranges: &ranges,
 		open: None,
 	};
 	let (_, info) = place.seq(nodes, content);
+	place.matches.assert_finished();
 	Ok((matches, ranges, info))
 }
 
@@ -640,7 +644,9 @@ pub fn resolve<'data, S: Span>(
 	ids: &mut Ids,
 ) -> Result<Vec<SpannedBlock<'data, S>>, Vec<Offset>> {
 	let (matches, ranges, info) = place(&nodes, allowed, Content::Blocks, unmatched)?;
-	let mut blocks = Rebuild::new(&matches, &ranges, allowed, ids).blocks(nodes, info, 0);
+	let mut rebuild = Rebuild::new(&matches, &ranges, allowed, ids);
+	let mut blocks = rebuild.blocks(nodes, info, 0);
+	rebuild.matches.assert_finished();
 	flatten_blocks(&mut blocks);
 	Ok(blocks)
 }
@@ -655,7 +661,9 @@ pub fn resolve_inline<'data, S: Span>(
 ) -> Vec<SpannedInline<'data, S>> {
 	let (matches, ranges, info) = place(&nodes, allowed, Content::Inline, Unmatched::Text)
 		.unwrap_or_else(|_| unreachable!("only a rejecting resolve fails"));
-	let mut inlines = Rebuild::new(&matches, &ranges, allowed, ids).inlines(nodes, info, 0);
+	let mut rebuild = Rebuild::new(&matches, &ranges, allowed, ids);
+	let mut inlines = rebuild.inlines(nodes, info, 0);
+	rebuild.matches.assert_finished();
 	flatten(&mut inlines);
 	inlines
 }

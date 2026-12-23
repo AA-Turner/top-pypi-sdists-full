@@ -10,7 +10,7 @@ import inspect
 import time
 import weakref
 from collections.abc import Awaitable, Callable, Iterator
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 from bitfab import browserbase as integration
@@ -21,14 +21,9 @@ from bitfab.browserbase import (
     BrowserbaseStepContext,
     _awaited,
     _connect_url,
-    _never_raises,
-    _redacted,
-    _redacted_error,
-    _RedactedError,
     _reports_failure,
     _result_text,
     _text_bytes,
-    _with_context,
     _without_blocking,
     _without_browser_keys,
     _without_browser_objects,
@@ -55,6 +50,13 @@ from bitfab.browserbase_sandbox import (
 from bitfab.browserbase_web_data import body_key, body_key_id
 from bitfab.client import _active_span_context, get_current_span, get_current_trace
 from bitfab.constants import _replay_context
+from bitfab.integration_fixture import extract_integration_fixtures
+from bitfab.redact_text import (
+    RedactedError,
+    never_raising_redact,
+    redacted_error,
+    redacted_value,
+)
 from bitfab.sandbox import SandboxSession, current_session, sandbox_state
 from bitfab.service_calls import (
     ServiceCallHeldBackError,
@@ -75,6 +77,7 @@ _MARKER = "_bitfab_browserbase_sandbox"
 _REPLAY_KEY = "browserbase_sandbox_turn"
 _END = "end"
 _START = "start"
+KEPT_ON = "webDataKeptOn"
 _READ_TOOLS = frozenset({"observe", "extract", "screenshot"})
 
 
@@ -132,7 +135,6 @@ async def _through(
         if not turn.has_recordings():
             return await call()
         turn.via = integration_used
-        integration_used._use_sandbox_redact(turn.options.redact)
         return await turn.call(owner, tool, arguments, call)
     if replaying():
         return await call()
@@ -140,15 +142,15 @@ async def _through(
     if found is None:
         return await call()
     client, options = found
-    redact = integration_used._use_sandbox_redact(options.redact)
+    _warn_when_one_redacts(options, integration_used)
     return await _record(
         client,
-        replace(options, redact=redact),
+        options,
         owner,
         tool,
         arguments,
         call,
-        shared=True,
+        shared=_reads_the_same(options, integration_used),
     )
 
 
@@ -211,7 +213,7 @@ def _redact_for(
 ) -> Callable[[str], str]:
     if options.redact is None:
         return _without_browser_keys
-    own = _never_raises(_with_context(options.redact))
+    own = never_raising_redact(options.redact, "browserbase")
     return lambda text: own(_without_browser_keys(text), context)
 
 
@@ -219,6 +221,33 @@ def _request_body_key(options: BrowserbaseSandboxOptions) -> bytes | None:
     if options.request_body_key is None:
         return None
     return body_key(options.request_body_key)
+
+
+def _warn_when_one_redacts(
+    options: BrowserbaseSandboxOptions, integration_used: Any
+) -> None:
+    if (options.redact is None) == (integration_used._given_redact is None):
+        return
+    given, missing = (
+        ("integration", "sandbox")
+        if options.redact is None
+        else ("sandbox", "integration")
+    )
+    warn_once(
+        f"browserbase-redact-only-on-{given}:{integration_used._trace_function_key}",
+        f"the Browserbase {given} has a redact and the {missing} does not, so "
+        f"what the {missing} records is not redacted. Give redact to both to "
+        "blank the same text in both.",
+    )
+
+
+def _reads_the_same(options: BrowserbaseSandboxOptions, integration_used: Any) -> bool:
+    return bool(
+        options.redact == integration_used._given_redact
+        and _request_body_key(options) == integration_used._request_body_key()
+        and options.keeps_body == integration_used._keeps_body
+        and options.capture_timeout == integration_used._capture_timeout
+    )
 
 
 def _sessions(options: BrowserbaseSandboxOptions) -> Any:
@@ -272,7 +301,9 @@ async def _traced(
 ) -> Any:
     def finalize(result: Any) -> Any:
         output: dict[str, Any] = {
-            "result": _redacted(_without_browser_objects(result), redact, keep_objects)
+            "result": redacted_value(
+                _without_browser_objects(result), redact, keep_objects
+            )
         }
         found = recording()
         if found is not None:
@@ -285,14 +316,14 @@ async def _traced(
         except Exception as error:
             if redact(str(error)) == str(error):
                 raise
-            raise _redacted_error(error, redact) from None
+            raise redacted_error(error, redact) from None
 
     token = calling_browserbase.set(True)
     try:
         return await _span(client, tool, finalize)(step)(
-            tool, _redacted(arguments, redact, keep_objects)
+            tool, redacted_value(arguments, redact, keep_objects)
         )
-    except _RedactedError as stand_in:
+    except RedactedError as stand_in:
         original = stand_in.original
     finally:
         calling_browserbase.reset(token)
@@ -512,16 +543,17 @@ async def _record(
         )
 
     async def shared_step() -> Any:
-        if not _wants(options, context):
-            recorded["captureSkipped"] = "should_record"
-            return await call()
-        captured = CapturedStep()
+        captured = CapturedStep(wanted=_wants(options, context))
         token = captured_step.set(captured)
         try:
             return await call()
         finally:
             captured_step.reset(token)
-            if captured.web_data is not None:
+            if not captured.wanted:
+                recorded["captureSkipped"] = "should_record"
+            elif captured.kept_on is not None:
+                recorded[KEPT_ON] = captured.kept_on
+            elif captured.web_data is not None:
                 recorded["webData"] = captured.web_data
             else:
                 recorded["captureSkipped"] = captured.skipped or "not_connected"
@@ -571,7 +603,9 @@ class _RecordedSession:
     steps: list[dict[str, Any]] = field(default_factory=list)
 
     def missing_web_data(self) -> str | None:
-        if not self.steps or any("webData" in step for step in self.steps):
+        if not self.steps or any(
+            "webData" in step or KEPT_ON in step for step in self.steps
+        ):
             return None
         reasons = {step.get("captureSkipped") for step in self.steps}
         reason = next((r for r in reasons if isinstance(r, str)), "not_connected")
@@ -680,19 +714,22 @@ class _ReplayTurn:
         return bool(self._recordings())
 
     def _redact(self, context: BrowserbaseStepContext) -> Callable[[str], str]:
-        if self.via is not None:
-            return self.via._redact_for(context)
         return _redact_for(self.options, context)
 
     def _keeps_objects(self) -> bool:
-        if self.via is not None:
-            return bool(self.via._keeps_objects)
         return self.options.redact is None
 
-    def _body_key(self) -> bytes | None:
-        if self.via is not None:
-            return self.via._request_body_key()
-        return _request_body_key(self.options)
+    def _body_key(self, recorded: list[str]) -> bytes | None:
+        own = _request_body_key(self.options)
+        given = [own, self.via._request_body_key() if self.via is not None else None]
+        return next(
+            (
+                key
+                for key in given
+                if key is not None and recorded == [body_key_id(key)]
+            ),
+            own,
+        )
 
     def _state(self) -> dict[str, Any]:
         state: dict[str, Any] = sandbox_state(BROWSERBASE_SANDBOX_NAME)
@@ -791,6 +828,7 @@ class _ReplayTurn:
         self._sessions.append(target)
         try:
             self._check_recorded(index, recordings, recorded)
+            await self._load_kept_on_steps(index, target.recorded)
             target.browser = await self._opened(target)
         except BaseException:
             await self._release(target)
@@ -824,9 +862,41 @@ class _ReplayTurn:
                 )
             )
 
+    async def _load_kept_on_steps(self, index: int, recorded: _RecordedSession) -> None:
+        async def loaded(step: dict[str, Any]) -> dict[str, Any]:
+            kept_on = step.get(KEPT_ON)
+            if kept_on is None:
+                return step
+            return {
+                **step,
+                "webData": await asyncio.to_thread(self._kept_web_data, kept_on),
+            }
+
+        try:
+            recorded.steps = await asyncio.gather(*map(loaded, recorded.steps))
+        except Exception as error:
+            raise refuse(
+                BrowserbaseNotRecordedError(
+                    f"Browserbase session {index + 1} of the original trace keeps "
+                    "its responses on the traces of its steps, and one could not "
+                    f"be read ({type(error).__name__}: {error}), so the session "
+                    "cannot be replayed."
+                )
+            ) from error
+
+    def _kept_web_data(self, kept_on: dict[str, str]) -> dict[str, Any]:
+        span = self._session.client.http_client.get_span_raw(
+            kept_on["spanId"], replay_view=True, source_trace_id=kept_on["traceId"]
+        )
+        span_data = (span.get("rawData") or {}).get("span_data") or {}
+        web_data = (extract_integration_fixtures(span_data) or {}).get(kept_on["name"])
+        if not isinstance(web_data, dict):
+            raise LookupError("the step's trace has no web data")
+        return web_data
+
     def _hashes(self, web_data: dict[str, Any]) -> tuple[bytes | None, bool]:
         recorded = web_data.pop("requestHashKeys", [])
-        key = self._body_key()
+        key = self._body_key(recorded)
         if not recorded or (key is not None and recorded == [body_key_id(key)]):
             return key, False
         warn_once(

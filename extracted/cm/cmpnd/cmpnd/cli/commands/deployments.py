@@ -129,12 +129,13 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     for name, handler in (("show", handle_runs_show), ("result", handle_runs_result), ("wait", handle_runs_wait)):
         command = run_sub.add_parser(name, help=f"{name.capitalize()} one deployment run")
         command.add_argument("id", help="Deployment run ID")
-        if name == "wait":
+        if name in {"wait", "result"}:
             command.add_argument("--timeout", type=float, default=None, help=TIMEOUT_HELP)
         command.set_defaults(func=handler)
     cancel = run_sub.add_parser(
         "cancel",
-        help="Cancel a queued or running deployment run. It settles as failed with error_code cancelled",
+        help="Request cancellation and print the current run header. A running program may still finish",
+        description="Request cancellation without waiting. Use 'cmpnd deployments runs wait <id>' to read the outcome.",
     )
     cancel.add_argument("id", help="Deployment run ID")
     cancel.set_defaults(func=handle_runs_cancel)
@@ -599,24 +600,28 @@ def handle_runs_show(client: api_client.ApiClient, args: Any) -> Any:
     return client.get(f"/api/v1/deployments/runs/{args.id}")
 
 
+def _read_answer(client: api_client.ApiClient, args: Any, *, result_only: bool) -> dict[str, Any]:
+    deadline = local_budget(client, getattr(args, "timeout", None))
+    try:
+        with deployment_runs._RunClient(client.endpoints, client._api_key) as runs:
+            return runs.result(args.id, deadline) if result_only else runs.wait(args.id, deadline)
+    except KeyboardInterrupt:
+        deployment_runs.report_interrupt(None, args.id)
+        raise
+    except httpx.HTTPStatusError as exc:
+        raise _http_refusal(exc) from exc
+
+
 def handle_runs_result(client: api_client.ApiClient, args: Any) -> Any:
-    result = client.get(f"/api/v1/deployments/runs/{args.id}/result")
-    if isinstance(result, dict) and "error" in result:
+    result = _read_answer(client, args, result_only=True)
+    if "error" in result:
         print(json.dumps(result, indent=2), file=sys.stdout)
         raise _failed({"deployment_run_id": args.id, "result": result})
     return result
 
 
 def handle_runs_wait(client: api_client.ApiClient, args: Any) -> Any:
-    deadline = local_budget(client, getattr(args, "timeout", None))
-    try:
-        with deployment_runs._RunClient(client.endpoints, client._api_key) as runs:
-            settled = runs.wait(args.id, deadline)
-    except KeyboardInterrupt:
-        deployment_runs.report_interrupt(None, args.id)
-        raise
-    except httpx.HTTPStatusError as exc:
-        raise _http_refusal(exc) from exc
+    settled = _read_answer(client, args, result_only=False)
     if settled["status"] == "failed":
         print(json.dumps(settled, indent=2), file=sys.stdout)
         raise _failed(settled)
@@ -624,12 +629,7 @@ def handle_runs_wait(client: api_client.ApiClient, args: Any) -> Any:
 
 
 def handle_runs_cancel(client: api_client.ApiClient, args: Any) -> Any:
-    """Settle an open run as cancelled and return its header.
-
-    Serve stops dispatching and collecting the run at once. A run already
-    executing on a worker runs on there until its deadline and may spend model
-    calls, but its answer is discarded.
-    """
+    """Return the pending or final header without fetching the result."""
     return client.post(f"/api/v1/deployments/runs/{args.id}/cancel")
 
 

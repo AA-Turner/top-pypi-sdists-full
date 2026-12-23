@@ -15,13 +15,13 @@ from .migrationplanfilteroutput import (
     MigrationPlanFilterOutputTypedDict,
 )
 from .plan import Plan, PlanTypedDict
-from .previewupdatecatalogresponseplansitemplanchange1previousattributes1billingcontrols1usagelimits1itemfilterbillingmethod import (
+from .previewupdatecatalogresponseplansitemplanchange1previousattributes1billingcontrols1usagelimits1itemanchor import (
     PreviewUpdateCatalogResponsePlansItemPromotionDetails,
     PreviewUpdateCatalogResponsePlansItemPromotionDetailsTypedDict,
     PreviewUpdateCatalogResponsePlansItemState,
     PreviewUpdateCatalogResponsePlansItemStateTypedDict,
 )
-from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1customizeupsertlicensesitemcustomize1additemsitemresetinterval import (
+from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1customizeupsertlicensesitemcustomize1additemsitemthresholdbilling1 import (
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1FreeTrialChange,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1FreeTrialChangeTypedDict,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1ItemChangesItem,
@@ -31,12 +31,10 @@ from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1customi
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1PriceChange,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1PriceChangeTypedDict,
 )
-from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1licensechangesitemplanchange1customizeadditemsitempriceadditionalcurrenciesitem import (
+from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1licensechangesitemplanchange1customizeadditemsitemreset import (
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1Customize,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1CustomizeTypedDict,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemAction,
-    PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceAdditionalCurrenciesItem,
-    PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceAdditionalCurrenciesItemTypedDict,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemReset,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemResetTypedDict,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemThresholdBilling1,
@@ -54,7 +52,7 @@ from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1license
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPreviousAttributes1,
     PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPreviousAttributes1TypedDict,
 )
-from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1previousattributes1billingcontrols1usagelimits1itemfilterbillingmethod import (
+from .previewupdatecatalogresponseplansitemsiblingversionsitemplanchange1previousattributes1billingcontrols1usagelimits1itemanchor import (
     PreviewUpdateCatalogResponsePlansItemAction,
     PreviewUpdateCatalogResponsePlansItemPlanChange1,
     PreviewUpdateCatalogResponsePlansItemPlanChange1TypedDict,
@@ -79,6 +77,25 @@ from pydantic import model_serializer
 from pydantic.functional_validators import AfterValidator
 from typing import Any, Dict, List, Literal, Optional, Union
 from typing_extensions import Annotated, NotRequired, TypeAliasType, TypedDict
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceAdditionalCurrenciesItemTypedDict(
+    TypedDict
+):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+    amount: float
+    r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
+
+
+class PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceAdditionalCurrenciesItem(
+    BaseModel
+):
+    currency: str
+    r"""Three-letter Stripe-supported currency code (e.g. 'eur', 'gbp')."""
+
+    amount: float
+    r"""Price amount in this currency. Set explicitly per currency, not converted from the base amount."""
 
 
 PreviewUpdateCatalogResponsePlansItemSiblingVersionsItemPlanChange1LicenseChangesItemPlanChange1CustomizeAddItemsItemPriceTiersItemToTypedDict = TypeAliasType(

@@ -275,6 +275,76 @@ fn setup_with_options(
     (adapter, provider, listener)
 }
 
+fn assert_legacy_offer(request: &RequestArgs, deltas: bool) {
+    let headers = request.headers.as_ref().unwrap();
+    assert!(headers["accept"].starts_with("application/x-protobuf"));
+    assert!(headers["accept-encoding"].starts_with("zstd,"));
+    assert_eq!(headers["statsig-supports-proto"], "true");
+    let params = request.query_params.as_ref().unwrap();
+    assert_eq!(params["supports_proto"], "true");
+    assert_eq!(
+        params.get("accept_deltas").map(String::as_str),
+        deltas.then_some("true")
+    );
+}
+
+#[test]
+fn default_cdn_adapters_with_the_same_key_opt_in_independently() {
+    let options = StatsigOptions {
+        experimental_flags: Some(["enable_dcs_standard_zstd".into()].into()),
+        ..Default::default()
+    };
+    let enabled = StatsigHttpSpecsAdapter::new("secret-offer-test", Some(&options), None);
+    let disabled = StatsigHttpSpecsAdapter::new("secret-offer-test", None, None);
+    for (adapter, expect_hints) in [(enabled, false), (disabled, true)] {
+        let request = adapter.get_request_args(&SpecsInfo::empty(), SpecsSyncTrigger::Manual, true);
+        let headers = request.headers.unwrap();
+        assert_eq!(headers.contains_key("statsig-supports-proto"), expect_hints);
+        assert_eq!(
+            request.query_params.unwrap().contains_key("supports_proto"),
+            expect_hints
+        );
+    }
+}
+
+#[test]
+fn explicit_default_url_and_delta_offers_keep_both_hints() {
+    for (url, deltas) in [
+        (Some(DEFAULT_CDN_SPECS_URL.to_owned()), false),
+        (None, true),
+    ] {
+        let options = StatsigOptions {
+            enable_dcs_deltas: Some(deltas),
+            experimental_flags: Some(["enable_dcs_standard_zstd".into()].into()),
+            ..Default::default()
+        };
+        let adapter = StatsigHttpSpecsAdapter::new("secret-offer-test", Some(&options), url);
+        let request = adapter.get_request_args(&SpecsInfo::empty(), SpecsSyncTrigger::Manual, true);
+        assert_legacy_offer(&request, deltas);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn custom_primary_and_full_cdn_fallback_keep_both_hints() {
+    let (adapter, provider, _) = setup_with_options(StatsigOptions {
+        specs_url: Some("https://proxy.test".into()),
+        state_read_primary_attempts: Some(1),
+        experimental_flags: Some(["enable_dcs_standard_zstd".into()].into()),
+        ..Default::default()
+    });
+    adapter
+        .manually_sync_specs(SpecsInfo::empty(), SpecsSyncTrigger::Initial)
+        .await
+        .unwrap();
+
+    let calls = provider.calls.lock();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].url, DEFAULT_CDN_SPECS_URL);
+    for request in calls.iter() {
+        assert_legacy_offer(request, false);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn specs_cadence_starts_each_refresh_at_primary_and_fallback_does_not_reset() {
     let (adapter, provider, listener) = setup(false);

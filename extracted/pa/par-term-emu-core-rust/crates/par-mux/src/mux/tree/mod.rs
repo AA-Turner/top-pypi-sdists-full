@@ -43,6 +43,10 @@ pub struct ClientView {
     pub rows: u16,
     /// The window the client is displaying.
     pub window: WindowId,
+    /// The window the size was reported for. A shared-selection follow
+    /// moves [`Self::window`] only, and an attach TUI's size constrains
+    /// nothing until it reports for the window it was moved to.
+    pub sized_for: WindowId,
     /// The per-pane chrome the client declared (`refresh-client -I`);
     /// none for a client that declared nothing. The window reserves the
     /// merge over its viewers ([`PaneChrome::merge`]).
@@ -873,14 +877,21 @@ impl MuxTree {
                 // window's active pane — so `split-window -t <session>`
                 // resolves like `new-window -t <session>` does. Error only
                 // when all three miss.
-                if let Ok(pane) = self.resolve_pane_target(Target::Name(name.clone())) {
-                    return Ok(pane);
+                // Only a miss moves to the next rung: an ambiguous name
+                // answers with its candidates.
+                match self.resolve_pane_target(Target::Name(name.clone())) {
+                    Err(MuxError::NoSuchPaneNamed(_)) => {}
+                    resolved => return resolved,
                 }
-                if let Ok(window) = self.resolve_window_target(Target::Name(name.clone())) {
-                    return self
-                        .window(window)
-                        .map(|w| w.active)
-                        .ok_or(MuxError::NoSuchWindow(window));
+                match self.resolve_window_target(Target::Name(name.clone())) {
+                    Err(MuxError::NoSuchWindowNamed(_)) => {}
+                    resolved => {
+                        let window = resolved?;
+                        return self
+                            .window(window)
+                            .map(|w| w.active)
+                            .ok_or(MuxError::NoSuchWindow(window));
+                    }
                 }
                 let session = self.resolve_session_target(Target::Name(name))?;
                 self.sessions
@@ -916,13 +927,14 @@ impl MuxTree {
                 .ok_or(MuxError::NoSuchSession(session)),
             AnyTarget::Name(name) => match self.resolve_window_target(Target::Name(name.clone())) {
                 Ok(window) => Ok(window),
-                Err(_) => {
+                Err(MuxError::NoSuchWindowNamed(_)) => {
                     let session = self.resolve_session_target(Target::Name(name))?;
                     self.sessions
                         .get(&session)
                         .and_then(|s| s.windows.get(s.active).copied())
                         .ok_or(MuxError::NoSuchSession(session))
                 }
+                Err(err) => Err(err),
             },
         }
     }

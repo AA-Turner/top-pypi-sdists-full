@@ -215,8 +215,15 @@ impl OsvSource {
         // -v2: v0.4.7 started converting OSV affected.versions into exact ranges. Old
         // cache files deserialize successfully but lack those ranges, preserving the
         // false negative this release fixes.
+        // -v3: non-PEP 440 range bounds are now parsed instead of dropped (issue #180);
+        // a -v2 file would keep the open-ended ranges.
+        // -v4: a range with several introduced/fixed pairs now stores one range per pair
+        // instead of only the last pair; a -v3 file would keep the missing pairs. This also
+        // retires -v3 files that cached a partial result after a failed details request.
+        // -v5: GHSA records without CVSS now store the level GitHub assigned; a -v4 file
+        // would keep them at `unknown`.
         self.cache
-            .database_entry(&format!("osv-v2-{package_hash:x}"))
+            .database_entry(&format!("osv-v5-{package_hash:x}"))
     }
 
     /// Convert OSV advisory to internal vulnerability format for a specific package
@@ -312,66 +319,58 @@ impl OsvSource {
             Some((score, version)) => {
                 (Severity::from_cvss_score(score), Some(score), Some(version))
             }
-            None => (Severity::Unknown, None, None),
+            None => (Self::github_level(advisory), None, None),
+        }
+    }
+
+    /// The level GitHub assigned, for GHSA records that carry no usable CVSS score.
+    ///
+    /// The OSV schema leaves the meaning of `database_specific` to each database, so the
+    /// field is read from GHSA records only, and any value GitHub does not use today stays
+    /// `Unknown`.
+    fn github_level(advisory: &OsvAdvisory) -> Severity {
+        if !advisory.id.starts_with("GHSA-") {
+            return Severity::Unknown;
+        }
+        let level = advisory
+            .database_specific
+            .as_ref()
+            .and_then(|fields| fields.get("severity"))
+            .and_then(|level| level.as_str());
+        match level {
+            Some("CRITICAL") => Severity::Critical,
+            Some("HIGH") => Severity::High,
+            Some("MODERATE") => Severity::Medium,
+            Some("LOW") => Severity::Low,
+            _ => Severity::Unknown,
         }
     }
 
     /// Extract version ranges from OSV affected entry
     fn extract_osv_ranges(affected: &OsvAffected) -> Vec<VersionRange> {
-        let mut ranges = vec![];
-
-        for range in &affected.ranges {
-            if range.range_type != "ECOSYSTEM" && range.range_type != "SEMVER" {
-                continue;
-            }
-
-            let mut min_version = None;
-            let mut max_version = None;
-            let mut has_fixed = false;
-
-            for event in &range.events {
-                if let Some(intro) = &event.introduced {
-                    if intro != "0" {
-                        if let Ok(version) = Version::from_str(intro) {
-                            min_version = Some(version);
+        affected
+            .ranges
+            .iter()
+            .filter(|range| range.range_type == "ECOSYSTEM" || range.range_type == "SEMVER")
+            .flat_map(|range| {
+                super::ranges_from_events(
+                    range.events.iter().map(|event| {
+                        (
+                            event.introduced.as_deref(),
+                            event.fixed.as_deref(),
+                            event.last_affected.as_deref(),
+                        )
+                    }),
+                    |introduced| {
+                        if introduced == "0" {
+                            None
+                        } else {
+                            Version::from_str(introduced).ok()
                         }
-                    }
-                }
-                if let Some(fix) = &event.fixed {
-                    if let Ok(version) = Version::from_str(fix) {
-                        max_version = Some(version);
-                        has_fixed = true;
-                    }
-                }
-                if let Some(last) = &event.last_affected {
-                    if !has_fixed {
-                        if let Ok(version) = Version::from_str(last) {
-                            max_version = Some(version);
-                        }
-                    }
-                }
-            }
-
-            let max_inclusive = !has_fixed && max_version.is_some();
-
-            let constraint = match (&min_version, &max_version, max_inclusive) {
-                (Some(min), Some(max), true) => format!(">={min},<={max}"),
-                (Some(min), Some(max), false) => format!(">={min},<{max}"),
-                (Some(min), None, _) => format!(">={min}"),
-                (None, Some(max), true) => format!("<={max}"),
-                (None, Some(max), false) => format!("<{max}"),
-                (None, None, _) => "*".to_string(),
-            };
-
-            ranges.push(VersionRange {
-                min: min_version,
-                max: max_version,
-                constraint,
-                max_inclusive,
-            });
-        }
-
-        ranges
+                    },
+                )
+            })
+            .collect()
     }
 
     /// Extract exact affected versions from an OSV `affected.versions` list.
@@ -404,6 +403,8 @@ impl OsvSource {
         for range in &affected.ranges {
             for event in &range.events {
                 if let Some(fixed) = &event.fixed {
+                    // Strict on purpose: this walks GIT ranges too, and a lenient
+                    // parse turns a commit hash into a version to upgrade to.
                     if let Ok(version) = Version::from_str(fixed) {
                         fixed_versions.push(version);
                     }
@@ -626,31 +627,36 @@ impl OsvSource {
 
     /// Fetch full vulnerability details for a specific vulnerability ID
     async fn fetch_vulnerability_details(&self, vuln_id: &str) -> Result<Option<OsvAdvisory>> {
+        // Request and status errors stay `AuditError::Http`: that is the only variant
+        // `is_http_error_retryable` recognises. A 5xx or 429 used to come back as `Ok(None)`
+        // and a refused connection as another variant, so neither was retried, and the
+        // record was dropped from a scan that still reported itself complete.
         let response = self
             .client
             .get(format!("{}/vulns/{vuln_id}", self.base_url()))
             .send()
-            .await
-            .map_err(|e| AuditError::DatabaseDownload(Box::new(e)))?;
+            .await?;
 
+        // A record OSV no longer serves is skipped, not a failed scan.
         if response.status() == 404 {
             return Ok(None);
         }
 
         if !response.status().is_success() {
-            warn!(
-                "OSV API returned error {} for vulnerability {}",
-                response.status(),
-                vuln_id
-            );
-            return Ok(None);
+            return match response.error_for_status() {
+                Err(e) => Err(AuditError::Http(e)),
+                // error_for_status() only yields Err for 4xx/5xx; a non-success status
+                // that is not an error (e.g. a bare 3xx) must still surface as a failure.
+                Ok(resp) => Err(AuditError::other(format!(
+                    "OSV API returned {} for vulnerability {}",
+                    resp.status(),
+                    vuln_id
+                ))),
+            };
         }
 
         // Get the raw response text first to debug parsing issues
-        let response_text = response
-            .text()
-            .await
-            .map_err(|e| AuditError::DatabaseDownload(Box::new(e)))?;
+        let response_text = response.text().await?;
 
         // Try to parse the JSON response normally first
         match serde_json::from_str::<OsvAdvisory>(&response_text) {
@@ -1010,17 +1016,16 @@ impl VulnerabilityProvider for OsvSource {
                     failed_fetches += 1;
                     debug!("No details available for vulnerability: {} (may be malformed or removed from OSV database)", vuln_id);
                 }
+                // A record OSV did not answer for is unknown, not "not affected". Counting the
+                // failure and returning `Ok` reported such a scan as complete, and the partial
+                // database was cached for the full TTL, so later scans of the same lock kept
+                // missing the record after OSV recovered. The source fails on the first record
+                // that is out of retries; nothing is cached.
                 Err(e) => {
-                    failed_fetches += 1;
-                    // Categorize error types to provide better user feedback
-                    let error_str = e.to_string();
-                    if error_str.contains("timeout") || error_str.contains("connect") {
-                        warn!("Network error fetching vulnerability {}: {}", vuln_id, e);
-                    } else if error_str.contains("decode") || error_str.contains("json") {
-                        debug!("Data parsing issue for vulnerability {} (likely upstream data quality issue): {}", vuln_id, e);
-                    } else {
-                        debug!("Failed to fetch vulnerability {}: {}", vuln_id, e);
+                    if let Some(ref bar) = details_pb {
+                        bar.abandon_with_message("OSV vulnerability details failed");
                     }
+                    return Err(e);
                 }
             }
 
@@ -1321,8 +1326,66 @@ mod tests {
         assert!(cvss_score.is_none());
     }
 
+    fn map_json_severity(advisory: serde_json::Value) -> (Severity, Option<f32>, Option<u8>) {
+        OsvSource::map_osv_severity(&serde_json::from_value(advisory).unwrap())
+    }
+
     #[test]
-    fn test_severity_unknown_when_database_specific_only() {
+    fn test_github_level_stands_in_for_missing_cvss() {
+        for (level, expected) in [
+            ("LOW", Severity::Low),
+            ("MODERATE", Severity::Medium),
+            ("HIGH", Severity::High),
+            ("CRITICAL", Severity::Critical),
+            ("SEVERE", Severity::Unknown),
+            ("", Severity::Unknown),
+        ] {
+            let mapped = map_json_severity(serde_json::json!({
+                "id": "GHSA-955r-262c-33jc",
+                "database_specific": {"cwe_ids": ["CWE-506"], "severity": level}
+            }));
+            assert_eq!(mapped, (expected, None, None), "level {level:?}");
+        }
+    }
+
+    // The level is read from its own field only. A substring search over the whole object
+    // once graded records by whatever word came first in it.
+    #[test]
+    fn test_github_level_ignores_other_shapes() {
+        for database_specific in [
+            serde_json::json!({"severity": null}),
+            serde_json::json!({"severity": 9.8}),
+            serde_json::json!({"severity": ["HIGH"]}),
+            serde_json::json!({"note": "HIGH"}),
+            serde_json::json!("HIGH"),
+        ] {
+            let mapped = map_json_severity(serde_json::json!({
+                "id": "GHSA-955r-262c-33jc",
+                "database_specific": database_specific
+            }));
+            assert_eq!(mapped, (Severity::Unknown, None, None));
+        }
+    }
+
+    #[test]
+    fn test_cvss_wins_over_github_level() {
+        let with_score = |score: &str| {
+            map_json_severity(serde_json::json!({
+                "id": "GHSA-955r-262c-33jc",
+                "severity": [{"type": "CVSS_V3", "score": score}],
+                "database_specific": {"severity": "CRITICAL"}
+            }))
+        };
+        assert_eq!(with_score("5.0"), (Severity::Medium, Some(5.0), Some(3)));
+        assert_eq!(
+            with_score("CVSS:3.1/garbage"),
+            (Severity::Critical, None, None),
+            "a vector that does not parse is no score at all"
+        );
+    }
+
+    #[test]
+    fn test_level_in_database_specific_is_read_from_ghsa_only() {
         let advisory = OsvAdvisory {
             id: "TEST-006".to_string(),
             summary: Some("Test".to_string()),
@@ -1604,6 +1667,134 @@ mod tests {
         assert!(ranges[0].contains(&Version::from_str("1.5.0").unwrap()));
         // Version above upper bound should not
         assert!(!ranges[0].contains(&Version::from_str("1.5.1").unwrap()));
+    }
+
+    #[test]
+    fn test_every_introduced_fixed_pair_is_kept() {
+        // PYSEC-2026-2412 (cinder): one min/max pair for the whole range kept only
+        // `>=8.0.0,<9.0.0`.
+        let event = |introduced: Option<&str>, fixed: Option<&str>| OsvEvent {
+            introduced: introduced.map(str::to_string),
+            fixed: fixed.map(str::to_string),
+            last_affected: None,
+            limit: None,
+        };
+        let affected = OsvAffected {
+            package: OsvPackage {
+                ecosystem: "PyPI".to_string(),
+                name: "cinder".to_string(),
+                purl: None,
+            },
+            ranges: vec![OsvRange {
+                range_type: "ECOSYSTEM".to_string(),
+                repo: None,
+                events: vec![
+                    event(Some("0"), None),
+                    event(None, Some("7.0.2")),
+                    event(Some("8.0.0"), None),
+                    event(None, Some("9.0.0")),
+                ],
+                database_specific: None,
+            }],
+            versions: None,
+            database_specific: None,
+            ecosystem_specific: None,
+        };
+
+        let ranges = OsvSource::extract_osv_ranges(&affected);
+        let affected_by = |version: &str| {
+            let version = Version::from_str(version).unwrap();
+            ranges.iter().any(|range| range.contains(&version))
+        };
+        assert_eq!(ranges.len(), 2);
+        assert!(affected_by("7.0.1"));
+        assert!(!affected_by("7.0.2"));
+        assert!(affected_by("8.5.0"));
+        assert!(!affected_by("9.0.0"));
+    }
+
+    #[test]
+    fn test_non_pep440_last_affected_still_bounds_the_range() {
+        // Issue #180: `last_affected: 2.10.0-NA` must not leave the range open-ended.
+        let affected = OsvAffected {
+            package: OsvPackage {
+                ecosystem: "PyPI".to_string(),
+                name: "apache-airflow".to_string(),
+                purl: None,
+            },
+            ranges: vec![OsvRange {
+                range_type: "ECOSYSTEM".to_string(),
+                repo: None,
+                events: vec![
+                    OsvEvent {
+                        introduced: Some("0".to_string()),
+                        fixed: None,
+                        last_affected: None,
+                        limit: None,
+                    },
+                    OsvEvent {
+                        introduced: None,
+                        fixed: None,
+                        last_affected: Some("2.10.0-NA".to_string()),
+                        limit: None,
+                    },
+                ],
+                database_specific: None,
+            }],
+            versions: None,
+            database_specific: None,
+            ecosystem_specific: None,
+        };
+
+        let ranges = OsvSource::extract_osv_ranges(&affected);
+        assert_eq!(ranges.len(), 1);
+        assert!(ranges[0].contains(&Version::from_str("2.10.0").unwrap()));
+        assert!(!ranges[0].contains(&Version::from_str("2.10.1").unwrap()));
+        assert!(!ranges[0].contains(&Version::from_str("3.4.0").unwrap()));
+    }
+
+    #[test]
+    fn test_git_commit_hash_is_not_a_fixed_version() {
+        // GIT ranges carry commit hashes. One that starts with digits must not become
+        // a fix suggestion ("upgrade to 29943546343").
+        let range = |range_type: &str, fixed: &str| OsvRange {
+            range_type: range_type.to_string(),
+            repo: None,
+            events: vec![
+                OsvEvent {
+                    introduced: Some("0".to_string()),
+                    fixed: None,
+                    last_affected: None,
+                    limit: None,
+                },
+                OsvEvent {
+                    introduced: None,
+                    fixed: Some(fixed.to_string()),
+                    last_affected: None,
+                    limit: None,
+                },
+            ],
+            database_specific: None,
+        };
+        let affected = OsvAffected {
+            package: OsvPackage {
+                ecosystem: "PyPI".to_string(),
+                name: "example".to_string(),
+                purl: None,
+            },
+            ranges: vec![
+                range("GIT", "29943546343c92334e8518695a11fc0e2ceea68b"),
+                range("ECOSYSTEM", "1.2.3"),
+            ],
+            versions: None,
+            database_specific: None,
+            ecosystem_specific: None,
+        };
+
+        assert_eq!(
+            OsvSource::extract_fixed_versions(&affected),
+            vec![Version::from_str("1.2.3").unwrap()]
+        );
     }
 
     #[test]

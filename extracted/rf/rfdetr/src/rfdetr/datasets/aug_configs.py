@@ -5,8 +5,11 @@
 # ------------------------------------------------------------------------
 """Optional Albumentations augmentation presets for RF-DETR training.
 
-RF-DETR's default training augmentation path is torchvision-native and does not require Albumentations. Importing and
-passing the presets in this module as ``aug_config`` uses the optional Albumentations integration; install it with
+The default ``augmentation_backend="cpu"`` prefers Albumentations, then Kornia when it is installed and CUDA is
+available, then torchvision. When Albumentations is selected, ``aug_config=None`` uses the default ``AUG_CONFIG``.
+Set ``augmentation_backend="torchvision"`` to pin the default pipeline for ``aug_config=None`` or ``{}``.
+An empty ``aug_config`` disables configured transforms and default flips while keeping the training resize.
+A non-empty config on the CPU path uses Albumentations. Install the optional backends with
 ``pip install 'rfdetr[augment]'``.
 
 Import a preset and pass it as ``aug_config`` to your training call:
@@ -14,9 +17,13 @@ Import a preset and pass it as ``aug_config`` to your training call:
 ```python
 from rfdetr.datasets.aug_configs import AUG_CONSERVATIVE, AUG_AGGRESSIVE, AUG_AERIAL, AUG_INDUSTRIAL
 
-model.train(dataset_dir="...", aug_config=AUG_CONSERVATIVE) model.train(dataset_dir="...", aug_config=AUG_AGGRESSIVE)
+model.train(dataset_dir="...", aug_config=AUG_CONSERVATIVE)
 
-# Disable all augmentations
+# Or the aggressive preset
+model.train(dataset_dir="...", aug_config=AUG_AGGRESSIVE)
+
+# Disable flips and Albumentations transforms. Multi-scale training and random cropping remain enabled by default.
+# Pass multi_scale=False and scale_jitter=False for one fixed resize.
 model.train(dataset_dir="...", aug_config={})
 
 # Fully custom
@@ -81,7 +88,7 @@ or torchvision defaults. Install it with ``pip install 'rfdetr[augment]'``.
 | ``VerticalFlip`` | ``K.RandomVerticalFlip`` | Direct |
 | ``Rotate`` | ``K.RandomRotation`` | ``limit`` may be scalar or tuple |
 | ``Affine`` | ``K.RandomAffine`` / pixel translation | Pixel shifts or fractional translation; see below |
-| ``ColorJitter`` | ``K.ColorJiggle`` | Same multiplicative semantics |
+| ``ColorJitter`` | ``K.ColorJitter`` | Same torchvision formulas as Albumentations |
 | ``ToGray`` | ``K.RandomGrayscale`` | Grayscale, 3 channels; only ``p`` honored, method/num_output_channels ignored |
 | ``RandomBrightnessContrast`` | ``K.ColorJiggle`` | ``brightness_limit`` / ``contrast_limit`` direct |
 | ``GaussianBlur`` | ``K.RandomGaussianBlur`` | ``blur_limit`` rounded up to odd; ``sigma`` mirrors Albumentations |

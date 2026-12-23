@@ -20,6 +20,7 @@ class StatusField(StrEnum):
     PENDING_BYTES = "pending_bytes"
     FAILED = "failed"
     OLDEST_PENDING = "oldest_pending"
+    OLDEST_AWAITED = "oldest_awaited"
     PAUSED = "paused"
     AUTH_BLOCKED_SINCE = "auth_blocked_since"
     REFUSED_FINGERPRINTS = "refused_fingerprints"
@@ -55,8 +56,11 @@ class WrittenStatus(TypedDict, total=False):
     pending_bytes: int
     #: Dead letters in `failed/`.
     failed: int
-    #: The oldest queued write's `enqueued_at`.
+    #: The oldest queued write's `enqueued_at`. What alerts reads this one.
     oldest_pending: str | None
+    #: The same without after-finish log copies (`is_after_finish`), for what tells a person or an agent the queue is
+    #: stalled. Written only when it differs: read it with `get_oldest_awaited`.
+    oldest_awaited: str | None
     paused: bool
     #: A release stamping no credential: the queue-wide 401/403 stamp.
     auth_blocked_since: str | None
@@ -96,3 +100,8 @@ class QueueStatus(WrittenStatus, total=False):
     delivery_pending_bytes: int
     delivery_paused: bool
     delivery_last_error: str | None
+
+
+def get_oldest_awaited(status: WrittenStatus) -> str | None:
+    """`oldest_awaited`, or `oldest_pending` for a file without it: no copy is queued, or an older release wrote it."""
+    return status.get(StatusField.OLDEST_AWAITED, status.get(StatusField.OLDEST_PENDING))

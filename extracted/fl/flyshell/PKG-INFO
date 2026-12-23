@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: flyshell
-Version: 1.9.0
+Version: 1.9.1
 Summary: An extensible, decoupled Python CLI architecture with C-extensions and plugin support.
 License-Expression: MIT
 Requires-Python: >=3.11

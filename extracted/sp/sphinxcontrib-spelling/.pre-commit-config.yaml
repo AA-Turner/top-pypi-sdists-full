@@ -1,0 +1,34 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff check
+        entry: uv run --extra test ruff check
+        language: system
+        types: [python]
+        files: ^(sphinxcontrib|integration_tests|tests)/
+      - id: ruff-format
+        name: Ruff format
+        entry: uv run --extra test ruff format --check
+        language: system
+        types: [python]
+        files: ^(sphinxcontrib|integration_tests|tests)/
+      - id: unit-tests
+        name: Run unit tests
+        entry: uv run --extra test python -m pytest --cov=sphinxcontrib.spelling --cov-report term-missing --log-level DEBUG tests
+        language: system
+        types: [python]
+        files: ^(sphinxcontrib|integration_tests|tests)/
+        pass_filenames: false
+      - id: docs-spelling
+        name: Check documentation spelling
+        entry: uv run --extra docs sphinx-build -W -j auto -b spelling -d docs/build/doctrees docs/source docs/build/spelling
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: history-update
+        name: Check release history update
+        entry: bash tools/history-update.sh
+        language: system
+        pass_filenames: false
+        always_run: true

@@ -6,6 +6,8 @@ use crate::loader::_helpers::resolve::found_sources;
 use crate::loader::models::FoundSources;
 use crate::memory_budget::main::memory_problem::memory_problem;
 use crate::project::models::{FilesFormat, OutputEncoding};
+use crate::row_batches::models::Unnest;
+use crate::schema_plan::models::TableAction;
 use arrow_array::RecordBatch;
 use arrow_schema::{DataType, Schema};
 
@@ -13,6 +15,7 @@ use crate::adapters::contract::models::{TableName, WriteMode, WriteStatementsReq
 use crate::adapters::contract::types::SqlAdapter;
 use crate::adapters::dispatch::main::dialect::files_destination::files_destination;
 use crate::adapters::dispatch::main::dialect::sql_adapter::sql_adapter;
+use crate::adapters::dispatch::main::session::execute_ddl::execute_ddl;
 use crate::adapters::dispatch::main::session::single_text::single_text;
 use crate::adapters::dispatch::main::session::table_names::table_names;
 use crate::adapters::dispatch::models::Destination;
@@ -36,7 +39,7 @@ use crate::loader::_helpers::python::field_type;
 use crate::loader::_helpers::resolve::source_spelled_table;
 use crate::loader::_helpers::resolve::{NameRule, ResolvedTarget};
 use crate::loader::_helpers::sources::{column_fix, sheet_rule};
-use crate::loader::_helpers::table_plan::source_cursor;
+use crate::loader::_helpers::table_plan::{change_lines, schema_statements, source_cursor};
 use crate::loader::constants::{EMPTY_SESSION_READ_PROBLEM, EMPTY_SESSION_WINDOW_PROBLEM};
 use crate::loader::constants::{
     ODBC_SOURCE, PRIMARY_KEY, PRIMARY_KEY_PLACEHOLDER, PYTHON_MISSING_COLUMN, SNOWFLAKE_SOURCE,
@@ -63,7 +66,7 @@ use crate::row_batches::constants::FLATTEN_SEPARATOR;
 use crate::row_batches::main::merge_schema::merge_schema;
 use crate::row_deletes::main::deletes_spec::deletes_spec;
 use crate::schema_plan::main::missing_columns_warnings::missing_columns_warnings;
-use crate::schema_plan::models::{ColumnOrigin, DesiredColumn, LiveColumn};
+use crate::schema_plan::models::{ColumnOrigin, DesiredColumn, LiveColumn, SchemaRules};
 use crate::sheets_source::models::SheetRead;
 use crate::similar_names::main::close_name::close_name;
 use crate::similar_names::main::nearest_name::nearest_name;
@@ -456,6 +459,7 @@ pub(crate) fn build_spec(
         #[cfg(not(feature = "container-tests"))]
         test_loader_route: false,
         source_end: None,
+        source_newest: None,
         pinned: columns
             .pinned
             .iter()
@@ -1201,7 +1205,7 @@ pub(crate) fn integer_cursor(spec: &TableSpec) -> Option<Vec<String>> {
             .find(|column| column.name == name)?;
         if !matches!(
             column.column_type,
-            Ok(ColumnType::Int | ColumnType::SmallInt)
+            Ok(ColumnType::Int | ColumnType::Int32 | ColumnType::SmallInt)
         ) {
             return None;
         }
@@ -1377,6 +1381,30 @@ fn missing_declared(spec: &TableSpec, merged: &Schema) -> Vec<String> {
         }
     }
     missing
+}
+
+/// The schema rules `spec`'s table plans under, with `options`' `--allow-type-change-rebuild`.
+pub(crate) fn schema_rules(spec: &TableSpec, options: &PlanOptions) -> SchemaRules {
+    SchemaRules {
+        warehouse: spec.warehouse,
+        contract: spec.contract,
+        on_schema_change: spec.on_schema_change,
+        auto_widen: spec.auto_widen,
+        infer_types: spec.infer_types,
+        type_change_rebuild: spec.type_change_rebuild,
+        rebuild_allowed: options.rebuild_allowed,
+        compat: spec.compat,
+        cdc: spec.cdc.is_some(),
+        keep_existing: spec.keep_existing_tables,
+        native_pins: reads_native_pins(spec),
+    }
+}
+
+/// Whether [`read_columns`](crate::loader::_helpers::table_plan::read_columns) reads a column as a `native("...")` pin: tables read by name (files, Python and sheets) take any pin, while a warehouse or Postgres source reads only portable types.
+fn reads_native_pins(spec: &TableSpec) -> bool {
+    spec.files.is_some()
+        || spec.python.is_some()
+        || (spec.warehouse_source.is_none() && spec.sheet.is_some())
 }
 
 /// The read columns of a files source: the file's types, or the pinned ones (converted while reading); a parsed column reads as text, for `parse` to convert.
@@ -1600,6 +1628,64 @@ pub(crate) async fn refuse_if_rows(
     }
 }
 
+/// Whether `table` is a table planned from its data (a Python table, or one of its child tables) that its load creates in a SQL destination, and whose rows load through a staging table anyway: a merge, a `delete_insert`, or an append that stages (logged state, checks, child tables, or a merge parent's child table). It is created at its first commit rather than its first batch, so the columns its later batches bring come before the `_sqlload_*` metadata. Other appends (including ones a warehouse writer stages internally) and `replace` (`--reload`) builds keep creating it at the first batch.
+pub(crate) fn created_at_commit(table: &TablePlan) -> bool {
+    let spec = &table.spec;
+    let stages = match table.mode {
+        WriteMode::Merge { .. } | WriteMode::DeleteInsert { .. } => true,
+        WriteMode::Append => {
+            table.logged.is_some()
+                || spec.checks.is_some()
+                || spec.unnest != Unnest::None
+                || spec.root_rows
+        }
+        _ => false,
+    };
+    stages
+        && table.schema.action == TableAction::Create
+        && spec.python.is_some()
+        && table.output.is_none()
+}
+
+/// Whether `table`'s schema changes wait for its first commit: a `session` table whose write removes rows its read doesn't drive, on a table that exists and doesn't set `allow_empty`, so an empty read that [`refuse_empty_session_read`] stops leaves the table as it was, its columns too. Rows written straight into the table need the columns first, so the publisher applies them on opening then.
+pub(crate) fn altered_at_commit(table: &TablePlan) -> bool {
+    let removes = matches!(
+        table.mode,
+        WriteMode::Replace
+            | WriteMode::Recreate
+            | WriteMode::MarkMissing(_)
+            | WriteMode::DeleteInsert {
+                cursor_column: Some(_),
+                ..
+            }
+    );
+    removes
+        && table.exists
+        && table.spec.session_source()
+        && !table.spec.allow_empty
+        && table.output.is_none()
+        && matches!(table.schema.action, TableAction::Alter(_))
+}
+
+/// Apply `table`'s planned schema changes, [held for its first commit](altered_at_commit), to the `build` table its `replace` fills instead of the live table, which the swap replaces whole, so a refused read leaves the live table as it was: only when the build table started as a copy of the live table (`copied`), as one created from the planned columns has them already; returns its `altered ...` lines either way.
+pub(crate) async fn alter_build(
+    destination: &Destination,
+    (table, copied): (&TablePlan, bool),
+    build: &TableName,
+) -> Result<Vec<String>, LoaderError> {
+    let on_build = TablePlan {
+        spec: TableSpec {
+            destination: build.clone(),
+            ..table.spec.clone()
+        },
+        ..table.clone()
+    };
+    if let Some(statements) = schema_statements(&on_build).filter(|_| copied) {
+        execute_ddl(destination, statements).await?;
+    }
+    Ok(change_lines(table))
+}
+
 /// Fail a `session` table's commit that read no rows (the rows its publisher was given since `before`, 0 for the whole read, whether staged or written to files) when its write removes rows the read doesn't drive (`replace`, `--reload`, a cursor `delete_insert`'s range, or `range`, one of its `batch_size` windows, `--sync-deletes`) and the destination holds rows it would remove, unless it sets `allow_empty`: an empty result must not wipe a table by accident, while an empty window over a quiet stretch deletes nothing and loads. The read's own rows decide, so its query never runs again to count them; the destination is probed with the condition the commit deletes by (`render_replaced_rows`) just before the commit, so a row another writer adds to the range in between is deleted unchecked. An empty incremental read, or a keyed one, writes nothing and loads as usual.
 pub(crate) async fn refuse_empty_session_read(
     reader: &SourceReader,
@@ -1755,6 +1841,11 @@ pub(crate) fn existing_table(
     }
 }
 
+/// Whether the existing table `name` is the one a load spelled `spelled` takes: the same name ignoring ASCII case, stored as `adapter` stores it unquoted.
+pub(crate) fn spelled_match(adapter: &dyn SqlAdapter, spelled: &str, name: &str) -> bool {
+    name.eq_ignore_ascii_case(spelled) && adapter.stored_table_name(name) == name
+}
+
 /// The table `landing` loads into when its destination schema already has it (`listed`) under another name than `naming` gives, `None` to load under that name: one another tool created, `BATCH2F_TOTALS`, keeps its rows coming rather than a new `batch2_f_totals` taking them, as the source spells it ignoring case. The exact name wins over others matching only ignoring case; with several of those and no exact one, the problem naming them. A table another of the source's tables loads into is that one's own, and a table two of them spell alike is neither's: the problem saying so. A name the warehouse would store otherwise when written is never a candidate.
 pub(crate) fn existing_name(
     source: (&str, &SourceConfig),
@@ -1776,9 +1867,8 @@ pub(crate) fn existing_name(
     let candidates: Vec<&String> = schema
         .tables
         .iter()
-        .filter(|name| name.eq_ignore_ascii_case(&spelled))
+        .filter(|name| spelled_match(adapter, &spelled, name))
         .filter(|name| !claimed(schema, name))
-        .filter(|name| adapter.stored_table_name(name) == **name)
         .collect();
     let (shared, matched): (Vec<&String>, Vec<&String>) = candidates
         .into_iter()

@@ -14,6 +14,8 @@ Usage::
     from types_boto3_connect.paginator import (
         GetMetricDataPaginator,
         ListAgentStatusesPaginator,
+        ListAnalyticsDashboardsPaginator,
+        ListAnalyticsWidgetsPaginator,
         ListApprovedOriginsPaginator,
         ListAttachedFilesConfigurationsPaginator,
         ListAuthenticationProfilesPaginator,
@@ -78,6 +80,8 @@ Usage::
         ListWorkspacePagesPaginator,
         ListWorkspacesPaginator,
         SearchAgentStatusesPaginator,
+        SearchAnalyticsDashboardsPaginator,
+        SearchAnalyticsWidgetsPaginator,
         SearchAvailablePhoneNumbersPaginator,
         SearchContactFlowModulesPaginator,
         SearchContactFlowsPaginator,
@@ -108,6 +112,8 @@ Usage::
 
     get_metric_data_paginator: GetMetricDataPaginator = client.get_paginator("get_metric_data")
     list_agent_statuses_paginator: ListAgentStatusesPaginator = client.get_paginator("list_agent_statuses")
+    list_analytics_dashboards_paginator: ListAnalyticsDashboardsPaginator = client.get_paginator("list_analytics_dashboards")
+    list_analytics_widgets_paginator: ListAnalyticsWidgetsPaginator = client.get_paginator("list_analytics_widgets")
     list_approved_origins_paginator: ListApprovedOriginsPaginator = client.get_paginator("list_approved_origins")
     list_attached_files_configurations_paginator: ListAttachedFilesConfigurationsPaginator = client.get_paginator("list_attached_files_configurations")
     list_authentication_profiles_paginator: ListAuthenticationProfilesPaginator = client.get_paginator("list_authentication_profiles")
@@ -172,6 +178,8 @@ Usage::
     list_workspace_pages_paginator: ListWorkspacePagesPaginator = client.get_paginator("list_workspace_pages")
     list_workspaces_paginator: ListWorkspacesPaginator = client.get_paginator("list_workspaces")
     search_agent_statuses_paginator: SearchAgentStatusesPaginator = client.get_paginator("search_agent_statuses")
+    search_analytics_dashboards_paginator: SearchAnalyticsDashboardsPaginator = client.get_paginator("search_analytics_dashboards")
+    search_analytics_widgets_paginator: SearchAnalyticsWidgetsPaginator = client.get_paginator("search_analytics_widgets")
     search_available_phone_numbers_paginator: SearchAvailablePhoneNumbersPaginator = client.get_paginator("search_available_phone_numbers")
     search_contact_flow_modules_paginator: SearchContactFlowModulesPaginator = client.get_paginator("search_contact_flow_modules")
     search_contact_flows_paginator: SearchContactFlowsPaginator = client.get_paginator("search_contact_flows")
@@ -210,6 +218,10 @@ from .type_defs import (
     GetMetricDataResponseTypeDef,
     ListAgentStatusRequestPaginateTypeDef,
     ListAgentStatusResponseTypeDef,
+    ListAnalyticsDashboardsRequestPaginateTypeDef,
+    ListAnalyticsDashboardsResponseTypeDef,
+    ListAnalyticsWidgetsRequestPaginateTypeDef,
+    ListAnalyticsWidgetsResponseTypeDef,
     ListApprovedOriginsRequestPaginateTypeDef,
     ListApprovedOriginsResponseTypeDef,
     ListAttachedFilesConfigurationsRequestPaginateTypeDef,
@@ -338,6 +350,10 @@ from .type_defs import (
     ListWorkspacesResponseTypeDef,
     SearchAgentStatusesRequestPaginateTypeDef,
     SearchAgentStatusesResponseTypeDef,
+    SearchAnalyticsDashboardsRequestPaginateTypeDef,
+    SearchAnalyticsDashboardsResponsePaginatorTypeDef,
+    SearchAnalyticsWidgetsRequestPaginateTypeDef,
+    SearchAnalyticsWidgetsResponsePaginatorTypeDef,
     SearchAvailablePhoneNumbersRequestPaginateTypeDef,
     SearchAvailablePhoneNumbersResponseTypeDef,
     SearchContactFlowModulesRequestPaginateTypeDef,
@@ -394,6 +410,8 @@ else:
 __all__ = (
     "GetMetricDataPaginator",
     "ListAgentStatusesPaginator",
+    "ListAnalyticsDashboardsPaginator",
+    "ListAnalyticsWidgetsPaginator",
     "ListApprovedOriginsPaginator",
     "ListAttachedFilesConfigurationsPaginator",
     "ListAuthenticationProfilesPaginator",
@@ -458,6 +476,8 @@ __all__ = (
     "ListWorkspacePagesPaginator",
     "ListWorkspacesPaginator",
     "SearchAgentStatusesPaginator",
+    "SearchAnalyticsDashboardsPaginator",
+    "SearchAnalyticsWidgetsPaginator",
     "SearchAvailablePhoneNumbersPaginator",
     "SearchContactFlowModulesPaginator",
     "SearchContactFlowsPaginator",
@@ -517,6 +537,42 @@ class ListAgentStatusesPaginator(_ListAgentStatusesPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/paginator/ListAgentStatuses.html#Connect.Paginator.ListAgentStatuses.paginate)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_connect/paginators/#listagentstatusespaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListAnalyticsDashboardsPaginatorBase = Paginator[ListAnalyticsDashboardsResponseTypeDef]
+else:
+    _ListAnalyticsDashboardsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListAnalyticsDashboardsPaginator(_ListAnalyticsDashboardsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/paginator/ListAnalyticsDashboards.html#Connect.Paginator.ListAnalyticsDashboards)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_connect/paginators/#listanalyticsdashboardspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListAnalyticsDashboardsRequestPaginateTypeDef]
+    ) -> PageIterator[ListAnalyticsDashboardsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/paginator/ListAnalyticsDashboards.html#Connect.Paginator.ListAnalyticsDashboards.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_connect/paginators/#listanalyticsdashboardspaginator)
+        """
+
+if TYPE_CHECKING:
+    _ListAnalyticsWidgetsPaginatorBase = Paginator[ListAnalyticsWidgetsResponseTypeDef]
+else:
+    _ListAnalyticsWidgetsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class ListAnalyticsWidgetsPaginator(_ListAnalyticsWidgetsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/paginator/ListAnalyticsWidgets.html#Connect.Paginator.ListAnalyticsWidgets)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_connect/paginators/#listanalyticswidgetspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[ListAnalyticsWidgetsRequestPaginateTypeDef]
+    ) -> PageIterator[ListAnalyticsWidgetsResponseTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/paginator/ListAnalyticsWidgets.html#Connect.Paginator.ListAnalyticsWidgets.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_connect/paginators/#listanalyticswidgetspaginator)
         """
 
 if TYPE_CHECKING:
@@ -1697,6 +1753,44 @@ class SearchAgentStatusesPaginator(_SearchAgentStatusesPaginatorBase):
         """
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/paginator/SearchAgentStatuses.html#Connect.Paginator.SearchAgentStatuses.paginate)
         [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_connect/paginators/#searchagentstatusespaginator)
+        """
+
+if TYPE_CHECKING:
+    _SearchAnalyticsDashboardsPaginatorBase = Paginator[
+        SearchAnalyticsDashboardsResponsePaginatorTypeDef
+    ]
+else:
+    _SearchAnalyticsDashboardsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class SearchAnalyticsDashboardsPaginator(_SearchAnalyticsDashboardsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/paginator/SearchAnalyticsDashboards.html#Connect.Paginator.SearchAnalyticsDashboards)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_connect/paginators/#searchanalyticsdashboardspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[SearchAnalyticsDashboardsRequestPaginateTypeDef]
+    ) -> PageIterator[SearchAnalyticsDashboardsResponsePaginatorTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/paginator/SearchAnalyticsDashboards.html#Connect.Paginator.SearchAnalyticsDashboards.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_connect/paginators/#searchanalyticsdashboardspaginator)
+        """
+
+if TYPE_CHECKING:
+    _SearchAnalyticsWidgetsPaginatorBase = Paginator[SearchAnalyticsWidgetsResponsePaginatorTypeDef]
+else:
+    _SearchAnalyticsWidgetsPaginatorBase = Paginator  # type: ignore[assignment]
+
+class SearchAnalyticsWidgetsPaginator(_SearchAnalyticsWidgetsPaginatorBase):
+    """
+    [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/paginator/SearchAnalyticsWidgets.html#Connect.Paginator.SearchAnalyticsWidgets)
+    [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_connect/paginators/#searchanalyticswidgetspaginator)
+    """
+    def paginate(  # type: ignore[override]
+        self, **kwargs: Unpack[SearchAnalyticsWidgetsRequestPaginateTypeDef]
+    ) -> PageIterator[SearchAnalyticsWidgetsResponsePaginatorTypeDef]:
+        """
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/paginator/SearchAnalyticsWidgets.html#Connect.Paginator.SearchAnalyticsWidgets.paginate)
+        [Show types-boto3-full documentation](https://youtype.github.io/types_boto3_docs/types_boto3_connect/paginators/#searchanalyticswidgetspaginator)
         """
 
 if TYPE_CHECKING:

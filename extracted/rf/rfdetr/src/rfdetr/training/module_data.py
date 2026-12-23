@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from copy import copy
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -20,8 +22,9 @@ from torch.utils.data import DataLoader
 from rfdetr._namespace import _namespace_from_configs
 from rfdetr.config import AugmentationBackend, ModelConfig, MultiScale, TrainConfig
 from rfdetr.datasets import build_dataset
-from rfdetr.datasets._aug_utils import cycle_channel_stats
+from rfdetr.datasets._aug_utils import IMAGENET_MEAN, IMAGENET_STD, cycle_channel_stats
 from rfdetr.datasets.aug_configs import AUG_CONFIG
+from rfdetr.datasets.transforms import Normalize
 from rfdetr.datasets.webdataset.index import WebDatasetSplitUnavailableError
 from rfdetr.datasets.webdataset.load import WebDatasetDetection, build_webdataset_loader
 from rfdetr.datasets.yolo import YoloSplitUnavailableError
@@ -31,6 +34,38 @@ from rfdetr.utilities.logger import get_logger
 from rfdetr.utilities.tensors import PackedTargets, make_collate_fn
 
 logger = get_logger()
+
+
+_Collate = Callable[[list[tuple[Any, ...]]], tuple[Any, ...]]
+
+
+def _collate_transfer_images(
+    batch: list[tuple[Any, ...]], *, collate: _Collate, gpu_postprocess: bool
+) -> tuple[Any, ...]:
+    """Collate bytes directly, promoting mixed batches to the existing float representation.
+
+    A CPU augmentation can emit floats for just some samples. The collator allocates from the first image's dtype, so
+    both orders must be converted before stacking. Target coordinates have already been transformed per image.
+
+    Args:
+        batch: Images and annotations for a training batch.
+        collate: Collator with the configured padding and target packing policy.
+        gpu_postprocess: Keep pixels in unit range for batch-side augmentation.
+
+    Returns:
+        The collated images and annotations.
+    """
+    if any(sample[0].dtype != batch[0][0].dtype for sample in batch[1:]):
+        normalize = Normalize()
+        prepared = []
+        for image, *annotations in batch:
+            if image.dtype == torch.uint8:
+                image = image.float().mul_(1.0 / 255)
+                if not gpu_postprocess:
+                    image, _ = normalize(image)
+            prepared.append((image, *annotations))
+        batch = prepared
+    return collate(batch)
 
 
 def _extra_names_above_a_class(names: list[str], dataset_names: list[str]) -> list[str]:
@@ -345,6 +380,7 @@ class RFDETRDataModule(LightningDataModule):
         # GPU augmentation pipeline (Kornia); built lazily in setup("fit").
         self._kornia_pipeline: Any | None = None
         self._kornia_normalize: Any | None = None
+        self._uint8_affine: tuple[torch.Tensor, torch.Tensor] | None = None
         # Resolved backend for the pending/most recent _setup_kornia_pipeline() call; set by
         # setup("fit") just before that call so _setup_kornia_pipeline can stay a zero-arg method.
         self._resolved_augmentation_backend: AugmentationBackend | None = None
@@ -421,7 +457,7 @@ class RFDETRDataModule(LightningDataModule):
             if resolved == AugmentationBackend.ALBU and ns.aug_config is None:
                 ns.aug_config = AUG_CONFIG
             if self.train_config.pad_targets_to is not None and is_gpu_postprocess(resolved):
-                # The Kornia GPU pipeline's own collate_boxes/unpack_boxes (kornia_transforms.py)
+                # The Kornia GPU pipeline's own collate_boxes/unpack_boxes (_kornia_targets.py)
                 # rebuild their own real/filler mask from each image's box count -- they don't know
                 # about pad_targets_to's "valid" key, so they treat every padded filler row as real,
                 # then unpack_boxes strips the zero-area fillers back out and leaves the fixed row
@@ -437,8 +473,8 @@ class RFDETRDataModule(LightningDataModule):
                     # on_after_batch_transfer normalizes Kornia-augmented boxes and keypoints by the padded batch
                     # canvas, not by each image's own size. Aspect-ratio resize (square_resize_div_64=False) and
                     # per-sample random resize both collate images of different sizes into that canvas, so every
-                    # smaller image would get its targets shrunk toward the origin, and collate_masks cannot stack the
-                    # masks of such a batch. Reject the combination instead of training on wrong targets.
+                    # smaller image would get its targets shrunk toward the origin. Reject the combination instead of
+                    # training on wrong targets.
                     raise ValueError(
                         f"augmentation_backend='{resolved.value}' does not support training with padded batches "
                         f"(square_resize_div_64={self.train_config.square_resize_div_64}, "
@@ -469,7 +505,7 @@ class RFDETRDataModule(LightningDataModule):
             if self._dataset_val is None:
                 self._dataset_val = build_dataset("val", ns, resolution)
 
-    def _build_test_dataset(self, ns: Any, resolution: int) -> torch.utils.data.Dataset[Any]:
+    def _build_test_dataset(self, ns: Any, resolution: int | tuple[int, int]) -> torch.utils.data.Dataset[Any]:
         """Build the dataset backing ``setup("test")``, preferring a real test split.
 
         ``roboflow`` and ``yolo`` datasets carry a labelled ``test`` split, so it is used directly.  A YOLO-format
@@ -490,7 +526,7 @@ class RFDETRDataModule(LightningDataModule):
 
         Args:
             ns: Merged model/train config namespace forwarded to :func:`build_dataset`.
-            resolution: Target square resolution in pixels.
+            resolution: Target resolution in pixels: a side length, or ``(height, width)``.
 
         Returns:
             The dataset to evaluate during the ``test`` stage.
@@ -695,19 +731,28 @@ class RFDETRDataModule(LightningDataModule):
             grad_accum_steps,
         )
 
+    def _training_collate(self, collate: _Collate) -> _Collate:
+        """Bind the resolved training backend to a picklable DataLoader collator.
+
+        Args:
+            collate: Collator with the configured padding and target packing policy.
+
+        Returns:
+            With ``TrainConfig.uint8_transfer``, a collator that brings a mixed uint8 and float batch to one float
+            representation before calling *collate*; otherwise *collate* itself.
+        """
+        if self.train_config.uint8_transfer:
+            return partial(_collate_transfer_images, collate=collate, gpu_postprocess=self._kornia_pipeline is not None)
+        return collate
+
     def _webdataset_loader(
         self, dataset: WebDatasetDetection, *, batch_size: int, fixed_epoch: bool
     ) -> DataLoader[Any]:
         """Return the streaming loader for a WebDataset-backed split.
 
-        A shard-streaming dataset carries its own shard-to-worker split, so it takes no sampler and no
-        :class:`GradAccumAlignedDataset` wrapper; the fixed-length epoch that ``fixed_epoch`` requests is what plays
-        the alignment role there — floored to a whole number of *accumulation windows* (``batch_size *
-        grad_accum_steps``) for training, so PTL never fires the optimizer on a partial one
-        (https://github.com/Lightning-AI/pytorch-lightning/issues/19987), the same guarantee
-        :class:`GradAccumAlignedDataset` gives the map-style path. Collation, ``pin_memory`` and the worker knobs
-        stay the ones configured for every other loader, so the batch reaching ``on_after_batch_transfer`` is
-        indistinguishable from a map-style one.
+        The stream partitions its own samples across ranks and workers, without a sampler or a
+        :class:`GradAccumAlignedDataset` wrapper. Training uses only full accumulation windows; evaluation
+        drains whole shards. Both use the same collation and worker settings as the map-style loaders.
 
         Args:
             dataset: The streaming dataset to wrap.
@@ -720,13 +765,13 @@ class RFDETRDataModule(LightningDataModule):
         """
         world_size: int = getattr(self.trainer, "world_size", 1) if self.trainer else 1
         rank: int = getattr(self.trainer, "global_rank", 0) if self.trainer else 0
-        return build_webdataset_loader(
+        loader = build_webdataset_loader(
             dataset,
             batch_size=batch_size,
             # fixed_epoch is only ever True for the training call (train_dataloader); eval loaders
             # (val/test/predict) must keep the real, unpadded targets -- see the comment on
             # self._collate_fn_train above.
-            collate_fn=self._collate_fn_train if fixed_epoch else self._collate_fn,
+            collate_fn=self._training_collate(self._collate_fn_train) if fixed_epoch else self._collate_fn,
             num_workers=self._num_workers,
             pin_memory=self._pin_memory,
             persistent_workers=self._persistent_workers,
@@ -737,6 +782,27 @@ class RFDETRDataModule(LightningDataModule):
             rank=rank,
             grad_accum_steps=self._effective_grad_accum_steps() if fixed_epoch else 1,
         )
+        if fixed_epoch:
+            # Reloaded workers start their counters at zero. Use the same epoch on every rank even when a
+            # callback builds a loader on one rank. Main-process and persistent workers still count iterations.
+            generator = loader.generator
+            assert generator is not None
+            generator.manual_seed((generator.initial_seed() + self._training_epoch()) % (2**64))
+        return loader
+
+    def _training_epoch(self) -> int:
+        """Return the epoch whose data Lightning is about to load."""
+        if self.trainer is None:
+            return 0
+        # The completed count can lag at startup after resume. Lightning uses processed for sampler epochs.
+        return cast(int, self.trainer.fit_loop.epoch_progress.current.processed)  # type: ignore[attr-defined]
+
+    def _train_dataloader_for_grid(self) -> DataLoader[Any]:
+        """Build a grid loader without advancing the live WebDataset stream."""
+        dataset = self._dataset_train
+        if isinstance(dataset, WebDatasetDetection):
+            return self._webdataset_loader(copy(dataset), batch_size=self._resolve_batch_size(), fixed_epoch=True)
+        return self.train_dataloader()
 
     def _effective_grad_accum_steps(self) -> int:
         """Return the accumulation count that owns optimizer stepping for this training route.
@@ -784,18 +850,14 @@ class RFDETRDataModule(LightningDataModule):
         if custom_batch_sampler is not None:
             self._check_custom_sampler_owns_ddp(custom_batch_sampler)
             self._warn_on_unaligned_batch_sampler(custom_batch_sampler)
-            # A resumed run starts its workers, which prefetch from the sampler, before
-            # RFDETRModelModule.on_train_epoch_start forwards the epoch, so the sampler needs it here already.
-            # ``current_epoch`` still names the last finished epoch at this point; the fit loop's processed count
-            # already names the epoch about to run.
+            # On resume, workers can prefetch before on_train_epoch_start forwards the epoch to the sampler.
             set_epoch = getattr(custom_batch_sampler, "set_epoch", None)
             if callable(set_epoch) and self.trainer is not None:
-                # Lightning annotates this tracker with the base class; the epoch tracker it builds has the count.
-                set_epoch(self.trainer.fit_loop.epoch_progress.current.processed)  # type: ignore[attr-defined]
+                set_epoch(self._training_epoch())
             return DataLoader(
                 dataset,
                 batch_sampler=custom_batch_sampler,
-                collate_fn=self._collate_fn_train,
+                collate_fn=self._training_collate(self._collate_fn_train),
                 num_workers=num_workers,
                 pin_memory=self._pin_memory,
                 persistent_workers=self._persistent_workers,
@@ -826,7 +888,7 @@ class RFDETRDataModule(LightningDataModule):
                 dataset,
                 batch_size=batch_size,
                 sampler=sampler,
-                collate_fn=self._collate_fn_train,
+                collate_fn=self._training_collate(self._collate_fn_train),
                 num_workers=num_workers,
                 pin_memory=self._pin_memory,
                 persistent_workers=self._persistent_workers,
@@ -860,7 +922,7 @@ class RFDETRDataModule(LightningDataModule):
             batch_size=batch_size,
             shuffle=True,
             drop_last=True,  # no-op after alignment, but keeps intent explicit
-            collate_fn=self._collate_fn_train,
+            collate_fn=self._training_collate(self._collate_fn_train),
             num_workers=num_workers,
             pin_memory=self._pin_memory,
             persistent_workers=self._persistent_workers,
@@ -1207,8 +1269,6 @@ class RFDETRDataModule(LightningDataModule):
             raise ImportError("Kornia augmentation requires kornia. Install with: pip install 'rfdetr[augment]'")
 
         from rfdetr.datasets.kornia_transforms import (
-            IMAGENET_MEAN,
-            IMAGENET_STD,
             build_kornia_pipeline,
             build_normalize,
             split_aug_config_for_gpu,
@@ -1406,7 +1466,10 @@ class RFDETRDataModule(LightningDataModule):
         """Move a ``(NestedTensor, targets)`` batch to *device*.
 
         PTL's default iterates tuple elements and calls ``.to(device)``; that works for plain tensors but
-        ``NestedTensor`` must be moved explicitly.
+        ``NestedTensor`` must be moved explicitly. With ``TrainConfig.uint8_transfer=True`` this hook also converts
+        uint8 images to float32, normalizes them and refills the padding with zeros (on the Kornia path it only scales
+        them to ``[0, 1]``, and :meth:`on_after_batch_transfer` normalizes), so a subclass that overrides it must call
+        ``super()``.
 
         Args:
             batch: Tuple of ``NestedTensor`` samples and targets that are either a collated ``PackedTargets`` object
@@ -1421,6 +1484,24 @@ class RFDETRDataModule(LightningDataModule):
         samples, targets = batch
         non_blocking = device.type == "cuda"
         samples = samples.to(device, non_blocking=non_blocking)
+        if self.train_config.uint8_transfer and samples.tensors.dtype == torch.uint8:
+            if self._kornia_pipeline is not None:
+                # Kornia consumes unnormalized [0, 1] pixels before its own augmentation and normalization.
+                samples.tensors = samples.tensors.float().mul_(1.0 / 255)
+            else:
+                channels = samples.tensors.shape[1]
+                affine = self._uint8_affine
+                if affine is None or affine[0].device != samples.tensors.device or affine[0].shape[0] != channels:
+                    mean = torch.tensor(cycle_channel_stats(IMAGENET_MEAN, channels), dtype=torch.float32).view(
+                        -1, 1, 1
+                    )
+                    std = torch.tensor(cycle_channel_stats(IMAGENET_STD, channels), dtype=torch.float32).view(-1, 1, 1)
+                    affine = ((-mean / std).to(device), (1 / (255 * std)).to(device))
+                    self._uint8_affine = affine
+                # Cast and normalize in one elementwise kernel. Restore the old collator's normalized zero padding.
+                samples.tensors = torch.addcmul(affine[0], samples.tensors, affine[1])
+                if not samples.no_padding and samples.mask is not None:
+                    samples.tensors.masked_fill_(samples.mask[:, None], 0)
         if isinstance(targets, PackedTargets):
             # Materialise directly on the destination so the packed and per-sample copies of a large field such as
             # segmentation masks never coexist there. Each returned tensor owns its storage, matching the unpacked path.

@@ -2430,10 +2430,16 @@ class IncompleteSessionRecovery:
                 and (
                     retained is None
                     or (
-                        retained.execution_profile_fingerprint
-                        == active_invocation_profile.profile.fingerprint
-                        and retained.agent_name == session.agent_name
+                        retained.agent_name == session.agent_name
                         and retained.environment_name == session.environment_name
+                        and (
+                            retained.execution_profile_fingerprint
+                            == active_invocation_profile.profile.fingerprint
+                            or (
+                                isinstance(retained, PendingUserInput)
+                                and pause_belongs_to_invocation(retained, active_invocation_profile)
+                            )
+                        )
                     )
                 )
                 and (
@@ -3554,15 +3560,17 @@ class IncompleteSessionRecovery:
     async def _closed_approval_task(self, session: Session, task_id: str | None) -> Task | None:
         """Load the approval's task only while attached to this session incarnation."""
 
-        if self._task_store is None or task_id is None:
+        if task_id is None:
             return None
+        if self._task_store is None:
+            raise RuntimeError("Attached approval failure requires a task store.")
         task = await self._task_store.load_task(task_id)
         if (
             task is None
             or task.session_id != session.id
             or task.session_instance_id != session.instance_id
         ):
-            return None
+            raise RuntimeError("Cannot verify the closed approval's attached task.")
         return task
 
     async def _settle_closed_approval_failure(
@@ -6904,11 +6912,20 @@ class IncompleteSessionRecovery:
                 await self._provider_disposition.settle_provider_operation_disposition_reservations(
                     pending=disposition.pending, result=disposition.result, abandoning=True
                 )
-            cancellation = (
-                None
-                if model_call is None
-                else await self._settle_orphaned_model_call(claim, model_call)
-            )
+            if model_call is None:
+                # Promotion clears the active stage before settling its budget. Replay
+                # the published evidence before retiring the round and its pointer.
+                cancellation = None
+                checkpoint = await self._session_store.load_checkpoint(fenced.id)
+                pointer = model_completion_publication.model_step_publication_from_checkpoint(
+                    checkpoint
+                )
+                if pointer is not None:
+                    await self._model_completion_recovery.reconcile_published_model_budget(
+                        session=fenced, pointer=pointer
+                    )
+            else:
+                cancellation = await self._settle_orphaned_model_call(claim, model_call)
         except ModelCompletionManualRecoveryRequired as exc:
             raise SessionStatusConflict(f"{unavailable}, and {exc}") from exc
         if model_call is not None and model_call.answered:

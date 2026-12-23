@@ -162,6 +162,14 @@ def run_declaration(args: argparse.Namespace, *, listing: bool) -> int:
                 raise _InexactInputs(
                     issues[0] if issues else "the project file could not be read and parsed"
                 )
+            # Whole-project validation enumerates even files outside named input
+            # trees. Keep existing entries intact, while allowing a new report.
+            if (
+                declaration is not None
+                and declaration.objectives.mutable_surfaces.scope == "whole_agent"
+                and os.path.lexists(Path(args.output))
+            ):
+                inputs.paths[declaration.root] = True
             message = _output_refusal(args.output, start, inputs)
         except Exception as exc:
             if project_not_directory:
@@ -245,10 +253,14 @@ def _report(
         )
     surface = declaration.objectives.mutable_surfaces
     if surface.scope:
-        roots = "project" if surface.scope == "whole_agent" else ", ".join(surface.body_paths)
+        roots = (
+            "project"
+            if surface.scope == "whole_agent"
+            else ", ".join(surface.body_paths) or "no files"
+        )
         report += (
-            f"Requested file scope {surface.scope} ({roots})\n"
-            f"Protected paths {', '.join(declaration.protected_paths)}\n"
+            f"Requested file scope {surface.scope} ({terminal_safe(roots)})\n"
+            f"Protected paths {terminal_safe(', '.join(declaration.protected_paths))}\n"
             "The host must authorize edits. File scope grants no model, execution profile, "
             "credential, spend or production access.\n"
         )
@@ -259,7 +271,13 @@ def _report(
         report += "".join(
             f"- {item['metric_id']} {item['code']}: {item['message']}\n" for item in checks
         )
-    return terminal_safe(report + _readiness_text(readiness), keep_lines=True)
+    report += _readiness_text(readiness)
+    if declaration.objectives.mandatory_controls:
+        report += (
+            "Mandatory controls are declared here, not checked against the application's tool "
+            "policies. `cayu check` compares them.\n"
+        )
+    return terminal_safe(report, keep_lines=True)
 
 
 def _error_report(

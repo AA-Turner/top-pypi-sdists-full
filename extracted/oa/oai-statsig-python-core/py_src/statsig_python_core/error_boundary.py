@@ -10,6 +10,7 @@ class ErrorBoundary:
             for name in get_all_instance_method_names(instance):
                 if name in {
                     "get_typed_config",
+                    "get_typed_config_async",
                     "evaluate_layer_for_deferred_experiment_exposure",
                     "log_deferred_experiment_exposure_DO_NOT_USE",
                     "register_typed_config_callback",
@@ -19,6 +20,7 @@ class ErrorBoundary:
                     "_INTERNAL_subscribe",
                     "_INTERNAL_subscribe_internal",
                     "_INTERNAL_get_typed_config",
+                    "_INTERNAL_get_typed_config_async",
                     "_INTERNAL_typed_config_context",
                     "_INTERNAL_typed_config_updates",
                 }:

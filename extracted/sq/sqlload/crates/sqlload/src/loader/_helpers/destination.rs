@@ -67,6 +67,7 @@ use crate::loader::_helpers::table_plan::blocked_plan;
 use crate::loader::_helpers::table_plan::table_route;
 use crate::loader::_helpers::table_plan::{change_lines, schema_statements};
 use crate::loader::constants::CHECKS_LOADER_WARNING;
+use crate::loader::constants::IN_PLACE_REFUSAL;
 use crate::loader::constants::{CATALOG_CONFLICT, CATALOG_CONFLICT_TRIES, COALESCED_BYTES};
 use crate::loader::errors::LoaderError;
 use crate::loader::models::SourceReader;
@@ -91,6 +92,7 @@ use crate::postgres_source::main::share_snapshot::share_snapshot;
 use crate::postgres_source::models::ReadColumn;
 use crate::project::models::MaskMethod;
 use crate::project::models::WriteStrategy;
+use crate::routing::errors::RouteError;
 use crate::routing::models::{Route, Step, Store};
 use crate::run_log::main::record_object_name::record_object_name;
 use crate::run_log::main::runs_location::runs_location;
@@ -223,6 +225,7 @@ pub(crate) async fn live_schema(
                 name: column.name,
                 column_type: column.column_type.unwrap_or_else(ColumnType::Native),
                 fraction_digits: None,
+                held_by: None,
             })
             .collect()
     });
@@ -684,9 +687,14 @@ impl Publisher {
         changes
     }
 
-    /// Create a [new table](Publisher::new_table) before its first commit writes to it (or at the end of a load that wrote none), with the columns planned by then and its `created ...` line kept for the load to report; nothing once it exists.
+    /// Create a [new table](Publisher::new_table), or apply the schema changes [held for the first commit](crate::loader::_helpers::specs::altered_at_commit), before its first commit writes to it (or at the end of a load that wrote none), with the columns planned by then and its `created ...` or `altered ...` lines kept for the load to report; nothing once done.
     pub(in crate::loader) async fn create_table(&mut self) -> Result<(), LoaderError> {
-        if !self.new_table || self.table.schema.action != TableAction::Create {
+        if !self.new_table
+            || !matches!(
+                self.table.schema.action,
+                TableAction::Create | TableAction::Alter(_)
+            )
+        {
             return Ok(());
         }
         if let Some(statements) = schema_statements(&self.table) {
@@ -694,6 +702,7 @@ impl Publisher {
             self.changes.extend(change_lines(&self.table));
         }
         self.table.schema.action = TableAction::Unchanged;
+        self.new_table = false;
         Ok(())
     }
 
@@ -1865,7 +1874,7 @@ pub(crate) async fn load_stage(
     (exists, direct_append): (bool, bool),
 ) -> Result<Option<(StageRoute, Option<PlannedStage>)>, String> {
     if let Some(covering) = file_stage_route(destination, spec).transpose()? {
-        match table_route(spec, files, Some(&covering), destination).await {
+        match table_route(spec, (files, &[]), Some(&covering), destination).await {
             Ok(route) if !route.is_direct() => {}
             Ok(_) => {
                 check_file_stage(destination, &covering).await?;
@@ -1881,16 +1890,41 @@ pub(crate) async fn load_stage(
 
 /// Why `in_place_only` refuses a files table whose `route` does not have the destination read its files in place, naming the route's reason; `None` when it does, or the table does not set it.
 pub(crate) fn in_place_refusal(spec: &TableSpec, route: &Route) -> Option<String> {
-    let in_place = matches!(
-        route.steps.as_slice(),
-        [Step::UseFiles(_), Step::DestinationPulls(_)]
-    );
-    (spec.files.as_ref().is_some_and(|files| files.in_place_only) && !in_place).then(|| {
-        format!(
-            "in_place_only: the destination would not read the files in place: {}",
-            route.reason
-        )
-    })
+    (spec.files.as_ref().is_some_and(|files| files.in_place_only) && !route.is_in_place())
+        .then(|| format!("{IN_PLACE_REFUSAL}: {}", route.reason))
+}
+
+/// Why no route takes a table's files, as `in_place_only`'s refusal when the table sets it, since none then reads them in place; an unreadable bucket's fix is then only a storage integration, as `copy_to_internal_stage` would download and upload them.
+pub(crate) fn unroutable(in_place_only: bool, error: RouteError) -> String {
+    match (in_place_only, error) {
+        (
+            true,
+            RouteError::Unreadable {
+                warehouse,
+                location,
+            },
+        ) => format!(
+            "{IN_PLACE_REFUSAL}: {location} cannot be read by {warehouse}: no external stage covers it. Fix: add a storage integration that allows this bucket (copy_to_internal_stage would download and upload the files, which in_place_only refuses)"
+        ),
+        (
+            true,
+            RouteError::LocalUnreadable {
+                warehouse,
+                location,
+            },
+        ) => format!(
+            "{IN_PLACE_REFUSAL}: {location} is a folder on this machine, which {warehouse} cannot read in place. Fix: move the files to a bucket an external stage covers, or drop in_place_only and set copy_to_internal_stage = true"
+        ),
+        (_, error) => not_in_place(in_place_only, error.to_string()),
+    }
+}
+
+/// `problem`, why the destination can't read a table's files, as `in_place_only`'s refusal when the table sets it.
+pub(crate) fn not_in_place(in_place_only: bool, problem: String) -> String {
+    match in_place_only {
+        true => format!("{IN_PLACE_REFUSAL}: {problem}"),
+        false => problem,
+    }
 }
 
 /// A warning for each `hmac`-masked column of a files source whose files `destination` would otherwise read itself: every file then goes through SQLLoad.

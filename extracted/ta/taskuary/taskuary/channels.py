@@ -474,7 +474,7 @@ def test_connector(store, cid: int, draft: dict | None = None) -> dict:
             from . import agentdesktop
             detail = agentdesktop.test()
         elif (road := remotemcp.road(c['Type'])):    # a vendor's MCP server / a video skill
-            detail = road.test(store, c['Type'])
+            detail = road.test(store, c['Type'], cid=cid)
         elif c['Type'] == 'kling':
             from . import videotools
             detail = videotools.test_kling(c)
@@ -1661,6 +1661,52 @@ def teams_quote(tok: str, cid: str, m: dict) -> dict | None:
     return {'ext': f"teams:{cid}:{a['id']}", 'who': who, 'text': _clean(c.get('messagePreview')) or c.get('messagePreview') or '', 'fetch': fetch}
 
 
+def _teams_text(content):
+    """Keep Teams list boundaries in the saved text before removing HTML."""
+    content = content or ''
+    if not re.search(r'<li\b', content, re.I):
+        return _clean(content)
+    tags = re.compile(r'<(/?)(ul|ol|li)\b[^>]*>\s*', re.I)
+    counts = {}
+    # Without a start, a reversed list begins at its direct child count.
+    if 'reversed' in content.lower():
+        parents = []
+        for m in tags.finditer(content):
+            if m[2].lower() == 'li':
+                if not m[1] and parents: counts[parents[-1]] += 1
+            elif m[1]:
+                if parents: parents.pop()
+            else:
+                parents.append(m.start())
+                counts[m.start()] = 0
+
+    stack = []
+    def ordinal(tag, key, default):
+        value = _attr(tag, key)
+        return int(value) if re.fullmatch(r'[+-]?[0-9]{1,10}', value) else default
+
+    def marker(match):
+        closing, tag = match[1], match[2].lower()
+        if tag != 'li':
+            if closing:
+                if stack: stack.pop()
+            elif tag == 'ul':
+                stack.append(None)
+            else:
+                # Skip quoted values when looking for the boolean attribute.
+                reverse = counts and any(m[1] for m in re.finditer(r'''(?i)"[^"]*"|'[^']*'|(\sreversed(?=[\s=>]))''', match[0]))
+                start = ordinal(match[0], 'start', counts[match.start()] if reverse else 1)
+                stack.append((start, -1 if reverse else 1))
+            return '\n'
+        if closing: return ''
+        if not stack or stack[-1] is None: return '\n- '
+        number, step = stack[-1]
+        number = ordinal(match[0], 'value', number)
+        stack[-1] = (number + step, step)
+        return f'\n{number}. '
+    return _clean(tags.sub(marker, content))
+
+
 def ingest_teams_chats(store, upn: str, tok: str, since, llm=None, file_only=False, read_it=False, user=False, state=None, feed=None) -> int:
     """Teams as an inbound channel: each chat is a conversation (so a thread keeps building
     ONE task, like a mail thread), each human message an item on the timeline. Bot posts,
@@ -1687,7 +1733,7 @@ def ingest_teams_chats(store, upn: str, tok: str, since, llm=None, file_only=Fal
     for m in sorted(reversed(feed), key=lambda m: m.get('createdDateTime') or ''):
         if state is not None and m.get('chatId'): seen[m['chatId']] = max(seen.get(m['chatId']) or '', m.get('createdDateTime') or '')
         user = (m.get('from') or {}).get('user') or {}
-        body = _clean((m.get('body') or {}).get('content'))
+        body = _teams_text((m.get('body') or {}).get('content'))
         # Deleted at the source. Teams' delta reports it (mail's plain $top list does not, so
         # the mailbox side of this needs a delta migration before it can say the same). If we
         # already carry the row, say so on it rather than leaving a message on the Timeline that

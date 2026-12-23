@@ -44,7 +44,8 @@ def test_run_json_inline_prints_only_program_output(monkeypatch: pytest.MonkeyPa
 
     def answer(req):
         seen.append(req)
-        return httpx.Response(200, json=_envelope("completed", {"output": {"answer": "yes"}}), request=req)
+        body = _envelope("completed", {"output": {"answer": "yes"}})
+        return httpx.Response(200, json={**body, "result_state": "pending", "result_available": False}, request=req)
 
     _run_cli(monkeypatch, ["run", DEPLOYMENT_ID, '{"question":"hi"}', "--json"], answer)
     out = capsys.readouterr()
@@ -344,9 +345,10 @@ def test_run_names_its_trace_on_stderr_as_soon_as_a_read_names_it(monkeypatch: p
     assert f"Trace: {TRACE_ID}" not in out.err, "the trace was named twice"
 
 
-def test_run_json_timeout_carries_the_trace_id(monkeypatch: pytest.MonkeyPatch, capsys):
+def test_run_json_timeout_carries_the_trace_id_and_pending_cancel(monkeypatch: pytest.MonkeyPatch, capsys):
     from cmpnd import deployment_runs
 
+    requested = "2026-12-22T08:30:00Z"
     clock = iter(float(tick) for tick in range(1000))
     monkeypatch.setattr(deployment_runs, "_now", lambda: next(clock))
     monkeypatch.setattr(deployment_runs, "_sleep", lambda _: None)
@@ -354,37 +356,50 @@ def test_run_json_timeout_carries_the_trace_id(monkeypatch: pytest.MonkeyPatch, 
     def answer(req):
         if req.method == "POST":
             return httpx.Response(202, json=_envelope("queued"), request=req)
-        return httpx.Response(200, json={**_envelope("running"), "trace_id": TRACE_ID}, request=req)
+        header = {**_envelope("running"), "trace_id": TRACE_ID, "cancel_requested_at": requested}
+        return httpx.Response(200, json=header, request=req)
 
     with pytest.raises(SystemExit):
         _run_cli(monkeypatch, ["run", DEPLOYMENT_ID, "{}", "--json", "--timeout", "6"], answer)
     reported = json.loads(capsys.readouterr().out)
     assert reported["deployment_run_id"] == RUN_ID
     assert reported["trace_id"] == TRACE_ID
+    assert reported["cancel_requested_at"] == requested
+    assert requested in reported["error"]
+    assert "runs cancel" not in reported["error"]
     assert "has not settled" in reported["error"]
 
 
-def test_runs_cancel_posts_the_cancel_and_prints_the_settled_run(monkeypatch: pytest.MonkeyPatch, capsys):
+@pytest.mark.parametrize(
+    ("code", "header"),
+    [
+        (202, {**_envelope("running"), "cancel_requested_at": "2026-12-22T08:30:00Z"}),
+        (200, {**_envelope("failed"), "error_code": "cancelled"}),
+        (200, _envelope("completed")),
+        (200, {**_envelope("failed"), "error_code": "ProgramError"}),
+    ],
+)
+def test_runs_cancel_prints_the_current_header(monkeypatch: pytest.MonkeyPatch, capsys, code, header):
     seen = []
-    cancelled = {**_envelope("failed"), "error_code": "cancelled"}
+    header = {k: v for k, v in header.items() if k != "result"}
 
     def answer(req):
         seen.append(req)
-        return httpx.Response(200, json=cancelled, request=req)
+        return httpx.Response(code, json=header, request=req)
 
     _run_cli(monkeypatch, ["deployments", "runs", "cancel", RUN_ID], answer)
     assert [(req.method, req.url.path) for req in seen] == [("POST", f"/api/v1/deployments/runs/{RUN_ID}/cancel")]
-    assert json.loads(capsys.readouterr().out)["error_code"] == "cancelled"
+    assert json.loads(capsys.readouterr().out) == header
 
 
-def test_runs_cancel_of_a_settled_run_exits_nonzero(monkeypatch: pytest.MonkeyPatch, capsys):
+def test_runs_cancel_refusal_exits_nonzero(monkeypatch: pytest.MonkeyPatch, capsys):
     def answer(req):
-        return httpx.Response(409, json={"error": "deployment run already settled as completed"}, request=req)
+        return httpx.Response(403, json={"error": "permission denied"}, request=req)
 
     with pytest.raises(SystemExit) as caught:
         _run_cli(monkeypatch, ["deployments", "runs", "cancel", RUN_ID], answer)
     assert caught.value.code != 0
-    assert "already settled as completed" in capsys.readouterr().err
+    assert "permission denied" in capsys.readouterr().err
 
 
 def test_interrupted_submission_reports_uncertainty(monkeypatch: pytest.MonkeyPatch, capsys):
@@ -600,6 +615,46 @@ def test_run_json_uncertain_submission_reports_discovery_without_an_id(monkeypat
     assert json.loads(out.out)["deployment_run_id"] is None
     assert "runs list" in out.err
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize("code", ["run_result_lost", "run_result_expired"])
+def test_run_json_reports_result_error_code(monkeypatch: pytest.MonkeyPatch, capsys, code):
+    seen = []
+
+    def answer(req):
+        seen.append(req.method)
+        if len(seen) == 1:
+            pending = {**_envelope("completed"), "result_state": "pending", "result_available": False}
+            return httpx.Response(200, json=pending)
+        return httpx.Response(410, json={"error_code": code})
+
+    with pytest.raises(SystemExit) as caught:
+        _run_cli(monkeypatch, ["run", DEPLOYMENT_ID, "{}", "--json"], answer)
+    reported = json.loads(capsys.readouterr().out)
+    assert caught.value.code != 0 and seen == ["POST", "GET"]
+    assert reported["deployment_run_id"] == RUN_ID and reported["error_code"] == code
+
+
+@pytest.mark.parametrize("verb", ["wait", "result"])
+def test_pending_retention_reports_loss(monkeypatch: pytest.MonkeyPatch, capsys, verb):
+    from cmpnd import deployment_runs
+
+    monkeypatch.setattr(deployment_runs, "_sleep", lambda _: None)
+    pending = {**_envelope("completed"), "result_state": "pending", "result_available": False}
+    replies = [(202, pending), (410, {"error_code": "run_result_lost"})]
+
+    def answer(req):
+        assert req.method == "GET"
+        if req.url.path.endswith("/result"):
+            status, body = replies.pop(0)
+            return httpx.Response(status, json=body)
+        return httpx.Response(200, json=pending)
+
+    with pytest.raises(SystemExit) as caught:
+        _run_cli(monkeypatch, ["deployments", "runs", verb, RUN_ID], answer)
+    out = capsys.readouterr()
+    assert caught.value.code != 0 and not replies
+    assert "lost" in out.err and RUN_ID in out.err and not out.out
 
 
 def test_wait_expiry_exits_nonzero_with_run_id(monkeypatch: pytest.MonkeyPatch, capsys):

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Runs the E2E suite against the published gateway of a core version, installed
-# from core's Helm chart on a kind cluster (scripts/e2e/start-gateway.sh). Sandboxes
+# from core's Helm chart on a kind cluster (hack/e2e/start-gateway.sh). Sandboxes
 # run the image from tests/e2e/Dockerfile.workload, which has the same Python
 # as the client, so exec_python can unpickle what the client pickled.
 name: e2e
@@ -45,7 +45,7 @@ jobs:
           set -euo pipefail
           version=${CORE_VERSION:-$(mise run -q core:version)}
           echo "Core version: $version" >>"$GITHUB_STEP_SUMMARY"
-          scripts/e2e/start-gateway.sh "$version" --default-image openshell/e2e-python:dev
+          hack/e2e/start-gateway.sh "$version" --default-image openshell/e2e-python:dev
 
       - name: Run the E2E suite
         env:
@@ -54,7 +54,7 @@ jobs:
 
       - name: Stop the gateway
         if: always()
-        run: scripts/e2e/stop-gateway.sh
+        run: hack/e2e/stop-gateway.sh
 
       - name: Upload the gateway log
         if: failure()

@@ -774,30 +774,45 @@ def test_a_bookkeeping_node_on_a_huge_page_boundary_does_not_deadlock(tmp_path):
 _LEVERS_1860 = (
     "MOMWIRE_X_FACTORED_COLUMNS",
     "MOMWIRE_X_HEIGHT_SHEET_RECAL",
-    "MOMWIRE_X_CROSSING_TABLE",
     "MOMWIRE_X_CROSSING_ABOVE_RULE",
 )
 
+# The synthetic EFHW-like inverted L of momwire#1860 (not a user's model): a
+# 3 m rod under a 10 m vertical, a 30 m top, and a 4 m counterpoise at 1 cm,
+# over average ground at 3.6 MHz, 141 segments. Kept as text here, not under
+# tests/fixtures, which the C++ driver tests sweep whole.
+EFHW_LO_1860 = """CM EFHW-like inverted L, buried 3 m rod, 4 m counterpoise at 1 cm, GN 2 average ground
+CM efhw_lo 141 segs
+CE
+GW 1 30 0 0 0 0 0 10 0.001
+GW 2 9 0 0 0 0 0 -3 0.008
+GW 3 90 0 0 10 30 0 10 0.001
+GW 4 12 -0.02 0 0.01 -4 0 0.01 0.001
+GE -1
+GN 2 0 0 0 13 0.005
+FR 0 1 0 0 3.6 0
+EX 0 1 1 0 1 0
+XQ
+EN
+"""
+
 
 @pytest.mark.parametrize(
-    "on", [(), _LEVERS_1860, None], ids=["off", "all four on", "defaults"]
+    "on", [(), _LEVERS_1860, None], ids=["off", "all three on", "defaults"]
 )
 def test_the_1860_levers_answer_as_the_launcher(on, tmp_path):
     """The synthetic EFHW of momwire#1860 (a buried rod under a vertical, a
     counterpoise at 1 cm: every lever fires on it) with the levers off ("0"),
-    on, and unset (L1, L2 and B1 on by default, B1 since momwire#2298; L5
-    off): the executable's printout is the launcher's, line 2 naming on both
-    sides only the lever on whose default is off (crossing_table). B1 is
-    named on neither: on, it is a default; off, the printout is the one
-    before its promotion. razor2p accepts crossing_above_rule and never
-    reads it (momwire#1980)."""
+    on, and unset (L1, L2 and B1 on by default, B1 since momwire#2298): the
+    executable's printout is the launcher's, and line 2 names none of them on
+    either side: on, each is a default; off, the printout is the one before
+    its promotion. razor2p accepts crossing_above_rule and never reads it
+    (momwire#1980). (L5, the opt-in crossing_table, was retired in 0.110.0,
+    momwire#1878: `test_a_retired_feature_runs_as_unset`.)"""
     from momwire import _features
 
-    sys.path.insert(0, str(ROOT / "tests"))
-    from test_crossing_table_1860 import DECKS as DECKS_1860
-
     def prepare(d):
-        (d / "efhw_lo.nec").write_text(DECKS_1860["efhw_lo"], newline="")
+        (d / "efhw_lo.nec").write_text(EFHW_LO_1860, newline="")
 
     if on is None:
         env = {}
@@ -809,10 +824,53 @@ def test_the_1860_levers_answer_as_the_launcher(on, tmp_path):
     assert exe.returncode == 0, exe.stderr
     _same(exe, ref, de, dl)
     line2 = (de / "efhw_lo.out").read_bytes().split(b"\n")[1]
-    assert b"+factored_columns" not in line2, line2
-    assert (b"+crossing_table" in line2) == bool(on), line2
+    assert b"+" not in line2, line2
     assert _features.FEATURES["crossing_above_rule"].default
     assert b"+crossing_above_rule" not in line2, line2
+
+
+@pytest.mark.parametrize("value", ["1", " On ", "0"])
+def test_a_retired_feature_runs_as_unset(value, tmp_path):
+    """MOMWIRE_X_CROSSING_TABLE (retired in 0.110.0, momwire#1878, an opt-in
+    whose on path was deleted) set: the executable no longer refuses it with
+    exit 2; it answers the EFHW byte for byte as with it unset, which is the
+    launcher's answer too, with nothing on line 2, and an on value draws the
+    registry's one-line notice on stderr, from the executable and from the
+    launcher alike, while "0" is accepted quietly."""
+    from momwire import _features
+
+    var = _features.RETIRED["crossing_table"].env
+
+    def prepare(d):
+        (d / "efhw_lo.nec").write_text(EFHW_LO_1860, newline="")
+
+    argv = ["efhw_lo.nec", "efhw_lo.out"]
+    plain = subprocess.run(
+        [EXE, *argv],
+        cwd=_prepared(tmp_path / "plain", prepare),
+        env={k: v for k, v in os.environ.items() if k != var},
+        capture_output=True,
+        check=False,
+    )
+    assert plain.returncode == 0, plain.stderr
+    exe, ref, de, dl = _both(argv, tmp_path, prepare=prepare, env={var: value})
+    assert exe.returncode == 0, exe.stderr
+    _same(exe, ref, de, dl)
+    got = (de / "efhw_lo.out").read_bytes()
+    assert got == (tmp_path / "plain" / "efhw_lo.out").read_bytes()
+    assert b"+" not in got.split(b"\n")[1]
+    note = _features.retired_note("crossing_table") + "\n"
+    # Windows writes stderr in text mode, so the line ends in CRLF there.
+    assert exe.stderr.decode().replace("\r\n", "\n") == ("" if value == "0" else note)
+    # The launcher (the thin client: a warm server's answer, or its one-shot
+    # child) prints the same one line, and nothing for "0".
+    assert ref.stderr.decode().replace("\r\n", "\n") == ("" if value == "0" else note)
+
+
+def _prepared(d, prepare):
+    d.mkdir()
+    prepare(d)
+    return d
 
 
 # --- momwire#1956's crossing_sheet_retune (reach 8: the nec5 executables) -------
@@ -1935,3 +1993,68 @@ def test_kcl_nullspace_moves_the_executables_solve_within_its_drift(
     for name in on:
         rel = np.max(np.abs(on[name] - off[name])) / np.max(np.abs(off[name]))
         assert rel <= drift, (name, rel, drift)
+
+
+# --- momwire#2407: feed_break (reach 9 since 2026-12-21, off by default) --------
+#
+# nec5-bs2 runs MOMWIRE_X_FEED_BREAK=1 as its launcher does (EXE_FEATURES),
+# line 2 naming `+feed_break` and no "uncertified" note at any level it
+# reaches. On the NEC-5 dialect the break never acts (the seam already cuts a
+# knot feed into a node gap), so the printout is the flag-off one but for
+# line 2. nec5-razor2p takes the variable and ignores it (EXE_IGNORED), as
+# Python's razor2p does: line 2 names nothing and the bytes are the off ones.
+# The decks are the invented ones of tests/data/feed_break_2407.
+
+_FEED_BREAK = "MOMWIRE_X_FEED_BREAK"
+_FEED_BREAK_DECKS = sorted((ROOT / "tests" / "data" / "feed_break_2407").glob("*.nec"))
+
+
+@pytest.mark.reach(9)
+@pytest.mark.parametrize("deck", _FEED_BREAK_DECKS, ids=lambda p: p.stem)
+def test_feed_break_answers_as_the_launcher(deck, tmp_path, monkeypatch):
+    """Set on: the executable's printout is the launcher's under the fixture
+    gates' platform rule, and line 2 names it on bs2 (never uncertified)
+    and not on razor2p."""
+    monkeypatch.delenv(_FEED_BREAK, raising=False)
+
+    def prepare(d):
+        shutil.copy(deck, d / deck.name)
+
+    env = {_FEED_BREAK: "1", "MOMWIRE_BELOW_ANCHORS": "off"}
+    exe, ref, de, dl = _both([deck.name, "fb.out"], tmp_path, prepare=prepare, env=env)
+    assert exe.returncode == 0, exe.stderr
+    _same_by_platform(exe, ref, de, dl)
+    line2 = (de / "fb.out").read_bytes().split(b"\n")[1]
+    assert b"uncertified" not in line2, line2
+    if BASIS == "bs2":
+        assert line2.rstrip(b"\r").endswith(b" +feed_break"), line2
+    else:
+        assert b"feed_break" not in line2, line2
+
+
+@pytest.mark.reach(9)
+@pytest.mark.parametrize("deck", _FEED_BREAK_DECKS, ids=lambda p: p.stem)
+def test_feed_break_moves_only_line_2_on_the_nec5_dialect(deck, tmp_path, monkeypatch):
+    """The executable on against off, every byte: only line 2 moves on bs2
+    (the NEC-5 seam's node gap is already the broken basis), and nothing at
+    all on razor2p, which ignores the variable."""
+    monkeypatch.delenv(_FEED_BREAK, raising=False)
+    got = {}
+    for state in ("0", "1"):
+        out = tmp_path / f"{state}.out"
+        r = subprocess.run(
+            [EXE, str(deck), str(out)],
+            env=dict(
+                os.environ, **{_FEED_BREAK: state, "MOMWIRE_BELOW_ANCHORS": "off"}
+            ),
+            capture_output=True,
+            check=False,
+        )
+        assert (r.returncode, r.stdout) == (0, b""), r
+        got[state] = out.read_bytes().split(b"\n")
+    off, on = got["0"], got["1"]
+    if BASIS != "bs2":
+        assert on == off
+        return
+    assert on[1] != off[1]
+    assert on[:1] + on[2:] == off[:1] + off[2:]

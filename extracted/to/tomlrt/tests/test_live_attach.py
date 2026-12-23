@@ -107,7 +107,7 @@ def test_detached_inline_del_then_attach_round_trips() -> None:
 
 def test_inline_factory_renders_with_spaced_braces() -> None:
     # Synthesised inline tables use the same spaced ({ k = v }) style
-    # as plain dicts assigned through value_to_node. Empty stays {}.
+    # as plain dicts assigned directly. Empty stays {}.
     doc = tomlrt.loads("")
     doc["a"] = Table.inline({"key": "v"})
     doc["b"] = {"key": "v"}
@@ -157,19 +157,113 @@ def test_detached_array_appends_a_copy_of_itself() -> None:
     assert tomlrt.dumps(doc) == "values = [2, [1]]\n"
 
 
-def test_factory_retains_identity_when_it_wraps_a_detached_ancestor() -> None:
+def test_detached_section_stores_a_copy_of_its_parent() -> None:
+    parent = Table.section({"a": 1})
+    parent["child"] = child = Table.section({"b": 2})
+    child["parent"] = parent
+    parent["a"] = 3
+    doc = Document()
+    doc["t"] = parent
+    assert tomlrt.dumps(doc) == td("""
+        [t]
+        a = 3
+
+        [t.child]
+        b = 2
+
+        [t.child.parent]
+        a = 1
+
+        [t.child.parent.child]
+        b = 2
+        """)
+
+
+def test_detached_inline_table_installs_a_copy_of_itself() -> None:
+    table = Table.inline({"a": 1})
+    table.install("p.q", table)["b"] = 2
+    doc = Document()
+    doc["t"] = table
+    assert tomlrt.dumps(doc) == "t = { a = 1, p = { q = { a = 1, b = 2 } } }\n"
+
+
+def test_detached_aot_appends_a_copy_of_itself() -> None:
+    rows = AoT([{"a": 1}])
+    rows.append({"old": rows})
+    doc = Document()
+    doc["rows"] = rows
+    assert tomlrt.dumps(doc) == td("""
+        [[rows]]
+        a = 1
+
+        [[rows]]
+
+        [[rows.old]]
+        a = 1
+        """)
+
+
+def test_storing_a_table_below_itself_leaves_the_original_in_place() -> None:
+    outer = Table.section({"inner": Table.section({"a": 1})})
+    inner = outer.table("inner")
+    inner.comments["a"] = "keep"
+    inner["outer"] = outer
+    assert outer.table("inner") is inner
+    doc = Document()
+    doc["t"] = outer
+    assert tomlrt.dumps(doc) == td("""
+        [t.inner]
+        a = 1 # keep
+
+        [t.inner.outer.inner]
+        a = 1 # keep
+        """)
+
+
+def test_storing_a_table_below_part_of_a_popped_one_keeps_the_edit() -> None:
+    source = tomlrt.loads(
+        td("""
+        [p.s.t]
+        a = 1
+        """)
+    )
+    popped = source.pop("p")
+    outer = Table.section({"s": popped["s"]})
+    outer["s"]["t"]["outer"] = outer
+    doc = Document()
+    doc["new"] = outer
+    assert tomlrt.dumps(doc) == td("""
+        [new]
+
+        [new.s.t]
+        a = 1
+
+        [new.s.t.outer]
+
+        [new.s.t.outer.s.t]
+        a = 1
+        """)
+
+
+def test_appending_a_table_to_its_own_array_leaves_the_original_in_place() -> None:
+    table = Table.inline({"values": Array([1])})
+    table.array("values").append(table)
+    doc = Document()
+    doc["t"] = table
+    assert tomlrt.dumps(doc) == "t = { values = [1, { values = [1] }] }\n"
+
+
+def test_wrapper_stored_below_itself_leaves_the_original_in_place() -> None:
     outer = Array([{"x": 1}])
     child = outer.table(0)
     wrapper = Table.inline({"via": [outer]})
     child["copy"] = wrapper
-    assert child.table("copy") is wrapper
-    assert wrapper.array("via").array(0) is not outer
     child["x"] = 2
     doc = Document()
-    doc["out"] = outer
-    out = tomlrt.dumps(doc)
-    assert out == "out = [{ x = 2, copy = { via = [[{ x = 1 }]] } }]\n"
-    assert _reparses(out) == doc.to_dict()
+    doc["wrapper"] = wrapper
+    assert tomlrt.dumps(doc) == (
+        "wrapper = { via = [[{ x = 2, copy = { via = [[{ x = 1 }]] } }]] }\n"
+    )
 
 
 def test_removed_inline_table_keeps_its_layout_when_copied_into_child() -> None:
@@ -1133,14 +1227,8 @@ def test_populated_aot_stays_with_implicit_parent() -> None:
 
 
 def test_detached_aot_reattach_with_kv_before_nested_section() -> None:
-    """``entry_slots`` is membership order, not doc-stream order.
-
-    Adding a direct KV to an AoT entry that already has a nested
-    sub-section appends the new slot to the *tail* of ``entry_slots``
-    even though it is spliced physically *before* the nested header.
-    Deleting and re-attaching the same (now private-orphan) ``AoT``
-    must still walk the entry in true doc-stream order, not
-    ``entry_slots`` order.
+    """A key added to an AoT entry above its nested section stays there when
+    the AoT is removed and attached again.
     """
     src = td("""
         [[arr]]
@@ -1177,15 +1265,15 @@ def test_detached_aot_reattach_with_kv_before_nested_section() -> None:
 
 
 def test_detached_table_writes_survive_reattach() -> None:
-    """Writes to a detached ``_StdTable`` view must persist when the view
-    is later re-assigned into a document.
+    """Writes to a detached table persist when it is assigned into a
+    document again.
     """
     doc = tomlrt.loads("[t]\na = 1\n")
     t = doc.table("t")
-    del doc["t"]  # t is now detached against an orphan doc_node
+    del doc["t"]
     t["b"] = 2
     del t["a"]
-    doc["t"] = t  # re-attach via deep-clone of the orphan
+    doc["t"] = t
     out = tomlrt.dumps(doc)
     assert out == td("""
         [t]
@@ -2579,6 +2667,41 @@ def test_aot_replacement_can_borrow_its_implicit_parent() -> None:
     assert _reparses(out) == doc.to_dict()
 
 
+def test_section_replacement_can_borrow_its_document() -> None:
+    doc = tomlrt.loads(
+        td("""
+        a = 1
+        b = 2 # keep
+        """)
+    )
+    doc["a"] = Table.section({"old": doc})
+    assert tomlrt.dumps(doc) == td("""
+        b = 2 # keep
+
+        [a.old]
+        a = 1
+        b = 2 # keep
+        """)
+
+
+def test_nested_section_can_borrow_its_new_parent() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [p]
+        a = 1 # keep
+        """)
+    )
+    parent = doc.table("p")
+    parent["x"] = Table.section({"y": Table.section({"old": parent})})
+    assert tomlrt.dumps(doc) == td("""
+        [p]
+        a = 1 # keep
+
+        [p.x.y.old]
+        a = 1 # keep
+        """)
+
+
 def test_aot_replacement_reuses_the_displaced_table_as_an_entry() -> None:
     rows = AoT([{"v": 1}])
     row = rows[0]
@@ -2612,6 +2735,29 @@ def test_aot_replacement_snapshots_repeated_sources_before_inserting_headers() -
         x=1
         """).removesuffix("\n")
     assert _reparses(out) == doc.to_dict()
+
+
+def test_aot_factory_can_hold_a_popped_table_twice() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [q]
+        w = 1
+        [p]
+        m = 1 # keep
+        """)
+    )
+    popped = doc.pop("p")
+    doc["n"] = AoT([{"b": Table.section({"k": popped})}, popped])
+    assert tomlrt.dumps(doc) == td("""
+        [q]
+        w = 1
+        [[n]]
+        [n.b.k]
+        m = 1 # keep
+
+        [[n]]
+        m = 1 # keep
+        """)
 
 
 def test_aot_replacement_keeps_implicit_snapshot_compact() -> None:

@@ -21,6 +21,9 @@ from a11.sdk.anthropic.interact_with_claude_code_schema import (
     CreateSessionConfig as ClaudeCodeConfig,
 )
 from a11.sdk.anthropic.interact_with_claude_schema import CreateMessageConfig
+from a11.sdk.antigravity.interact_with_antigravity_schema import (
+    CreateAntigravitySessionConfig,
+)
 from a11.sdk.gemini.interact_with_gemini_schema import CreateInteractionConfig
 from a11.sdk.llm import Interaction, LlmHeaders
 from a11.sdk.llm_context.config import LLM_CONTEXT_HEADERS
@@ -37,6 +40,7 @@ from a11.sdk.vllm.interact_with_vllm_schema import (
 PROVIDER_CONFIG_SCHEMA = TypeAdapter(
     CreateMessageConfig
     | ClaudeCodeConfig
+    | CreateAntigravitySessionConfig
     | CreateCodexSessionConfig
     | CreateChatCompletionConfig
     | CreateInteractionConfig
@@ -131,6 +135,13 @@ INTERACT_WITH_LLM_SCHEMA = a11.ActionSchema(
             LlmHeaders.ALLOWED_LLM_ACTIONS,
             "The allowed downstream LLM action (tool) name patterns,"
             " comma-separated.",
+        ),
+        LlmHeaders.MODEL_TOOL_ACTIONS: a11.ActionHeaderSchema(
+            LlmHeaders.MODEL_TOOL_ACTIONS,
+            "Optional comma-separated regex filter for model-visible tools. "
+            "Does not grant or revoke execution permissions; Flow can still "
+            "discover and invoke the underlying allowed actions. Omit for "
+            "default exposure or supply an empty value to show no tools.",
         ),
     },
 )

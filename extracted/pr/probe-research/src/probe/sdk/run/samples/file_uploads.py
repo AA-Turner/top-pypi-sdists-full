@@ -124,7 +124,7 @@ class FileUploads:
         if is_staged is None:
             self._run.losses.add(LossKind.SAMPLE_FILES, detail=(
                 f"not uploaded or queued; kept in {self.folder}: send each with "
-                f"`probe artifact log <file> --run {self._run.id}`"))  # fmt: skip
+                f"`probe artifact add {self._run.id} <file>`"))  # fmt: skip
         return bool(is_staged)
 
     def _queue_file(self, what: str, fields: dict[str, Any]) -> bool | None:

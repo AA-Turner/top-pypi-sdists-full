@@ -813,6 +813,10 @@ class DouyinUserPostsPost(BaseModel):
         description="Post identifier. Populated whenever the provider has data for the entity."
     )
     image: str | None = Field(default=None, description="Cover image URL.")
+    is_pinned: bool = Field(
+        alias="isPinned",
+        description="Whether the account has pinned this video to its profile; pinned videos can appear before newer ones.",
+    )
     likes: int | None = Field(default=None, description="Like count.")
     region: str | None = Field(
         default=None, description="Two-letter region code the post was published from."
@@ -1134,7 +1138,7 @@ class DouyinNamespace:
         engagement data.
 
         Example:
-            res = client.douyin.video(url="https://www.douyin.com/video/6894784055775071503")
+            res = client.douyin.video(url="https://www.douyin.com/video/7643786157655014031")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "douyin.video", dict(input), options
@@ -1330,7 +1334,7 @@ class AsyncDouyinNamespace:
         engagement data.
 
         Example:
-            res = client.douyin.video(url="https://www.douyin.com/video/6894784055775071503")
+            res = client.douyin.video(url="https://www.douyin.com/video/7643786157655014031")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "douyin.video", dict(input), options

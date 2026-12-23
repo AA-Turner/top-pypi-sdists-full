@@ -610,11 +610,51 @@ class AuthorizationCodeFlowTestCase(TestCase, AuthorizeEndpointMixin):
         response = self._auth_request("get", data, is_user_authenticated=True)
         self.assertIn(settings.get("OIDC_LOGIN_URL"), response["Location"])
         logout_patched.assert_called_once()
+        self.assertNotIn(
+            quote("select_account"),
+            response["Location"],
+            "Found prompt=select_account, this leads to infinite login loop.",
+        )
+
+        response = self._auth_request("get", data)
+        self.assertIn(settings.get("OIDC_LOGIN_URL"), response["Location"])
+        self.assertNotIn(quote("select_account"), response["Location"])
 
         data["prompt"] = "none select_account"
         response = self._auth_request("get", data, is_user_authenticated=True)
         self.assertIn("error=account_selection_required", response["Location"])
         self.assertTrue(response["Location"].startswith(self.client_code.default_redirect_uri))
+
+    def test_prompt_select_account_ends_after_login(self):
+        """
+        After logging in, the user goes on to consent instead of being sent to the
+        login page again (#388).
+        """
+        self.client.force_login(self.user)
+        url = (
+            reverse("oidc_provider:authorize")
+            + "?"
+            + urlencode(
+                {
+                    "client_id": self.client_code.client_id,
+                    "response_type": "code",
+                    "redirect_uri": self.client_code.default_redirect_uri,
+                    "scope": "openid email",
+                    "state": self.state,
+                    "prompt": "select_account consent",
+                }
+            )
+        )
+
+        response = self.client.get(url)
+        self.assertIn(settings.get("OIDC_LOGIN_URL"), response["Location"])
+        next_page = parse_qs(urlsplit(response["Location"]).query)["next"][0]
+        self.assertIn("consent", parse_qs(urlsplit(next_page).query)["prompt"][0])
+
+        self.client.force_login(self.user)
+        response = self.client.get(next_page)
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, settings.get("OIDC_TEMPLATES")["authorize"])
 
     @patch("oidc_provider.views.render")
     def test_prompt_consent_parameter(self, render_patched):
@@ -807,6 +847,13 @@ class AuthorizationCodeFlowTestCase(TestCase, AuthorizeEndpointMixin):
         self.assertIn("consent", strip_prompt_login(path1))
         self.assertNotIn("login", strip_prompt_login(path2))
 
+        path4 = "http://idp.com/?prompt=select_account"
+        path5 = "http://idp.com/?prompt=consent select_account login"
+        self.assertNotIn("prompt", strip_prompt_login(path4))
+        self.assertIn("consent", strip_prompt_login(path5))
+        self.assertNotIn("select_account", strip_prompt_login(path5))
+        self.assertNotIn("login", strip_prompt_login(path5))
+
         self.assertIn("prompt", strip_prompt_login(path3))
         self.assertIn("none", strip_prompt_login(path3))
         self.assertNotIn("login", strip_prompt_login(path3))
@@ -930,6 +977,39 @@ class AuthorizationImplicitFlowTestCase(TestCase, AuthorizeEndpointMixin):
 
         self.assertNotIn("access_token", response["Location"])
         self.assertIn("id_token", response["Location"])
+
+    def _implicit_id_token(self, client, scope="openid email"):
+        data = {
+            "client_id": client.client_id,
+            "redirect_uri": client.default_redirect_uri,
+            "response_type": next(client.response_type_values()),
+            "scope": scope,
+            "state": self.state,
+            "nonce": self.nonce,
+            "allow": "Accept",
+        }
+        response = self._auth_request("post", data, is_user_authenticated=True)
+        fragment = parse_qs(urlsplit(response["Location"]).fragment)
+        return jwt.decode(fragment["id_token"][0], options={"verify_signature": False})
+
+    def test_idtoken_response_includes_scope_claims(self):
+        """
+        When no Access Token is issued (response_type=id_token), the claims of the
+        requested scopes are returned in the ID Token.
+
+        See: https://openid.net/specs/openid-connect-core-1_0.html#ScopeClaims
+        """
+        id_token = self._implicit_id_token(self.client_no_access)
+
+        self.assertEqual(id_token["email"], "johndoe@example.com")
+        # Only the requested scopes.
+        self.assertNotIn("given_name", id_token)
+
+    def test_idtoken_token_response_keeps_claims_in_userinfo(self):
+        # With an Access Token the claims come from the UserInfo Endpoint, as before.
+        id_token = self._implicit_id_token(self.client_code)
+
+        self.assertNotIn("email", id_token)
 
     def test_idtoken_token_at_hash(self):
         """
@@ -1362,6 +1442,78 @@ class ResponseTypeEnforcementTestCase(TestCase, AuthorizeEndpointMixin):
         location = self._auth_request("get", data, is_user_authenticated=True)["Location"]
         self.assertIn("error=invalid_request", location)
         self.assertIn(quote("code_challenge_method must be plain or S256"), location)
+
+    def _pkce_auth_request(self, response_type="code", **pkce):
+        client = create_fake_client(response_type=response_type)
+        client.require_consent = False
+        client.save()
+        data = {
+            "client_id": client.client_id,
+            "redirect_uri": client.default_redirect_uri,
+            "response_type": response_type,
+            "scope": "openid email",
+            "state": "abc",
+            "nonce": "xyz",
+            **pkce,
+        }
+        return self._auth_request("get", data, is_user_authenticated=True)["Location"]
+
+    def test_code_challenge_method_defaults_to_plain(self):
+        """
+        Without code_challenge_method, the method is plain.
+        See https://datatracker.ietf.org/doc/html/rfc7636#section-4.3
+        """
+        location = self._pkce_auth_request(code_challenge=FAKE_CODE_CHALLENGE)
+        self.assertIn("code=", location)
+        code = Code.objects.get()
+        self.assertEqual(code.code_challenge_method, "plain")
+
+    def test_plain_code_challenge_method_disabled(self):
+        """
+        With OIDC_PKCE_PLAIN_ENABLE off, only S256 is accepted.
+        """
+        with self.settings(OIDC_PKCE_PLAIN_ENABLE=False):
+            location = self._pkce_auth_request(
+                code_challenge=FAKE_CODE_CHALLENGE, code_challenge_method="plain"
+            )
+            self.assertIn("error=invalid_request", location)
+            self.assertIn(quote("code_challenge_method must be S256"), location)
+
+            # Omitted means plain, so it is rejected too.
+            location = self._pkce_auth_request(code_challenge=FAKE_CODE_CHALLENGE)
+            self.assertIn("error=invalid_request", location)
+
+            location = self._pkce_auth_request(
+                code_challenge=FAKE_CODE_CHALLENGE, code_challenge_method="S256"
+            )
+            self.assertIn("code=", location)
+
+    def test_pkce_required(self):
+        """
+        With OIDC_PKCE_REQUIRED on, requests that return a code need a code_challenge.
+        See https://datatracker.ietf.org/doc/html/rfc7636#section-4.4.1
+        """
+        with self.settings(OIDC_PKCE_REQUIRED=True):
+            location = self._pkce_auth_request()
+            self.assertIn("error=invalid_request", location)
+            self.assertIn(quote("code_challenge required"), location)
+            self.assertFalse(Code.objects.exists())
+
+            location = self._pkce_auth_request(response_type="code id_token")
+            self.assertIn("error=invalid_request", location)
+
+            location = self._pkce_auth_request(
+                code_challenge=FAKE_CODE_CHALLENGE, code_challenge_method="S256"
+            )
+            self.assertIn("code=", location)
+
+            # Implicit returns no code, so PKCE doesn't apply.
+            location = self._pkce_auth_request(response_type="id_token")
+            self.assertIn("id_token=", location)
+
+    def test_pkce_not_required_by_default(self):
+        location = self._pkce_auth_request()
+        self.assertIn("code=", location)
 
 
 class TestCreateResponseURI(TestCase):
@@ -2029,6 +2181,54 @@ class FormPostResponseModeTestCase(TestCase, AuthorizeEndpointMixin):
         _, fields = self._form(response)
         self.assertEqual(fields["error"], "access_denied")
         self.assertEqual(fields["state"], FORM_POST_STATE)
+
+    def _request_object(self, **claims):
+        """An unsigned (alg none) Request Object."""
+        return jwt.encode(claims, None, algorithm="none")
+
+    def test_request_not_supported_uses_request_object_response_mode(self):
+        """
+        response_mode and state only in the Request Object are used to return the
+        request_not_supported error (OIDC Core 6.1, OAuth 2.0 Multiple Response Types).
+        """
+        client = create_fake_client(response_type="code", require_consent=False)
+        data = self._data(client)
+        del data["response_mode"]
+        del data["state"]
+        data["request"] = self._request_object(
+            response_mode="form_post",
+            state="object-state",
+            redirect_uri="https://attacker.example/cb",
+        )
+
+        response = self._auth_request("get", data, is_user_authenticated=True)
+
+        action, fields = self._form(response)
+        # The redirect_uri is still the validated one.
+        self.assertEqual(action, client.default_redirect_uri)
+        self.assertEqual(fields["error"], "request_not_supported")
+        self.assertEqual(fields["state"], "object-state")
+
+    def test_request_not_supported_request_object_supersedes_query(self):
+        client = create_fake_client(response_type="code", require_consent=False)
+        data = self._data(client, request=self._request_object(response_mode="query"))
+
+        response = self._auth_request("get", data, is_user_authenticated=True)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("error=request_not_supported", response["Location"])
+        self.assertIn("state=" + FORM_POST_STATE, response["Location"])
+
+    def test_request_not_supported_with_unreadable_request_object(self):
+        client = create_fake_client(response_type="code", require_consent=False)
+        for request in ("not-a-jwt", "a.bm90LWpzb24.c", self._request_object(response_mode="x")):
+            data = self._data(client, request=request)
+
+            response = self._auth_request("get", data, is_user_authenticated=True)
+
+            _, fields = self._form(response)
+            self.assertEqual(fields["error"], "request_not_supported")
+            self.assertEqual(fields["state"], FORM_POST_STATE)
         self.assertNotIn("code", fields)
 
     def test_prompt_none_error(self):

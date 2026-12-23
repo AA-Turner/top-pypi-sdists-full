@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: hatchet-sdk
-Version: 2.1.2
+Version: 2.2.0
 Summary: This is the official Python SDK for Hatchet, a distributed, fault-tolerant task queue. The SDK allows you to easily integrate Hatchet's task scheduling and workflow orchestration capabilities into your Python applications.
 Author-email: Alexander Belanger <alexander@hatchet.run>, Matt Kaye <matt@hatchet.run>, Gabe Ruttner <gabe@hatchet.run>, Mohammed Nafees <nafees@hatchet.run>
 License: MIT
@@ -19,6 +19,8 @@ Requires-Dist: urllib3<3,>=2.6.0
 Provides-Extra: claude
 Requires-Dist: claude-agent-sdk; extra == 'claude'
 Requires-Dist: mcp; extra == 'claude'
+Provides-Extra: encryption
+Requires-Dist: cryptography>=43.0.0; extra == 'encryption'
 Provides-Extra: openai
 Requires-Dist: openai-agents; extra == 'openai'
 Provides-Extra: otel

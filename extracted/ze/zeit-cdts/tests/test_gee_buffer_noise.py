@@ -121,7 +121,7 @@ def test_buffer_none_and_zero_emit_no_focal_max(monkeypatch):
 
         fake2 = FakeEE()
         monkeypatch.setattr(hz, "ee", fake2)
-        hz.get_sentinel2_collection("roi", "2020-01-01", "2020-12-31", cloud="both", buffer=buf)
+        hz.get_sentinel2_collection("roi", "2020-01-01", "2020-12-31", cloud="both", buffer=buf, merge_granules=False)
         assert not _ops(fake2.calls, "focalMax")
 
         fake3 = FakeEE()
@@ -202,7 +202,8 @@ def test_sentinel2_cs_plus_snow_water_buffer_dict_upgrades_to_both(monkeypatch):
     monkeypatch.setattr(hz, "ee", fake)
 
     with pytest.warns(UserWarning, match="Cloud Score\\+") as caught:
-        hz.get_sentinel2_collection("roi", "2023-01-01", "2023-12-31", cloud="cs_plus", buffer={"snow": 30})
+        hz.get_sentinel2_collection("roi", "2023-01-01", "2023-12-31", cloud="cs_plus", buffer={"snow": 30},
+                                    merge_granules=False)
     assert len(caught) == 1
     assert _ops(fake.calls, "linkCollection")
     focal = _ops(fake.calls, "focalMax")
@@ -315,7 +316,7 @@ def test_filter_dense_stack_noise_parity_restore_drop_and_nodata(tmp_path, senso
     raw_blue = np.where(np.isfinite(refl_blue), (refl_blue - o) / s, np.nan).astype(np.float32)
     ndvi = np.full((20, h, w), 0.75, dtype=np.float32)
 
-    # Order: [NDVI, blue, _zeit_clear] (simulating auto-added blue + _zeit_clear)
+    # Order: [NDVI, blue, zeit_clear] (simulating auto-added blue + zeit_clear)
     blue_band = gm._GEE_BANDS[sensor]["blue"]
     per_date = ["NDVI", blue_band, hz._CLEAR_BAND]
     keep_bands = ["NDVI"]
@@ -340,7 +341,7 @@ def test_filter_dense_stack_noise_parity_restore_drop_and_nodata(tmp_path, senso
     assert n_restored >= 1
 
     with rasterio.open(out_path) as src:
-        assert src.count == len(dates)  # blue and _zeit_clear dropped
+        assert src.count == len(dates)  # blue and zeit_clear dropped
         out = src.read()  # (10, 1, 3)
         tags = src.tags()
         assert tags["ZEIT_NOISE"] == "above=3,below=1"

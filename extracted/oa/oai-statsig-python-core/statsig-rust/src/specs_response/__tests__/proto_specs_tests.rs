@@ -1201,6 +1201,22 @@ fn condition_from_pb_compiles_dispatch_tags() {
 }
 
 #[test]
+fn condition_from_pb_rejects_malformed_additional_values_before_invalid_id_type() {
+    let error = condition_from_pb(pb::Condition {
+        condition_type: pb::ConditionType::UserBucket as i32,
+        additional_values: Some(b"{".to_vec()),
+        id_type: Some(pb::IdType {
+            id_type: Some(pb::id_type::IdType::KnownIdType(-1)),
+        }),
+        ..Default::default()
+    })
+    .unwrap_err();
+    assert!(
+        matches!(error, StatsigErr::ProtobufParseError(tag, _) if tag == "proto::AdditionalValues")
+    );
+}
+
+#[test]
 fn condition_from_pb_compiles_cron_window() {
     let condition = condition_from_pb(pb::Condition {
         condition_type: pb::ConditionType::CurrentTime as i32,

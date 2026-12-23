@@ -13,15 +13,17 @@ from dlt.common.exceptions import DltException, TerminalException
 from dlt.common.libs.sqlglot import to_sqlglot_type
 from dlt.common.normalizers.naming.snake_case import NamingConvention
 from dlt.common.pipeline import LoadInfo, PipelineContext
+from dlt.common.schema.normalizers import naming_from_reference
 from dlt.common.schema.typing import C_DLT_LOAD_ID, C_DLT_LOADS_TABLE_LOAD_ID
 from sqlglot import exp as sge
 
+from dlthub.common.naming import make_storage_name, select_direct_naming
 from dlthub.data_quality.storage import (
+    CREATED_AT_COL,
     DLT_CHECKS_TABLE_NAME,
     DLT_DATA_QUALITY_PIPELINE_NAME_TEMPLATE,
     DLT_DATA_QUALITY_SCHEMA_NAME,
     DLT_METRICS_TABLE_NAME,
-    LOADED_AT_COL,
     SCHEMA_NAME_COL,
     TABLE_NAME_COL,
     dq_schema,
@@ -49,6 +51,19 @@ def resolve_schema_names(
             raise ValueError("`schema_names` must not be empty.")
         return list(schema_names)
     return [schema.name for schema in get_checked_schemas(dataset)] or None
+
+
+def list_result_names(dataset: dlt.Dataset, name: str, is_table: bool) -> List[str]:
+    """Names under which results store the table or column `name`: normalized with the naming
+    convention of `dataset` or, for a table that dlt did not load, as the destination stores it,
+    written as stored or unquoted"""
+    caps = dataset.destination.capabilities()
+    direct_naming = naming_from_reference(select_direct_naming(caps))
+    names: List[str] = []
+    for naming in (dataset.schema.naming, direct_naming):
+        normalize = naming.normalize_tables_path if is_table else naming.normalize_path
+        names.extend((normalize(name), normalize(make_storage_name(name, False, caps))))
+    return list(dict.fromkeys(names))
 
 
 class DataQualityResultsOutdated(DltException, TerminalException):
@@ -89,7 +104,7 @@ def get_results_dataset(dataset: dlt.Dataset) -> dlt.Dataset:
 
 
 class ResultsTable:
-    """Results table of `dataset` joined with the loads that wrote its rows."""
+    """Results table of `dataset` read with the loads that wrote its rows."""
 
     def __init__(self, dataset: dlt.Dataset, table_name: str) -> None:
         self.results = get_results_dataset(dataset)
@@ -130,15 +145,17 @@ class ResultsTable:
     def build_conditions(
         self,
         *,
-        table_name: Optional[str] = None,
+        table_names: Optional[Sequence[str]] = None,
         schema_names: Optional[Sequence[str]] = None,
         load_ids: Optional[Sequence[str]] = None,
     ) -> List[sge.Expression]:
-        """Conditions on rows of results of `table_name`, computed on `schema_names` and written
-        by `load_ids`. A condition is left out when its argument is `None`."""
+        """Conditions on rows of results of a table stored under one of `table_names`, computed
+        on `schema_names` and written by `load_ids`. A condition is left out when its argument is
+        `None`."""
         conditions: List[sge.Expression] = []
-        if table_name is not None:
-            conditions.append(self.column(TABLE_NAME_COL).eq(sge.Literal.string(table_name)))
+        if table_names is not None:
+            literals = [sge.Literal.string(name) for name in table_names]
+            conditions.append(self.column(TABLE_NAME_COL).isin(*literals))
         if schema_names is not None:
             conditions.append(self.of_schemas(schema_names))
         if load_ids is not None:
@@ -146,23 +163,25 @@ class ResultsTable:
         return conditions
 
     def query(
-        self, selection: Sequence[sge.Expression], where: Optional[sge.Expression] = None
+        self,
+        selection: Sequence[sge.Expression],
+        where: Optional[sge.Expression] = None,
+        completed_loads_only: bool = True,
     ) -> dlt.Relation:
-        """Rows with load id, load time as `loaded_at` and `selection`, most recent first."""
-        loads_table = self.results.schema.loads_table_name
+        """Rows with load id, creation time as `created_at` and `selection`, most recent first.
+        Rows of loads that did not complete are read when `completed_loads_only` is `False`."""
         load_id = self.column(C_DLT_LOAD_ID)
-        loaded_at = sge.column(self.naming.normalize_identifier("inserted_at"), table=loads_table)
-        loads_load_id = sge.column(
-            self.naming.normalize_identifier(C_DLT_LOADS_TABLE_LOAD_ID), table=loads_table
-        )
         query = (
-            sge.select(
-                load_id, loaded_at.as_(self.naming.normalize_identifier(LOADED_AT_COL)), *selection
-            )
+            sge.select(load_id, self.column(CREATED_AT_COL), *selection)
             .from_(self.table_name)
-            .join(loads_table, on=loads_load_id.eq(load_id.copy()), join_type="inner")
             .order_by(load_id.copy().desc())
         )
+        if completed_loads_only:
+            loads_table = self.results.schema.loads_table_name
+            loads_load_id = sge.column(
+                self.naming.normalize_identifier(C_DLT_LOADS_TABLE_LOAD_ID), table=loads_table
+            )
+            query = query.join(loads_table, on=loads_load_id.eq(load_id.copy()), join_type="inner")
         if where is not None:
             query = query.where(where)
         return self.results.query(query)
@@ -189,6 +208,8 @@ def get_dq_pipeline(
     # the internal write pipeline should be stateless; it is limited to the data passed
     # it shouldn't persist state (e.g. incremental cursor) and interfere with other `pipeline.run()`
     pipeline.config.restore_from_destination = False
+    # no trace, so the internal pipeline sends no telemetry
+    pipeline.config.enable_runtime_trace = False
     return pipeline
 
 

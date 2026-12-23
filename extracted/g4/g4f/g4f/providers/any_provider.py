@@ -147,16 +147,27 @@ class AnyModelProviderMixin(ProviderModelMixin):
         return filtered
 
     @classmethod
+    def render_model_map(cls) -> str:
+        """Render the current model map as any_model_map.py source.
+
+        Used by update_model_map() and by etc/tool/generate_registry.py
+        (which also needs the rendered text for its --check mode).
+        """
+        lines = ["from typing import Any\n\n"]
+        for key, annotation in MODEL_MAP_ANNOTATIONS.items():
+            value = getattr(cls, key)
+            rendered = (
+                json.dumps(value, indent=2) if isinstance(value, dict) else repr(value)
+            )
+            lines.append(f"{key}: {annotation} = {rendered}\n")
+        return "".join(lines)
+
+    @classmethod
     async def update_model_map(cls) -> None:
         await cls.create_model_map()
         file = os.path.join(os.path.dirname(__file__), "any_model_map.py")
         with open(file, "w", encoding="utf-8") as f:
-            f.write("from typing import Any\n\n")
-            for key, annotation in MODEL_MAP_ANNOTATIONS.items():
-                value = getattr(cls, key)
-                f.write(
-                    f"{key}: {annotation} = {json.dumps(value, indent=2) if isinstance(value, dict) else repr(value)}\n"
-                )
+            f.write(cls.render_model_map())
 
     @classmethod
     async def create_model_map(cls) -> None:
@@ -164,6 +175,16 @@ class AnyModelProviderMixin(ProviderModelMixin):
         cls.image_models = []
         cls.vision_models = []
         cls.video_models = []
+        # Reset the accumulated state too: without this, regenerating
+        # kept stale models_count/model_aliases entries from the
+        # previously generated file (191 of 232 counts no longer
+        # matched the map, and 799 aliases had accumulated).
+        cls.models_count = {}
+        # Seed with the model registry's legacy-name aliases (e.g.
+        # gemini-2.5-pro -> gemini-3.8-flash) so legacy names keep
+        # resolving through AnyProvider after a relabel; catalog
+        # aliases discovered below are added on top.
+        cls.model_aliases = dict(models.ModelRegistry.all_aliases())
 
         def resolve_provider(p: Any) -> Any:
             if isinstance(p, str):
@@ -261,18 +282,44 @@ class AnyModelProviderMixin(ProviderModelMixin):
                     ]
                 ):
                     provider_models = await ProviderRouter.get_provider_models(provider)
+                    # clean_name() folds variants onto one key
+                    # (models/gemini-3.1-flash-lite-preview ->
+                    # gemini-3.1-flash-lite).  Within one provider's
+                    # catalog the exact id must win over a variant,
+                    # and the first variant wins otherwise; a later
+                    # variant must not silently replace the claim.
+                    claimed: dict[str, bool] = {}
                     for model_name in provider_models:
                         clean = clean_name(model_name)
-                        if clean in cls.model_map:
-                            cls.model_map[clean].update({provider.__name__: model_name})
+                        if clean not in cls.model_map:
+                            continue
+                        exact = (
+                            model_name.split("/")[-1].split(":")[0].lower()
+                            == clean
+                        )
+                        if clean in claimed and (claimed[clean] or not exact):
+                            continue
+                        claimed[clean] = exact
+                        cls.model_map[clean].update({provider.__name__: model_name})
+                    # Explicit aliases are applied after the catalog
+                    # claims above, so an alias id (e.g. GeminiPro's
+                    # models/gemini-3.8-flash) always wins over a
+                    # catalog/best_provider claim for the same key.
+                    # There is deliberately no name-substring catch-all:
+                    # GeminiPro used to claim every key containing
+                    # "gemini"/"gemma", including Gemini-web alias
+                    # names and gemma-* keys its catalog does not
+                    # list, which also let rank() promote it ahead of
+                    # the explicit best_provider (e.g. GeminiCLI for
+                    # gemini-3-pro-preview, Gemini for gemini-auto
+                    # with tools).  A provider may only claim models
+                    # from its catalog (live, or its static
+                    # fallback_models while unconfigured), its
+                    # explicit aliases, or a best_provider entry.
                     if provider.model_aliases is not None:
                         for alias, model_name in provider.model_aliases.items():
                             if alias in cls.model_map:
                                 cls.model_map[alias].update({provider.__name__: model_name})
-                    if provider == ProviderLoader.from_name("GeminiPro"):
-                        for model_name in cls.model_map.keys():
-                            if "gemini" in model_name or "gemma" in model_name:
-                                cls.model_map[model_name].update({provider.__name__: model_name})
             except Exception as e:
                 debug.error(
                     f"Error getting models for provider {provider.__name__}:", e
@@ -318,7 +365,20 @@ class AnyModelProviderMixin(ProviderModelMixin):
                 ):
                     if cls.model_aliases is None:
                         cls.model_aliases = {}
-                    cls.model_aliases[alias] = model_name
+                    # A registry legacy-name alias wins over a catalog
+                    # alias of the same name: it is the verified
+                    # replacement mapping, not a catalog guess.
+                    cls.model_aliases.setdefault(alias, model_name)
+
+        # Flat capability lists are membership lists; the catalog
+        # loops above append originals plus cleaned names and can
+        # duplicate entries.
+        for attr in ("audio_models", "image_models", "vision_models", "video_models"):
+            setattr(cls, attr, list(dict.fromkeys(getattr(cls, attr))))
+
+        # get_models() serves cls.models; refresh it so a regenerated
+        # map is not shadowed by the list imported from the old file.
+        cls.models = list(cls.model_map.keys())
 
     @classmethod
     async def get_grouped_models(cls, ignored: list[str] = []) -> list[dict[str, Any]]:

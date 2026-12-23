@@ -28,7 +28,17 @@ from .literals import (
     AgentStatusTypeType,
     AiUseCaseType,
     AllowedUserActionType,
+    AnalyticsBooleanConditionComparisonType,
+    AnalyticsDashboardStatusType,
+    AnalyticsDashboardTypeType,
+    AnalyticsMetricConditionComparisonType,
     AnalyticsModeType,
+    AnalyticsNumberConditionComparisonType,
+    AnalyticsStringConditionComparisonType,
+    AnalyticsWidgetSortDirectionType,
+    AnalyticsWidgetStatusType,
+    AnalyticsWidgetTypeType,
+    AnalyticsWidgetUnitType,
     AnsweringMachineDetectionStatusType,
     ApplicationTypeType,
     ArtifactStatusType,
@@ -125,6 +135,7 @@ from .literals import (
     MetricFilterNumberConditionComparisonType,
     MetricFilterStringConditionComparisonType,
     MetricStatusType,
+    MetricThresholdComparisonType,
     MetricTypeType,
     MetricUnitType,
     MonitorCapabilityType,
@@ -250,9 +261,73 @@ __all__ = (
     "AliasConfigurationTypeDef",
     "AllowedCapabilitiesTypeDef",
     "AllowedExtensionTypeDef",
+    "AnalyticsBooleanFilterConditionTypeDef",
     "AnalyticsConfigurationTypeDef",
+    "AnalyticsDashboardDefinitionPaginatorTypeDef",
+    "AnalyticsDashboardDefinitionTypeDef",
+    "AnalyticsDashboardMetricConfigurationOutputTypeDef",
+    "AnalyticsDashboardMetricConfigurationPaginatorTypeDef",
+    "AnalyticsDashboardMetricConfigurationTypeDef",
+    "AnalyticsDashboardMetricConfigurationUnionTypeDef",
+    "AnalyticsDashboardSearchCriteriaPaginatorTypeDef",
+    "AnalyticsDashboardSearchCriteriaTypeDef",
+    "AnalyticsDashboardSearchFilterTypeDef",
+    "AnalyticsDashboardSummaryTypeDef",
+    "AnalyticsDashboardWidgetOutputTypeDef",
+    "AnalyticsDashboardWidgetPaginatorTypeDef",
+    "AnalyticsDashboardWidgetTypeDef",
+    "AnalyticsDashboardWidgetUnionTypeDef",
     "AnalyticsDataAssociationResultTypeDef",
+    "AnalyticsDataSegmentOutputTypeDef",
+    "AnalyticsDataSegmentPaginatorTypeDef",
+    "AnalyticsDataSegmentTypeDef",
+    "AnalyticsDataSegmentUnionTypeDef",
     "AnalyticsDataSetsResultTypeDef",
+    "AnalyticsFilterOptionTypeDef",
+    "AnalyticsFilterSearchCriteriaOutputTypeDef",
+    "AnalyticsFilterSearchCriteriaPaginatorTypeDef",
+    "AnalyticsFilterSearchCriteriaTypeDef",
+    "AnalyticsFilterSearchCriteriaUnionTypeDef",
+    "AnalyticsMetricConfigurationOverridesOutputTypeDef",
+    "AnalyticsMetricConfigurationOverridesPaginatorTypeDef",
+    "AnalyticsMetricConfigurationOverridesTypeDef",
+    "AnalyticsMetricConfigurationOverridesUnionTypeDef",
+    "AnalyticsMetricDefinitionOutputTypeDef",
+    "AnalyticsMetricDefinitionTypeDef",
+    "AnalyticsMetricDefinitionUnionTypeDef",
+    "AnalyticsMetricExpressionComponentOutputTypeDef",
+    "AnalyticsMetricExpressionComponentTypeDef",
+    "AnalyticsMetricExpressionComponentUnionTypeDef",
+    "AnalyticsMetricFilterConditionOutputTypeDef",
+    "AnalyticsMetricFilterConditionTypeDef",
+    "AnalyticsMetricFilterConditionUnionTypeDef",
+    "AnalyticsNumberFilterConditionOutputTypeDef",
+    "AnalyticsNumberFilterConditionTypeDef",
+    "AnalyticsNumberFilterConditionUnionTypeDef",
+    "AnalyticsStringFilterConditionOutputTypeDef",
+    "AnalyticsStringFilterConditionTypeDef",
+    "AnalyticsStringFilterConditionUnionTypeDef",
+    "AnalyticsTagFilterConditionOutputTypeDef",
+    "AnalyticsTagFilterConditionTypeDef",
+    "AnalyticsTagFilterConditionUnionTypeDef",
+    "AnalyticsTagFilterValueTypeDef",
+    "AnalyticsTimeRangeSegmentTypeDef",
+    "AnalyticsWidgetDefinitionPaginatorTypeDef",
+    "AnalyticsWidgetDefinitionTypeDef",
+    "AnalyticsWidgetGroupingTypeDef",
+    "AnalyticsWidgetMetricConfigurationOutputTypeDef",
+    "AnalyticsWidgetMetricConfigurationPaginatorTypeDef",
+    "AnalyticsWidgetMetricConfigurationTypeDef",
+    "AnalyticsWidgetMetricConfigurationUnionTypeDef",
+    "AnalyticsWidgetMetricOutputTypeDef",
+    "AnalyticsWidgetMetricOverridesTypeDef",
+    "AnalyticsWidgetMetricTypeDef",
+    "AnalyticsWidgetMetricUnionTypeDef",
+    "AnalyticsWidgetSearchCriteriaPaginatorTypeDef",
+    "AnalyticsWidgetSearchCriteriaTypeDef",
+    "AnalyticsWidgetSearchFilterTypeDef",
+    "AnalyticsWidgetSortOrderTypeDef",
+    "AnalyticsWidgetSummaryTypeDef",
     "AnswerMachineDetectionConfigTypeDef",
     "ApplicationOutputTypeDef",
     "ApplicationTypeDef",
@@ -421,6 +496,10 @@ __all__ = (
     "ConversationalAnalyticsTypeDef",
     "CreateAgentStatusRequestTypeDef",
     "CreateAgentStatusResponseTypeDef",
+    "CreateAnalyticsDashboardRequestTypeDef",
+    "CreateAnalyticsDashboardResponseTypeDef",
+    "CreateAnalyticsWidgetRequestTypeDef",
+    "CreateAnalyticsWidgetResponseTypeDef",
     "CreateAttachedFileRequestTypeDef",
     "CreateAttachedFileResponseTypeDef",
     "CreateAuthCodeRequestTypeDef",
@@ -538,6 +617,8 @@ __all__ = (
     "DecimalConditionTypeDef",
     "DefaultVocabularyTypeDef",
     "DeleteAllEntitySessionsRequestTypeDef",
+    "DeleteAnalyticsDashboardRequestTypeDef",
+    "DeleteAnalyticsWidgetRequestTypeDef",
     "DeleteAttachedFileRequestTypeDef",
     "DeleteContactDataRequestTypeDef",
     "DeleteContactEvaluationRequestTypeDef",
@@ -583,6 +664,10 @@ __all__ = (
     "DeleteWorkspaceRequestTypeDef",
     "DescribeAgentStatusRequestTypeDef",
     "DescribeAgentStatusResponseTypeDef",
+    "DescribeAnalyticsDashboardRequestTypeDef",
+    "DescribeAnalyticsDashboardResponseTypeDef",
+    "DescribeAnalyticsWidgetRequestTypeDef",
+    "DescribeAnalyticsWidgetResponseTypeDef",
     "DescribeAttachedFilesConfigurationRequestTypeDef",
     "DescribeAttachedFilesConfigurationResponseTypeDef",
     "DescribeAuthenticationProfileRequestTypeDef",
@@ -934,10 +1019,16 @@ __all__ = (
     "ListAgentStatusRequestPaginateTypeDef",
     "ListAgentStatusRequestTypeDef",
     "ListAgentStatusResponseTypeDef",
+    "ListAnalyticsDashboardsRequestPaginateTypeDef",
+    "ListAnalyticsDashboardsRequestTypeDef",
+    "ListAnalyticsDashboardsResponseTypeDef",
     "ListAnalyticsDataAssociationsRequestTypeDef",
     "ListAnalyticsDataAssociationsResponseTypeDef",
     "ListAnalyticsDataLakeDataSetsRequestTypeDef",
     "ListAnalyticsDataLakeDataSetsResponseTypeDef",
+    "ListAnalyticsWidgetsRequestPaginateTypeDef",
+    "ListAnalyticsWidgetsRequestTypeDef",
+    "ListAnalyticsWidgetsResponseTypeDef",
     "ListApprovedOriginsRequestPaginateTypeDef",
     "ListApprovedOriginsRequestTypeDef",
     "ListApprovedOriginsResponseTypeDef",
@@ -1178,6 +1269,7 @@ __all__ = (
     "MetricSearchCriteriaTypeDef",
     "MetricSearchFilterTypeDef",
     "MetricSummaryTypeDef",
+    "MetricThresholdTypeDef",
     "MetricV2OutputTypeDef",
     "MetricV2TypeDef",
     "MetricV2UnionTypeDef",
@@ -1365,6 +1457,14 @@ __all__ = (
     "SearchAgentStatusesRequestPaginateTypeDef",
     "SearchAgentStatusesRequestTypeDef",
     "SearchAgentStatusesResponseTypeDef",
+    "SearchAnalyticsDashboardsRequestPaginateTypeDef",
+    "SearchAnalyticsDashboardsRequestTypeDef",
+    "SearchAnalyticsDashboardsResponsePaginatorTypeDef",
+    "SearchAnalyticsDashboardsResponseTypeDef",
+    "SearchAnalyticsWidgetsRequestPaginateTypeDef",
+    "SearchAnalyticsWidgetsRequestTypeDef",
+    "SearchAnalyticsWidgetsResponsePaginatorTypeDef",
+    "SearchAnalyticsWidgetsResponseTypeDef",
     "SearchAvailablePhoneNumbersRequestPaginateTypeDef",
     "SearchAvailablePhoneNumbersRequestTypeDef",
     "SearchAvailablePhoneNumbersResponseTypeDef",
@@ -1594,6 +1694,10 @@ __all__ = (
     "UntagContactRequestTypeDef",
     "UntagResourceRequestTypeDef",
     "UpdateAgentStatusRequestTypeDef",
+    "UpdateAnalyticsDashboardContentRequestTypeDef",
+    "UpdateAnalyticsDashboardMetadataRequestTypeDef",
+    "UpdateAnalyticsWidgetContentRequestTypeDef",
+    "UpdateAnalyticsWidgetMetadataRequestTypeDef",
     "UpdateAttachedFilesConfigurationRequestTypeDef",
     "UpdateAttachedFilesConfigurationResponseTypeDef",
     "UpdateAuthenticationProfileRequestTypeDef",
@@ -1887,6 +1991,10 @@ class AliasConfigurationTypeDef(TypedDict):
 class AllowedExtensionTypeDef(TypedDict):
     Extension: str
 
+class AnalyticsBooleanFilterConditionTypeDef(TypedDict):
+    Key: str
+    Comparison: AnalyticsBooleanConditionComparisonType
+
 class LanguageConfigurationTypeDef(TypedDict):
     LanguageLocale: NotRequired[str]
 
@@ -1905,6 +2013,43 @@ class SentimentConfigurationTypeDef(TypedDict):
 class SummaryConfigurationTypeDef(TypedDict):
     SummaryModes: Sequence[SummaryModeType]
 
+class AnalyticsFilterOptionTypeDef(TypedDict):
+    Id: NotRequired[str]
+
+class CreatedByInfoTypeDef(TypedDict):
+    ConnectUserArn: NotRequired[str]
+    AWSIdentityArn: NotRequired[str]
+
+class AnalyticsWidgetGroupingTypeDef(TypedDict):
+    Id: NotRequired[str]
+    DisplayProperties: NotRequired[str]
+
+class AnalyticsWidgetSortOrderTypeDef(TypedDict):
+    MetricAlias: NotRequired[str]
+    Direction: NotRequired[AnalyticsWidgetSortDirectionType]
+
+DateTimeConditionTypeDef = TypedDict(
+    "DateTimeConditionTypeDef",
+    {
+        "FieldName": NotRequired[str],
+        "MinValue": NotRequired[str],
+        "MaxValue": NotRequired[str],
+        "ComparisonType": NotRequired[DateTimeComparisonTypeType],
+    },
+)
+AnalyticsDashboardSummaryTypeDef = TypedDict(
+    "AnalyticsDashboardSummaryTypeDef",
+    {
+        "Arn": str,
+        "Id": str,
+        "Name": str,
+        "Status": AnalyticsDashboardStatusType,
+        "Type": AnalyticsDashboardTypeType,
+        "LastModifiedRegion": NotRequired[str],
+        "LastModifiedTime": NotRequired[datetime],
+    },
+)
+
 class AnalyticsDataAssociationResultTypeDef(TypedDict):
     DataSetId: NotRequired[str]
     TargetAccountId: NotRequired[str]
@@ -1912,9 +2057,80 @@ class AnalyticsDataAssociationResultTypeDef(TypedDict):
     ResourceShareArn: NotRequired[str]
     ResourceShareStatus: NotRequired[str]
 
+class AnalyticsTimeRangeSegmentTypeDef(TypedDict):
+    Start: str
+    End: NotRequired[str]
+    Timezone: NotRequired[str]
+
 class AnalyticsDataSetsResultTypeDef(TypedDict):
     DataSetId: NotRequired[str]
     DataSetName: NotRequired[str]
+
+class AnalyticsMetricFilterConditionOutputTypeDef(TypedDict):
+    MetricAlias: str
+    Comparison: AnalyticsMetricConditionComparisonType
+    Values: NotRequired[list[float]]
+
+class AnalyticsNumberFilterConditionOutputTypeDef(TypedDict):
+    Key: str
+    Comparison: AnalyticsNumberConditionComparisonType
+    Values: list[float]
+    FilterKeyType: NotRequired[str]
+    Unit: NotRequired[AnalyticsWidgetUnitType]
+
+class AnalyticsStringFilterConditionOutputTypeDef(TypedDict):
+    Key: str
+    Comparison: AnalyticsStringConditionComparisonType
+    Values: NotRequired[list[str]]
+    FilterKeyType: NotRequired[str]
+
+class MetricFilterV2OutputTypeDef(TypedDict):
+    MetricFilterKey: NotRequired[str]
+    MetricFilterValues: NotRequired[list[str]]
+    Negate: NotRequired[bool]
+
+class MetricThresholdTypeDef(TypedDict):
+    Comparison: MetricThresholdComparisonType
+    ThresholdValue: float
+    Unit: NotRequired[AnalyticsWidgetUnitType]
+
+class AnalyticsMetricFilterConditionTypeDef(TypedDict):
+    MetricAlias: str
+    Comparison: AnalyticsMetricConditionComparisonType
+    Values: NotRequired[Sequence[float]]
+
+class AnalyticsNumberFilterConditionTypeDef(TypedDict):
+    Key: str
+    Comparison: AnalyticsNumberConditionComparisonType
+    Values: Sequence[float]
+    FilterKeyType: NotRequired[str]
+    Unit: NotRequired[AnalyticsWidgetUnitType]
+
+class AnalyticsStringFilterConditionTypeDef(TypedDict):
+    Key: str
+    Comparison: AnalyticsStringConditionComparisonType
+    Values: NotRequired[Sequence[str]]
+    FilterKeyType: NotRequired[str]
+
+class AnalyticsTagFilterValueTypeDef(TypedDict):
+    Key: str
+    Value: str
+
+class AnalyticsWidgetMetricOverridesTypeDef(TypedDict):
+    Name: NotRequired[str]
+
+AnalyticsWidgetSummaryTypeDef = TypedDict(
+    "AnalyticsWidgetSummaryTypeDef",
+    {
+        "Arn": str,
+        "Id": str,
+        "Name": str,
+        "Status": AnalyticsWidgetStatusType,
+        "Type": AnalyticsWidgetTypeType,
+        "LastModifiedRegion": NotRequired[str],
+        "LastModifiedTime": NotRequired[datetime],
+    },
+)
 
 class AnswerMachineDetectionConfigTypeDef(TypedDict):
     EnableAnswerMachineDetection: NotRequired[bool]
@@ -2042,10 +2258,6 @@ class AttachedFileErrorTypeDef(TypedDict):
     ErrorCode: NotRequired[str]
     ErrorMessage: NotRequired[str]
     FileId: NotRequired[str]
-
-class CreatedByInfoTypeDef(TypedDict):
-    ConnectUserArn: NotRequired[str]
-    AWSIdentityArn: NotRequired[str]
 
 class AttachmentReferenceTypeDef(TypedDict):
     Name: NotRequired[str]
@@ -2797,16 +3009,6 @@ class DateReferenceTypeDef(TypedDict):
     Name: NotRequired[str]
     Value: NotRequired[str]
 
-DateTimeConditionTypeDef = TypedDict(
-    "DateTimeConditionTypeDef",
-    {
-        "FieldName": NotRequired[str],
-        "MinValue": NotRequired[str],
-        "MaxValue": NotRequired[str],
-        "ComparisonType": NotRequired[DateTimeComparisonTypeType],
-    },
-)
-
 class DeactivateEvaluationFormRequestTypeDef(TypedDict):
     InstanceId: str
     EvaluationFormId: str
@@ -2832,6 +3034,14 @@ class DeleteAllEntitySessionsRequestTypeDef(TypedDict):
     InstanceId: str
     EntityId: str
     EntityType: Literal["USER"]
+
+class DeleteAnalyticsDashboardRequestTypeDef(TypedDict):
+    InstanceId: str
+    DashboardId: str
+
+class DeleteAnalyticsWidgetRequestTypeDef(TypedDict):
+    InstanceId: str
+    WidgetId: str
 
 class DeleteAttachedFileRequestTypeDef(TypedDict):
     InstanceId: str
@@ -3013,6 +3223,14 @@ class DeleteWorkspaceRequestTypeDef(TypedDict):
 class DescribeAgentStatusRequestTypeDef(TypedDict):
     InstanceId: str
     AgentStatusId: str
+
+class DescribeAnalyticsDashboardRequestTypeDef(TypedDict):
+    InstanceId: str
+    DashboardId: str
+
+class DescribeAnalyticsWidgetRequestTypeDef(TypedDict):
+    InstanceId: str
+    WidgetId: str
 
 class DescribeAttachedFilesConfigurationRequestTypeDef(TypedDict):
     InstanceId: str
@@ -3736,6 +3954,16 @@ class ListAgentStatusRequestTypeDef(TypedDict):
     MaxResults: NotRequired[int]
     AgentStatusTypes: NotRequired[Sequence[AgentStatusTypeType]]
 
+ListAnalyticsDashboardsRequestTypeDef = TypedDict(
+    "ListAnalyticsDashboardsRequestTypeDef",
+    {
+        "InstanceId": str,
+        "Type": NotRequired[AnalyticsDashboardTypeType],
+        "MaxResults": NotRequired[int],
+        "NextToken": NotRequired[str],
+    },
+)
+
 class ListAnalyticsDataAssociationsRequestTypeDef(TypedDict):
     InstanceId: str
     DataSetId: NotRequired[str]
@@ -3746,6 +3974,16 @@ class ListAnalyticsDataLakeDataSetsRequestTypeDef(TypedDict):
     InstanceId: str
     NextToken: NotRequired[str]
     MaxResults: NotRequired[int]
+
+ListAnalyticsWidgetsRequestTypeDef = TypedDict(
+    "ListAnalyticsWidgetsRequestTypeDef",
+    {
+        "InstanceId": str,
+        "Type": NotRequired[AnalyticsWidgetTypeType],
+        "MaxResults": NotRequired[int],
+        "NextToken": NotRequired[str],
+    },
+)
 
 class ListApprovedOriginsRequestTypeDef(TypedDict):
     InstanceId: str
@@ -4397,11 +4635,6 @@ class MetricFilterStringConditionTypeDef(TypedDict):
     Comparison: MetricFilterStringConditionComparisonType
     Values: Sequence[str]
 
-class MetricFilterV2OutputTypeDef(TypedDict):
-    MetricFilterKey: NotRequired[str]
-    MetricFilterValues: NotRequired[list[str]]
-    Negate: NotRequired[bool]
-
 class MetricFilterV2TypeDef(TypedDict):
     MetricFilterKey: NotRequired[str]
     MetricFilterValues: NotRequired[Sequence[str]]
@@ -4899,6 +5132,21 @@ class UpdateAgentStatusRequestTypeDef(TypedDict):
     DisplayOrder: NotRequired[int]
     ResetOrderNumber: NotRequired[bool]
 
+class UpdateAnalyticsDashboardMetadataRequestTypeDef(TypedDict):
+    InstanceId: str
+    DashboardId: str
+    Name: NotRequired[str]
+    Description: NotRequired[str]
+    Status: NotRequired[AnalyticsDashboardStatusType]
+    OwnerId: NotRequired[str]
+
+class UpdateAnalyticsWidgetMetadataRequestTypeDef(TypedDict):
+    InstanceId: str
+    WidgetId: str
+    Name: NotRequired[str]
+    Description: NotRequired[str]
+    Status: NotRequired[AnalyticsWidgetStatusType]
+
 class UpdateAuthenticationProfileRequestTypeDef(TypedDict):
     AuthenticationProfileId: str
     InstanceId: str
@@ -5183,6 +5431,16 @@ class ClaimPhoneNumberResponseTypeDef(TypedDict):
 class CreateAgentStatusResponseTypeDef(TypedDict):
     AgentStatusARN: str
     AgentStatusId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreateAnalyticsDashboardResponseTypeDef(TypedDict):
+    DashboardArn: str
+    DashboardId: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class CreateAnalyticsWidgetResponseTypeDef(TypedDict):
+    WidgetArn: str
+    WidgetId: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 class CreateAttachedFileResponseTypeDef(TypedDict):
@@ -5860,6 +6118,58 @@ class AnalyticsConfigurationTypeDef(TypedDict):
     SummaryConfiguration: SummaryConfigurationTypeDef
     RulesConfiguration: RulesConfigurationTypeDef
 
+class AttachedFileTypeDef(TypedDict):
+    CreationTime: str
+    FileArn: str
+    FileId: str
+    FileName: str
+    FileSizeInBytes: int
+    FileStatus: FileStatusTypeType
+    CreatedBy: NotRequired[CreatedByInfoTypeDef]
+    FileUseCaseType: NotRequired[FileUseCaseTypeType]
+    AssociatedResourceArn: NotRequired[str]
+    Tags: NotRequired[dict[str, str]]
+
+class StartAttachedFileUploadRequestTypeDef(TypedDict):
+    InstanceId: str
+    FileName: str
+    FileSizeInBytes: int
+    FileUseCaseType: FileUseCaseTypeType
+    AssociatedResourceArn: str
+    ClientToken: NotRequired[str]
+    UrlExpiryInSeconds: NotRequired[int]
+    CreatedBy: NotRequired[CreatedByInfoTypeDef]
+    Tags: NotRequired[Mapping[str, str]]
+
+class AnalyticsDashboardSearchCriteriaPaginatorTypeDef(TypedDict):
+    OrConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    StringCondition: NotRequired[StringConditionTypeDef]
+    DateTimeCondition: NotRequired[DateTimeConditionTypeDef]
+
+class AnalyticsDashboardSearchCriteriaTypeDef(TypedDict):
+    OrConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    StringCondition: NotRequired[StringConditionTypeDef]
+    DateTimeCondition: NotRequired[DateTimeConditionTypeDef]
+
+class AnalyticsWidgetSearchCriteriaPaginatorTypeDef(TypedDict):
+    OrConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    StringCondition: NotRequired[StringConditionTypeDef]
+    DateTimeCondition: NotRequired[DateTimeConditionTypeDef]
+
+class AnalyticsWidgetSearchCriteriaTypeDef(TypedDict):
+    OrConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    StringCondition: NotRequired[StringConditionTypeDef]
+    DateTimeCondition: NotRequired[DateTimeConditionTypeDef]
+
+class ListAnalyticsDashboardsResponseTypeDef(TypedDict):
+    DashboardSummaryList: list[AnalyticsDashboardSummaryTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
 class ListAnalyticsDataAssociationsResponseTypeDef(TypedDict):
     Results: list[AnalyticsDataAssociationResultTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
@@ -5867,6 +6177,37 @@ class ListAnalyticsDataAssociationsResponseTypeDef(TypedDict):
 
 class ListAnalyticsDataLakeDataSetsResponseTypeDef(TypedDict):
     Results: list[AnalyticsDataSetsResultTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class AnalyticsMetricExpressionComponentOutputTypeDef(TypedDict):
+    MetricId: NotRequired[str]
+    SegmentId: NotRequired[str]
+    Alias: NotRequired[str]
+    Thresholds: NotRequired[list[MetricThresholdTypeDef]]
+    MetricFilters: NotRequired[list[MetricFilterV2OutputTypeDef]]
+    DropLastGrouping: NotRequired[bool]
+
+AnalyticsMetricFilterConditionUnionTypeDef = Union[
+    AnalyticsMetricFilterConditionTypeDef, AnalyticsMetricFilterConditionOutputTypeDef
+]
+AnalyticsNumberFilterConditionUnionTypeDef = Union[
+    AnalyticsNumberFilterConditionTypeDef, AnalyticsNumberFilterConditionOutputTypeDef
+]
+AnalyticsStringFilterConditionUnionTypeDef = Union[
+    AnalyticsStringFilterConditionTypeDef, AnalyticsStringFilterConditionOutputTypeDef
+]
+
+class AnalyticsTagFilterConditionOutputTypeDef(TypedDict):
+    ResourceType: str
+    Values: NotRequired[list[AnalyticsTagFilterValueTypeDef]]
+
+class AnalyticsTagFilterConditionTypeDef(TypedDict):
+    ResourceType: str
+    Values: NotRequired[Sequence[AnalyticsTagFilterValueTypeDef]]
+
+class ListAnalyticsWidgetsResponseTypeDef(TypedDict):
+    WidgetSummaryList: list[AnalyticsWidgetSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
 
@@ -5964,29 +6305,6 @@ class ListAssociatedContactsResponseTypeDef(TypedDict):
     ContactSummaryList: list[AssociatedContactSummaryTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
     NextToken: NotRequired[str]
-
-class AttachedFileTypeDef(TypedDict):
-    CreationTime: str
-    FileArn: str
-    FileId: str
-    FileName: str
-    FileSizeInBytes: int
-    FileStatus: FileStatusTypeType
-    CreatedBy: NotRequired[CreatedByInfoTypeDef]
-    FileUseCaseType: NotRequired[FileUseCaseTypeType]
-    AssociatedResourceArn: NotRequired[str]
-    Tags: NotRequired[dict[str, str]]
-
-class StartAttachedFileUploadRequestTypeDef(TypedDict):
-    InstanceId: str
-    FileName: str
-    FileSizeInBytes: int
-    FileUseCaseType: FileUseCaseTypeType
-    AssociatedResourceArn: str
-    ClientToken: NotRequired[str]
-    UrlExpiryInSeconds: NotRequired[int]
-    CreatedBy: NotRequired[CreatedByInfoTypeDef]
-    Tags: NotRequired[Mapping[str, str]]
 
 class AttributeAndConditionTypeDef(TypedDict):
     TagConditions: NotRequired[Sequence[TagConditionTypeDef]]
@@ -6267,6 +6585,14 @@ class ClaimedPhoneNumberSummaryTypeDef(TypedDict):
 class ConditionTypeDef(TypedDict):
     StringCondition: NotRequired[StringConditionTypeDef]
     NumberCondition: NotRequired[NumberConditionTypeDef]
+
+class EvaluationFormSearchCriteriaTypeDef(TypedDict):
+    OrConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    StringCondition: NotRequired[StringConditionTypeDef]
+    NumberCondition: NotRequired[NumberConditionTypeDef]
+    BooleanCondition: NotRequired[BooleanConditionTypeDef]
+    DateTimeCondition: NotRequired[DateTimeConditionTypeDef]
 
 class CreatePushNotificationRegistrationRequestTypeDef(TypedDict):
     InstanceId: str
@@ -6575,14 +6901,6 @@ class HoursOfOperationOverrideSearchCriteriaTypeDef(TypedDict):
     AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
     StringCondition: NotRequired[StringConditionTypeDef]
     DateCondition: NotRequired[DateConditionTypeDef]
-
-class EvaluationFormSearchCriteriaTypeDef(TypedDict):
-    OrConditions: NotRequired[Sequence[Mapping[str, Any]]]
-    AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
-    StringCondition: NotRequired[StringConditionTypeDef]
-    NumberCondition: NotRequired[NumberConditionTypeDef]
-    BooleanCondition: NotRequired[BooleanConditionTypeDef]
-    DateTimeCondition: NotRequired[DateTimeConditionTypeDef]
 
 class EvaluationSearchCriteriaTypeDef(TypedDict):
     OrConditions: NotRequired[Sequence[Mapping[str, Any]]]
@@ -6904,6 +7222,23 @@ class ListAgentStatusRequestPaginateTypeDef(TypedDict):
     InstanceId: str
     AgentStatusTypes: NotRequired[Sequence[AgentStatusTypeType]]
     PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+ListAnalyticsDashboardsRequestPaginateTypeDef = TypedDict(
+    "ListAnalyticsDashboardsRequestPaginateTypeDef",
+    {
+        "InstanceId": str,
+        "Type": NotRequired[AnalyticsDashboardTypeType],
+        "PaginationConfig": NotRequired[PaginatorConfigTypeDef],
+    },
+)
+ListAnalyticsWidgetsRequestPaginateTypeDef = TypedDict(
+    "ListAnalyticsWidgetsRequestPaginateTypeDef",
+    {
+        "InstanceId": str,
+        "Type": NotRequired[AnalyticsWidgetTypeType],
+        "PaginationConfig": NotRequired[PaginatorConfigTypeDef],
+    },
+)
 
 class ListApprovedOriginsRequestPaginateTypeDef(TypedDict):
     InstanceId: str
@@ -8039,15 +8374,46 @@ class StartContactConversationalAnalyticsJobRequestTypeDef(TypedDict):
     AnalyticsConfiguration: AnalyticsConfigurationTypeDef
     ClientToken: NotRequired[str]
 
-class ListBotsResponseTypeDef(TypedDict):
-    LexBots: list[LexBotConfigTypeDef]
-    ResponseMetadata: ResponseMetadataTypeDef
-    NextToken: NotRequired[str]
-
 class BatchGetAttachedFileMetadataResponseTypeDef(TypedDict):
     Files: list[AttachedFileTypeDef]
     Errors: list[AttachedFileErrorTypeDef]
     ResponseMetadata: ResponseMetadataTypeDef
+
+class AnalyticsMetricDefinitionOutputTypeDef(TypedDict):
+    MetricId: NotRequired[str]
+    MetricExpression: NotRequired[str]
+    MetricExpressionComponents: NotRequired[list[AnalyticsMetricExpressionComponentOutputTypeDef]]
+    SegmentId: NotRequired[str]
+    Alias: NotRequired[str]
+    MetricFilters: NotRequired[list[MetricFilterV2OutputTypeDef]]
+    Thresholds: NotRequired[list[MetricThresholdTypeDef]]
+
+class AnalyticsFilterSearchCriteriaOutputTypeDef(TypedDict):
+    OrConditions: NotRequired[list[dict[str, Any]]]
+    AndConditions: NotRequired[list[dict[str, Any]]]
+    NumberCondition: NotRequired[AnalyticsNumberFilterConditionOutputTypeDef]
+    StringCondition: NotRequired[AnalyticsStringFilterConditionOutputTypeDef]
+    BooleanCondition: NotRequired[AnalyticsBooleanFilterConditionTypeDef]
+    MetricCondition: NotRequired[AnalyticsMetricFilterConditionOutputTypeDef]
+    TagCondition: NotRequired[AnalyticsTagFilterConditionOutputTypeDef]
+
+class AnalyticsFilterSearchCriteriaPaginatorTypeDef(TypedDict):
+    OrConditions: NotRequired[list[dict[str, Any]]]
+    AndConditions: NotRequired[list[dict[str, Any]]]
+    NumberCondition: NotRequired[AnalyticsNumberFilterConditionOutputTypeDef]
+    StringCondition: NotRequired[AnalyticsStringFilterConditionOutputTypeDef]
+    BooleanCondition: NotRequired[AnalyticsBooleanFilterConditionTypeDef]
+    MetricCondition: NotRequired[AnalyticsMetricFilterConditionOutputTypeDef]
+    TagCondition: NotRequired[AnalyticsTagFilterConditionOutputTypeDef]
+
+AnalyticsTagFilterConditionUnionTypeDef = Union[
+    AnalyticsTagFilterConditionTypeDef, AnalyticsTagFilterConditionOutputTypeDef
+]
+
+class ListBotsResponseTypeDef(TypedDict):
+    LexBots: list[LexBotConfigTypeDef]
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
 
 class ControlPlaneUserAttributeFilterTypeDef(TypedDict):
     OrConditions: NotRequired[Sequence[AttributeAndConditionTypeDef]]
@@ -8064,6 +8430,12 @@ class ControlPlaneAttributeFilterTypeDef(TypedDict):
     OrConditions: NotRequired[Sequence[CommonAttributeAndConditionTypeDef]]
     AndCondition: NotRequired[CommonAttributeAndConditionTypeDef]
     TagCondition: NotRequired[TagConditionTypeDef]
+
+class AnalyticsDashboardSearchFilterTypeDef(TypedDict):
+    TagFilter: NotRequired[ControlPlaneTagFilterTypeDef]
+
+class AnalyticsWidgetSearchFilterTypeDef(TypedDict):
+    TagFilter: NotRequired[ControlPlaneTagFilterTypeDef]
 
 class ContactFlowModuleSearchFilterTypeDef(TypedDict):
     TagFilter: NotRequired[ControlPlaneTagFilterTypeDef]
@@ -8563,6 +8935,14 @@ class CalculationComponentTypeDef(TypedDict):
     MetricId: NotRequired[str]
     MetricFilters: NotRequired[Sequence[MetricFilterTypeDef]]
 
+class AnalyticsMetricExpressionComponentTypeDef(TypedDict):
+    MetricId: NotRequired[str]
+    SegmentId: NotRequired[str]
+    Alias: NotRequired[str]
+    Thresholds: NotRequired[Sequence[MetricThresholdTypeDef]]
+    MetricFilters: NotRequired[Sequence[MetricFilterV2UnionTypeDef]]
+    DropLastGrouping: NotRequired[bool]
+
 class MetricV2TypeDef(TypedDict):
     Name: NotRequired[str]
     Threshold: NotRequired[Sequence[ThresholdV2TypeDef]]
@@ -8975,6 +9355,39 @@ class UpdateAttachedFilesConfigurationRequestTypeDef(TypedDict):
     MaximumSizeLimitInBytes: NotRequired[int]
     ExtensionConfiguration: NotRequired[ExtensionConfigurationUnionTypeDef]
 
+class AnalyticsWidgetMetricOutputTypeDef(TypedDict):
+    MetricDefinition: AnalyticsMetricDefinitionOutputTypeDef
+    DisplayProperties: NotRequired[str]
+    Overrides: NotRequired[AnalyticsWidgetMetricOverridesTypeDef]
+    Visibility: NotRequired[str]
+
+class AnalyticsDataSegmentOutputTypeDef(TypedDict):
+    Id: NotRequired[str]
+    TimeRange: NotRequired[AnalyticsTimeRangeSegmentTypeDef]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaOutputTypeDef]
+
+class AnalyticsMetricConfigurationOverridesOutputTypeDef(TypedDict):
+    SortOrder: NotRequired[AnalyticsWidgetSortOrderTypeDef]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaOutputTypeDef]
+
+class AnalyticsDataSegmentPaginatorTypeDef(TypedDict):
+    Id: NotRequired[str]
+    TimeRange: NotRequired[AnalyticsTimeRangeSegmentTypeDef]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaPaginatorTypeDef]
+
+class AnalyticsMetricConfigurationOverridesPaginatorTypeDef(TypedDict):
+    SortOrder: NotRequired[AnalyticsWidgetSortOrderTypeDef]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaPaginatorTypeDef]
+
+class AnalyticsFilterSearchCriteriaTypeDef(TypedDict):
+    OrConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    AndConditions: NotRequired[Sequence[Mapping[str, Any]]]
+    NumberCondition: NotRequired[AnalyticsNumberFilterConditionUnionTypeDef]
+    StringCondition: NotRequired[AnalyticsStringFilterConditionUnionTypeDef]
+    BooleanCondition: NotRequired[AnalyticsBooleanFilterConditionTypeDef]
+    MetricCondition: NotRequired[AnalyticsMetricFilterConditionUnionTypeDef]
+    TagCondition: NotRequired[AnalyticsTagFilterConditionUnionTypeDef]
+
 class UserSearchFilterTypeDef(TypedDict):
     TagFilter: NotRequired[ControlPlaneTagFilterTypeDef]
     UserAttributeFilter: NotRequired[ControlPlaneUserAttributeFilterTypeDef]
@@ -9005,6 +9418,32 @@ class WorkspaceAssociationSearchFilterTypeDef(TypedDict):
 
 class WorkspaceSearchFilterTypeDef(TypedDict):
     AttributeFilter: NotRequired[ControlPlaneAttributeFilterTypeDef]
+
+class SearchAnalyticsDashboardsRequestPaginateTypeDef(TypedDict):
+    InstanceId: str
+    SearchFilter: NotRequired[AnalyticsDashboardSearchFilterTypeDef]
+    SearchCriteria: NotRequired[AnalyticsDashboardSearchCriteriaPaginatorTypeDef]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class SearchAnalyticsDashboardsRequestTypeDef(TypedDict):
+    InstanceId: str
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+    SearchFilter: NotRequired[AnalyticsDashboardSearchFilterTypeDef]
+    SearchCriteria: NotRequired[AnalyticsDashboardSearchCriteriaTypeDef]
+
+class SearchAnalyticsWidgetsRequestPaginateTypeDef(TypedDict):
+    InstanceId: str
+    SearchFilter: NotRequired[AnalyticsWidgetSearchFilterTypeDef]
+    SearchCriteria: NotRequired[AnalyticsWidgetSearchCriteriaPaginatorTypeDef]
+    PaginationConfig: NotRequired[PaginatorConfigTypeDef]
+
+class SearchAnalyticsWidgetsRequestTypeDef(TypedDict):
+    InstanceId: str
+    NextToken: NotRequired[str]
+    MaxResults: NotRequired[int]
+    SearchFilter: NotRequired[AnalyticsWidgetSearchFilterTypeDef]
+    SearchCriteria: NotRequired[AnalyticsWidgetSearchCriteriaTypeDef]
 
 class SearchContactFlowModulesRequestPaginateTypeDef(TypedDict):
     InstanceId: str
@@ -9395,6 +9834,9 @@ class MetricCalculationTypeDef(TypedDict):
     CalculationComponents: Sequence[CalculationComponentTypeDef]
     Calculation: str
 
+AnalyticsMetricExpressionComponentUnionTypeDef = Union[
+    AnalyticsMetricExpressionComponentTypeDef, AnalyticsMetricExpressionComponentOutputTypeDef
+]
 MetricV2UnionTypeDef = Union[MetricV2TypeDef, MetricV2OutputTypeDef]
 
 class MetricResultV2TypeDef(TypedDict):
@@ -9594,6 +10036,44 @@ class AttributeConditionTypeDef(TypedDict):
     Range: NotRequired[RangeTypeDef]
     MatchCriteria: NotRequired[MatchCriteriaUnionTypeDef]
     ComparisonOperator: NotRequired[str]
+
+class AnalyticsWidgetMetricConfigurationOutputTypeDef(TypedDict):
+    Metrics: list[AnalyticsWidgetMetricOutputTypeDef]
+    DataSegments: NotRequired[list[AnalyticsDataSegmentOutputTypeDef]]
+    Groupings: NotRequired[list[AnalyticsWidgetGroupingTypeDef]]
+    SortOrder: NotRequired[AnalyticsWidgetSortOrderTypeDef]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaOutputTypeDef]
+    DefaultResourceType: NotRequired[str]
+
+class AnalyticsDashboardMetricConfigurationOutputTypeDef(TypedDict):
+    DataSegments: NotRequired[list[AnalyticsDataSegmentOutputTypeDef]]
+    Groupings: NotRequired[list[AnalyticsWidgetGroupingTypeDef]]
+    Metrics: NotRequired[list[AnalyticsWidgetMetricOutputTypeDef]]
+    SortOrder: NotRequired[AnalyticsWidgetSortOrderTypeDef]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaOutputTypeDef]
+    DefaultResourceType: NotRequired[str]
+    Overrides: NotRequired[AnalyticsMetricConfigurationOverridesOutputTypeDef]
+
+class AnalyticsWidgetMetricConfigurationPaginatorTypeDef(TypedDict):
+    Metrics: list[AnalyticsWidgetMetricOutputTypeDef]
+    DataSegments: NotRequired[list[AnalyticsDataSegmentPaginatorTypeDef]]
+    Groupings: NotRequired[list[AnalyticsWidgetGroupingTypeDef]]
+    SortOrder: NotRequired[AnalyticsWidgetSortOrderTypeDef]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaPaginatorTypeDef]
+    DefaultResourceType: NotRequired[str]
+
+class AnalyticsDashboardMetricConfigurationPaginatorTypeDef(TypedDict):
+    DataSegments: NotRequired[list[AnalyticsDataSegmentPaginatorTypeDef]]
+    Groupings: NotRequired[list[AnalyticsWidgetGroupingTypeDef]]
+    Metrics: NotRequired[list[AnalyticsWidgetMetricOutputTypeDef]]
+    SortOrder: NotRequired[AnalyticsWidgetSortOrderTypeDef]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaPaginatorTypeDef]
+    DefaultResourceType: NotRequired[str]
+    Overrides: NotRequired[AnalyticsMetricConfigurationOverridesPaginatorTypeDef]
+
+AnalyticsFilterSearchCriteriaUnionTypeDef = Union[
+    AnalyticsFilterSearchCriteriaTypeDef, AnalyticsFilterSearchCriteriaOutputTypeDef
+]
 
 class ListRealtimeContactAnalysisSegmentsV2RequestTypeDef(TypedDict):
     InstanceId: str
@@ -9899,6 +10379,17 @@ MetricDefinitionTypeDef = TypedDict(
 )
 MetricCalculationUnionTypeDef = Union[MetricCalculationTypeDef, MetricCalculationOutputTypeDef]
 
+class AnalyticsMetricDefinitionTypeDef(TypedDict):
+    MetricId: NotRequired[str]
+    MetricExpression: NotRequired[str]
+    MetricExpressionComponents: NotRequired[
+        Sequence[AnalyticsMetricExpressionComponentUnionTypeDef]
+    ]
+    SegmentId: NotRequired[str]
+    Alias: NotRequired[str]
+    MetricFilters: NotRequired[Sequence[MetricFilterV2UnionTypeDef]]
+    Thresholds: NotRequired[Sequence[MetricThresholdTypeDef]]
+
 class GetMetricDataV2RequestTypeDef(TypedDict):
     ResourceArn: str
     StartTime: TimestampTypeDef
@@ -10034,6 +10525,84 @@ class RoutingCriteriaPaginatorTypeDef(TypedDict):
     Index: NotRequired[int]
 
 AttributeConditionUnionTypeDef = Union[AttributeConditionTypeDef, AttributeConditionOutputTypeDef]
+AnalyticsWidgetDefinitionTypeDef = TypedDict(
+    "AnalyticsWidgetDefinitionTypeDef",
+    {
+        "Arn": str,
+        "Id": str,
+        "Name": str,
+        "Status": AnalyticsWidgetStatusType,
+        "Type": AnalyticsWidgetTypeType,
+        "Presentation": str,
+        "MetricConfiguration": AnalyticsWidgetMetricConfigurationOutputTypeDef,
+        "Description": NotRequired[str],
+        "Category": NotRequired[str],
+        "CreatedTime": NotRequired[datetime],
+        "CreatedUser": NotRequired[CreatedByInfoTypeDef],
+        "LastModifiedRegion": NotRequired[str],
+        "LastModifiedTime": NotRequired[datetime],
+        "LastModifiedUser": NotRequired[CreatedByInfoTypeDef],
+        "TemplateType": NotRequired[str],
+        "TemplateVersion": NotRequired[int],
+        "Tags": NotRequired[dict[str, str]],
+    },
+)
+
+class AnalyticsDashboardWidgetOutputTypeDef(TypedDict):
+    Id: NotRequired[str]
+    Name: NotRequired[str]
+    Description: NotRequired[str]
+    Presentation: NotRequired[str]
+    FilterOptions: NotRequired[list[AnalyticsFilterOptionTypeDef]]
+    MetricConfiguration: NotRequired[AnalyticsDashboardMetricConfigurationOutputTypeDef]
+    TemplateType: NotRequired[str]
+    TemplateVersion: NotRequired[int]
+    RefId: NotRequired[str]
+    Overrides: NotRequired[str]
+
+AnalyticsWidgetDefinitionPaginatorTypeDef = TypedDict(
+    "AnalyticsWidgetDefinitionPaginatorTypeDef",
+    {
+        "Arn": str,
+        "Id": str,
+        "Name": str,
+        "Status": AnalyticsWidgetStatusType,
+        "Type": AnalyticsWidgetTypeType,
+        "Presentation": str,
+        "MetricConfiguration": AnalyticsWidgetMetricConfigurationPaginatorTypeDef,
+        "Description": NotRequired[str],
+        "Category": NotRequired[str],
+        "CreatedTime": NotRequired[datetime],
+        "CreatedUser": NotRequired[CreatedByInfoTypeDef],
+        "LastModifiedRegion": NotRequired[str],
+        "LastModifiedTime": NotRequired[datetime],
+        "LastModifiedUser": NotRequired[CreatedByInfoTypeDef],
+        "TemplateType": NotRequired[str],
+        "TemplateVersion": NotRequired[int],
+        "Tags": NotRequired[dict[str, str]],
+    },
+)
+
+class AnalyticsDashboardWidgetPaginatorTypeDef(TypedDict):
+    Id: NotRequired[str]
+    Name: NotRequired[str]
+    Description: NotRequired[str]
+    Presentation: NotRequired[str]
+    FilterOptions: NotRequired[list[AnalyticsFilterOptionTypeDef]]
+    MetricConfiguration: NotRequired[AnalyticsDashboardMetricConfigurationPaginatorTypeDef]
+    TemplateType: NotRequired[str]
+    TemplateVersion: NotRequired[int]
+    RefId: NotRequired[str]
+    Overrides: NotRequired[str]
+
+class AnalyticsDataSegmentTypeDef(TypedDict):
+    Id: NotRequired[str]
+    TimeRange: NotRequired[AnalyticsTimeRangeSegmentTypeDef]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaUnionTypeDef]
+
+class AnalyticsMetricConfigurationOverridesTypeDef(TypedDict):
+    SortOrder: NotRequired[AnalyticsWidgetSortOrderTypeDef]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaUnionTypeDef]
 
 class DescribeRuleResponseTypeDef(TypedDict):
     Rule: RuleTypeDef
@@ -10124,6 +10693,9 @@ class UpdateMetricContentRequestTypeDef(TypedDict):
     Unit: NotRequired[MetricUnitType]
     PositiveTrendIndicator: NotRequired[TrendIndicatorType]
 
+AnalyticsMetricDefinitionUnionTypeDef = Union[
+    AnalyticsMetricDefinitionTypeDef, AnalyticsMetricDefinitionOutputTypeDef
+]
 EvaluationFormMultiSelectQuestionAutomationUnionTypeDef = Union[
     EvaluationFormMultiSelectQuestionAutomationTypeDef,
     EvaluationFormMultiSelectQuestionAutomationOutputTypeDef,
@@ -10277,6 +10849,77 @@ class ExpressionTypeDef(TypedDict):
     OrExpression: NotRequired[Sequence[Mapping[str, Any]]]
     NotAttributeCondition: NotRequired[AttributeConditionUnionTypeDef]
 
+class DescribeAnalyticsWidgetResponseTypeDef(TypedDict):
+    Widget: AnalyticsWidgetDefinitionTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class SearchAnalyticsWidgetsResponseTypeDef(TypedDict):
+    Widgets: list[AnalyticsWidgetDefinitionTypeDef]
+    ApproximateTotalCount: int
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+AnalyticsDashboardDefinitionTypeDef = TypedDict(
+    "AnalyticsDashboardDefinitionTypeDef",
+    {
+        "Arn": str,
+        "Id": str,
+        "Name": str,
+        "Status": AnalyticsDashboardStatusType,
+        "Type": AnalyticsDashboardTypeType,
+        "DataSegments": list[AnalyticsDataSegmentOutputTypeDef],
+        "Widgets": list[AnalyticsDashboardWidgetOutputTypeDef],
+        "Description": NotRequired[str],
+        "OwnerId": NotRequired[str],
+        "TemplateType": NotRequired[str],
+        "TemplateVersion": NotRequired[int],
+        "FilterOptions": NotRequired[list[AnalyticsFilterOptionTypeDef]],
+        "Filters": NotRequired[AnalyticsFilterSearchCriteriaOutputTypeDef],
+        "CreatedTime": NotRequired[datetime],
+        "CreatedUser": NotRequired[CreatedByInfoTypeDef],
+        "LastModifiedRegion": NotRequired[str],
+        "LastModifiedTime": NotRequired[datetime],
+        "LastModifiedUser": NotRequired[CreatedByInfoTypeDef],
+        "Tags": NotRequired[dict[str, str]],
+    },
+)
+
+class SearchAnalyticsWidgetsResponsePaginatorTypeDef(TypedDict):
+    Widgets: list[AnalyticsWidgetDefinitionPaginatorTypeDef]
+    ApproximateTotalCount: int
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+AnalyticsDashboardDefinitionPaginatorTypeDef = TypedDict(
+    "AnalyticsDashboardDefinitionPaginatorTypeDef",
+    {
+        "Arn": str,
+        "Id": str,
+        "Name": str,
+        "Status": AnalyticsDashboardStatusType,
+        "Type": AnalyticsDashboardTypeType,
+        "DataSegments": list[AnalyticsDataSegmentPaginatorTypeDef],
+        "Widgets": list[AnalyticsDashboardWidgetPaginatorTypeDef],
+        "Description": NotRequired[str],
+        "OwnerId": NotRequired[str],
+        "TemplateType": NotRequired[str],
+        "TemplateVersion": NotRequired[int],
+        "FilterOptions": NotRequired[list[AnalyticsFilterOptionTypeDef]],
+        "Filters": NotRequired[AnalyticsFilterSearchCriteriaPaginatorTypeDef],
+        "CreatedTime": NotRequired[datetime],
+        "CreatedUser": NotRequired[CreatedByInfoTypeDef],
+        "LastModifiedRegion": NotRequired[str],
+        "LastModifiedTime": NotRequired[datetime],
+        "LastModifiedUser": NotRequired[CreatedByInfoTypeDef],
+        "Tags": NotRequired[dict[str, str]],
+    },
+)
+AnalyticsDataSegmentUnionTypeDef = Union[
+    AnalyticsDataSegmentTypeDef, AnalyticsDataSegmentOutputTypeDef
+]
+AnalyticsMetricConfigurationOverridesUnionTypeDef = Union[
+    AnalyticsMetricConfigurationOverridesTypeDef, AnalyticsMetricConfigurationOverridesOutputTypeDef
+]
 EvaluationFormItemEnablementConditionOperandUnionTypeDef = Union[
     EvaluationFormItemEnablementConditionOperandTypeDef,
     EvaluationFormItemEnablementConditionOperandOutputTypeDef,
@@ -10306,6 +10949,12 @@ class RuleActionTypeDef(TypedDict):
     SubmitAutoEvaluationAction: NotRequired[SubmitAutoEvaluationActionDefinitionUnionTypeDef]
     ExtractInformationAction: NotRequired[ExtractInformationActionDefinitionUnionTypeDef]
     SendInAppNotificationAction: NotRequired[SendInAppNotificationActionDefinitionUnionTypeDef]
+
+class AnalyticsWidgetMetricTypeDef(TypedDict):
+    MetricDefinition: AnalyticsMetricDefinitionUnionTypeDef
+    DisplayProperties: NotRequired[str]
+    Overrides: NotRequired[AnalyticsWidgetMetricOverridesTypeDef]
+    Visibility: NotRequired[str]
 
 class EvaluationFormMultiSelectQuestionPropertiesTypeDef(TypedDict):
     Options: Sequence[EvaluationFormMultiSelectQuestionOptionTypeDef]
@@ -10341,6 +10990,22 @@ class SearchContactsResponsePaginatorTypeDef(TypedDict):
 
 ExpressionUnionTypeDef = Union[ExpressionTypeDef, ExpressionOutputTypeDef]
 
+class DescribeAnalyticsDashboardResponseTypeDef(TypedDict):
+    Dashboard: AnalyticsDashboardDefinitionTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+class SearchAnalyticsDashboardsResponseTypeDef(TypedDict):
+    Dashboards: list[AnalyticsDashboardDefinitionTypeDef]
+    ApproximateTotalCount: int
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
+class SearchAnalyticsDashboardsResponsePaginatorTypeDef(TypedDict):
+    Dashboards: list[AnalyticsDashboardDefinitionPaginatorTypeDef]
+    ApproximateTotalCount: int
+    ResponseMetadata: ResponseMetadataTypeDef
+    NextToken: NotRequired[str]
+
 class EvaluationFormItemEnablementConditionTypeDef(TypedDict):
     Operands: Sequence[EvaluationFormItemEnablementConditionOperandUnionTypeDef]
     Operator: NotRequired[EvaluationFormItemEnablementOperatorType]
@@ -10367,6 +11032,18 @@ class EvaluationTypeDef(TypedDict):
     SourceValues: NotRequired[list[EvaluationResolvedSourceTypeDef]]
 
 RuleActionUnionTypeDef = Union[RuleActionTypeDef, RuleActionOutputTypeDef]
+
+class AnalyticsWidgetMetricConfigurationTypeDef(TypedDict):
+    Metrics: Sequence[AnalyticsWidgetMetricTypeDef]
+    DataSegments: NotRequired[Sequence[AnalyticsDataSegmentTypeDef]]
+    Groupings: NotRequired[Sequence[AnalyticsWidgetGroupingTypeDef]]
+    SortOrder: NotRequired[AnalyticsWidgetSortOrderTypeDef]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaTypeDef]
+    DefaultResourceType: NotRequired[str]
+
+AnalyticsWidgetMetricUnionTypeDef = Union[
+    AnalyticsWidgetMetricTypeDef, AnalyticsWidgetMetricOutputTypeDef
+]
 EvaluationFormMultiSelectQuestionPropertiesUnionTypeDef = Union[
     EvaluationFormMultiSelectQuestionPropertiesTypeDef,
     EvaluationFormMultiSelectQuestionPropertiesOutputTypeDef,
@@ -10416,6 +11093,19 @@ class UpdateRuleRequestTypeDef(TypedDict):
     PublishStatus: RulePublishStatusType
     PreEvaluationFilters: NotRequired[PreEvaluationFiltersUnionTypeDef]
 
+AnalyticsWidgetMetricConfigurationUnionTypeDef = Union[
+    AnalyticsWidgetMetricConfigurationTypeDef, AnalyticsWidgetMetricConfigurationOutputTypeDef
+]
+
+class AnalyticsDashboardMetricConfigurationTypeDef(TypedDict):
+    DataSegments: NotRequired[Sequence[AnalyticsDataSegmentUnionTypeDef]]
+    Groupings: NotRequired[Sequence[AnalyticsWidgetGroupingTypeDef]]
+    Metrics: NotRequired[Sequence[AnalyticsWidgetMetricUnionTypeDef]]
+    SortOrder: NotRequired[AnalyticsWidgetSortOrderTypeDef]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaUnionTypeDef]
+    DefaultResourceType: NotRequired[str]
+    Overrides: NotRequired[AnalyticsMetricConfigurationOverridesUnionTypeDef]
+
 OutboundStrategyUnionTypeDef = Union[OutboundStrategyTypeDef, OutboundStrategyOutputTypeDef]
 
 class RoutingCriteriaInputTypeDef(TypedDict):
@@ -10441,6 +11131,30 @@ class EvaluationFormQuestionOutputTypeDef(TypedDict):
     Weight: NotRequired[float]
     ScoringConfiguration: NotRequired[EvaluationFormQuestionScoringConfigurationOutputTypeDef]
     MetricConfiguration: NotRequired[EvaluationFormMetricConfigurationTypeDef]
+
+class CreateAnalyticsWidgetRequestTypeDef(TypedDict):
+    InstanceId: str
+    Name: str
+    Status: AnalyticsWidgetStatusType
+    Presentation: str
+    MetricConfiguration: AnalyticsWidgetMetricConfigurationUnionTypeDef
+    Description: NotRequired[str]
+    Tags: NotRequired[Mapping[str, str]]
+    TemplateType: NotRequired[str]
+    TemplateVersion: NotRequired[int]
+    ClientToken: NotRequired[str]
+
+class UpdateAnalyticsWidgetContentRequestTypeDef(TypedDict):
+    InstanceId: str
+    WidgetId: str
+    Presentation: NotRequired[str]
+    MetricConfiguration: NotRequired[AnalyticsWidgetMetricConfigurationUnionTypeDef]
+    TemplateType: NotRequired[str]
+    TemplateVersion: NotRequired[int]
+
+AnalyticsDashboardMetricConfigurationUnionTypeDef = Union[
+    AnalyticsDashboardMetricConfigurationTypeDef, AnalyticsDashboardMetricConfigurationOutputTypeDef
+]
 
 class ContactDataRequestTypeDef(TypedDict):
     SystemEndpoint: NotRequired[EndpointTypeDef]
@@ -10487,6 +11201,18 @@ SingleSelectQuestionAutomationRuleUnionTypeDef = Union[
 class EvaluationFormItemOutputTypeDef(TypedDict):
     Section: NotRequired[EvaluationFormSectionOutputTypeDef]
     Question: NotRequired[EvaluationFormQuestionOutputTypeDef]
+
+class AnalyticsDashboardWidgetTypeDef(TypedDict):
+    Id: NotRequired[str]
+    Name: NotRequired[str]
+    Description: NotRequired[str]
+    Presentation: NotRequired[str]
+    FilterOptions: NotRequired[Sequence[AnalyticsFilterOptionTypeDef]]
+    MetricConfiguration: NotRequired[AnalyticsDashboardMetricConfigurationUnionTypeDef]
+    TemplateType: NotRequired[str]
+    TemplateVersion: NotRequired[int]
+    RefId: NotRequired[str]
+    Overrides: NotRequired[str]
 
 class BatchPutContactRequestTypeDef(TypedDict):
     InstanceId: str
@@ -10544,6 +11270,9 @@ class EvaluationFormTypeDef(TypedDict):
     LastValidationTime: NotRequired[datetime]
     AIVersion: NotRequired[str]
 
+AnalyticsDashboardWidgetUnionTypeDef = Union[
+    AnalyticsDashboardWidgetTypeDef, AnalyticsDashboardWidgetOutputTypeDef
+]
 EvaluationFormSectionUnionTypeDef = Union[
     EvaluationFormSectionTypeDef, EvaluationFormSectionOutputTypeDef
 ]
@@ -10560,6 +11289,31 @@ class DescribeContactEvaluationResponseTypeDef(TypedDict):
 class DescribeEvaluationFormResponseTypeDef(TypedDict):
     EvaluationForm: EvaluationFormTypeDef
     ResponseMetadata: ResponseMetadataTypeDef
+
+class CreateAnalyticsDashboardRequestTypeDef(TypedDict):
+    InstanceId: str
+    Name: str
+    Status: AnalyticsDashboardStatusType
+    Description: NotRequired[str]
+    OwnerId: NotRequired[str]
+    DataSegments: NotRequired[Sequence[AnalyticsDataSegmentUnionTypeDef]]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaUnionTypeDef]
+    FilterOptions: NotRequired[Sequence[AnalyticsFilterOptionTypeDef]]
+    TemplateType: NotRequired[str]
+    TemplateVersion: NotRequired[int]
+    Tags: NotRequired[Mapping[str, str]]
+    Widgets: NotRequired[Sequence[AnalyticsDashboardWidgetUnionTypeDef]]
+    ClientToken: NotRequired[str]
+
+class UpdateAnalyticsDashboardContentRequestTypeDef(TypedDict):
+    InstanceId: str
+    DashboardId: str
+    DataSegments: NotRequired[Sequence[AnalyticsDataSegmentUnionTypeDef]]
+    Filters: NotRequired[AnalyticsFilterSearchCriteriaUnionTypeDef]
+    FilterOptions: NotRequired[Sequence[AnalyticsFilterOptionTypeDef]]
+    TemplateType: NotRequired[str]
+    TemplateVersion: NotRequired[int]
+    Widgets: NotRequired[Sequence[AnalyticsDashboardWidgetUnionTypeDef]]
 
 class EvaluationFormSingleSelectQuestionAutomationTypeDef(TypedDict):
     Options: NotRequired[Sequence[EvaluationFormSingleSelectQuestionAutomationOptionUnionTypeDef]]

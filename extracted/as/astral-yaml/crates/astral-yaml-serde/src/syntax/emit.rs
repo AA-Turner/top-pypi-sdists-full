@@ -1010,12 +1010,8 @@ pub(super) fn block_collection(kind: &NodeKind, flow: bool) -> bool {
 }
 
 pub(super) fn collection_style(kind: &NodeKind, flow: bool) -> Option<CollectionStyle> {
-    let (empty, style) = match kind {
-        NodeKind::Sequence { items, style } => (items.is_empty(), *style),
-        NodeKind::Mapping { entries, style } => (entries.is_empty(), *style),
-        _ => return None,
-    };
-    Some(if flow || empty {
+    let (len, style) = kind.collection_len_and_style()?;
+    Some(if flow || len == 0 {
         CollectionStyle::Flow
     } else {
         style
@@ -1185,7 +1181,7 @@ fn scalar(
                 let astral_yaml::NodeKind::Sequence { items, .. } = &node.kind else {
                     return false;
                 };
-                let [id] = items.as_slice() else {
+                let [id] = items.as_ref() else {
                     return false;
                 };
                 node = stream.node(*id).expect("parsed item");
@@ -1194,7 +1190,7 @@ fn scalar(
                 let astral_yaml::NodeKind::Mapping { entries, .. } = &node.kind else {
                     return false;
                 };
-                let [entry] = entries.as_slice() else {
+                let [entry] = entries.as_ref() else {
                     return false;
                 };
                 node = stream.node(entry.key).expect("parsed key");

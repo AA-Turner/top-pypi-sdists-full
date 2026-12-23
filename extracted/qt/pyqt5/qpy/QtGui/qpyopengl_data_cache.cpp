@@ -1,6 +1,6 @@
 // This is the implementation of dataCache.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -26,9 +26,7 @@
 
 #include "qpyopengl_data_cache.h"
 
-
-// The type object.
-PyTypeObject *qpyopengl_dataCache_TypeObject;
+#include "qpygui_state.h"
 
 
 // Forward declarations.
@@ -39,7 +37,6 @@ static int dataCache_traverse(PyObject *self, visitproc visit, void *arg);
 }
 
 
-#if PY_VERSION_HEX >= 0x03040000
 // Define the slots.
 static PyType_Slot qpyopengl_dataCache_Slots[] = {
     {Py_tp_dealloc,     (void *)dataCache_dealloc},
@@ -57,65 +54,6 @@ static PyType_Spec qpyopengl_dataCache_Spec = {
     Py_TPFLAGS_DEFAULT|Py_TPFLAGS_HAVE_GC,
     qpyopengl_dataCache_Slots
 };
-#else
-// Deffine the type.
-PyTypeObject qpyopengl_dataCache_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-#if PY_VERSION_HEX >= 0x02050000
-    "PyQt5.QtGui.dataCache",
-#else
-    const_cast<char *>("PyQt5.QtGui.dataCache"),
-#endif
-    sizeof (qpyopengl_dataCache),
-    0,
-    dataCache_dealloc,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    Py_TPFLAGS_DEFAULT|Py_TPFLAGS_HAVE_GC,
-    0,
-    dataCache_traverse,
-    dataCache_clear,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-#if PY_VERSION_HEX >= 0x03040000
-    0,
-#endif
-};
-#endif
 
 
 // The dataCache clear function.
@@ -224,27 +162,21 @@ static int dataCache_traverse(PyObject *self, visitproc visit, void *arg)
 // Initialise the type and return true if there was no error.
 bool qpyopengl_dataCache_init_type()
 {
-#if PY_VERSION_HEX >= 0x03040000
-    qpyopengl_dataCache_TypeObject = (PyTypeObject *)PyType_FromSpec(
+    QtGuiState *ms = get_qtgui_state();
+
+    ms->dataCache_Type = (PyTypeObject *)PyType_FromSpec(
             &qpyopengl_dataCache_Spec);
 
-    return qpyopengl_dataCache_TypeObject;
-#else
-    if (PyType_Ready(&qpyopengl_dataCache_Type) < 0)
-        return false;
-
-    qpyopengl_dataCache_TypeObject = &qpyopengl_dataCache_Type;
-
-    return true;
-#endif
+    return ms->dataCache_Type;
 }
 
 
 // Create a new data cache.
 qpyopengl_dataCache *qpyopengl_dataCache_New()
 {
-    return (qpyopengl_dataCache *)PyType_GenericAlloc(
-            qpyopengl_dataCache_TypeObject, 0);
+    QtGuiState *ms = get_qtgui_state();
+
+    return (qpyopengl_dataCache *)PyType_GenericAlloc(ms->dataCache_Type, 0);
 }
 
 
@@ -277,11 +209,7 @@ PrimaryCacheEntry::~PrimaryCacheEntry()
 // Array ctor.
 Array::Array() : data(0)
 {
-#if PY_VERSION_HEX >= 0x02060300
     buffer.bi_obj = 0;
-#else
-    buffer = 0;
-#endif
 }
 
 
@@ -300,18 +228,10 @@ void Array::clear()
         sipFree(data);
         data = 0;
     }
-#if PY_VERSION_HEX >= 0x02060300
     else if (buffer.bi_obj)
     {
         sipReleaseBufferInfo(&buffer);
     }
-#else
-    else if (buffer)
-    {
-        Py_DECREF(buffer);
-        buffer = 0;
-    }
-#endif
 }
 
 
@@ -320,11 +240,7 @@ int Array::traverse(visitproc visit, void *arg)
 {
     PyObject *obj;
 
-#if PY_VERSION_HEX >= 0x02060300
     obj = buffer.bi_obj;
-#else
-    obj = buffer;
-#endif
 
     return obj ? visit(obj, arg) : 0;
 }

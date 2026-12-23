@@ -1,6 +1,6 @@
 // This defines the interfaces for the pyqtMethodProxy type.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -52,10 +52,6 @@ typedef struct _qpycore_pyqtMethodProxy {
 } qpycore_pyqtMethodProxy;
 
 }
-
-
-// The type object.
-extern PyTypeObject *qpycore_pyqtMethodProxy_TypeObject;
 
 
 bool qpycore_pyqtMethodProxy_init_type();

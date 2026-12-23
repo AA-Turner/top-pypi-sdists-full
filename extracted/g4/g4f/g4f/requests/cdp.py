@@ -69,6 +69,7 @@ except ImportError:
 
 from ..cookies import BrowserConfig, read_har_cookies
 from ..requests.defaults import CHROME_VERSION
+from .cleanup import await_cleanup
 from ..mcp.browser_dom import STEALTH_JS
 from ..files import secure_filename
 from .. import debug
@@ -338,7 +339,10 @@ _shared_browser_adopted = False  # True when the browser was found running (not 
 _shared_browser_lock = threading.Lock()
 _shared_browser_refcount = 0  # Track active CDP sessions for parallel tabs
 _shared_browser_idle_timer: Optional[threading.Timer] = None  # Timer to shut down browser after idle period
+_shared_browser_idle_close_retries = 0  # Failed idle closes of our own browser
 _SHARED_BROWSER_IDLE_TIMEOUT = 60  # seconds to keep browser alive with zero tabs
+_SHARED_BROWSER_IDLE_CLOSE_RETRIES = 3  # retries before giving up on a stuck close
+_SHARED_BROWSER_IDLE_RETRY_DELAY = 5  # seconds between idle-close retries
 
 
 def _is_firefox_devtools(host: str, port: int) -> bool:
@@ -417,7 +421,9 @@ def _close_browser_via_cdp(host: str, port: int, timeout: float = 5.0) -> bool:
         import aiohttp
 
         async with aiohttp.ClientSession() as session:
-            async with session.ws_connect(ws_url, timeout=timeout) as ws:
+            async with session.ws_connect(
+                ws_url, timeout=aiohttp.ClientWSTimeout(ws_close=timeout)
+            ) as ws:
                 await ws.send_str(json.dumps({"id": 1, "method": "Browser.close"}))
                 # Chrome replies and then closes the socket. Servers that do
                 # not implement Browser.close (Lightpanda: -32601) answer with
@@ -528,7 +534,7 @@ def _close_shared_browser_idle() -> None:
     handle we hold instead, so they don't linger forever.
     """
     global _shared_browser_process, _shared_browser_port, _shared_browser_adopted
-    global _shared_browser_idle_timer
+    global _shared_browser_idle_timer, _shared_browser_idle_close_retries
     with _shared_browser_lock:
         if _shared_browser_idle_timer is not threading.current_thread() or _shared_browser_refcount:
             return
@@ -543,13 +549,55 @@ def _close_shared_browser_idle() -> None:
                 closed = False
         if not closed:
             _kill_shared_browser_process()
+        if (
+            _shared_browser_port is not None
+            and not _shared_browser_adopted
+            and not _shared_browser_process
+            and (not closed or _browser_port_alive("127.0.0.1", _shared_browser_port))
+        ):
+            # Our own browser (e.g. a leftover on g4f's profile, so we hold
+            # no process handle to kill) did not shut down. Forgetting it
+            # here would leave the window open forever (#3604) — keep the
+            # state and retry a bounded number of times instead.
+            if _shared_browser_idle_close_retries < _SHARED_BROWSER_IDLE_CLOSE_RETRIES:
+                _shared_browser_idle_close_retries += 1
+                debug.log(
+                    "CDP: idle Browser.close did not shut the browser down — "
+                    f"retry {_shared_browser_idle_close_retries}/"
+                    f"{_SHARED_BROWSER_IDLE_CLOSE_RETRIES} in "
+                    f"{_SHARED_BROWSER_IDLE_RETRY_DELAY}s"
+                )
+                _shared_browser_idle_timer = threading.Timer(
+                    _SHARED_BROWSER_IDLE_RETRY_DELAY, _close_shared_browser_idle
+                )
+                _shared_browser_idle_timer.daemon = True
+                _shared_browser_idle_timer.start()
+                return
+            debug.log(
+                "CDP: giving up closing the idle browser on port "
+                f"{_shared_browser_port} after "
+                f"{_SHARED_BROWSER_IDLE_CLOSE_RETRIES} retries"
+            )
         _shared_browser_process = None
         _shared_browser_port = None
         _shared_browser_adopted = False
+        _shared_browser_idle_close_retries = 0
+
+
+def _browser_port_alive(host: str, port: int) -> bool:
+    """True when a CDP endpoint still answers on *port*."""
+    try:
+        with urllib.request.urlopen(
+            f"http://{host}:{port}/json", timeout=0.5
+        ) as response:
+            return bool(response.status == 200)
+    except Exception:
+        return False
 
 def _schedule_idle_shutdown() -> None:
     """Schedule browser termination after idle timeout (call under lock)."""
-    global _shared_browser_idle_timer
+    global _shared_browser_idle_timer, _shared_browser_idle_close_retries
+    _shared_browser_idle_close_retries = 0
     if _shared_browser_idle_timer:
         _shared_browser_idle_timer.cancel()
     try:
@@ -586,9 +634,10 @@ atexit.register(_cleanup_shared_browser)
 
 def acquire_shared_browser_ref() -> None:
     """Increment the shared browser reference count (call when opening a new tab)."""
-    global _shared_browser_refcount
+    global _shared_browser_refcount, _shared_browser_idle_close_retries
     with _shared_browser_lock:
         _cancel_idle_shutdown()
+        _shared_browser_idle_close_retries = 0
         _shared_browser_refcount += 1
         debug.log(f"CDP: Acquired browser tab (#{_shared_browser_refcount} active)")
 
@@ -619,10 +668,15 @@ def _own_profile_dir() -> Optional[str]:
 def _uses_profile(cmdline: List[str], profile_dir: Optional[str]) -> bool:
     if not profile_dir:
         return False
-    wanted = os.path.normcase(os.path.normpath(profile_dir))
-    for arg in cmdline:
+    wanted = os.path.normcase(os.path.normpath(os.path.expandvars(profile_dir)))
+    for index, arg in enumerate(cmdline):
+        value = None
         if arg.startswith("--user-data-dir="):
-            value = arg.split("=", 1)[1].strip('"')
+            value = arg.split("=", 1)[1]
+        elif arg == "--user-data-dir" and index + 1 < len(cmdline):
+            value = cmdline[index + 1]
+        if value:
+            value = os.path.expandvars(value.strip('"'))
             if os.path.normcase(os.path.normpath(value)) == wanted:
                 return True
     return False
@@ -635,7 +689,13 @@ def find_running_cdp_browser(host: str) -> Tuple[Optional[int], bool]:
     own profile, i.e. g4f started it earlier (the port file can be missing
     after a crash or a stale probe). Such a browser is closed by the idle
     timer like one launched in this process; any other is left alone.
+
+    A browser on g4f's own profile wins over an external one regardless of
+    enumeration order: adopting the external one first would leave g4f's
+    own window running forever, since external browsers are never closed
+    by the idle timer (#3604).
     """
+    external: Optional[int] = None
     try:
         import psutil
 
@@ -657,14 +717,17 @@ def find_running_cdp_browser(host: str) -> Tuple[Optional[int], bool]:
                                     f"http://{host}:{port}/json", timeout=0.5
                                 ) as response:
                                     if response.status == 200:
-                                        return port, _uses_profile(cmdline, profile_dir)
+                                        if _uses_profile(cmdline, profile_dir):
+                                            return port, True
+                                        if external is None:
+                                            external = port
                             except Exception:
                                 pass
             except Exception:
                 pass
     except Exception:
         pass
-    return None, False
+    return external, False
 
 
 def find_running_cdp_port(host: str) -> Optional[int]:
@@ -761,6 +824,24 @@ def _replace_headless_browser(host: str, port: int) -> bool:
     return True
 
 
+#: Far enough left and up to be off every monitor of a usual multi-screen setup.
+OFFSCREEN_POSITION = "-2400,-2400"
+
+
+def window_args(headless: bool, window: str = "normal") -> list[str]:
+    """Chrome flags for how the shared browser shows up.
+
+    Headless wins. Otherwise ``window="offscreen"`` (``G4F_BROWSER_WINDOW``)
+    opens a real window outside the visible screen: sites see a normal
+    browser, the user doesn't get a Chrome window popping up (issue #3639).
+    """
+    if headless:
+        return ["--headless=new"]
+    if window == "offscreen":
+        return [f"--window-position={OFFSCREEN_POSITION}"]
+    return []
+
+
 def get_shared_browser(
     host: str,
     preferred_port: Optional[int],
@@ -787,6 +868,14 @@ def get_shared_browser(
                     f"http://{host}:{preferred_port}/json", timeout=0.5
                 ) as response:
                     if response.status == 200:
+                        if _shared_browser_port != preferred_port:
+                            # A configured endpoint is external unless it is
+                            # the browser we already track as our own: record
+                            # it as adopted so the idle timer's semantics are
+                            # explicit (it never closes a configured browser).
+                            _shared_browser_port = preferred_port
+                            _shared_browser_process = None
+                            _shared_browser_adopted = True
                         return preferred_port
             except urllib.error.HTTPError as e:
                 # The port serves HTTP but has no Chrome-style /json endpoint
@@ -828,6 +917,7 @@ def get_shared_browser(
                         pass
                     _shared_browser_process = None
                 _shared_browser_port = None
+                _shared_browser_adopted = False
 
         # 2. Prefer the Lightpanda browser installed by `g4f-go browser install`
         # whenever headless mode is on — it is a fraction of Chrome's size and
@@ -840,6 +930,9 @@ def get_shared_browser(
             if port is not None:
                 _shared_browser_port = port
                 _last_shared_browser_port = port
+                # Started by us: a stale adopted flag from a previous
+                # external browser must not exempt it from idle close.
+                _shared_browser_adopted = False
                 return port
 
         # 3. Check if a browser is already running with CDP remote debugging.
@@ -921,8 +1014,7 @@ def get_shared_browser(
                 "--disable-blink-features=AutomationControlled",
                 "--disable-web-security",
             ])
-        if headless:
-            cmd.append("--headless=new")
+        cmd.extend(window_args(headless, BrowserConfig.window))
         if proxy:
             cmd.append(f"--proxy-server={proxy}")
         if browser_args:
@@ -969,7 +1061,10 @@ def get_shared_browser(
         # Chrome did not become ready on the new port. If an older instance
         # still holds the profile (singleton handoff), adopt it instead of
         # failing — it is a fully usable shared browser.
-        adopted_port = find_running_cdp_port(host)
+        # Keep the own/external distinction: an external browser found
+        # here must be recorded as adopted, or the idle timer would close
+        # a browser g4f does not own (#3604).
+        adopted_port, own = find_running_cdp_browser(host)
         if adopted_port is None and _last_shared_browser_port is not None:
             try:
                 with urllib.request.urlopen(
@@ -977,12 +1072,15 @@ def get_shared_browser(
                 ) as response:
                     if response.status == 200:
                         adopted_port = _last_shared_browser_port
+                        # The port we last launched/recorded for our own
+                        # profile; re-probed alive above.
+                        own = True
             except Exception:
                 pass
         if adopted_port is not None:
             _shared_browser_port = adopted_port
             _shared_browser_process = None  # Not our child — don't manage its lifetime
-            _shared_browser_adopted = False  # Same profile — safe to close via CDP
+            _shared_browser_adopted = not own
             debug.log(f"CDP: Adopted already-running Chrome on port {adopted_port}")
             return _shared_browser_port
 
@@ -997,6 +1095,10 @@ def get_shared_browser(
             if stderr_tail:
                 stderr_output = "".join(stderr_tail)[-2000:]
         _shared_browser_process = None
+        # Do not leave a stale port recorded: the next caller would probe
+        # (and possibly adopt/close) whatever now listens there.
+        _shared_browser_port = None
+        _shared_browser_adopted = False
         raise RuntimeError(
             f"Failed to start shared Chrome on port {port}"
             + (f": {stderr_output}" if stderr_output else "")
@@ -1354,7 +1456,7 @@ class CDPSession:
             user_data_dir  # Ignored if using shared pool, but kept for compatibility
         )
         self.process: Any = None
-        self.ws: Optional[aiohttp.ClientWebSocketResponse] = None
+        self.ws: Optional[aiohttp.ClientWebSocketResponse[bool]] = None
         self.session: Optional[aiohttp.ClientSession] = None
         self.target_id: Optional[str] = None
         self.id_counter = 0
@@ -2665,7 +2767,10 @@ return (
         down.
         """
         try:
-            await self._close_tab()
+            # Shielded: cancelling the caller mid-close must not skip
+            # closing the remaining targets / releasing the reference
+            # below, or the idle timer never starts (#3604).
+            await await_cleanup(self._close_tab())
         finally:
             # Release our tab; browser stays alive for reuse by other tabs.
             # Extension/webview mode never acquired a shared-browser reference.

@@ -124,6 +124,9 @@ DataKeyPairSpecType = Literal[
     "ECC_NIST_P384",
     "ECC_NIST_P521",
     "ECC_SECG_P256K1",
+    "ML_DSA_44",
+    "ML_DSA_65",
+    "ML_DSA_87",
     "ML_KEM_1024",
     "ML_KEM_512",
     "ML_KEM_768",
@@ -233,7 +236,7 @@ ListKeysPaginatorName = Literal["list_keys"]
 ListResourceTagsPaginatorName = Literal["list_resource_tags"]
 ListRetirableGrantsPaginatorName = Literal["list_retirable_grants"]
 MacAlgorithmSpecType = Literal["HMAC_SHA_224", "HMAC_SHA_256", "HMAC_SHA_384", "HMAC_SHA_512"]
-MessageTypeType = Literal["DIGEST", "EXTERNAL_MU", "RAW"]
+MessageTypeType = Literal["DIGEST", "EXTERNAL_MU", "PRE_HASH", "RAW"]
 MultiRegionKeyTypeType = Literal["PRIMARY", "REPLICA"]
 OriginTypeType = Literal["AWS_CLOUDHSM", "AWS_KMS", "EXTERNAL", "EXTERNAL_KEY_STORE"]
 ResourceOwnerTypeType = Literal["OTHER_ACCOUNTS_VIA_RAM", "SELF"]

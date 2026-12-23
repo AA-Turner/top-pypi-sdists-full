@@ -677,6 +677,8 @@ class Client:
             time_columns = []
         slack_users = {} if slack_users is None else slack_users
 
+        # POST configure_table replaces the whole configuration, so an omitted argument is blanked.
+        # Use update_table_configuration (PATCH) for a partial change.
         return self._api_call(
             "configure_table",
             table_id=table_id,

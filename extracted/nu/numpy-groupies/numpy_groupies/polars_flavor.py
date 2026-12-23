@@ -4,7 +4,7 @@ This is the one module of the package that imports polars.  The package
 imports it the first time a polars object is grouped; importing it by hand
 registers the ``npg`` namespace of the ``DataFrame`` and the ``Series``.
 
-The answers are a ``DataFrame`` with the keys as its first columns, as polars
+The results are a ``DataFrame`` with the keys as its first columns, as polars
 answers its own ``group_by``.  The frames are the eager ones, and the functions
 are given by their names - no ``LazyFrame`` and no expressions.
 
@@ -22,6 +22,7 @@ import numpy.typing as npt
 import polars as pl
 
 from numpy_groupies.grouping import SERIES_COLUMN, Frame, GroupBy, Grouping, KeyColumn, is_code_missing
+from numpy_groupies.validation import GROUPBY_POLARS_NOT_EAGER
 
 __all__ = ["PolarsFrame", "groupby"]
 
@@ -37,14 +38,8 @@ def _is_plain_number(column: pl.Series) -> bool:
 def _compose_key(name: Hashable, keys: pl.Series) -> KeyColumn:
     """The key column of a polars one.
 
-    The numbers without a null are the keys as they are - integers from zero
-    on are group labels then, and nothing is labelled.  Every other column -
-    the strings, the dates, the categories, the ones with a null - is labelled
-    through the ranks of its values, which polars counts in the order of the
-    sorted values; a null has no rank and is the missing key.  The nan of a
-    float column is a missing key as well, as it is where the column holds no
-    null and is read as it is: polars ranks it behind every number, so the
-    codes of the numbers do not move when it is taken out.
+    Numbers without a null are the keys as they are.  Every other column is labelled by the dense ranks
+    of its values; a null, and the nan of a float column, are the missing key (code -1).
     """
     if _is_plain_number(keys):
         return KeyColumn(name, keys.to_numpy())
@@ -105,6 +100,9 @@ class PolarsFrame(Frame["pl.DataFrame"]):
             return np.asarray(column.cast(pl.Float64).to_numpy())
         return np.asarray(column.to_numpy())
 
+    def find_missing_objects(self, name: Hashable, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
+        return np.asarray(self._get_column(name).is_null().to_numpy(), dtype=bool)
+
     def build_result(
         self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool
     ) -> pl.DataFrame:
@@ -114,6 +112,7 @@ class PolarsFrame(Frame["pl.DataFrame"]):
         for name, values in columns.items():
             if name == SERIES_COLUMN:
                 name = self._data.name if isinstance(self._data, pl.Series) and self._data.name else _UNNAMED_VALUES
+            # polars reads a masked answer (strings with missing ones) with a null where it is masked
             series.append(pl.Series(str(name), values))
         return pl.DataFrame(series)
 
@@ -127,13 +126,13 @@ def groupby(
     skipna: bool = True,
     label: bool | None = None,
 ) -> GroupBy[pl.DataFrame]:
-    """Group the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
+    """The groupby of the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
 
     ``by`` is the name of a column, a ``Series`` or an array of keys, or a
     list of them.  See :func:`numpy_groupies.grouping.groupby`.
     """
     if not isinstance(data, (pl.DataFrame, pl.Series)):
-        raise TypeError(f"groupby: no grouping of a polars {type(data).__name__}; collect it into a DataFrame first.")
+        raise TypeError(GROUPBY_POLARS_NOT_EAGER.format(type_name=type(data).__name__))
     is_series = isinstance(data, pl.Series)
     return GroupBy(
         PolarsFrame(data),
@@ -156,7 +155,7 @@ class _Namespace:
     def groupby(
         self, by: Any, *, sort: bool = True, dropna: bool = True, skipna: bool = True, label: bool | None = None
     ) -> GroupBy[pl.DataFrame]:
-        """Group the rows by the keys ``by`` - see :func:`numpy_groupies.groupby`."""
+        """The groupby of the rows by the keys ``by`` - see :func:`numpy_groupies.groupby`."""
         return groupby(self._data, by, sort=sort, dropna=dropna, skipna=skipna, label=label)
 
 

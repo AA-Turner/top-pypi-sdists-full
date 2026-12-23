@@ -4,14 +4,14 @@
 #include <utility>
 
 #include "es/model/domain.hpp"
-#include "optimaru/score/decomposed_objective.hpp"
+#include "optimaru/score/calculation/decomposed_objective.hpp"
 #include "optimaru/solver_config.hpp"
 
 namespace es {
 
 // Thin domain-side wrapper around the generic engine. It wires up the domain
-// pieces (the incremental score calculator and the guided move-selection
-// heuristics) and delegates solving to
+// pieces (the constraint assembly of es/constraints.hpp and the guided
+// move-selection heuristics) and delegates solving to
 // optimaru::Solver<EmployeeSchedule>.
 class Solver {
 public:
@@ -106,7 +106,7 @@ public:
         int employee_run_repair_max_days = 3;
         bool employee_window_moves = true;
         int employee_window_max_days = 3;
-        // EmployeeWindowSwapMove's partners (es/search/moves/window_swap.hpp). How many partners a
+        // EmployeeWindowSwapMove's partners (es/move/custom/window_swap.hpp). How many partners a
         // window move tries: more than 1 swaps the window with each through
         // the editor and proposes the best scoring swap (a score evaluation
         // per partner). 1, the default, draws one partner and proposes its
@@ -146,8 +146,9 @@ public:
     Solver() = default;
     explicit Solver(Config config) : config_(std::move(config)) {}
 
-    // Solves with the built-in monolithic incremental calculator (the fixed
-    // default constraints, the hand-tuned fast path).
+    // Solves on the default constraint assembly (addDefaultConstraints: the
+    // eight defaults), each parallel start on an assembly of its own. The
+    // final schedule.score is the full recompute, ScoreCalculator::score.
     void solve(EmployeeSchedule& schedule);
 
     // Solves with a caller-assembled plugin calculator (see es/constraints.hpp):

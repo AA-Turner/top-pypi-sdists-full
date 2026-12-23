@@ -1,18 +1,23 @@
-use std::{io::Read, sync::Arc};
+use std::io::{BufReader, Read};
+use std::sync::Arc;
 
 use crate::specs_response::statsig_config_specs as pb;
 use crate::{
     StatsigErr,
     networking::{ResponseData, ResponseDataStream},
-    specs_response::proto_compression::ProtoCompression,
+    specs_response::proto_compression::{ProtoCompression, ProtobufBody},
 };
 use brotli::Decompressor;
 use bytes::BytesMut;
 use prost::Message;
+use zstd::stream::read::Decoder as ZstdDecoder;
 
 // Configuration responses expand to several megabytes. Keeping the decoder's
 // input and output buffers at 32 KiB avoids resuming it for every 4 KiB.
 pub const BUFFER_SIZE: usize = 32 * 1024;
+// A frame is one envelope (e.g., one rule set), *not* the complete snapshot.
+// Allow large individual entities while bounding the buffer for an untrusted delimiter.
+const MAX_DECODED_DCS_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub(crate) struct ProtobufSnapshotCursor {
@@ -78,7 +83,7 @@ impl<'a> ProtoStreamReader<'a> {
             return Self::from_prepared_stream(bytes);
         }
 
-        Self::new_compressed(data)
+        Self::new_brotli(data)
     }
 
     pub(crate) fn new_for_response(data: &'a mut ResponseData) -> Result<Self, StatsigErr> {
@@ -86,55 +91,55 @@ impl<'a> ProtoStreamReader<'a> {
             return Ok(Self::from_prepared_stream(bytes));
         }
 
-        match ProtoCompression::from_response(data) {
-            Some(ProtoCompression::Brotli) => Ok(Self::new_compressed(data)),
-            Some(ProtoCompression::Zstd) => Self::new_zstd_compressed(data),
-            // Direct decoder callers and datastore hydration historically pass
-            // headerless statsig-br bytes. Network response classification rejects
-            // unsupported encodings before this point.
-            None => Ok(Self::new_compressed(data)),
+        match ProtobufBody::from_response(data) {
+            Some(ProtobufBody::Decoded { delta }) => {
+                Ok(Self::from_source(ProtoStreamSource::Decoded {
+                    first_kind: Some(if delta {
+                        pb::SpecsEnvelopeKind::CopyPrev
+                    } else {
+                        pb::SpecsEnvelopeKind::TopLevel
+                    }),
+                    stream: data.get_stream_mut(),
+                }))
+            }
+            Some(ProtobufBody::Compressed {
+                wire: ProtoCompression::Zstd,
+                ..
+            }) => {
+                let zstd = ZstdDecoder::new(data.get_stream_mut())
+                    .map_err(|e| read_error("ZstdDecompressorInit", e))?;
+                Ok(Self::from_source(ProtoStreamSource::Zstd(Box::new(zstd))))
+            }
+            // Direct decoder callers and datastore hydration also pass headerless Brotli.
+            Some(ProtobufBody::Compressed {
+                wire: ProtoCompression::Brotli,
+                ..
+            })
+            | None => Ok(Self::new_brotli(data)),
         }
     }
 
-    /// Always reads the original statsig-br stream, ignoring any prepared
-    /// protobuf stream attached by hydration. Hydration uses this constructor
-    /// while producing the prepared stream itself.
-    pub(crate) fn new_compressed(data: &'a mut ResponseData) -> Self {
-        let stream_borrower = StreamBorrower::new(data);
-        let brotli_decompressor = Decompressor::new(stream_borrower, BUFFER_SIZE);
-
-        Self {
-            source: ProtoStreamSource::Brotli(Box::new(brotli_decompressor)),
-            scratch: vec![0u8; BUFFER_SIZE].into_boxed_slice(),
-            buf: BytesMut::new(),
-        }
-    }
-
-    fn new_zstd_compressed(data: &'a mut ResponseData) -> Result<Self, StatsigErr> {
-        let stream_borrower = StreamBorrower::new(data);
-        let zstd_decompressor = zstd::stream::read::Decoder::new(stream_borrower)
-            .map_err(|e| read_error("ZstdDecompressorInit", e))?;
-
-        Ok(Self {
-            source: ProtoStreamSource::Zstd(Box::new(zstd_decompressor)),
-            scratch: vec![0u8; BUFFER_SIZE].into_boxed_slice(),
-            buf: BytesMut::new(),
-        })
+    fn new_brotli(data: &'a mut ResponseData) -> Self {
+        let decoder = Decompressor::new(data.get_stream_mut(), BUFFER_SIZE);
+        Self::from_source(ProtoStreamSource::Brotli(Box::new(decoder)))
     }
 
     fn from_prepared_stream(bytes: Arc<Vec<u8>>) -> Self {
-        Self {
-            source: ProtoStreamSource::Prepared(PreparedStreamReader { bytes, position: 0 }),
-            scratch: vec![0u8; BUFFER_SIZE].into_boxed_slice(),
-            buf: BytesMut::new(),
-        }
+        Self::from_source(ProtoStreamSource::Prepared(PreparedStreamReader {
+            bytes,
+            position: 0,
+        }))
     }
 }
 
 impl<'a, R: Read> ProtoStreamReader<'a, R> {
     pub(crate) fn from_reader(reader: R) -> Self {
+        Self::from_source(ProtoStreamSource::Reader(reader))
+    }
+
+    fn from_source(source: ProtoStreamSource<'a, R>) -> Self {
         Self {
-            source: ProtoStreamSource::Reader(reader),
+            source,
             scratch: vec![0u8; BUFFER_SIZE].into_boxed_slice(),
             buf: BytesMut::new(),
         }
@@ -142,6 +147,17 @@ impl<'a, R: Read> ProtoStreamReader<'a, R> {
 
     pub fn read_next_delimited_proto(&mut self) -> Result<BytesMut, StatsigErr> {
         let required_len = self.read_length_delimiter()?;
+
+        // Bound a single decoded frame even when the response is spooled to disk.
+        // Do not apply a new size limit to existing custom-codec readers.
+        if matches!(self.source, ProtoStreamSource::Decoded { .. })
+            && required_len > MAX_DECODED_DCS_FRAME_BYTES
+        {
+            return Err(StatsigErr::ProtobufParseError(
+                "DecodeLengthDelimiter".to_string(),
+                "decoded DCS protobuf frame exceeds 64 MiB".to_string(),
+            ));
+        }
 
         while self.buf.len() < required_len {
             let read_error_label = self.source.read_error_label();
@@ -161,7 +177,27 @@ impl<'a, R: Read> ProtoStreamReader<'a, R> {
             }
         }
 
-        Ok(self.buf.split_to(required_len))
+        let frame = self.buf.split_to(required_len);
+        if let ProtoStreamSource::Decoded { first_kind, .. } = &mut self.source {
+            if let Some(expected) = first_kind.take() {
+                #[derive(Clone, PartialEq, prost::Message)]
+                struct EnvelopeKindOnly {
+                    #[prost(int32, tag = "1")]
+                    kind: i32,
+                }
+                let kind = EnvelopeKindOnly::decode_length_delimited(frame.as_ref())
+                    .map_err(|err| {
+                        StatsigErr::ProtobufParseError("SpecsEnvelope".into(), err.to_string())
+                    })?
+                    .kind;
+                if kind != expected as i32 {
+                    return Err(StatsigErr::ChecksumFailure(
+                        "DCS protobuf first frame does not match x-deltas-used".into(),
+                    ));
+                }
+            }
+        }
+        Ok(frame)
     }
 
     pub(crate) fn validate_eof(&mut self) -> Result<(), StatsigErr> {
@@ -226,8 +262,12 @@ impl<'a, R: Read> ProtoStreamReader<'a, R> {
 
 enum ProtoStreamSource<'a, R: Read> {
     Reader(R),
-    Brotli(Box<Decompressor<StreamBorrower<'a>>>),
-    Zstd(Box<zstd::stream::read::Decoder<'static, std::io::BufReader<StreamBorrower<'a>>>>),
+    Decoded {
+        stream: &'a mut dyn ResponseDataStream,
+        first_kind: Option<pb::SpecsEnvelopeKind>,
+    },
+    Brotli(Box<Decompressor<&'a mut dyn ResponseDataStream>>),
+    Zstd(Box<ZstdDecoder<'static, BufReader<&'a mut dyn ResponseDataStream>>>),
     Prepared(PreparedStreamReader),
 }
 
@@ -250,7 +290,7 @@ impl<R: Read> ProtoStreamSource<'_, R> {
 
     const fn read_error_label(&self) -> &'static str {
         match self {
-            Self::Reader(_) => "ProtobufReaderRead",
+            Self::Reader(_) | Self::Decoded { .. } => "ProtobufReaderRead",
             Self::Brotli(_) => "BrotliDecompressorRead",
             Self::Zstd(_) => "ZstdDecompressorRead",
             // Preserve the pre-zstd error label for the existing prepared path.
@@ -263,6 +303,7 @@ impl<R: Read> Read for ProtoStreamSource<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match self {
             Self::Reader(reader) => read_retrying_interrupts(reader, buf),
+            Self::Decoded { stream, .. } => read_retrying_interrupts(stream, buf),
             Self::Brotli(reader) => read_retrying_interrupts(reader, buf),
             Self::Zstd(reader) => read_retrying_interrupts(reader, buf),
             Self::Prepared(reader) => read_retrying_interrupts(reader, buf),
@@ -291,24 +332,6 @@ impl Read for PreparedStreamReader {
         buf[..read_len].copy_from_slice(&remaining[..read_len]);
         self.position += read_len;
         Ok(read_len)
-    }
-}
-
-struct StreamBorrower<'a> {
-    stream: &'a mut dyn ResponseDataStream,
-}
-
-impl<'a> StreamBorrower<'a> {
-    pub fn new(data: &'a mut ResponseData) -> Self {
-        Self {
-            stream: data.get_stream_mut(),
-        }
-    }
-}
-
-impl<'a> std::io::Read for StreamBorrower<'a> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.stream.read(buf)
     }
 }
 

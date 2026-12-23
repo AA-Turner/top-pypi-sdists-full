@@ -4,8 +4,13 @@ import json
 import threading
 import subprocess
 import sys
+import time
 
 import pytest
+from google.protobuf.json_format import MessageToDict
+from google.protobuf.struct_pb2 import Struct
+from google.protobuf.wrappers_pb2 import Int64Value
+from packaged_config_fixture import packaged_config
 from werkzeug import Response
 from mock_scrapi import MockScrapi
 from statsig_python_core import (
@@ -14,6 +19,8 @@ from statsig_python_core import (
     Statsig,
     StatsigOptions,
     StatsigUser,
+    TypedConfigConversionError,
+    TypedConfigUnavailableError,
 )
 
 NAME = "lazy_config"
@@ -40,10 +47,10 @@ def setup_sdk(httpserver):
     instances = []
     pending = []
 
-    def setup(enabled=True, corrupt=False, cache=None, delayed=None, logging=True, **extra_options):
+    def setup(enabled=True, corrupt=False, cache=None, delayed=None, logging=True, delay_s=0, sdk_threads=None, projection=False, configs=None, **extra_options):
         scrapi = MockScrapi(httpserver)
         scrapi.stub("/v2/download_config_specs", json.dumps({
-            "dynamic_configs": {NAME: _config()}, "feature_gates": {}, "layer_configs": {},
+            "dynamic_configs": configs if configs is not None else {NAME: _config()}, "feature_gates": {}, "layer_configs": {},
             "condition_map": {}, "experiment_to_layer": {}, "has_updates": True,
             "time": 1, "checksum": "snapshot-1", "response_format": "dcs-v2",
             "company_id": "lazy-python-test",
@@ -58,11 +65,17 @@ def setup_sdk(httpserver):
                 started, release = delayed
                 started.set()
                 release.wait(5)
+            if delay_s:
+                time.sleep(delay_s)
             return Response(b"{}" if corrupt else BODY, content_type="application/json")
 
         httpserver.expect_request(BLOB_PATH).respond_with_handler(respond)
         scrapi.stub("/v1/log_event", '{"success": true}', method="POST")
         scrapi.stub("/v1/get_id_lists", '{}', method="POST")
+        if sdk_threads is not None:
+            extra_options["sdk_runtime_thread_count"] = sdk_threads
+        if projection:
+            extra_options.setdefault("experimental_flags", set()).add("python_dynamic_config_field_projection")
         sdk = Statsig("secret-lazy-python-test", StatsigOptions(
             specs_url=scrapi.url_for_endpoint("/v2/download_config_specs"),
             id_lists_url=scrapi.url_for_endpoint("/v1/get_id_lists"),
@@ -87,6 +100,72 @@ def _exposures(sdk, scrapi):
     sdk.flush_events().wait()
     return [event for event in scrapi.get_logged_events()
             if event["eventName"] == "statsig::config_exposure"]
+
+
+@pytest.mark.parametrize("enabled", [True, False, None])
+def test_typed_async_value_metadata_and_exposures_share_one_evaluation(setup_sdk, enabled, monkeypatch):
+    sdk, scrapi = setup_sdk(enabled=enabled, delay_s=0.08)
+    assert scrapi.times_called_for_endpoint(BLOB_PATH) == (0 if enabled else 1)
+
+    def reject_sync_read(*args, **kwargs):
+        raise AssertionError("async typed reads must not evaluate again synchronously")
+
+    monkeypatch.setattr(sdk, "_INTERNAL_get_typed_config", reject_sync_read)
+    user = StatsigUser("typed")
+
+    async def read():
+        return await asyncio.gather(*(sdk.get_typed_config_async(NAME, user, message_type=Struct)
+                                      for _ in range(8)))
+
+    results = asyncio.run(read())
+    for result in results:
+        assert MessageToDict(result.value) == VALUE
+        assert result.details.version == 1
+        assert result.value_source == "statsig"
+    assert results[0].value is not results[1].value
+    assert scrapi.times_called_for_endpoint(BLOB_PATH) == 1
+    events = _exposures(sdk, scrapi)
+    assert len(events) == 1
+    assert events[0]["metadata"]["ruleID"] == results[0].rule_id
+    with pytest.raises(TypedConfigConversionError):
+        asyncio.run(sdk.get_typed_config_async(
+            NAME, user, message_type=Int64Value,
+            options=DynamicConfigEvaluationOptions(disable_exposure_logging=True)))
+    asyncio.run(sdk.get_typed_config_async(
+        NAME, StatsigUser("typed-silent"), message_type=Struct,
+        options=DynamicConfigEvaluationOptions(disable_exposure_logging=True)))
+    assert len(_exposures(sdk, scrapi)) == 1
+
+
+def test_typed_async_failed_load_does_not_use_packaged_fallback(setup_sdk, tmp_path, monkeypatch):
+    sdk, scrapi = setup_sdk(corrupt=True)
+    package = packaged_config(tmp_path, monkeypatch, {"default": VALUE})
+    with pytest.raises(TypedConfigUnavailableError):
+        asyncio.run(sdk.get_typed_config_async(
+            NAME, StatsigUser("failed"), message_type=Struct,
+            packaged_fallback_package=package))
+    assert len(_exposures(sdk, scrapi)) == 1
+
+
+def test_typed_async_packaged_defaults_and_opt_out_before_initialization(tmp_path, monkeypatch):
+    package = packaged_config(tmp_path, monkeypatch, {"default": VALUE})
+    sdk = Statsig("secret-typed-packaged", StatsigOptions(
+        disable_network=True, disable_all_logging=True, enable_lazy_load_dc_to_lazy_load=True))
+    try:
+        async def read():
+            user = StatsigUser("packaged")
+            result = await sdk.get_typed_config_async(
+                NAME, user, message_type=Struct, packaged_fallback_package=package)
+            assert MessageToDict(result.value) == VALUE
+            assert result.value_source == "packaged"
+            assert result.details.reason == "PackagedFallback"
+            with pytest.raises(TypedConfigUnavailableError):
+                await sdk.get_typed_config_async(
+                    NAME, user, message_type=Struct, packaged_fallback_package=package,
+                    allow_packaged_fallback=False)
+        asyncio.run(read())
+    finally:
+        sdk.shutdown().wait()
 
 
 @pytest.mark.parametrize("lazy_dc", [None, False, True])
@@ -265,14 +344,20 @@ def test_async_cache_hit_survives_clear_before_coroutine_resumes(setup_sdk, monk
     assert scrapi.times_called_for_endpoint(BLOB_PATH) == 1
 
 
-def test_cancelled_async_read_has_no_exposure_and_other_waiter_keeps_shared_load(setup_sdk):
+@pytest.mark.parametrize("typed", [False, True])
+def test_cancelled_async_read_has_no_exposure_and_other_waiter_keeps_shared_load(setup_sdk, typed):
     started, release = threading.Event(), threading.Event()
     sdk, scrapi = setup_sdk(delayed=(started, release))
 
+    def get(user_id):
+        user = StatsigUser(user_id)
+        return (sdk.get_typed_config_async(NAME, user, message_type=Struct) if typed
+                else sdk.get_dynamic_config_async(user, NAME))
+
     async def read():
-        cancelled = asyncio.create_task(sdk.get_dynamic_config_async(StatsigUser("cancelled"), NAME))
+        cancelled = asyncio.create_task(get("cancelled"))
         assert await asyncio.to_thread(started.wait, 3)
-        live = asyncio.create_task(sdk.get_dynamic_config_async(StatsigUser("live"), NAME))
+        live = asyncio.create_task(get("live"))
         await asyncio.sleep(0)
         cancelled.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -282,7 +367,8 @@ def test_cancelled_async_read_has_no_exposure_and_other_waiter_keeps_shared_load
         release.set()
         return await asyncio.wait_for(live, 3)
 
-    assert asyncio.run(read()).value == VALUE
+    result = asyncio.run(read())
+    assert (MessageToDict(result.value) if typed else result.value) == VALUE
     assert scrapi.times_called_for_endpoint(BLOB_PATH) == 1
     events = _exposures(sdk, scrapi)
     assert len(events) == 1

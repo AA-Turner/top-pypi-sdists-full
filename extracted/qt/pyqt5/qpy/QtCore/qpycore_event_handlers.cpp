@@ -1,6 +1,6 @@
 // This is the implementation of the event handlers.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -23,14 +23,6 @@
 #include "sipAPIQtCore.h"
 
 
-// The singleton that monitors the destruction of QObject instances created by
-// C++.
-PyQtMonitor *PyQtMonitor::instance = SIP_NULLPTR;
-
-// Set if monitoring is enabled.
-bool PyQtMonitor::enabled = true;
-
-
 // Forward declarations.
 static void wrapped_instance_eh(void *cpp);
 static void collecting_wrapper_eh(sipSimpleWrapper *self);
@@ -39,8 +31,10 @@ static void collecting_wrapper_eh(sipSimpleWrapper *self);
 // Register the event handlers.
 void qpycore_register_event_handlers()
 {
+    QtCoreState *ms = get_qtcore_state();
+
     // Create the monitor.
-    PyQtMonitor::instance = new PyQtMonitor;
+    ms->monitor = new PyQtMonitor;
 
     // Register the handlers.
     sipRegisterEventHandler(sipEventWrappedInstance, sipType_QObject,
@@ -53,16 +47,20 @@ void qpycore_register_event_handlers()
 // Invoked when a QObject that is created by C++ is wrapped.
 static void wrapped_instance_eh(void *cpp)
 {
-    if (PyQtMonitor::instance && PyQtMonitor::enabled)
-        PyQtMonitor::instance->monitor(reinterpret_cast<QObject *>(cpp));
+    QtCoreState *ms = get_qtcore_state();
+
+    if (ms->monitor && ms->monitor_enabled)
+        ms->monitor->monitor(reinterpret_cast<QObject *>(cpp));
 }
 
 
 // Invoked when the Python wrapper of a QObject is garbage collected.
 static void collecting_wrapper_eh(sipSimpleWrapper *self)
 {
-    if (PyQtMonitor::instance && PyQtMonitor::enabled)
-        PyQtMonitor::instance->ignore(self);
+    QtCoreState *ms = get_qtcore_state();
+
+    if (ms->monitor && ms->monitor_enabled)
+        ms->monitor->ignore(self);
 }
 
 

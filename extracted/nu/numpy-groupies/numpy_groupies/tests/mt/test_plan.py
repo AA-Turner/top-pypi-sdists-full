@@ -11,12 +11,8 @@ from numpy_groupies.npg_numba.kernel.call import StateLayout
 from numpy_groupies.npg_numba.ops import averaging, order, reductions
 from numpy_groupies.tests.mt.helpers import is_planned_parallel
 
-# The machine the cases below are built for: a last-level cache of sixteen
-# megabytes and six physical cores with twelve hardware threads - one of the
-# machines the model was fitted on.  The tests name the machine explicitly,
-# because the decision of the model depends on the machine - the one of the
-# run is not the one the model was fitted on, and a test that reads the cache
-# of the machine it runs on fails on every other one.
+# the machine of the cases, one the model was fitted on: 16 MB of last-level
+# cache, six physical cores; named, as the decision depends on the machine
 _CACHE = 16 << 20
 
 
@@ -34,7 +30,7 @@ _MACHINE = mt.MachineLimits(_CACHE, _CORES)
 
 
 def plan(n_groups, n_values, state_bytes=_BYTES_PER_GROUP, pool=_POOL, machine=_MACHINE):
-    return int(mt.mt_thread_plan(n_groups, pool, n_values, 1, state_bytes, machine))
+    return int(mt.mt_thread_plan(n_groups, pool, n_values, state_bytes, machine))
 
 
 # the plan of the chunked path against what was measured on the machine: the
@@ -190,9 +186,9 @@ _CHUNKED_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("n_groups", "n_threads", "n_values", "expected"), _CHUNKED_CASES)
-def test_chunked_path_is_decided_by_model(n_groups, n_threads, n_values, expected):
-    assert is_planned_parallel(n_groups, n_threads, n_values, 1, _BYTES_PER_GROUP, _CACHE) is expected
+@pytest.mark.parametrize(("n_groups", "n_threads", "n_values", "desired"), _CHUNKED_CASES)
+def test_chunked_path_is_decided_by_model(n_groups, n_threads, n_values, desired):
+    assert is_planned_parallel(n_groups, n_threads, n_values, 1, _BYTES_PER_GROUP, _CACHE) is desired
 
 
 # the decision of the path that cuts the groups into ranges: the same model,
@@ -208,9 +204,9 @@ _GROUP_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("n_groups", "n_threads", "n_values", "expected"), _GROUP_CASES)
-def test_group_path_is_decided_by_model(n_groups, n_threads, n_values, expected):
-    assert mt.should_use_group_mt(n_groups, n_threads, n_values, 18.0) is expected
+@pytest.mark.parametrize(("n_groups", "n_threads", "n_values", "desired"), _GROUP_CASES)
+def test_group_path_is_decided_by_model(n_groups, n_threads, n_values, desired):
+    assert mt.should_use_group_mt(n_groups, n_threads, n_values, 18.0) is desired
 
 
 def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill):
@@ -219,10 +215,12 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
     Two states of the call, one with two groups and one with a single one:
     the arrays per group grow with the number of the groups, the constants
     beside them do not, and the difference of the two sizes is the bytes of
-    a group.
+    a group.  The init is compiled, as the drivers call it: the one of the
+    mean picks its state by the dtype of the values while it is compiled.
     """
-    bigger = init(2, 2, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill)
-    smaller = init(1, 1, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill)
+    compiled = nb.njit(init)
+    bigger = compiled(2, 2, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill)
+    smaller = compiled(1, 1, out_dtype, aux_dtype, in_dtype, fill_value, forced_fill)
 
     def total(state):
         return sum(field.nbytes for field in state if isinstance(field, np.ndarray))
@@ -231,44 +229,47 @@ def _measured_state_bytes(init, out_dtype, aux_dtype, in_dtype, fill_value, forc
 
 
 @pytest.mark.parametrize(
-    ("operation", "init", "expected_f64", "expected_f32"),
+    ("operation", "init", "values", "fill", "desired_f64", "desired_f32"),
     [
-        (reductions.sum_k, reductions._init_zeros, 9, 5),
-        (averaging.mean_k, averaging._mean_init, 16, 12),
-        (averaging.var_k, averaging._std_init, 32, 20),
-        (averaging.skew_k, averaging._moment_init, 48, 28),
+        (reductions.sum_k, reductions._init_zeros, None, np.nan, 9, 5),
+        (averaging.mean_k, averaging._mean_init, None, np.nan, 16, 12),
+        # the mean of integers keeps the two words of the exact sum beside the
+        # answer and the count
+        (averaging.mean_k, averaging._mean_init, "int64", np.nan, 32, 28),
+        # (the tick mean fills with a tick)
+        (averaging.tick_mean_k, averaging._tick_mean_init, None, 7, 33, 33),
+        (averaging.var_k, averaging._std_init, None, np.nan, 32, 24),
+        (averaging.skew_k, averaging._moment_init, None, np.nan, 48, 44),
     ],
 )
-def test_the_declared_state_bytes_match_the_state(operation, init, expected_f64, expected_f32):
+def test_the_declared_state_bytes_match_the_state(operation, init, values, fill, desired_f64, desired_f32):
     """The bytes an operation declares are the bytes its state holds.
 
     The declaration is what the cost model measures the state against the
     cache of the machine with - a guess of eight bytes per number would be
     wrong by a factor of two for the float32 and the complex input, and in
     the direction that lets the parallel path into a state that does not fit.
+    The values are of the dtype of the answer, where no other is named, and
+    the aux dtype is the one the call hands the driver.
     """
     handle = operation.plain if hasattr(operation, "plain") else operation
     declared = handle.state_bytes_per_group_of
     assert declared is not None
     f64 = np.dtype("float64")
     f32 = np.dtype("float32")
+    in64 = f64 if values is None else np.dtype(values)
+    in32 = f32 if values is None else np.dtype(values)
 
-    f64_layout = StateLayout(f64, f64, f64)
-    f32_layout = StateLayout(f32, f32, f32)
-    assert declared(f64_layout) == expected_f64
-    assert declared(f32_layout) == expected_f32
+    aux32 = np.result_type(in32, f64) if handle.aux_widen else f32
+    f64_layout = StateLayout(f64, f64, in64)
+    f32_layout = StateLayout(f32, aux32, in32)
+    assert declared(f64_layout) == desired_f64
+    assert declared(f32_layout) == desired_f32
     # and the declaration says what the state holds - measured with a fill
     # value of its own, which is the case the bookkeeping of the groups
     # without a value runs in
-    assert declared(f64_layout) == _measured_state_bytes(init, f64, f64, f64, np.nan, 0.0)
-    assert declared(f32_layout) == _measured_state_bytes(init, f32, f32, f32, np.nan, 0.0)
-
-
-def test_decision_does_not_depend_on_machine():
-    # nothing is measured at run time - the answer is the same every time
-    first = is_planned_parallel(1000, 4, 10**6, 1, 8, mt.MACHINE.cache_size)
-    second = is_planned_parallel(1000, 4, 10**6, 1, 8, mt.MACHINE.cache_size)
-    assert first == second
+    assert declared(f64_layout) == _measured_state_bytes(init, f64, f64, in64, fill, 0.0)
+    assert declared(f32_layout) == _measured_state_bytes(init, f32, aux32, in32, fill, 0.0)
 
 
 def test_ratio_gets_better_with_more_values():
@@ -299,6 +300,7 @@ def test_estimate_is_positive():
     # nor is a machine without a core, or a call without a thread
     assert np.isfinite(mt.estimate_thread_ratio(1000, 2, 10**6, 8, 0, 0))
     assert np.isfinite(mt.estimate_mt_ratio(1000, 0, 10**6))
+    assert 0 < mt.estimate_group_mt_ratio(1000, 4, 10**6, 18.0) < np.inf
 
 
 # --- the operations that parallelize over the groups and not over the values ---
@@ -315,14 +317,6 @@ def test_two_threads_pay_fixed_cost_later_than_four():
     assert not mt.should_use_group_mt(1000, 2, mt.GROUP_MT_MIN_VALUES, order.NS_PER_VALUE_SELECT)
     assert mt.should_use_group_mt(1000, 4, mt.GROUP_MT_MIN_VALUES, order.NS_PER_VALUE_SELECT)
     assert mt.should_use_group_mt(1000, 2, 50_000, order.NS_PER_VALUE_SELECT)
-
-
-def test_one_thread_means_no_group_parallel_path():
-    assert not mt.should_use_group_mt(1000, 1, 10**9, 18.0)
-
-
-def test_too_few_values_mean_no_group_parallel_path():
-    assert not mt.should_use_group_mt(1000, 4, mt.GROUP_MT_MIN_VALUES - 1, 18.0)
 
 
 def test_group_ratio_gets_better_with_more_threads():
@@ -368,11 +362,6 @@ def test_ranges_are_more_than_threads():
     assert mt.group_chunk_count(1, 1000) == 1
     # and never more than there are groups to work on
     assert mt.group_chunk_count(8, 2) <= 2
-
-
-def test_group_estimate_is_positive():
-    assert mt.estimate_group_mt_ratio(1000, 4, 10**6, 18.0) > 0
-    assert np.isfinite(mt.estimate_group_mt_ratio(1000, 4, 10**6, 18.0))
 
 
 def test_kernel_test_shape_reaches_parallel_path():

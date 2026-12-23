@@ -12,7 +12,6 @@ from torch import nn, tensor, Tensor, cat, is_tensor
 from torch.nn import Module, ModuleList, Parameter
 import torch.nn.functional as F
 
-import einx
 from einops import rearrange, repeat, reduce, einsum
 from torch_einops_utils import pad_right_at_dim, pack_with_inverse, tree_map_tensor_to_device
 from torch_einops_utils.shape import exists, default, is_shape, size
@@ -24,7 +23,8 @@ from x_transformers.flash_utils import (
     DIST_MODE_MINKOWSKI_SIM,
     DIST_MODE_MINKOWSKI_SQ,
     DIST_MODE_MINKOWSKI_GEOD,
-    DIST_MODE_ANTIPODAL_EUCLIDEAN
+    DIST_MODE_ANTIPODAL_EUCLIDEAN,
+    DIST_MODE_ANTIPODAL_MINKOWSKI
 )
 from x_transformers.mps_flash import (
     is_mps_flash_available,
@@ -44,6 +44,13 @@ LinearNoBias = partial(nn.Linear, bias = False)
 
 DistanceBackend = Literal['auto', 'mps', 'triton', 'torch', 'cpu']
 VALID_BACKENDS = get_args(DistanceBackend)
+
+MINKOWSKI_DIST_MODES = (
+    DIST_MODE_MINKOWSKI_SIM,
+    DIST_MODE_MINKOWSKI_SQ,
+    DIST_MODE_MINKOWSKI_GEOD,
+    DIST_MODE_ANTIPODAL_MINKOWSKI
+)
 
 FUSED_KERNELS = dict(
     mps = (mps_distance_fwd, mps_distance_bwd),
@@ -127,12 +134,6 @@ def resolve_distance_backend(device: torch.device, backend: DistanceBackend | No
 def l2norm(t):
     return F.normalize(t, p = 2, dim = -1)
 
-def safe_norm(t, dim = -1, keepdim = False, eps = 1e-6):
-    return (t.square().sum(dim = dim, keepdim = keepdim) + eps ** 2).sqrt()
-
-def as_sqrt(val):
-    return val.float().sqrt() if is_tensor(val) else math.sqrt(val)
-
 def inv_softplus(x: float) -> float:
     assert x > 0., f'initial curvature must be positive for softplus, got {x}'
     return x + math.log(-math.expm1(-x)) if x < 20. else float(x)
@@ -147,58 +148,52 @@ def register_curvature_(module, curvature, learned_curvature = False, curvature_
     else:
         module.register_buffer('raw_curvature', raw_curvature)
 
-# smooth Taylor-guarded hyperbolic ratios avoiding 0/0 as x -> 0
+# smooth Taylor-guarded hyperbolic ratios avoiding 0/0 and sqrt(c) gradient singularities as c -> 0
+
+def asinh_over_sqrt(u):
+    near_zero = u < 1e-2
+    safe_u = torch.where(near_zero, torch.ones_like(u), u)
+    sqrt_u = safe_u.sqrt()
+    taylor = 1. - u * (1. / 6. - u * (3. / 40. - u * (5. / 112. - u * (35. / 1152.))))
+    return torch.where(near_zero, taylor, sqrt_u.asinh() / sqrt_u)
+
+def sinh_over_sqrt(u):
+    near_zero = u < 1e-2
+    safe_u = torch.where(near_zero, torch.ones_like(u), u)
+    sqrt_u = safe_u.sqrt()
+    taylor = 1. + u * (1. / 6. + u * (1. / 120. + u * (1. / 5040. + u * (1. / 362880.))))
+    return torch.where(near_zero, taylor, sqrt_u.sinh() / sqrt_u)
 
 def asinh_over_x(x):
-    near_zero = x.abs() < 1e-4
-    safe_x = torch.where(near_zero, torch.ones_like(x), x)
-    taylor = 1. - x.square() / 6.
-    return torch.where(near_zero, taylor, safe_x.asinh() / safe_x)
+    return asinh_over_sqrt(x.square())
 
 def sinh_over_x(x):
-    near_zero = x.abs() < 1e-3
-    safe_x = torch.where(near_zero, torch.ones_like(x), x)
-    x_sq = x.square()
-    taylor = 1. + x_sq / 6. + x_sq.square() / 120.
-    return torch.where(near_zero, taylor, safe_x.sinh() / safe_x)
+    return sinh_over_sqrt(x.square())
 
-# hyperboloid H^d_c origin exponential & logarithmic maps
+# hyperboloid H^d_c origin exponential & logarithmic maps (spatial coordinates)
 # point (x_0, x) lies on -x_0^2 + ||x||^2 = -1/c, with x_0 = sqrt(1/c + ||x||^2)
-
-def expmap_0(tangent, curvature, max_norm = 15., eps = 1e-6):
-    orig_dtype = tangent.dtype
-    sqrt_c = as_sqrt(curvature)
-    t = tangent.float()
-
-    norm = safe_norm(t, keepdim = True, eps = eps)
-    z = (sqrt_c * norm).clamp(max = max_norm)
-
-    time = z.cosh() / sqrt_c
-    space = (t / norm) * (z.sinh() / sqrt_c)
-    return cat((time, space), dim = -1).to(orig_dtype)
 
 def expmap_0_spatial(tangent, curvature, max_norm = 15., cap_margin = 10., eps = 1e-6):
     orig_dtype = tangent.dtype
     t = tangent.float()
+    c = curvature.float() if is_tensor(curvature) else float(curvature)
 
-    radius = as_sqrt(curvature) * safe_norm(t, keepdim = True, eps = eps)
-    excess = (radius - max_norm).clamp(min = 0.)
-    capped = torch.where(radius > max_norm, max_norm + cap_margin * (excess / cap_margin).tanh(), radius)
-    radial_scale = capped / radius.clamp(min = eps)
+    radius_sq = c * (reduce(t.square(), '... d -> ... 1', 'sum') + eps ** 2)
+    over_max = radius_sq > (max_norm ** 2)
+    safe_r = torch.where(over_max, radius_sq, torch.ones_like(radius_sq)).sqrt()
+    excess = (safe_r - max_norm).clamp(min = 0.)
+    capped = torch.where(over_max, max_norm + cap_margin * (excess / cap_margin).tanh(), torch.ones_like(safe_r))
+    scale = torch.where(over_max, capped.sinh() / safe_r, sinh_over_sqrt(radius_sq))
 
-    return (sinh_over_x(capped) * radial_scale * t).to(orig_dtype)
+    return (scale * t).to(orig_dtype)
 
 def logmap_0_spatial(spatial, curvature, eps = 1e-6):
     orig_dtype = spatial.dtype
     s = spatial.float()
+    c = curvature.float() if is_tensor(curvature) else float(curvature)
 
-    radius = as_sqrt(curvature) * safe_norm(s, keepdim = True, eps = eps)
-    return (asinh_over_x(radius) * s).to(orig_dtype)
-
-def qk_hyperboloid(q, k, inv_c):
-    q0 = (reduce(q.float().square(), '... d -> ... 1', 'sum') + inv_c).sqrt().to(q.dtype)
-    k0 = (reduce(k.float().square(), '... d -> ... 1', 'sum') + inv_c).sqrt().to(k.dtype)
-    return cat((-q0, q), dim = -1), cat((k0, k), dim = -1)
+    radius_sq = c * (reduce(s.square(), '... d -> ... 1', 'sum') + eps ** 2)
+    return (asinh_over_sqrt(radius_sq) * s).to(orig_dtype)
 
 # cancellation-free form of (x_0 * y_0 - 1/c) = (||x||^2 + ||y||^2 + c ||x||^2 ||y||^2) / (1 + u_x * u_y)
 # where u_x = sqrt(1 + c ||x||^2), so squared Lorentz chord is d_L^2 = 2 * (hyp - x . y)
@@ -207,33 +202,6 @@ def minkowski_hyp_term(x_sq, y_sq, curvature):
     u_x = (1. + curvature * x_sq).sqrt()
     u_y = (1. + curvature * y_sq).sqrt()
     return (x_sq + y_sq + curvature * x_sq * y_sq) / (1. + u_x * u_y)
-
-# stable chord formula on H^d_c: sinh^2(sqrt(c) d / 2) = sinh^2((r_q - r_k) / 2) + (c/2) ||q|| ||k|| (1 - cos)
-
-def hyperboloid_geodesic_dist(q, k, curvature, eps = 1e-6):
-    orig_dtype = q.dtype
-    sqrt_c = math.sqrt(curvature)
-
-    q = q.float()
-    k = k.float()
-
-    q_norm = safe_norm(q, eps = eps)
-    k_norm = safe_norm(k, eps = eps)
-
-    q_unit = q / rearrange(q_norm, '... -> ... 1')
-    k_unit = k / rearrange(k_norm, '... -> ... 1')
-
-    q_rad = 0.5 * (sqrt_c * q_norm).asinh()
-    k_rad = 0.5 * (sqrt_c * k_norm).asinh()
-
-    radial = einx.subtract('b h i, b h j -> b h i j', q_rad, k_rad).sinh()
-    cos = einsum(q_unit, k_unit, 'b h i d, b h j d -> b h i j')
-    one_minus_cos = (1. - cos).clamp(min = 0.)
-
-    norm_prod = einx.multiply('b h i, b h j -> b h i j', q_norm, k_norm)
-    chord = (radial.square() + 0.5 * curvature * norm_prod * one_minus_cos + eps ** 2).sqrt()
-
-    return ((2. / sqrt_c) * chord.asinh()).to(orig_dtype)
 
 # pairwise distance autograd & dispatch (MPS / Triton / PyTorch / forced CPU)
 
@@ -250,7 +218,7 @@ class FusedPairwiseDistance(torch.autograd.Function):
         x = x.float().contiguous()
         y = y.float().contiguous()
 
-        is_minkowski = mode in (DIST_MODE_MINKOWSKI_SIM, DIST_MODE_MINKOWSKI_SQ, DIST_MODE_MINKOWSKI_GEOD)
+        is_minkowski = mode in MINKOWSKI_DIST_MODES
 
         dot = batched_mm(x, y.mT).contiguous()
         x_sq = reduce(x.square(), 'b m d -> b m', 'sum').contiguous()
@@ -280,8 +248,8 @@ class FusedPairwiseDistance(torch.autograd.Function):
         x, y, dot, x_sq, y_sq, u_x, u_y, curv = ctx.saved_tensors
         need_grad_x, need_grad_y, need_grad_curv = ctx.needs_input_grad[:3]
 
-        is_minkowski = ctx.mode in (DIST_MODE_MINKOWSKI_SIM, DIST_MODE_MINKOWSKI_SQ, DIST_MODE_MINKOWSKI_GEOD)
-        is_antipodal = ctx.mode == DIST_MODE_ANTIPODAL_EUCLIDEAN
+        is_minkowski = ctx.mode in MINKOWSKI_DIST_MODES
+        is_antipodal = ctx.mode in (DIST_MODE_ANTIPODAL_EUCLIDEAN, DIST_MODE_ANTIPODAL_MINKOWSKI)
         need_grad_c = is_minkowski and need_grad_curv
 
         _, bwd_fn = FUSED_KERNELS[ctx.backend]
@@ -290,22 +258,21 @@ class FusedPairwiseDistance(torch.autograd.Function):
             ctx.mode, ctx.eps, need_grad_c
         )
 
-        # for Minkowski, d(hyp)/d(||x||^2) = u_y / (2 u_x), and grad_dot = -g where g = -dL/d(x . y)
-        # so dL/d(||x||^2) = sum_j (-grad_dot_ij) * u_yj / (2 u_xi)
+        # for Minkowski, d(hyp)/d(||x||^2) = u_y / (2 u_x).
+        # non-antipodal Minkowski has grad_hyp = -grad_dot; antipodal Minkowski stores grad_hyp in grad_sq.
 
         grad_x = None
         grad_y = None
 
         if need_grad_x or need_grad_y:
             if is_minkowski:
-                grad_x_sq = -einsum(grad_dot, u_y, 'b m n, b n -> b m') / (2. * u_x)
-                grad_y_sq = -einsum(grad_dot, u_x, 'b m n, b m -> b n') / (2. * u_y)
-            elif is_antipodal:
-                grad_x_sq = reduce(grad_sq, 'b m n -> b m', 'sum')
-                grad_y_sq = reduce(grad_sq, 'b m n -> b n', 'sum')
+                g_hyp = grad_sq if is_antipodal else -grad_dot
+                grad_x_sq = einsum(g_hyp, u_y, 'b m n, b n -> b m') / (2. * u_x)
+                grad_y_sq = einsum(g_hyp, u_x, 'b m n, b m -> b n') / (2. * u_y)
             else:
-                grad_x_sq = -0.5 * reduce(grad_dot, 'b m n -> b m', 'sum')
-                grad_y_sq = -0.5 * reduce(grad_dot, 'b m n -> b n', 'sum')
+                g_sq = grad_sq if is_antipodal else (-0.5 * grad_dot)
+                grad_x_sq = reduce(g_sq, 'b m n -> b m', 'sum')
+                grad_y_sq = reduce(g_sq, 'b m n -> b n', 'sum')
 
             if need_grad_x:
                 grad_x = batched_mm(grad_dot, y) + rearrange(2. * grad_x_sq, 'b m -> b m 1') * x
@@ -347,14 +314,23 @@ def torch_pairwise_distance(x: Tensor, y: Tensor, curv: Tensor | None, mode: int
     if mode == DIST_MODE_MINKOWSKI_SIM:
         return (dot - hyp).to(orig_dtype)
 
+    if mode == DIST_MODE_ANTIPODAL_MINKOWSKI:
+        two_hyp = 2. * hyp
+        two_dot = 2. * dot
+        sp = (two_hyp + two_dot).clamp(min = 0.) + eps
+        sm = (two_hyp - two_dot).clamp(min = 0.) + eps
+        geod_plus = sp.sqrt() * asinh_over_sqrt(0.25 * c * sp)
+        geod_minus = sm.sqrt() * asinh_over_sqrt(0.25 * c * sm)
+        return (geod_plus - geod_minus).to(orig_dtype)
+
     dist_sq = (2. * (hyp - dot)).clamp(min = 0.)
     if mode == DIST_MODE_MINKOWSKI_SQ:
         return dist_sq.to(orig_dtype)
 
-    # geodesic distance on H^d_c: (2 / sqrt(c)) asinh(sqrt(c) d_L / 2) = d_L * asinh_over_x(sqrt(c) d_L / 2)
+    # geodesic distance on H^d_c: (2 / sqrt(c)) asinh(sqrt(c) d_L / 2) = d_L * asinh_over_sqrt(c d_L^2 / 4)
 
-    lorentz_dist = (dist_sq + eps).sqrt()
-    geodesic = lorentz_dist * asinh_over_x(0.5 * c.sqrt() * lorentz_dist)
+    lorentz_sq = dist_sq + eps
+    geodesic = lorentz_sq.sqrt() * asinh_over_sqrt(0.25 * c * lorentz_sq)
     return geodesic.to(orig_dtype)
 
 def broadcast_curvature(curvature, prefix: tuple[int, ...], batch: int, device: torch.device) -> Tensor | None:
@@ -451,6 +427,16 @@ def minkowski_sim(
 ) -> Tensor:
     return run_pairwise(x, y, curvature, DIST_MODE_MINKOWSKI_SIM, 0., backend)
 
+def antipodal_minkowski_sim(
+    x: Tensor,
+    y: Tensor,
+    curvature = 1.,
+    *,
+    eps: float = ANTIPODAL_EPS,
+    backend: DistanceBackend | None = None
+) -> Tensor:
+    return run_pairwise(x, y, curvature, DIST_MODE_ANTIPODAL_MINKOWSKI, eps, backend)
+
 # attention-specific distance helpers
 
 def qk_dot_and_norms(q, k):
@@ -467,23 +453,23 @@ def qk_dot_and_norms(q, k):
 
     return dot, q_sq, k_sq
 
-def qk_l2_dist_squared(q, k, *, backend: DistanceBackend | None = None):
-    if is_shape(k, 'b j d'):
-        k = rearrange(k, 'b j d -> b 1 j d')
+def ensure_kv_heads(k):
+    return rearrange(k, 'b j d -> b 1 j d') if is_shape(k, 'b j d') else k
 
-    return euclidean_dist(q, k, squared = True, backend = backend)
+def qk_l2_dist_squared(q, k, *, backend: DistanceBackend | None = None):
+    return euclidean_dist(q, ensure_kv_heads(k), squared = True, backend = backend)
 
 def qk_antipodal_euclidean_sim(q, k, *, eps: float = ANTIPODAL_EPS, backend: DistanceBackend | None = None):
-    if is_shape(k, 'b j d'):
-        k = rearrange(k, 'b j d -> b 1 j d')
-
-    return antipodal_euclidean_sim(q, k, eps = eps, backend = backend)
+    return antipodal_euclidean_sim(q, ensure_kv_heads(k), eps = eps, backend = backend)
 
 def qk_minkowski_sim(q, k, curvature, *, backend: DistanceBackend | None = None):
-    if is_shape(k, 'b j d'):
-        k = rearrange(k, 'b j d -> b 1 j d')
+    return minkowski_sim(q, ensure_kv_heads(k), curvature, backend = backend)
 
-    return minkowski_sim(q, k, curvature, backend = backend)
+def qk_minkowski_geodesic_sim(q, k, curvature, *, eps: float = ANTIPODAL_EPS, backend: DistanceBackend | None = None):
+    return -minkowski_dist(q, ensure_kv_heads(k), curvature, squared = False, eps = eps, backend = backend)
+
+def qk_antipodal_minkowski_sim(q, k, curvature, *, eps: float = ANTIPODAL_EPS, backend: DistanceBackend | None = None):
+    return antipodal_minkowski_sim(q, ensure_kv_heads(k), curvature, eps = eps, backend = backend)
 
 def augment_l2_distance_qk(q, k):
     k_norm_sq = reduce(k.float().square(), '... d -> ... 1', 'sum').to(k.dtype)
@@ -607,9 +593,15 @@ class MinkowskiLinear(EuclideanLinear):
         learned_curvature = False,
         curvature_eps = 1e-6,
         curvature_fn: Callable[[], Tensor] | None = None,
+        antipodal = False,
+        init_scale = None,
         **kwargs
     ):
-        super().__init__(dim, dim_out, **kwargs)
+        if antipodal and not exists(init_scale):
+            c_init = float(curvature) if not exists(curvature_fn) else float(curvature_fn().detach().float().item())
+            init_scale = math.sqrt((1. + 0.5 * c_init) * dim / 2.)
+
+        super().__init__(dim, dim_out, antipodal = antipodal, init_scale = init_scale, **kwargs)
         self.curvature_fn = curvature_fn
 
         if exists(curvature_fn):
@@ -630,6 +622,15 @@ class MinkowskiLinear(EuclideanLinear):
         return F.softplus(self.raw_curvature) + self.curvature_eps
 
     def score(self, hidden, weight):
+        if self.antipodal:
+            return antipodal_minkowski_sim(
+                hidden * self.input_scale,
+                weight,
+                self.curvature,
+                eps = self.eps,
+                backend = self.distance_backend
+            )
+
         return -minkowski_dist(
             hidden * self.input_scale,
             weight,

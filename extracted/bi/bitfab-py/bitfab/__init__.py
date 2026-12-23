@@ -508,6 +508,7 @@ from bitfab.browserbase import (  # noqa: E402, F401
 )
 from bitfab.browserbase_mcp import BrowserbaseNotRecordedError  # noqa: E402, F401
 from bitfab.browserbase_sandbox import browserbase_sandbox  # noqa: E402, F401
+from bitfab.livekit_redaction import LiveKitRedactContext  # noqa: E402, F401
 from bitfab.retell import BitfabRetellIntegration  # noqa: E402, F401
 
 __all__.extend(
@@ -519,6 +520,7 @@ __all__.extend(
         "browserbase_sandbox",
     ]
 )
+__all__.append("LiveKitRedactContext")
 __all__.append("BitfabRetellIntegration")
 
 # Only export the LangGraph/LangChain handler if langchain-core is available

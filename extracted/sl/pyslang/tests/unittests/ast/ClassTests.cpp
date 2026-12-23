@@ -177,6 +177,31 @@ endfunction
     CHECK(diags[21].code == diag::QualifiersOnOutOfBlock);
 }
 
+TEST_CASE("Out of order pure / extern qualifiers can be downgraded") {
+    auto tree = SyntaxTree::fromText(R"(
+virtual class C;
+    protected pure virtual function void run();
+    protected extern function void foo();
+endclass
+
+function void C::foo();
+endfunction
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::QualifierNotFirst);
+    CHECK(diags[1].code == diag::QualifierNotFirst);
+
+    auto& C = compilation.getRoot().compilationUnits[0]->lookupName<ClassType>("C");
+    auto& run = C.find<SubroutineSymbol>("run");
+    CHECK(run.flags.has(MethodFlags::Pure));
+    CHECK(run.visibility == Visibility::Protected);
+}
+
 TEST_CASE("Invalid rand qualifiers on methods don't crash") {
     auto tree = SyntaxTree::fromText(R"(
 class C;
@@ -401,6 +426,70 @@ endmodule
     CHECK(diags[2].code == diag::NoDefaultSpecialization);
     CHECK(diags[3].code == diag::NotAGenericClass);
     CHECK(diags[4].code == diag::GenericClassScopeResolution);
+}
+
+TEST_CASE("Empty parameter assignment for non-generic class can be downgraded") {
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    typedef int T;
+endclass
+
+typedef int I;
+
+module m;
+    C #() c1;
+    C #()::T t;
+    C #(1) c2;
+    I #() i;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("m").body;
+    CHECK(m.find<VariableSymbol>("c1").getType().toString() == "C");
+    CHECK(m.find<VariableSymbol>("t").getType().getCanonicalType().toString() == "int");
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::EmptyClassParamAssignment);
+    CHECK(diags[1].code == diag::EmptyClassParamAssignment);
+    CHECK(diags[2].code == diag::NotAGenericClass);
+    CHECK(diags[3].code == diag::NotAGenericClass);
+}
+
+TEST_CASE("Generic class scope resolution without parameters can be downgraded") {
+    auto tree = SyntaxTree::fromText(R"(
+class helper #(type T = int, int P = 3);
+    static function int run();
+        return P;
+    endfunction
+endclass
+
+class D #(int r);
+    localparam int q = r;
+endclass
+
+module top;
+    localparam int p1 = helper::run();
+    localparam int p2 = helper::P;
+    localparam int p3 = D::q;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    CHECK(m.find<ParameterSymbol>("p1").getValue().integer() == 3);
+    CHECK(m.find<ParameterSymbol>("p2").getValue().integer() == 3);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::GenericClassScopeResolution);
+    CHECK(diags[1].code == diag::GenericClassScopeResolution);
+    CHECK(diags[2].code == diag::NoDefaultSpecialization);
 }
 
 TEST_CASE("Generic class typedefs") {
@@ -701,6 +790,46 @@ endfunction
 
     EvalContext ctx(ASTContext(compilation.getRoot(), LookupLocation::max));
     CHECK(init->eval(ctx).integer() == 1);
+}
+
+TEST_CASE("Extern constructor prototype with defaulted super args") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+class B;
+    int a;
+    function new(int a = 1);
+        this.a = a;
+    endfunction
+endclass
+
+class C extends B;
+    int b;
+    extern function new(int b, default);
+endclass
+
+function C::new(int b, default);
+    this.b = b;
+endfunction
+
+module top;
+    C c;
+    initial c = new(2, 3);
+endmodule
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& c = compilation.getRoot().compilationUnits[0]->find("C")->as<ClassType>();
+    auto ctor = c.getConstructor();
+    REQUIRE(ctor);
+    CHECK(ctor->getArguments().size() == 2);
+
+    auto protos = c.membersOfType<MethodPrototypeSymbol>();
+    REQUIRE(protos.begin() != protos.end());
+    CHECK(protos.begin()->getArguments().size() == 2);
 }
 
 TEST_CASE("This handle in extern method default arg") {
@@ -1499,6 +1628,27 @@ endclass
     CHECK(diags[2].code == diag::VirtualReturnMismatch);
 }
 
+TEST_CASE("Interface class redeclaring pre_randomize") {
+    auto tree = SyntaxTree::fromText(R"(
+interface class A;
+    pure virtual function void pre_randomize();
+endclass
+
+interface class B extends A;
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    // Only the bad override is reported, not a follow-on error in B
+    // against its built-in method.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::InvalidRandomizeOverride);
+    CHECK(diags[0].location.valid());
+}
+
 TEST_CASE("Interface class diamond with generics") {
     auto tree = SyntaxTree::fromText(R"(
 interface class IntfBase #(type T = int);
@@ -2072,7 +2222,7 @@ endclass
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 18);
+    REQUIRE(diags.size() == 17);
     CHECK(diags[0].code == diag::UnknownConstraintLiteral);
     CHECK(diags[1].code == diag::UnknownConstraintLiteral);
     CHECK(diags[2].code == diag::InvalidConstraintExpr);
@@ -2082,15 +2232,37 @@ endclass
     CHECK(diags[6].code == diag::RandCInDist);
     CHECK(diags[7].code == diag::InvalidUniquenessExpr);
     CHECK(diags[8].code == diag::RandCInUnique);
-    CHECK(diags[9].code == diag::InvalidUniquenessExpr);
-    CHECK(diags[10].code == diag::InequivalentUniquenessTypes);
-    CHECK(diags[11].code == diag::TaskInConstraint);
-    CHECK(diags[12].code == diag::OutRefFuncConstraint);
-    CHECK(diags[13].code == diag::BadDisableSoft);
-    CHECK(diags[14].code == diag::BadSolveBefore);
-    CHECK(diags[15].code == diag::RandCInSolveBefore);
-    CHECK(diags[16].code == diag::SolveBeforeDisallowed);
-    CHECK(diags[17].code == diag::RandCInSoft);
+    CHECK(diags[9].code == diag::InequivalentUniquenessTypes);
+    CHECK(diags[10].code == diag::TaskInConstraint);
+    CHECK(diags[11].code == diag::OutRefFuncConstraint);
+    CHECK(diags[12].code == diag::BadDisableSoft);
+    CHECK(diags[13].code == diag::BadSolveBefore);
+    CHECK(diags[14].code == diag::RandCInSolveBefore);
+    CHECK(diags[15].code == diag::SolveBeforeDisallowed);
+    CHECK(diags[16].code == diag::RandCInSoft);
+}
+
+TEST_CASE("State variables in uniqueness constraints") {
+    auto tree = SyntaxTree::fromText(R"(
+class C;
+    localparam int P = 1;
+    rand int a;
+    int s1 = 5;
+    int arr[2];
+    byte b;
+    constraint c1 { unique {a, s1, arr}; }
+    constraint c2 { unique {a, P}; }
+    constraint c3 { unique {a, b}; }
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InvalidUniquenessExpr);
+    CHECK(diags[1].code == diag::InequivalentUniquenessTypes);
 }
 
 TEST_CASE("Range items in uniqueness constraints") {
@@ -2908,6 +3080,66 @@ endmodule
     CHECK(diags[4].code == diag::ClassPrivateMembersBitstream);
     CHECK(diags[5].code == diag::ClassPrivateMembersBitstream);
     CHECK(diags[6].code == diag::ClassPrivateMembersBitstream);
+}
+
+TEST_CASE("Streaming unpack into class handles") {
+    auto tree = SyntaxTree::fromText(R"(
+class Q; int a; endclass
+class R;
+    int h;
+    Q q;
+endclass
+class P;
+    int h;
+    int aa[int];
+endclass
+
+module m;
+    R r = new;
+    P p = new;
+    longint x;
+    initial begin
+        {>>{r}} = 64'h1;
+        x = {>>{r}};
+        {>>{p}} = 64'h1;
+        r = R'(64'h1);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::BadStreamExprType);
+    CHECK(diags[1].code == diag::BadConversion);
+}
+
+TEST_CASE("Class bitstream of this with inaccessible base class members") {
+    auto tree = SyntaxTree::fromText(R"(
+class B;
+    local int a;
+endclass
+
+class D extends B;
+    int b;
+
+    function void foo(D other);
+        longint i = longint'(this);
+        longint j = {>>{this}};
+        int k = $countones(this);
+        longint l = longint'(other);
+    endfunction
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ClassPrivateMembersBitstream);
 }
 
 TEST_CASE("Using this keyword in class property intializer") {
@@ -4299,6 +4531,33 @@ endclass
     CHECK(diags[0].code == diag::StringConstraintExpr);
 }
 
+TEST_CASE("v1800-2023: non-integral subexpressions without random variables in constraints") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+class D; endclass
+class C;
+    rand int x;
+    rand string rs;
+    string s = "a";
+    D d;
+    constraint c1 { if (s == "a") x == 1; else x == 2; }
+    constraint c2 { (d == null) -> x == 3; }
+    constraint c3 { if (rs == "a") x == 1; }
+    constraint c4 { s; }
+endclass
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::InvalidRandType);
+    CHECK(diags[1].code == diag::InvalidConstraintExpr);
+    CHECK(diags[2].code == diag::InvalidConstraintExpr);
+}
+
 TEST_CASE("randomize with clause missing constraint block") {
     auto tree = SyntaxTree::fromText(R"(
 class C;
@@ -4339,6 +4598,42 @@ endclass
     REQUIRE(!diags.empty());
     for (auto& diag : diags)
         CHECK(diag.isError());
+}
+
+TEST_CASE("Non-public pre/post randomize overrides") {
+    auto tree = SyntaxTree::fromText(R"(
+class item;
+    protected function void pre_randomize();
+    endfunction
+
+    extern local function void post_randomize();
+endclass
+
+function void item::post_randomize();
+endfunction
+
+class bad;
+    protected function int pre_randomize();
+    endfunction
+endclass
+
+module top;
+    item transaction;
+    initial begin
+        transaction = new;
+        void'(transaction.randomize());
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::NonPublicRandomizeOverride);
+    CHECK(diags[1].code == diag::NonPublicRandomizeOverride);
+    CHECK(diags[2].code == diag::InvalidRandomizeOverride);
 }
 
 TEST_CASE("Enum value initializers can refer to this in methods") {
@@ -4387,4 +4682,217 @@ TEST_CASE("Never-specialized generic classes that contain nested generic classes
     Compilation compilation;
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Uninstantiated generic class self-reference matches itself -- GH #2162") {
+    auto tree = SyntaxTree::fromText(R"(
+class container #(type T = int, int N = 4);
+  typedef struct { T value; logic [N-1:0] v; } record_t;
+  record_t records[$];
+
+  function void copy_from(container#(T, N) other);
+    records = other.records;
+  endfunction
+endclass
+
+module top;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Uninstantiated generic class nominal types match other specializations") {
+    auto tree = SyntaxTree::fromText(R"(
+class D #(type U = int);
+  U u;
+endclass
+
+class C #(int N = 4, type T = int);
+  typedef struct { int a; } s_t;
+  typedef struct { T value; logic [N-1:0] v; } srec_t;
+  typedef union { T value; int v; } urec_t;
+  typedef struct { D#(T) d; } drec_t;
+  typedef struct { urec_t u; } nest_t;
+  typedef enum { A, B = N } e_t;
+  class Inner; endclass
+
+  s_t s;
+  srec_t srecs[$];
+  urec_t urecs[$];
+  drec_t drecs;
+  nest_t n;
+  e_t e;
+  Inner in;
+
+  function void f(C#() o, C#(N) o2);
+    s = o.s;
+    srecs = o.srecs;
+    srecs = o2.srecs;
+    urecs = o.urecs;
+    drecs = o.drecs;
+    n = o.n;
+    e = o.e;
+    in = o.in;
+  endfunction
+endclass
+
+module top;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Nominal types from distinct instantiated specializations still mismatch") {
+    auto tree = SyntaxTree::fromText(R"(
+class C #(type T = int);
+  typedef struct { int a; } s_t;
+  typedef enum { A, B } e_t;
+  s_t s;
+  e_t e;
+  function void f(C#(real) o);
+    s = o.s;
+    e = o.e;
+  endfunction
+endclass
+
+module top;
+  C#(int) c;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::NoImplicitConversion);
+    CHECK(diags[1].code == diag::NoImplicitConversion);
+}
+
+TEST_CASE("super.new inside begin-end blocks") {
+    auto tree = SyntaxTree::fromText(R"(
+class base;
+    function new(string name);
+    endfunction
+endclass
+
+class A extends base;
+    function new(string name);
+        begin
+            super.new(name);
+        end
+    endfunction
+endclass
+
+class B extends base;
+    function new(string name);
+        int i;
+        begin : blk
+            int j;
+            begin
+                super.new(name);
+                j = 1;
+            end
+        end
+    endfunction
+endclass
+
+class C extends base;
+    function new(string name);
+        blah();
+        begin
+            super.new(name);
+        end
+    endfunction
+
+    function void blah();
+    endfunction
+endclass
+
+class D extends base;
+    function new(string name);
+        fork
+            super.new(name);
+        join_none
+    endfunction
+endclass
+
+module top;
+    A a = new("a");
+    B b = new("b");
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    std::string str = "\n" + report(diags);
+    CHECK(str == R"(
+source:32:19: error: super class constructor can only be called from the first statement in a derived class's constructor
+            super.new(name);
+            ~~~~~~^~~
+source:43:19: error: super class constructor can only be called from the first statement in a derived class's constructor
+            super.new(name);
+            ~~~~~~^~~
+)");
+}
+
+TEST_CASE("Class specializations with matching integral type arguments are the same") {
+    auto tree = SyntaxTree::fromText(R"(
+class box #(type T = int unsigned);
+  typedef enum { empty, full } state_t;
+endclass
+
+module top;
+  typedef bit [31:0] word_t;
+  typedef logic [31:0] lword_t;
+  box#(int unsigned)::state_t a;
+  box#(word_t)::state_t b;
+  box#(bit signed [31:0])::state_t c;
+  box#(int)::state_t d;
+  box#(lword_t)::state_t e;
+  initial begin
+    a = b;
+    c = d;
+    a = e;
+  end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::NoImplicitConversion);
+}
+
+TEST_CASE("this handle in the type of a class property is not a constant") {
+    auto tree = SyntaxTree::fromText(R"(
+class B0 #(int P = 3);
+endclass
+
+class C #(int Q = 1);
+endclass
+
+class B1 extends B0#(5);
+    bit [this.P-1:0] v;
+    C#(this.P) h;
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::ConstEvalClassType);
+    CHECK(diags[1].code == diag::ConstEvalClassType);
 }

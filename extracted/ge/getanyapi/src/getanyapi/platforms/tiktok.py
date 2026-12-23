@@ -2975,7 +2975,7 @@ class TiktokTrendingHashtagsItem(BaseModel):
     top_creators: list[TiktokTrendingHashtagsTopCreator] | None = Field(
         default=None,
         alias="topCreators",
-        description="Creators TikTok surfaces as leading the hashtag, in its own order.",
+        description="Creators TikTok surfaces as leading the hashtag, in its own order. Empty when TikTok shows none; absent when the source that served this request does not report them.",
     )
     views: int | None = Field(
         default=None,
@@ -3654,7 +3654,7 @@ class TiktokNamespace:
         objectives, landing page, and video info).
 
         Example:
-            res = client.tiktok.ad_library_ad(adId="7648493525660270600")
+            res = client.tiktok.ad_library_ad(adId="7184210176052101121")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.ad_library_ad", dict(input), options
@@ -4043,7 +4043,7 @@ class TiktokNamespace:
         and linked social accounts alongside.
 
         Example:
-            res = client.tiktok.profile_contact(handle="gordonramsayofficial")
+            res = client.tiktok.profile_contact(handle="thekoreanvegan")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile_contact", dict(input), options
@@ -4708,7 +4708,7 @@ class TiktokNamespace:
         speech-to-text: timed sentence-level segments, speaker labels, detected
         language, and optional per-word timings, for videos TikTok publishes no
         caption track for and for videos whose caption track gets the words wrong.
-        AnyAPI downloads the video and runs the audio through MAI-Transcribe-2
+        AnyAPI downloads the video and runs the audio through MAI-Transcribe-2.5
         rather than reading anything TikTok wrote, which is why it handles
         non-English speech and hears words the native captions mishear. The answer
         also carries the video's id, URL, creator handle, and cover image. Turn on
@@ -4744,7 +4744,7 @@ class AsyncTiktokNamespace:
         objectives, landing page, and video info).
 
         Example:
-            res = client.tiktok.ad_library_ad(adId="7648493525660270600")
+            res = client.tiktok.ad_library_ad(adId="7184210176052101121")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.ad_library_ad", dict(input), options
@@ -5133,7 +5133,7 @@ class AsyncTiktokNamespace:
         and linked social accounts alongside.
 
         Example:
-            res = client.tiktok.profile_contact(handle="gordonramsayofficial")
+            res = client.tiktok.profile_contact(handle="thekoreanvegan")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "tiktok.profile_contact", dict(input), options
@@ -5798,7 +5798,7 @@ class AsyncTiktokNamespace:
         speech-to-text: timed sentence-level segments, speaker labels, detected
         language, and optional per-word timings, for videos TikTok publishes no
         caption track for and for videos whose caption track gets the words wrong.
-        AnyAPI downloads the video and runs the audio through MAI-Transcribe-2
+        AnyAPI downloads the video and runs the audio through MAI-Transcribe-2.5
         rather than reading anything TikTok wrote, which is why it handles
         non-English speech and hears words the native captions mishear. The answer
         also carries the video's id, URL, creator handle, and cover image. Turn on

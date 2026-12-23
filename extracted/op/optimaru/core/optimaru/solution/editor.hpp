@@ -12,7 +12,7 @@
 
 #include "optimaru/solution/solution_traits.hpp"
 #include "optimaru/score/score.hpp"
-#include "optimaru/score/objective.hpp"
+#include "optimaru/score/calculation/objective.hpp"
 
 namespace optimaru {
 
@@ -118,7 +118,7 @@ public:
     // not a time, so it is the same on every run of a seed; the move selector
     // reads what a move cost from it.
     std::uint64_t work() const { return work_; }
-    void count_work() { ++work_; }
+    void count_work(std::uint64_t amount = 1) { work_ += amount; }
 
     Solution& solution() { return solution_; }
     Objective<Solution>& objective() { return objective_; }

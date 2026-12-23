@@ -14,28 +14,25 @@ Author: Gertjan van den Burg
 
 import itertools
 
-from typing import Callable
-from typing import Iterable
-from typing import List
-from typing import Optional
-from typing import Tuple
+from collections.abc import Callable
+from collections.abc import Iterable
+from collections.abc import Sequence
 
 import regex
 
 from .dialect import SimpleDialect
 from .escape import is_potential_escapechar
-from .utils import pairwise
 
-DELIMS: List[str] = [",", ";", "|", "\t"]
-QUOTECHARS: List[str] = ["'", '"']
+DELIMS: list[str] = [",", ";", "|", "\t"]
+QUOTECHARS: list[str] = ["'", '"']
 
 
 def detect_dialect_normal(
     data: str,
     encoding: str = "UTF-8",
-    delimiters: Optional[Iterable[str]] = None,
+    delimiters: Iterable[str] | None = None,
     verbose: bool = False,
-) -> Optional[SimpleDialect]:
+) -> SimpleDialect | None:
     """Detect the normal form of a file from a given sample
 
     Parameters
@@ -61,8 +58,10 @@ def detect_dialect_normal(
                 print("Not normal, has potential escapechar.")
             return None
 
-    form_and_dialect: List[
-        Tuple[int, Callable[[List[str], SimpleDialect], bool], SimpleDialect]
+    form_and_dialect: list[
+        tuple[
+            int, Callable[[Sequence[str], SimpleDialect], bool], SimpleDialect
+        ]
     ] = []
 
     for delim in delimiters:
@@ -149,7 +148,7 @@ def maybe_has_escapechar(
 ) -> bool:
     if delim not in data and quotechar not in data:
         return False
-    for u, v in pairwise(data):
+    for u, v in itertools.pairwise(data):
         if v in [delim, quotechar] and is_potential_escapechar(u, encoding):
             return True
     return False
@@ -163,7 +162,7 @@ def strip_trailing_crnl(data: str) -> str:
     return data
 
 
-def every_row_has_delim(rows: List[str], dialect: SimpleDialect) -> bool:
+def every_row_has_delim(rows: Sequence[str], dialect: SimpleDialect) -> bool:
     assert dialect.delimiter is not None
     for row in rows:
         if not has_delimiter(row, dialect.delimiter):
@@ -172,7 +171,7 @@ def every_row_has_delim(rows: List[str], dialect: SimpleDialect) -> bool:
 
 
 def every_row_has_delim_and_is_the_same_length(
-    rows: List[str], dialect: SimpleDialect
+    rows: Sequence[str], dialect: SimpleDialect
 ) -> bool:
     assert dialect.delimiter is not None
     if len(rows) == 0:
@@ -194,7 +193,7 @@ def is_elementary(cell: str) -> bool:
     )
 
 
-def split_file(data: str) -> List[str]:
+def split_file(data: str) -> list[str]:
     data = strip_trailing_crnl(data)
     if "\r\n" in data:
         return data.split("\r\n")
@@ -205,7 +204,7 @@ def split_file(data: str) -> List[str]:
     return [data]
 
 
-def split_row(row: str, dialect: SimpleDialect) -> List[str]:
+def split_row(row: str, dialect: SimpleDialect) -> list[str]:
     # no nested quotes
     assert dialect.quotechar is not None
     if (not dialect.quotechar) or (dialect.quotechar not in row):
@@ -230,7 +229,7 @@ def split_row(row: str, dialect: SimpleDialect) -> List[str]:
     return cells
 
 
-def is_form_1(rows: List[str], dialect: SimpleDialect) -> bool:
+def is_form_1(rows: Sequence[str], dialect: SimpleDialect) -> bool:
     # All cells quoted, quoted empty allowed, no nested quotes, more than one
     # column
     assert dialect.quotechar is not None
@@ -258,7 +257,7 @@ def is_form_1(rows: List[str], dialect: SimpleDialect) -> bool:
     return True
 
 
-def is_form_2(rows: List[str], dialect: SimpleDialect) -> bool:
+def is_form_2(rows: Sequence[str], dialect: SimpleDialect) -> bool:
     # All unquoted, empty allowed, all elementary
     if not every_row_has_delim_and_is_the_same_length(rows, dialect):
         return False
@@ -280,7 +279,7 @@ def is_form_2(rows: List[str], dialect: SimpleDialect) -> bool:
     return True
 
 
-def is_form_3(rows: List[str], dialect: SimpleDialect) -> bool:
+def is_form_3(rows: Sequence[str], dialect: SimpleDialect) -> bool:
     # some quoted, some not quoted, no empty, no nested quotes
     assert dialect.quotechar is not None
 
@@ -313,7 +312,7 @@ def is_form_3(rows: List[str], dialect: SimpleDialect) -> bool:
     return True
 
 
-def is_form_4(rows: List[str], dialect: SimpleDialect) -> bool:
+def is_form_4(rows: Sequence[str], dialect: SimpleDialect) -> bool:
     # no delim, single column (either entirely quoted or entirely unquoted)
     assert dialect.quotechar is not None
 
@@ -338,7 +337,7 @@ def is_form_4(rows: List[str], dialect: SimpleDialect) -> bool:
     return True
 
 
-def is_form_5(rows: List[str], dialect: SimpleDialect) -> bool:
+def is_form_5(rows: Sequence[str], dialect: SimpleDialect) -> bool:
     # all rows quoted, no nested quotes
     # basically form 2 but with quotes around each row
     if not every_row_has_delim(rows, dialect):

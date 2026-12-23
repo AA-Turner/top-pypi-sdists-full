@@ -1,6 +1,6 @@
 // This defines the interfaces for the meta-type used by PyQt.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -50,7 +50,7 @@ struct qpycore_metaobject
 
 int qpycore_new_user_type_handler(sipWrapperType *wt);
 const QMetaObject *qpycore_get_qmetaobject(sipWrapperType *wt,
-        const sipTypeDef *base_td = 0);
+        sipTypeID base_td = sipType_Invalid);
 
 
 #endif

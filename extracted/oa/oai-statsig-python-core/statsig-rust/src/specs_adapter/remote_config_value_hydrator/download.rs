@@ -11,9 +11,10 @@ use std::time::Instant;
 
 use dashmap::DashMap;
 use futures::{StreamExt, TryStreamExt, stream};
+use parking_lot::Mutex;
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
-use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore, TryAcquireError};
+use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore, SemaphorePermit, TryAcquireError};
 
 use crate::StatsigErr;
 use crate::networking::{RequestArgs, ResponseData};
@@ -31,6 +32,10 @@ pub(super) const MAX_IN_FLIGHT_HYDRATION_BYTES: usize = 64 * 1024 * 1024;
 // streaming responses do not each consume an entire concurrency window.
 pub(super) const MAX_ACTIVE_RESPONSE_RESERVATION_BYTES: usize = MAX_IN_FLIGHT_HYDRATION_BYTES * 2;
 pub(crate) const DOWNLOAD_CONCURRENCY: usize = 8;
+const PARALLEL_VERIFICATION_MIN_BYTES: usize = 128 * 1024;
+static GLOBAL_VERIFICATION_SLOTS: Semaphore = Semaphore::const_new(2);
+type DownloadPermits = (SemaphorePermit<'static>, SemaphorePermit<'static>);
+
 const DOWNLOAD_RETRIES: u32 = 2;
 const DOWNLOAD_TIMEOUT_MS: u64 = 3_000;
 
@@ -61,9 +66,53 @@ impl SharedDownloadKey {
     }
 }
 
+/// Original, immutable wire bytes that passed all verification checks, including the
+/// complete RawValue parse. Never construct this from a reserialized sidecar.
+#[derive(Clone, Debug)]
+pub(super) struct VerifiedBody(Arc<Vec<u8>>);
+
+impl VerifiedBody {
+    pub(super) fn bytes(&self) -> &Arc<Vec<u8>> {
+        &self.0
+    }
+
+    // Verify the whole batch before admitting any seeds. Moving the original
+    // Arcs into the iterator preserves atomicity without buffering a second map.
+    pub(super) fn verify_seeds(
+        values: HashMap<String, Arc<Vec<u8>>>,
+        references: &HashMap<String, RemoteValueReference>,
+        failures: &HashMap<String, HydrationFailureReason>,
+    ) -> Option<impl Iterator<Item = (String, Self)> + use<>> {
+        if values.is_empty() {
+            return None;
+        }
+        for (sha, bytes) in &values {
+            if failures.contains_key(sha) {
+                return None;
+            }
+            let meta = &references.get(sha)?.metadata;
+            verify_body(bytes, meta, meta.content_type.as_str()).ok()?;
+        }
+        Some(values.into_iter().map(|(sha, bytes)| (sha, Self(bytes))))
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test(bytes: &[u8], metadata: &RemoteConfigValueMetadata) -> Self {
+        verify_body(bytes, metadata, "application/json").unwrap();
+        Self(Arc::new(bytes.to_vec()))
+    }
+}
+
+// Wire-only hydration still consumes the original bytes.
+impl From<VerifiedBody> for Arc<Vec<u8>> {
+    fn from(body: VerifiedBody) -> Self {
+        body.0
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SharedDownload {
-    result: OnceCell<Result<Arc<Vec<u8>>, StatsigErr>>,
+    result: OnceCell<Result<VerifiedBody, StatsigErr>>,
     pub(super) waiters: AtomicUsize,
 }
 
@@ -218,15 +267,15 @@ impl RemoteConfigValueHydrator {
         self.response_budget.try_reserve_expansion(bytes)
     }
 
-    pub(super) async fn download_all(
+    pub(super) async fn download_all<T: From<VerifiedBody>>(
         &self,
         references: impl IntoIterator<Item = RemoteValueReference>,
-    ) -> Result<HashMap<String, Arc<Vec<u8>>>, StatsigErr> {
+    ) -> Result<HashMap<String, T>, StatsigErr> {
         let started_at = Instant::now();
         let result = stream::iter(references.into_iter().map(|reference| async move {
             let sha256 = reference.metadata.sha256.to_string();
             let value = self.download_one(&reference, None).await?;
-            Ok::<_, StatsigErr>((sha256, value))
+            Ok::<_, StatsigErr>((sha256, T::from(value)))
         }))
         .buffer_unordered(self.download_concurrency)
         .try_collect::<HashMap<_, _>>()
@@ -241,7 +290,7 @@ impl RemoteConfigValueHydrator {
         partial_results_deadline: Option<tokio::time::Instant>,
     ) -> Result<
         (
-            HashMap<String, Arc<Vec<u8>>>,
+            HashMap<String, VerifiedBody>,
             HashMap<String, HydrationFailureReason>,
         ),
         StatsigErr,
@@ -287,7 +336,7 @@ impl RemoteConfigValueHydrator {
         &self,
         reference: &RemoteValueReference,
         deadline: Option<tokio::time::Instant>,
-    ) -> Result<Arc<Vec<u8>>, StatsigErr> {
+    ) -> Result<VerifiedBody, StatsigErr> {
         let key = SharedDownloadKey::from_reference(reference);
         let download = {
             let active = self
@@ -326,7 +375,7 @@ impl RemoteConfigValueHydrator {
         &self,
         reference: &RemoteValueReference,
         deadline: Option<tokio::time::Instant>,
-    ) -> Result<Arc<Vec<u8>>, StatsigErr> {
+    ) -> Result<VerifiedBody, StatsigErr> {
         let requested_bytes = u32::try_from(reference.metadata.byte_length)
             .ok()
             .filter(|bytes| *bytes as usize <= MAX_REMOTE_VALUE_BYTES)
@@ -349,7 +398,7 @@ impl RemoteConfigValueHydrator {
         };
         let slot = GLOBAL_DOWNLOAD_SLOTS.acquire_many(permits).await;
         self.log_phase_latency(queued_at.elapsed(), HydrationPhase::DownloadSlotPermit);
-        let _download_slot = slot.map_err(|_| {
+        let download_slot = slot.map_err(|_| {
             hydration_error(
                 HydrationFailureReason::DownloadFailed,
                 "remote value download concurrency is unavailable",
@@ -358,12 +407,23 @@ impl RemoteConfigValueHydrator {
         let started_at = Instant::now();
         let bytes_permit = GLOBAL_DOWNLOAD_BYTES.acquire_many(requested_bytes).await;
         self.log_phase_latency(started_at.elapsed(), HydrationPhase::DownloadBytesPermit);
-        let _download_bytes = bytes_permit.map_err(|_| {
+        let download_bytes = bytes_permit.map_err(|_| {
             hydration_error(
                 HydrationFailureReason::DownloadFailed,
                 "remote value download byte budget is unavailable",
             )
         })?;
+        // Keep admission local across retries unless a blocking worker may need
+        // to retain it after the caller times out.
+        let permits = (download_slot, download_bytes);
+        let worker_permits = if self.parallel_verification
+            && requested_bytes as usize >= PARALLEL_VERIFICATION_MIN_BYTES
+        {
+            Some(Arc::new(permits))
+        } else {
+            None
+        };
+        let worker_permits = worker_permits.as_ref();
         let retry = self.network.retry_executor(RetryPolicy {
             attempts: DOWNLOAD_RETRIES + 1,
             jitter: self.retry_jitter,
@@ -414,11 +474,31 @@ impl RemoteConfigValueHydrator {
                             )
                         })?;
                     let started_at = Instant::now();
-                    let result = (|| {
+                    let result = async {
                         let bytes = read_body_with_limit(&mut response_data, &reference.metadata)?;
-                        verify_body(&bytes, &reference.metadata, &content_type)?;
-                        Ok(Arc::new(bytes))
-                    })();
+                        drop(response_data);
+                        check_response(&bytes, &reference.metadata, &content_type)?;
+                        let bytes = Arc::new(bytes);
+                        #[cfg(feature = "remote_config_batch_sha256")]
+                        let batch_digest = match &self.hash_batch {
+                            Some(batch) => batch.try_batch(&bytes).await,
+                            None => None,
+                        };
+                        #[cfg(not(feature = "remote_config_batch_sha256"))]
+                        let batch_digest = None;
+
+                        // Let ready downloads form a batch before limiting CPU work to two workers.
+                        let verify = move |metadata: &RemoteConfigValueMetadata| {
+                            check_digest_and_json(&bytes, metadata, batch_digest)?;
+                            Ok(VerifiedBody(bytes))
+                        };
+                        if let Some(permits) = worker_permits {
+                            let metadata = reference.metadata.clone();
+                            return verify_in_worker(permits, move || verify(&metadata)).await;
+                        }
+                        verify(&reference.metadata)
+                    }
+                    .await;
                     self.log_phase_latency(started_at.elapsed(), HydrationPhase::Verify);
                     result
                 },
@@ -453,7 +533,55 @@ impl RemoteConfigValueHydrator {
     }
 }
 
+fn body_sha256(bytes: &[u8]) -> [u8; 32] {
+    #[cfg(all(
+        feature = "remote_config_openssl",
+        target_os = "linux",
+        target_arch = "x86_64"
+    ))]
+    if super::openssl_sha256::cpu_supported() {
+        return super::openssl_sha256::digest(bytes);
+    }
+    Sha256::digest(bytes).into()
+}
+
+async fn verify_in_worker(
+    permits: &Arc<DownloadPermits>,
+    verify: impl FnOnce() -> Result<VerifiedBody, StatsigErr> + Send + 'static,
+) -> Result<VerifiedBody, StatsigErr> {
+    // Bound queued as well as running work across all SDK instances.
+    let slot = GLOBAL_VERIFICATION_SLOTS
+        .acquire()
+        .await
+        .expect("verification semaphore is never closed");
+    // Tokio can retain a cancelled task in a busy runtime's blocking queue.
+    // Keep the body and all permits with the caller until a worker starts.
+    // Release download admission before waking the next verification waiter.
+    let admission = (Arc::clone(permits), slot);
+    let pending = Arc::new(Mutex::new(Some((admission, verify))));
+    let queued = Arc::downgrade(&pending);
+    let worker = tokio::task::spawn_blocking(move || {
+        let (_admission, verify) = queued.upgrade()?.lock().take()?;
+        Some(verify())
+    });
+    worker.await.ok().flatten().ok_or_else(|| {
+        hydration_error(
+            HydrationFailureReason::DownloadFailed,
+            "remote value verification worker failed",
+        )
+    })?
+}
+
 pub(super) fn verify_body(
+    bytes: &[u8],
+    metadata: &RemoteConfigValueMetadata,
+    response_content_type: &str,
+) -> Result<(), StatsigErr> {
+    check_response(bytes, metadata, response_content_type)?;
+    check_digest_and_json(bytes, metadata, None)
+}
+
+fn check_response(
     bytes: &[u8],
     metadata: &RemoteConfigValueMetadata,
     response_content_type: &str,
@@ -486,7 +614,16 @@ pub(super) fn verify_body(
         ));
     }
 
-    let actual_sha = lowercase_hex(&Sha256::digest(bytes));
+    Ok(())
+}
+
+fn check_digest_and_json(
+    bytes: &[u8],
+    metadata: &RemoteConfigValueMetadata,
+    batch_digest: Option<[u8; 32]>,
+) -> Result<(), StatsigErr> {
+    let digest = batch_digest.unwrap_or_else(|| body_sha256(bytes));
+    let actual_sha = lowercase_hex(&digest);
     if actual_sha != metadata.sha256.as_str() {
         return Err(hydration_error(
             HydrationFailureReason::ChecksumMismatch,
@@ -496,7 +633,7 @@ pub(super) fn verify_body(
             ),
         ));
     }
-    serde_json::from_slice::<Box<RawValue>>(bytes).map_err(|error| {
+    serde_json::from_slice::<&RawValue>(bytes).map_err(|error| {
         hydration_error(
             HydrationFailureReason::InvalidJson,
             &format!(
@@ -536,3 +673,7 @@ pub(super) fn read_body_with_limit(
 
     Ok(bytes)
 }
+
+#[cfg(test)]
+#[path = "__tests__/parallel_verification_tests.rs"]
+mod parallel_verification_tests;

@@ -23,6 +23,8 @@ bool operator==(const MnUserParameterState& a, const MnUserParameterState& b) {
 namespace py = pybind11;
 using namespace ROOT::Minuit2;
 
+namespace {
+
 int size(const MnUserParameterState& self) {
   return static_cast<int>(self.MinuitParameters().size());
 }
@@ -49,24 +51,9 @@ py::object globalcc2py(const MnGlobalCorrelationCoeff& gcc) {
   return py::cast(nullptr);
 }
 
-MnGlobalCorrelationCoeff py2globalcc(py::object o) {
-  static_assert(std::is_standard_layout<MnGlobalCorrelationCoeff>(), "");
+} // namespace
 
-  struct Layout {
-    std::vector<double> fGlobalCC;
-    bool fValid;
-  };
-
-  MnGlobalCorrelationCoeff c;
-  auto d = reinterpret_cast<Layout*>(&c);
-  if (!o.is_none()) {
-    d->fGlobalCC = o.cast<std::vector<double>>();
-    d->fValid = true;
-  }
-  return c;
-}
-
-void bind_userparameterstate(py::module m) {
+void bind_userparameterstate(py::module_& m) {
   py::class_<MnUserParameterState>(m, "MnUserParameterState")
 
       .def(py::init<>())
@@ -103,6 +90,10 @@ void bind_userparameterstate(py::module m) {
       .def_property_readonly("has_covariance", &MnUserParameterState::HasCovariance)
 
       .def_property_readonly("trafo", &MnUserParameterState::Trafo)
+      .def_property(
+          "precision",
+          [](const MnUserParameterState& self) { return self.Precision().Eps(); },
+          [](MnUserParameterState& self, double eps) { self.SetPrecision(eps); })
 
       .def("__len__", size)
       .def("__getitem__", getitem)
@@ -137,6 +128,9 @@ void bind_userparameterstate(py::module m) {
               std::vector<double> fIntParameters;
               MnUserCovariance fIntCovariance;
             };
+
+            static_assert(sizeof(Layout) == sizeof(MnUserParameterState), "");
+            static_assert(sizeof(MnUserParameters) == sizeof(MnUserTransformation), "");
 
             MnUserParameterState st;
 

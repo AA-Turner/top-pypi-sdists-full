@@ -612,7 +612,7 @@ impl StatsigHttpIdListsAdapter {
                 cache: false,
             },
         )?);
-        self.download_id_lists_with_fallback(&batch, false, None)
+        self.download_id_lists_with_fallback(&batch, false, None, &self.file_failures)
             .await?;
         let mut updates = batch.into_inner().update_batch.updates;
         let Some(PreparedIdListUpdate::Raw(update)) = updates.remove("test-list") else {

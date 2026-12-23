@@ -186,7 +186,7 @@ module test(a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r);
     output a;           // Error, redefinition
     ref b;              // Error, net type can't be ref
     ref var c;
-    inout logic d;      // Error, variable type can't be inout
+    inout logic d;      // A net of the default net type
     input wire e;
     ref wire f;         // Error, net type can't be ref
 
@@ -229,7 +229,7 @@ endmodule
     checkPort("test", "a", InOut, wire, "logic");
     checkPort("test", "b", Ref, wire, "logic");
     checkPort("test", "c", Ref, nullptr, "logic");
-    checkPort("test", "d", InOut, nullptr, "logic");
+    checkPort("test", "d", InOut, wire, "logic");
     checkPort("test", "e", In, wire, "logic");
     checkPort("test", "f", Ref, wire, "logic");
 
@@ -252,13 +252,35 @@ endmodule
     CHECK((it++)->code == diag::Redefinition);
     CHECK((it++)->code == diag::Redefinition);
     CHECK((it++)->code == diag::RefPortMustBeVariable);
-    CHECK((it++)->code == diag::InOutPortCannotBeVariable);
     CHECK((it++)->code == diag::RefPortMustBeVariable);
     CHECK((it++)->code == diag::Redefinition);
     CHECK((it++)->code == diag::RedefinitionDifferentType);
     CHECK((it++)->code == diag::CantDeclarePortSigned);
     CHECK((it++)->code == diag::PortDeclDimensionsMismatch);
     CHECK(it == diags.end());
+}
+
+TEST_CASE("Module non-ANSI inout ports with only a data type") {
+    auto tree = SyntaxTree::fromText(R"(
+`default_nettype tri
+module test(a, b, c);
+    inout integer a;
+    inout logic [3:0] b;
+    inout var logic c;  // Error, variable can't be inout
+    assign a = 1;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto tri = &compilation.getNetType(parsing::TokenKind::TriKeyword);
+    checkPort("test", "a", InOut, tri, "integer");
+    checkPort("test", "b", InOut, tri, "logic[3:0]");
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::InOutPortCannotBeVariable);
 }
 
 TEST_CASE("Module non-ANSI port signedness") {
@@ -1743,6 +1765,64 @@ endmodule
     CHECK(diags[1].code == diag::InterconnectTypeSyntax);
     CHECK(diags[2].code == diag::InterconnectMultiPort);
     CHECK(diags[3].code == diag::InterconnectReference);
+}
+
+TEST_CASE("Interconnect ports and nets with packed dimensions") {
+    auto tree = SyntaxTree::fromText(R"(
+module m1(input interconnect [3:0] a);
+endmodule
+
+module m2(input wire [3:0] a);
+endmodule
+
+module m3(input wire [1:0] a);
+endmodule
+
+module top;
+    wire [3:0] w;
+    m1 u1(w);
+
+    interconnect [3:0] x;
+    m2 u2(x);
+    m3 u3(x[1:0]);
+    m3 u4(x[0+:2]);
+    m3 u5(x[1]);
+
+    interconnect y [3:0];
+    m3 u6(y[1]);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Concatenations of interconnect nets in port connections") {
+    auto tree = SyntaxTree::fromText(R"(
+module c(inout wire [1:0] i); endmodule
+module d(input wire [2:0] i); endmodule
+
+module top;
+    interconnect a, b, e;
+    wire w;
+    c c1({a, b});
+    d d1({a, {b, e}});
+
+    c c2({a, w});
+    c c3({2{a}});
+    assign w = {a, b};
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::BadConcatExpression);
+    CHECK(diags[1].code == diag::BadReplicationExpression);
+    CHECK(diags[2].code == diag::InterconnectReference);
 }
 
 TEST_CASE("More interconnect ports") {

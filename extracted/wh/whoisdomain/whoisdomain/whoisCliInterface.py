@@ -2,7 +2,8 @@ import logging
 import os
 import pathlib
 import platform
-import shlex  # CLUADE: split(' ') will split '  ' into 2 elements not one ; fixed.
+import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -18,6 +19,23 @@ log = logging.getLogger(__name__)
 
 
 class WhoisCliInterface:
+    # messages of the whois cli when the server refuses or drops the connection or cannot be reached;
+    #   first match names the reason: refused on IPv4 wins over unreachable on IPv6 (S39)
+    CONNECTION_ERRORS: tuple[str, ...] = (
+        "connect: Connection refused",
+        "fgets: Connection reset by peer",
+        "connect: Network is unreachable",
+    )
+    # lines the whois cli prints itself: header before the answer, connect errors (e.g. IPv6 tried first)
+    CLI_HEADER = re.compile(
+        r"^\s*(Using server .*|Query string: .*|\[Querying .*\]|\[[\w.-]+\]|connect: .*|fgets: .*)\s*$",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def _hasAnswer(cls, text: str) -> bool:
+        return any(line.strip() and not cls.CLI_HEADER.match(line) for line in text.splitlines())
+
     def _specificOnNonWindowsPlatforms(self) -> None:
         self.IS_WINDOWS: bool = platform.system() == "Windows"
         self.STDBUF_OFF_CMD: list[str] = []
@@ -101,12 +119,16 @@ class WhoisCliInterface:
         log.debug(msg)
 
         # a child killed after a timeout (parse_partial_response) has returncode -9: not a failure of whois
-        if self.pc.ignore_returncode is False and not self.partialAfterTimeout and self.processHandle.returncode not in {0, 1}:
-            if "fgets: Connection reset by peer" in self.rawWhoisResultString:
-                return self.rawWhoisResultString.replace("fgets: Connection reset by peer", "")
-
-            if "connect: Connection refused" in self.rawWhoisResultString:
-                return self.rawWhoisResultString.replace("connect: Connection refused", "")
+        if not self.pc.ignore_returncode and not self.partialAfterTimeout and self.processHandle.returncode not in {0, 1}:
+            # refused / reset: an answer received before the reset is still parsed;
+            #   without one (only the cli's own header) it is a failed command, not a parse error (S32)
+            for err in self.CONNECTION_ERRORS:
+                if err in self.rawWhoisResultString:
+                    answer = self.rawWhoisResultString.replace(err, "")
+                    if self._hasAnswer(answer):
+                        return answer
+                    msg = f"whois server did not answer ({err.split(': ', 1)[1]}): {self.rawWhoisResultString.strip()}"
+                    raise WhoisCommandFailedError(msg)
 
             if self.pc.simplistic:
                 return self.rawWhoisResultString
@@ -114,6 +136,14 @@ class WhoisCliInterface:
             raise WhoisCommandFailedError(self.rawWhoisResultString)
 
         return str(self.rawWhoisResultString)
+
+    @staticmethod
+    def _whoisNotFound(cmd: str) -> WhoisCommandFailedError:
+        msg = (
+            f"whois command not found: {cmd!r}; install the whois cli "
+            "(e.g. apt install whois, dnf install whois, brew install whois) or use rdap only (rdapOnly=True)"
+        )
+        return WhoisCommandFailedError(msg)
 
     def _runWhoisCliOnThisOs(self) -> str:
         # LANG=en is added to make the ".jp" output consisent across all environments
@@ -123,14 +153,22 @@ class WhoisCliInterface:
         if self.domain.endswith(".jp"):
             env = {**os.environ, "LANG": "en"}
 
-        # CLAUDE: env={"LANG": "en"} replaces the child's environment wholesale rather than augmenting it.
-        # fixed: mboot
-        with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true]
-            self.STDBUF_OFF_CMD + self._makeWhoisCommandToRun(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            env=env,
-        ) as self.processHandle:
+        whoisCommand = self._makeWhoisCommandToRun()
+        # check before running: through stdbuf a missing whois is only "stdbuf: failed to ..." and exit 127
+        if not self.IS_WINDOWS and shutil.which(whoisCommand[0]) is None:
+            raise self._whoisNotFound(whoisCommand[0])
+
+        try:
+            proc = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true]
+                self.STDBUF_OFF_CMD + whoisCommand,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=env,
+            )
+        except FileNotFoundError as e:
+            raise self._whoisNotFound(whoisCommand[0]) from e
+
+        with proc as self.processHandle:
             msg = f"timout: {self.pc.timeout}"
             log.debug(msg)
             self.partialAfterTimeout = False

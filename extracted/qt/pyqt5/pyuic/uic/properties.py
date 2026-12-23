@@ -494,8 +494,13 @@ class Properties(object):
     def orientation(self, widget, prop):
         # If the class is a QFrame, it's a line.
         if widget.metaObject().className() == 'QFrame':
+            # Note that we support the fully scoped enum names as used by newer
+            # versions of Designer for Qt6.  This is to help people who have
+            # accidentally used that Designer rather than the one for Qt5.
             widget.setFrameShape(
-                {'Qt::Horizontal': QtWidgets.QFrame.HLine,
+                {'Qt::Orientation::Horizontal': QtWidgets.QFrame.Shape.HLine,
+                 'Qt::Horizontal': QtWidgets.QFrame.Shape.HLine,
+                 'Qt::Orientation::Vertical'  : QtWidgets.QFrame.Shape.VLine,
                  'Qt::Vertical'  : QtWidgets.QFrame.VLine}[prop[0].text])
         else:
             widget.setOrientation(self._enum(prop[0]))

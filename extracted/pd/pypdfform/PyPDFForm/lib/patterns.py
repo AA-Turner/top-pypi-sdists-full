@@ -1,6 +1,4 @@
 # -*- coding: utf-8 -*-
-# pyright: reportIndexIssue=error, reportOperatorIssue=error
-# pyright: reportGeneralTypeIssues=error, reportAttributeAccessIssue=error
 """
 This module defines patterns and utility functions for interacting with PDF form fields.
 
@@ -11,7 +9,10 @@ for updating these widgets, and resolves the entries that a field inherits from
 its ancestors and the AcroForm, such as its default appearance and flags.
 """
 
+from collections.abc import Mapping
+from contextlib import suppress
 from typing import (
+    TYPE_CHECKING,
     Any,
     List,
     Literal,
@@ -27,14 +28,17 @@ from pypdf.errors import DependencyError, PdfReadError
 from pypdf.generic import (
     ArrayObject,
     DictionaryObject,
+    IndirectObject,
     NameObject,
     NumberObject,
+    PdfObject,
     StreamObject,
     TextStringObject,
     create_string_object,
 )
 
 from .constants import (
+    AA,
     AP,
     AS,
     DA,
@@ -43,16 +47,21 @@ from .constants import (
     HIDDEN,
     IMAGE_IMPORT_JAVASCRIPT,
     JS,
+    KEY_I,
+    PASSWORD,
     PUSHBUTTON,
     RADIO,
     TU,
     A,
     Btn,
     Ch,
+    DecodeParms,
     F,
     Ff,
-    I,
+    Filter,
+    K,
     Kids,
+    Length,
     MaxLen,
     N,
     Off,
@@ -68,6 +77,7 @@ from .constants import (
     Widget,
     Yes,
 )
+from .content_section import empty_variable_text
 from .default_appearance import TextStyle, read_default_appearance
 from .errors import UnsupportedFeatureValueError
 from .middleware.checkbox import Checkbox
@@ -77,8 +87,11 @@ from .middleware.radio import Radio
 from .middleware.rules import Choice
 from .middleware.signature import Signature
 from .middleware.text import Text
-from .pypdf_adapter import get_array, get_dictionary, get_entry
+from .pypdf_adapter import add_object, get_array, get_dictionary, get_entry
 from .utils import find_pattern_match, has_name, is_appearance_dictionary
+
+if TYPE_CHECKING:
+    from pypdf import PdfWriter
 
 # an image field is a pushbutton, so it is found by the action that imports
 # its image before its field type is read
@@ -96,10 +109,14 @@ def get_widget_key(
 
 
 @overload
-def get_widget_key(widget: dict, use_full_widget_name: bool) -> str | None: ...
+def get_widget_key(
+    widget: Mapping[str, PdfObject], use_full_widget_name: bool
+) -> str | None: ...
 
 
-def get_widget_key(widget: dict, use_full_widget_name: bool) -> str | None:
+def get_widget_key(
+    widget: Mapping[str, PdfObject], use_full_widget_name: bool
+) -> str | None:
     """
     Extracts the widget key from a widget dictionary.
 
@@ -115,7 +132,7 @@ def get_widget_key(widget: dict, use_full_widget_name: bool) -> str | None:
     null name is absent, as `has_name` describes.
 
     Args:
-        widget (dict): The widget dictionary to extract the key from.
+        widget (Mapping[str, PdfObject]): The widget dictionary.
         use_full_widget_name (bool): Whether to use the full widget name
             (including parent names) as the widget key.
 
@@ -408,24 +425,26 @@ def update_dropdown_value(
 
     This function sets the field's value (V) to the selected option's export
     value and its selected index (I), and removes the annotation's appearance
-    (AP), as `remove_appearance` describes, unless appearance streams are
-    generated. Child annotations write V and I to their parent field
-    dictionary.
+    (AP), as `remove_appearance` describes, or with generated appearance
+    streams empties its value, as `clear_variable_text` describes. Child
+    annotations write V and I to their parent field dictionary.
 
     Args:
         annot (DictionaryObject): The dropdown annotation dictionary.
         widget (Dropdown): The Dropdown widget object containing the selected value.
-        generate_appearance_streams (bool): If True, keeps the appearance,
-            which the generator then draws the value in, keeping its border
-            and background.
+        generate_appearance_streams (bool): If True, keeps the appearance's
+            border and background, which the generator then draws the
+            selected option's displayed text in.
     """
     # update_widget only writes fields with a value.
-    index = cast(int, widget.value)
+    index = cast("int", widget.value)
     option = widget.options[index]
     field = get_widget_field(annot)
     field[NameObject(V)] = TextStringObject(option.export)
-    field[NameObject(I)] = ArrayObject([NumberObject(index)])
-    if not generate_appearance_streams:
+    field[NameObject(KEY_I)] = ArrayObject([NumberObject(index)])
+    if generate_appearance_streams:
+        clear_variable_text(annot)
+    else:
         remove_appearance(annot)
 
 
@@ -450,7 +469,7 @@ def get_dropdown_value(annot: DictionaryObject, widget: Dropdown) -> None:
     """
     field = get_widget_field(annot)
     value = get_field_value(field)
-    indices = get_entry(field, I)
+    indices = get_entry(field, KEY_I)
     index = widget.get_selected_index(value, indices)
     if index is not None:
         widget.read_value(index)
@@ -517,19 +536,143 @@ def update_text_value(
 
     This function sets the value (V) of the field the widget belongs to, as
     `get_widget_field` describes, and removes the annotation's appearance
-    (AP), as `remove_appearance` describes, unless appearance streams are
-    generated.
+    (AP), as `remove_appearance` describes, or with generated appearance
+    streams empties its value, as `clear_variable_text` describes.
 
     Args:
         annot (DictionaryObject): The text annotation dictionary.
         widget (Text): The Text widget object containing the text value.
-        generate_appearance_streams (bool): If True, keeps the appearance,
-            which the generator then draws the value in, keeping its border
-            and background.
+        generate_appearance_streams (bool): If True, keeps the appearance's
+            border and background, which the generator then draws the value
+            in.
     """
     get_widget_field(annot)[NameObject(V)] = TextStringObject(widget.value)
-    if not generate_appearance_streams:
+    if generate_appearance_streams:
+        clear_variable_text(annot)
+    else:
         remove_appearance(annot)
+
+
+def clear_variable_text(annot: DictionaryObject) -> None:
+    """
+    Empties the value that the appearance of a text field or dropdown draws.
+
+    The appearance is the stream the widget shows, as `_find_shown_appearance`
+    finds it. The appearance generator then draws the value again in its
+    variable text section (`/Tx BMC ... EMC`), keeping the border and
+    background drawn outside it. Each section is emptied in a copy of the
+    stream, which goes in copies of the appearance dictionary and of the
+    dictionary of states, since other widgets can share them, so the other
+    states are kept. A drawing without a section gets an empty one after it
+    if it draws only paths. The appearance is removed, as `remove_appearance`
+    describes, when the widget shows no stream, when `empty_variable_text`
+    can't empty it, such as a drawing without a section that can draw a
+    value, when its stream can't be decoded, and when the field has a format
+    or keystroke action, as `has_format_action` describes, since the value
+    it shows isn't known. Password fields lose their appearance so the
+    viewer can draw the mask.
+
+    Args:
+        annot (DictionaryObject): The widget annotation.
+    """
+    if get_widget_type(annot) is Text and check_field_flag(annot, PASSWORD):
+        remove_appearance(annot)
+        return
+    states, reference = _find_shown_appearance(annot)
+    normal = reference.get_object() if isinstance(reference, IndirectObject) else None
+    data = None
+    if isinstance(normal, StreamObject) and not has_format_action(annot):
+        with suppress(DependencyError, NotImplementedError, PdfReadError, ValueError):
+            data = empty_variable_text(normal.get_data())
+    if data is None:
+        remove_appearance(annot)
+        return
+
+    stream = StreamObject()
+    for key, value in cast("StreamObject", normal).items():
+        if key not in (Length, Filter, DecodeParms):
+            stream[NameObject(key)] = value
+    stream.set_data(data)
+    added = add_object(cast("PdfWriter", cast("IndirectObject", reference).pdf), stream)
+    copy = DictionaryObject(cast("DictionaryObject", get_dictionary(annot, AP)))
+    if states is not None:
+        states = DictionaryObject(states)
+        states[NameObject(cast("NameObject", get_entry(annot, AS)))] = added
+        copy[NameObject(N)] = states
+    else:
+        copy[NameObject(N)] = added
+    annot[NameObject(AP)] = copy
+
+
+def get_shown_appearance(annot: DictionaryObject) -> Optional[StreamObject]:
+    """
+    Gets the stream a text field or dropdown widget shows.
+
+    The stream is found as `_find_shown_appearance` finds it.
+
+    Args:
+        annot (DictionaryObject): The widget annotation.
+
+    Returns:
+        Optional[StreamObject]: The stream, or None when the widget shows
+            none.
+    """
+    _, reference = _find_shown_appearance(annot)
+    normal = reference.get_object() if reference is not None else None
+    return normal if isinstance(normal, StreamObject) else None
+
+
+def _find_shown_appearance(
+    annot: DictionaryObject,
+) -> tuple[Optional[DictionaryObject], Optional[PdfObject]]:
+    """
+    Finds the entry of the stream a widget shows in its appearance (`/AP`).
+
+    That is its normal appearance (`/N`), or, when `/N` is a dictionary of
+    states, the state that its appearance state (`/AS`) names, which the
+    appearance generator draws in.
+
+    Args:
+        annot (DictionaryObject): The widget annotation.
+
+    Returns:
+        tuple[Optional[DictionaryObject], Optional[PdfObject]]: The
+            dictionary of states, or None when `/N` isn't one, and the
+            entry, unresolved, or None when there is none.
+    """
+    appearance = get_dictionary(annot, AP)
+    reference = dict.get(appearance, N) if appearance is not None else None
+    normal = reference.get_object() if reference is not None else None
+    state = get_entry(annot, AS)
+    if is_appearance_dictionary(normal) and isinstance(state, NameObject):
+        return normal, dict.get(normal, state)
+    return None, reference
+
+
+def has_format_action(annot: DictionaryObject) -> bool:
+    """
+    Checks whether a widget or a field above it formats its value or keystrokes.
+
+    Such a field can show another text than its value (`/V`), as a number
+    format does, so the text its appearance draws can't be checked.
+
+    Args:
+        annot (DictionaryObject): The widget annotation.
+
+    Returns:
+        bool: True if the widget or a field along its `/Parent` chain has a
+            format (`/F`) or keystroke (`/K`) action in its additional
+            actions (`/AA`).
+    """
+    node: Optional[DictionaryObject] = annot
+    seen: set[int] = set()
+    while node is not None and id(node) not in seen:
+        seen.add(id(node))
+        actions = get_dictionary(node, AA)
+        if actions is not None and (F in actions or K in actions):
+            return True
+        node = get_dictionary(node, Parent)
+    return False
 
 
 def remove_appearance(annot: DictionaryObject) -> None:
@@ -540,10 +683,10 @@ def remove_appearance(annot: DictionaryObject) -> None:
     so it is removed when they change. PDF viewers then draw the field from
     its value (V) and default appearance (DA). `/NeedAppearances` isn't set,
     since it makes viewers draw every field again. With
-    `generate_appearance_streams`, the generator draws a new appearance
-    without the border and background of the old one, so it is removed only
+    `generate_appearance_streams`, the generator draws the value in the old
+    appearance, as `clear_variable_text` describes, so it is removed only
     when the widget's size changes, since the generator would keep the old
-    size.
+    size, or when `clear_variable_text` can't empty its value.
 
     Args:
         annot (DictionaryObject): The widget annotation.
@@ -656,7 +799,7 @@ def get_text_value(annot: DictionaryObject, widget: Text) -> None:
     widget.read_value(value if isinstance(value, (str, int, float)) else None)
 
 
-def get_text_field_max_length(widget: dict) -> int | None:
+def get_text_field_max_length(widget: DictionaryObject) -> int | None:
     """
     Extracts the maximum length of a text field from a widget dictionary.
 
@@ -667,7 +810,7 @@ def get_text_field_max_length(widget: dict) -> int | None:
     `parse_max_length` rejects.
 
     Args:
-        widget (dict): The widget dictionary to extract the max length from.
+        widget (DictionaryObject): The widget dictionary to extract the max length from.
 
     Returns:
         int | None: The maximum length of the text field, or None
@@ -676,7 +819,7 @@ def get_text_field_max_length(widget: dict) -> int | None:
     return parse_max_length(_get_inherited_value(widget, MaxLen))
 
 
-def get_text_field_alignment(widget: dict) -> int | None:
+def get_text_field_alignment(widget: DictionaryObject) -> int | None:
     """
     Extracts the alignment (quadding) of a text field from a widget dictionary.
 
@@ -688,7 +831,7 @@ def get_text_field_alignment(widget: dict) -> int | None:
     so does a value that `parse_alignment` rejects.
 
     Args:
-        widget (dict): The widget dictionary to extract the alignment from.
+        widget (DictionaryObject): The widget dictionary to extract the alignment from.
 
     Returns:
         int | None: The alignment of the text field, or None if no field
@@ -698,7 +841,7 @@ def get_text_field_alignment(widget: dict) -> int | None:
 
 
 def get_text_field_style(
-    widget: dict, acroform: Optional[DictionaryObject]
+    widget: DictionaryObject, acroform: Optional[DictionaryObject]
 ) -> TextStyle:
     """
     Reads the font, font size, and font color of a text field or dropdown.
@@ -711,7 +854,7 @@ def get_text_field_style(
     changing the style of such a field raises instead.
 
     Args:
-        widget (dict): The widget dictionary.
+        widget (DictionaryObject): The widget dictionary.
         acroform (Optional[DictionaryObject]): The AcroForm dictionary, or
             None when the PDF has none.
 
@@ -784,7 +927,7 @@ def _get_whole_number(value: Any) -> int | None:
     return None
 
 
-def get_dropdown_choices(widget: dict) -> tuple[Choice, ...]:
+def get_dropdown_choices(widget: DictionaryObject) -> tuple[Choice, ...]:
     """
     Extracts the choices from a dropdown widget dictionary.
 
@@ -799,20 +942,20 @@ def get_dropdown_choices(widget: dict) -> tuple[Choice, ...]:
     are found produce an empty tuple.
 
     Args:
-        widget (dict): The widget dictionary to extract the choices from.
+        widget (DictionaryObject): The widget dictionary to extract the choices from.
 
     Returns:
         tuple[Choice, ...]: The dropdown choices, or an empty
             tuple when none exist.
     """
-    choices = _get_inherited_value(cast(DictionaryObject, widget), Opt)
+    choices = _get_inherited_value(widget, Opt)
     if not isinstance(choices, ArrayObject):
         return ()
 
     return tuple(DropdownOption.from_pdf(each).choice for each in choices)
 
 
-def get_field_tooltip(widget: dict) -> str | None:
+def get_field_tooltip(widget: DictionaryObject) -> str | None:
     """
     Reads the tooltip (`/TU`) of the field a widget belongs to.
 
@@ -823,13 +966,12 @@ def get_field_tooltip(widget: dict) -> str | None:
     missing, null, or empty tooltip is absent.
 
     Args:
-        widget (dict): The widget annotation dictionary.
+        widget (DictionaryObject): The widget annotation dictionary.
 
     Returns:
         str | None: The tooltip, or None when neither sets one.
     """
-    annot = cast(DictionaryObject, widget)
-    for node in (annot, get_widget_field(annot)):
+    for node in (widget, get_widget_field(widget)):
         value = get_entry(node, TU)
         if value:
             return str(value)
@@ -864,15 +1006,25 @@ def get_field_rect(annot: DictionaryObject) -> Tuple[float, float, float, float]
 
     Returns:
         tuple: A tuple (x, y, width, height) representing the field's bounding box.
-    """
-    rect = cast(ArrayObject, annot[Rect])
 
-    return (
-        float(rect[0].get_object()),
-        float(rect[1].get_object()),
-        float(abs(rect[2].get_object() - rect[0].get_object())),
-        float(abs(rect[3].get_object() - rect[1].get_object())),
-    )
+    Raises:
+        UnsupportedFeatureValueError: If /Rect lacks four numeric coordinates.
+    """
+    rect = get_array(annot, Rect)
+    if len(rect) < 4:
+        msg = "Cannot read the field rectangle: /Rect must be an array of at least four numbers."
+        raise UnsupportedFeatureValueError(msg)
+
+    def coordinate(index: int) -> int | float:
+        value = rect[index].get_object()
+        if not isinstance(value, (int, float)):
+            msg = f"Cannot read the field rectangle: /Rect[{index}] is not a number."
+            raise UnsupportedFeatureValueError(msg)
+        return value
+
+    x, y = coordinate(0), coordinate(1)
+    right, top = coordinate(2), coordinate(3)
+    return float(x), float(y), float(abs(right - x)), float(abs(top - y))
 
 
 def get_field_hidden(annot: DictionaryObject) -> bool:
@@ -888,7 +1040,8 @@ def get_field_hidden(annot: DictionaryObject) -> bool:
     Returns:
         bool: True if the field is hidden, False otherwise.
     """
-    return bool(int(annot[NameObject(F)] if F in annot else 0) & HIDDEN)
+    flags = cast("NumberObject", annot[NameObject(F)]) if F in annot else 0
+    return bool(int(flags) & HIDDEN)
 
 
 class InheritedEntry(NamedTuple):
@@ -1038,7 +1191,7 @@ def is_pushbutton(widget: DictionaryObject) -> bool:
     return check_field_flag(get_widget_field(widget) or widget, PUSHBUTTON)
 
 
-def get_widget_type(widget: dict) -> type | None:
+def get_widget_type(widget: DictionaryObject) -> type | None:
     """
     Gets the middleware type of a widget annotation from its fixed entries.
 
@@ -1054,7 +1207,7 @@ def get_widget_type(widget: dict) -> type | None:
     filled, rebuilt, or copied.
 
     Args:
-        widget (dict): The widget annotation dictionary.
+        widget (DictionaryObject): The widget annotation dictionary.
 
     Returns:
         type | None: The middleware type, such as `Checkbox`, or None if the

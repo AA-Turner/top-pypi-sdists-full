@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import warnings
+from typing import Any
 
 import httpx
 import pytest
 
-from getanyapi import ConnectionError, RateLimitedError, TimeoutError
+from getanyapi import ConnectionError, RateLimitedError, TimeoutError, unwrap
 from conftest import (
     json_response,
     make_async_client,
@@ -46,6 +48,46 @@ def test_query_shaping_params() -> None:
     assert q["fields"] == "a,b"
     assert q["max_items"] == "5"
     assert q["summary"] == "true"
+
+
+# What the gateway answers to `summary=true`: the outline replaces the found-data
+# wrapper, so there is no `found` (anyapi server/internal/core/shape.go, `summarize`).
+OUTLINE: dict[str, Any] = {
+    "_summary": {
+        "fieldBytes": {"link": 38, "query": 8, "snippet": 164, "title": 8},
+        "fields": ["data", "found"],
+        "itemFields": ["link", "snippet", "title"],
+        "items": 9,
+        "itemsField": "results",
+    }
+}
+
+
+def _outline_response(_req: httpx.Request) -> httpx.Response:
+    return json_response(200, {**run_envelope({}), "output": OUTLINE})
+
+
+def test_summary_returns_the_outline_as_sent() -> None:
+    client, _ = make_sync_client(_outline_response)
+    options = {"summary": True}
+    pages = client.reddit.iter_search(query="coffee", options=options).pages()
+    for result in (
+        client.google.search(query="coffee", options=options),
+        client.run("google.search", {"query": "coffee"}, options=options),
+        *pages,
+    ):
+        assert result.output == OUTLINE
+        assert unwrap(result) == OUTLINE
+        assert result.cost_usd == 0.001
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert result.model_dump(by_alias=True)["output"] == OUTLINE
+
+
+async def test_async_summary_returns_the_outline_as_sent() -> None:
+    client, _ = make_async_client(_outline_response)
+    result = await client.google.search(query="coffee", options={"summary": True})
+    assert unwrap(result) == OUTLINE
 
 
 def test_no_query_params_when_unset() -> None:

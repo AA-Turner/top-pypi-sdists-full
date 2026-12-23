@@ -521,9 +521,9 @@ class Client:
             RunNotSubmitted: If no connection to serve opened, after a few
                 attempts inside the budget. Nothing was sent. It is a
                 ``RunSubmissionUncertain``.
-            RunWaitTimeout: If the run has not settled within the local budget.
-                The run continues.
-            RunResultExpired: If the retained answer expired before it was read.
+            RunWaitTimeout: If the local budget ends before the answer arrives.
+            deployment_runs.RunResultLost: If Cmpnd lost the answer before saving it.
+            RunResultExpired: If the answer expired or was erased before it was read.
         """
         self._check_active()
         _refuse_program_name_selector(inputs, "run_deployment")
@@ -657,8 +657,22 @@ class Client:
 
         return deployment_runs.get_deployment_run(run_id, timeout=timeout, config=self._config)
 
+    def cancel_deployment_run(self, run_id: str, *, timeout: float | None = 30) -> dict[str, Any]:
+        """Request cancellation and return the current header without waiting.
+
+        ``cancel_requested_at`` records the first request. A running program can
+        still finish or fail. Use ``wait_deployment_run`` to read the outcome.
+        If the run already ended, the request leaves its header unchanged.
+        """
+        self._check_active()
+        from . import deployment_runs
+
+        deadline = deployment_runs._deadline(timeout)
+        with deployment_runs.client_for(self._config) as client:
+            return client.cancel(run_id, deadline)
+
     def get_deployment_run_result(self, run_id: str, *, timeout: float | None = 30) -> dict[str, Any]:
-        """Read a settled run's retained output or error envelope."""
+        """Wait up to the local timeout for the saved output or error envelope."""
         self._check_active()
         from . import deployment_runs
 

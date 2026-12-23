@@ -961,6 +961,36 @@ endmodule
     CHECK((it++)->getExternalName() == "genblk02");
 }
 
+TEST_CASE("Wildcard imports of names matching unnamed generate blocks") {
+    auto tree = SyntaxTree::fromText(R"(
+package p;
+    int genblk1 = 7;
+endpackage
+
+module top;
+    import p::*;
+    if (1) begin
+        logic a;
+    end
+    int v;
+    initial v = genblk1;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& top = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    auto& block = *top.membersOfType<GenerateBlockSymbol>().begin();
+    CHECK(block.getExternalName() == "genblk1");
+
+    auto& init = *top.membersOfType<ProceduralBlockSymbol>().begin();
+    auto& assign = init.getBody().as<ExpressionStatement>().expr.as<AssignmentExpression>();
+    CHECK(assign.right().as<NamedValueExpression>().symbol.getParentScope()->asSymbol().name ==
+          "p");
+}
+
 TEST_CASE("Error checking in uninstantiated modules") {
     auto tree = SyntaxTree::fromText(R"(
 interface I;
@@ -2119,6 +2149,36 @@ endmodule
     CHECK(diags[0].code == diag::BindTypeParamNotFound);
 }
 
+TEST_CASE("Bind type param that only resolves in the target scope") {
+    auto tree = SyntaxTree::fromText(R"(
+package types;
+  typedef struct packed {int value;} data_t;
+endpackage
+
+module dut #(parameter type T = types::data_t)();
+endmodule
+
+module monitor #(parameter type T = logic)();
+endmodule
+
+module top;
+  dut u_dut();
+  bind dut monitor #(.T(T)) u_monitor();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::BindTypeParamNotFound);
+
+    auto type = compilation.getRoot().lookupName("top.u_dut.u_monitor.T");
+    REQUIRE(type);
+    CHECK(type->as<Type>().getBitWidth() == 32);
+}
+
 TEST_CASE("Binds with invalid qualified type params") {
     auto tree = SyntaxTree::fromText(R"(
 typedef bit word_t;
@@ -2228,7 +2288,7 @@ endmodule
 source:16:21: error: bind type parameter 't' resolves to 'top.asdf' in source scope but 'm.asdf' in target scope
     bind top.m1 n #(asdf, bar, baz) n1();
                     ^~~~
-source:16:27: error: bind type parameter 'u' resolves to 'bar' which cannot be found in source scope
+source:16:27: warning: bind type parameter 'u' resolves to 'bar' which cannot be found in source scope [-Wbind-type-not-found]
     bind top.m1 n #(asdf, bar, baz) n1();
                           ^~~
 )");
@@ -3004,6 +3064,151 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Hierarchical call through cached instances keeps caching off the path") {
+    auto tree = SyntaxTree::fromText(R"(
+module leaf;
+    task automatic poke; endtask
+endmodule
+
+module mid;
+    leaf l1();
+    leaf l2();
+endmodule
+
+module top;
+    mid m1();
+    mid m2();
+    initial m2.l1.poke();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<InstanceSymbol>("top.m2").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<InstanceSymbol>("top.m2.l1").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<InstanceSymbol>("top.m2.l2").getCanonicalBody() != nullptr);
+}
+
+TEST_CASE("%m in constant evaluation prevents instance caching") {
+    auto tree = SyntaxTree::fromText(R"(
+module leaf;
+    localparam string s = $sformatf("%m");
+    function automatic string f; return $sformatf("%m"); endfunction
+    localparam string t = f();
+    if (s == "top.m1.a") begin : g1
+    end
+    else begin : g2
+    end
+endmodule
+
+module elab;
+    $info("%m");
+    function automatic int f; $info("fn %m"); return 1; endfunction
+    localparam int t = f();
+endmodule
+
+module mid;
+    leaf a();
+    elab e();
+endmodule
+
+module other;
+    function automatic string f; return $sformatf("%l"); endfunction
+    localparam string t = f();
+endmodule
+
+module proc;
+    int i;
+    initial if ($sformatf("%m") == "top.p1") i = 1;
+endmodule
+
+module top;
+    mid m1();
+    mid m2();
+    other o1();
+    other o2();
+    proc p1();
+    proc p2();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    std::string result = "\n" + report(diags);
+    CHECK(result == R"(
+  in instance: top.m1.e
+source:13:5: note: $info encountered: top.m1.e
+    $info("%m");
+    ^
+  in instance: top.m2.e
+source:13:5: note: $info encountered: top.m2.e
+    $info("%m");
+    ^
+  in instance: top.m1.e
+source:14:31: note: $info encountered: fn top.m1.e.f
+    function automatic int f; $info("fn %m"); return 1; endfunction
+                              ^~~~~~~~~~~~~~
+source:15:24: note: in call to 'f()'
+    localparam int t = f();
+                       ^
+  in instance: top.m2.e
+source:14:31: note: $info encountered: fn top.m2.e.f
+    function automatic int f; $info("fn %m"); return 1; endfunction
+                              ^~~~~~~~~~~~~~
+source:15:24: note: in call to 'f()'
+    localparam int t = f();
+                       ^
+)");
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<InstanceSymbol>("top.m2").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<InstanceSymbol>("top.m2.a").getCanonicalBody() == nullptr);
+    CHECK(root.lookupName<ParameterSymbol>("top.m2.a.s").getValue().str() == "top.m2.a");
+    CHECK(root.lookupName<ParameterSymbol>("top.m2.a.t").getValue().str() == "top.m2.a.f");
+    CHECK(root.lookupName("top.m1.a.g1"));
+    CHECK(root.lookupName("top.m2.a.g2"));
+
+    // %l depends only on the definition, so caching is still fine.
+    CHECK(root.lookupName<InstanceSymbol>("top.o2").getCanonicalBody() != nullptr);
+
+    // Speculative evaluation of %m fails instead of preventing caching.
+    CHECK(root.lookupName<InstanceSymbol>("top.p2").getCanonicalBody() != nullptr);
+}
+
+TEST_CASE("%m in uninstantiated generate blocks doesn't prevent instance caching") {
+    auto tree = SyntaxTree::fromText(R"(
+module leaf #(parameter int W = 4);
+    if (W == 4) begin : g_ok
+    end
+    else begin : g_bad
+        $error("%m: invalid width");
+        localparam string s = $sformatf("%m");
+    end
+endmodule
+
+module mid;
+    leaf a();
+endmodule
+
+module top;
+    mid m1();
+    mid m2();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<InstanceSymbol>("top.m2").getCanonicalBody() != nullptr);
+}
+
 TEST_CASE("Incorrect generate loop regress -- GH #1328") {
     auto tree = SyntaxTree::fromText(R"(
 module Test;
@@ -3425,4 +3630,33 @@ endmodule
     CHECK(root.lookupName("top2.other.i.x"));
     CHECK(root.lookupName("top2.solo.y"));
     CHECK(!root.lookupName("top2.inner2"));
+}
+TEST_CASE("Nested definitions with a parameter port list are implicitly instantiated") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    program p #(parameter int D = 3);
+        int x;
+    endprogram
+    module m #(parameter int W = 4, parameter type T = byte) ();
+        T y;
+    endmodule
+    module n #(parameter int K);
+        int z;
+    endmodule
+    defparam p.D = 5;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName("top.p.x"));
+    CHECK(root.lookupName<ParameterSymbol>("top.p.D").getValue().integer() == 5);
+    CHECK(root.lookupName<ParameterSymbol>("top.m.W").getValue().integer() == 4);
+    CHECK(root.lookupName("top.m.y"));
+
+    // A parameter without a default leaves the definition uninstantiated.
+    CHECK(!root.lookupName("top.n"));
 }

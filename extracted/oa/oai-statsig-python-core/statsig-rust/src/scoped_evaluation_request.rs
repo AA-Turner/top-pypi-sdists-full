@@ -159,6 +159,20 @@ impl EvaluationRequest {
         self.request.metadata()
     }
 
+    /// Resolve only the field selected by this request's pinned target-app policy.
+    /// Hosts return None for ineligible requests. The fingerprint invalidates cached
+    /// initialize responses when the selected version changes without a new snapshot.
+    pub fn prepare_initialize_version_filter(
+        &self,
+        resolve: impl FnOnce(&str) -> Option<String>,
+    ) -> Option<(ClientInitResponseOptions, u64)> {
+        crate::gcir::app_version::prepare_version_filter(
+            &self.request.pinned.data.snapshot,
+            self.request.target_app_id.as_deref()?,
+            resolve,
+        )
+    }
+
     /// Conservatively reports clock dependence, including scheduled override activations.
     /// Returns true when preparation is disabled; false does not rule out other invalidation sources.
     /// Set `STATSIG_ENABLE_TIME_DEPENDENCE_METADATA=true` (or `1`) before constructing the store

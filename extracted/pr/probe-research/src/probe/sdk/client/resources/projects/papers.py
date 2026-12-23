@@ -283,8 +283,31 @@ class PapersMixin:
                 return
             cursor = page.next_cursor
 
-    def get_paper(self, paper_id: str) -> dict:
-        return self.transport.get(f"/v1/papers/{paper_id}")
+    def get_paper(self, paper_id: str, *, should_include_digest: bool = False) -> dict:
+        """``GET /v1/papers/{id}``: one saved paper's row.
+
+        ``should_include_digest`` makes it what a reader opens (`probe paper details`, the MCP's paper card): no
+        ``extraction_metadata`` (provider bookkeeping), plus ``digest_status`` and, when there is one, ``digest``,
+        ``digest_stale`` and ``digest_generated_at``. The digest is a side read: none written is ``"absent"``, a
+        failed read ``"unavailable"``, and the row still comes back.
+        """
+        paper = self.transport.get(f"/v1/papers/{paper_id}")
+        if not should_include_digest:
+            return paper
+        paper = {key: value for key, value in paper.items() if key != "extraction_metadata"}
+        try:
+            digest = self.get_paper_digest(paper_id)
+        except (errors.RosError, ValueError):  # ValueError: an answer that is not JSON
+            digest = None
+        if not isinstance(digest, dict) or not digest.get("status"):
+            return {**paper, "digest_status": "unavailable"}
+        paper["digest_status"] = digest["status"]
+        if isinstance(digest.get("digest"), dict):
+            paper["digest"] = digest["digest"]
+        for key in ("stale", "generated_at"):
+            if digest.get(key) is not None:
+                paper[f"digest_{key}"] = digest[key]
+        return paper
 
     def update_paper(
         self,

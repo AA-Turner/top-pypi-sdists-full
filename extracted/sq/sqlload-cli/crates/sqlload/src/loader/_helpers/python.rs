@@ -34,11 +34,11 @@ use crate::load_naming::main::name_lines::name_lines;
 use crate::load_naming::main::named_batch::named_batch;
 use crate::load_naming::models::{Compat, LoadedNames, MetadataRole, NameMemo, RenameColumn};
 use crate::loader::_helpers::destination::unpublished_on_error;
-use crate::loader::_helpers::publish::created_at_commit;
 use crate::loader::_helpers::publish::replaces_roots;
 use crate::loader::_helpers::publish::staged_columns;
 use crate::loader::_helpers::resolve::{KnownNames, host_rename, resolve_known};
 use crate::loader::_helpers::run_log::{live_changes, log_empty_run, record_numbered, run_entry};
+use crate::loader::_helpers::specs::created_at_commit;
 use crate::loader::_helpers::specs::null_cursor_problem;
 use crate::loader::_helpers::specs::python_missing;
 use crate::loader::_helpers::specs::refuse_if_rows;
@@ -1330,6 +1330,7 @@ fn child_plan(parent: &TablePlan, (path, table): (&str, &str)) -> TablePlan {
         constants: Vec::new(),
         shared_destination: false,
         source_end: None,
+        source_newest: None,
         pinned: spec
             .child_pinned
             .iter()
@@ -1369,6 +1370,7 @@ fn child_plan(parent: &TablePlan, (path, table): (&str, &str)) -> TablePlan {
         schema: SchemaPlan {
             action: TableAction::Create,
             write_columns: Vec::new(),
+            narrowed: Vec::new(),
             warnings: Vec::new(),
             blocked: None,
         },
@@ -1515,7 +1517,7 @@ impl ChildTables {
         if let Some(blocked) = &read.schema.blocked {
             return Err(LoaderError::Invalid(format!(
                 "child table {table}: {}",
-                blocked.reasons.join("; ")
+                blocked.message()
             )));
         }
         Ok(TablePlan {

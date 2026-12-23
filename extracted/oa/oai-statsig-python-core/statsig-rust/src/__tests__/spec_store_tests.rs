@@ -2317,3 +2317,42 @@ fn test_nonempty_delta_applies_after_cursor_only_baseline() {
     );
     assert_eq!(after_deletion.lcut(), cursor_baseline.lcut() + 1);
 }
+
+#[test]
+fn gcir_limit_only_protobuf_deltas_replace_the_snapshot_plan() {
+    let store = initialized_spec_store("gcir-limit-update");
+    for (field, limit) in [
+        ("user.appVersion", Some("1.9")),
+        ("user.appVersion", Some("1.11")),
+        ("user.custom.version", Some("1.11")),
+        ("user.custom.version", None),
+    ] {
+        let before = store.load_data();
+        let mut next = store.get_current_values().unwrap();
+        next.gcir_config = limit.map(|limit| {
+            serde_json::from_value(serde_json::json!({
+                "remove_default_value_gates": false,
+                "target_app_max_versions": {"android":{"version_field":field,"bounds":{"feature_gates":{"test_email":limit}}}}
+            }))
+            .unwrap()
+        });
+        apply_delta(
+            &store,
+            protobuf_delta(
+                &next,
+                before.lcut() + 1,
+                &format!("{field}:{}", limit.unwrap_or("cleared")),
+                DeltaOverrides::default(),
+            ),
+            SpecsSource::Network,
+            "delta-api",
+        )
+        .unwrap();
+        let after = store.load_data();
+        assert_eq!(after.snapshot.gcir_config, next.gcir_config);
+        assert!(!Arc::ptr_eq(
+            &before.gcir_evaluation_plan,
+            &after.gcir_evaluation_plan
+        ));
+    }
+}

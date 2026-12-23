@@ -1,5 +1,6 @@
 """OpenAPI spec renderer: render_response_example."""
 
+import json
 import sys
 import textwrap
 
@@ -16,6 +17,105 @@ else:
 
 def textify(generator):
     return "\n".join(generator)
+
+
+@pytest.mark.parametrize("source", ["example", "examples", "schema/example"])
+def test_render_response_declared_string_example(testrenderer, source):
+    media = {"schema": {"type": "string"}}
+    if source == "examples":
+        media["examples"] = {"first": {"value": "."}}
+    elif source == "example":
+        media["example"] = "."
+    else:
+        media["schema"]["example"] = "."
+    markup = textify(
+        testrenderer.render_response_example({"application/json": media}, "200")
+    )
+    assert json.loads(markup.split("Content-Type: application/json\n\n")[1]) == "."
+
+
+@pytest.mark.parametrize("value", [0, False, None, "", [], {}])
+def test_render_response_falsey_named_example(testrenderer, value):
+    media = {
+        "examples": {
+            "annotation": {"summary": "No value here"},
+            "first": {"value": value},
+            "second": {"value": "fallback"},
+        },
+        "schema": {"example": "schema fallback"},
+    }
+    markup = textify(
+        testrenderer.render_response_example({"application/json": media}, "200")
+    )
+    _, body = markup.split("Content-Type: application/json\n\n", 1)
+    assert textwrap.dedent(body) == json.dumps(value)
+
+
+@pytest.mark.parametrize(
+    "media, expected",
+    [
+        ({"schema": {"examples": ["hello"]}}, '"hello"'),
+        ({"schema": {"example": "legacy", "examples": ["hello"]}}, "legacy"),
+        ({"example": False, "schema": {"examples": ["hello"]}}, "false"),
+    ],
+)
+def test_render_response_schema_examples(testrenderer, media, expected):
+    markup = textify(
+        testrenderer.render_response_example({"application/json": media}, "200")
+    )
+    _, body = markup.split("Content-Type: application/json\n\n", 1)
+    assert textwrap.dedent(body) == expected
+
+
+@pytest.mark.parametrize("generate", [False, True])
+def test_render_response_empty_schema_examples(fakestate, generate):
+    renderer = renderers.HttpdomainRenderer(
+        fakestate, {"generate-examples-from-schemas": generate}
+    )
+    media = {"schema": {"type": "string", "examples": []}}
+    markup = textify(
+        renderer.render_response_example({"application/json": media}, "200")
+    )
+    if generate:
+        assert markup.endswith('   "string"')
+    else:
+        assert not markup
+
+
+def test_render_response_annotation_only_examples(testrenderer):
+    media = {
+        "examples": {"annotation": {"summary": "No value here"}},
+        "schema": {"example": None},
+    }
+    markup = textify(
+        testrenderer.render_response_example({"application/json": media}, "200")
+    )
+    assert markup.endswith("   null")
+
+
+@pytest.mark.parametrize(
+    "content_type, expected_body",
+    [("text/plain", ""), ("Application/Problem+JSON; charset=utf-8", '   ""')],
+)
+def test_render_response_empty_example(testrenderer, content_type, expected_body):
+    markup = textify(
+        testrenderer.render_response_example({content_type: {"example": ""}}, "200")
+    )
+    assert markup.endswith(
+        f"   Content-Type: {content_type}\n"
+        + (f"\n{expected_body}" if expected_body else "")
+    )
+
+
+@responses.activate
+def test_render_response_external_empty_payload(testrenderer):
+    url = "https://example.com/empty.json"
+    responses.add(responses.GET, url, body="", content_type="application/json")
+    example = {"externalValue": url}
+    content = {"application/json": {"examples": {"external": example}}}
+    markup = textify(testrenderer.render_response_example(content, "200"))
+    assert markup.endswith("   Content-Type: application/json\n")
+    assert example == {"externalValue": url}
 
 
 @pytest.mark.parametrize(
@@ -121,7 +221,8 @@ def test_render_response_example(testrenderer, oas_fragment, media_type):
     markup = textify(
         testrenderer.render_response_example(oas_fragment(media_type), "200")
     )
-    assert markup == textwrap.dedent("""\
+    assert markup == textwrap.dedent(
+        """\
         .. sourcecode:: http
 
            HTTP/1.1 200 OK
@@ -131,7 +232,8 @@ def test_render_response_example(testrenderer, oas_fragment, media_type):
              "foo": "bar",
              "baz": 42
            }
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 def test_render_response_example_1st_from_examples(testrenderer, oas_fragment):
@@ -153,7 +255,8 @@ def test_render_response_example_1st_from_examples(testrenderer, oas_fragment):
             "200",
         )
     )
-    assert markup == textwrap.dedent("""\
+    assert markup == textwrap.dedent(
+        """\
         .. sourcecode:: http
 
            HTTP/1.1 200 OK
@@ -163,7 +266,8 @@ def test_render_response_example_1st_from_examples(testrenderer, oas_fragment):
              "foo": "bar",
              "baz": 42
            }
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 def test_render_response_example_1st_from_media_type(testrenderer, oas_fragment):
@@ -184,7 +288,8 @@ def test_render_response_example_1st_from_media_type(testrenderer, oas_fragment)
         )
     )
 
-    assert markup == textwrap.dedent("""\
+    assert markup == textwrap.dedent(
+        """\
         .. sourcecode:: http
 
            HTTP/1.1 200 OK
@@ -192,7 +297,8 @@ def test_render_response_example_1st_from_media_type(testrenderer, oas_fragment)
 
            foo = "bar"
            baz = 42
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -224,7 +330,8 @@ def test_render_response_example_preference(
         )
     )
 
-    assert markup == textwrap.dedent("""\
+    assert markup == textwrap.dedent(
+        """\
         .. sourcecode:: http
 
            HTTP/1.1 200 OK
@@ -232,7 +339,8 @@ def test_render_response_example_preference(
 
            foo = "bar"
            baz = 42
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -267,7 +375,8 @@ def test_render_response_example_preference_complex(
         )
     )
 
-    assert markup == textwrap.dedent("""\
+    assert markup == textwrap.dedent(
+        """\
         .. sourcecode:: http
 
            HTTP/1.1 200 OK
@@ -275,7 +384,8 @@ def test_render_response_example_preference_complex(
 
            foo = "bar"
            baz = 42
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 def test_render_response_example_preference_priority(fakestate, oas_fragment):
@@ -305,7 +415,8 @@ def test_render_response_example_preference_priority(fakestate, oas_fragment):
         )
     )
 
-    assert markup == textwrap.dedent("""\
+    assert markup == textwrap.dedent(
+        """\
         .. sourcecode:: http
 
            HTTP/1.1 200 OK
@@ -313,7 +424,8 @@ def test_render_response_example_preference_priority(fakestate, oas_fragment):
 
            foo = "bar"
            baz = 42
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @responses.activate
@@ -338,14 +450,16 @@ def test_render_response_example_external(testrenderer, oas_fragment):
             "200",
         )
     )
-    assert markup == textwrap.dedent("""\
+    assert markup == textwrap.dedent(
+        """\
         .. sourcecode:: http
 
            HTTP/1.1 200 OK
            Content-Type: application/json
 
            {"foo": "bar", "baz": 42}
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @responses.activate
@@ -373,14 +487,16 @@ def test_render_response_example_external_errored_next_example(
             "200",
         )
     )
-    assert markup == textwrap.dedent("""\
+    assert markup == textwrap.dedent(
+        """\
         .. sourcecode:: http
 
            HTTP/1.1 200 OK
            Content-Type: application/json
 
            {"spam": 42}
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @responses.activate
@@ -408,14 +524,16 @@ def test_render_response_example_external_errored_next_media_type(
             "200",
         )
     )
-    assert markup == textwrap.dedent("""\
+    assert markup == textwrap.dedent(
+        """\
         .. sourcecode:: http
 
            HTTP/1.1 200 OK
            Content-Type: text/csv
 
            spam,42
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 def test_render_response_example_content_type(testrenderer, oas_fragment):
@@ -432,7 +550,8 @@ def test_render_response_example_content_type(testrenderer, oas_fragment):
             "200",
         )
     )
-    assert markup == textwrap.dedent("""\
+    assert markup == textwrap.dedent(
+        """\
         .. sourcecode:: http
 
            HTTP/1.1 200 OK
@@ -440,7 +559,8 @@ def test_render_response_example_content_type(testrenderer, oas_fragment):
 
            foo,baz
            bar,42
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 def test_render_response_example_noop(testrenderer, oas_fragment):
@@ -484,7 +604,8 @@ def test_render_response_status_code(
             status_code,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         .. sourcecode:: http
 
            HTTP/1.1 {status_code} {status_text}
@@ -492,7 +613,8 @@ def test_render_response_status_code(
 
            foo,baz
            bar,42
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -519,7 +641,8 @@ def test_render_response_status_code_range(
             status_range,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         .. sourcecode:: http
 
            HTTP/1.1 {status_code} {status_text}
@@ -527,7 +650,8 @@ def test_render_response_status_code_range(
 
            foo,baz
            bar,42
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 @pytest.mark.parametrize(
@@ -554,7 +678,8 @@ def test_render_response_status_code_int(
             status_code,
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        f"""\
         .. sourcecode:: http
 
            HTTP/1.1 {status_code} {status_text}
@@ -562,7 +687,8 @@ def test_render_response_status_code_int(
 
            foo,baz
            bar,42
-        """.rstrip())
+        """.rstrip()
+    )
 
 
 def test_render_response_status_code_default(testrenderer, oas_fragment):
@@ -579,7 +705,8 @@ def test_render_response_status_code_default(testrenderer, oas_fragment):
             "default",
         )
     )
-    assert markup == textwrap.dedent(f"""\
+    assert markup == textwrap.dedent(
+        """\
         .. sourcecode:: http
 
            HTTP/1.1 000 Reason-Phrase
@@ -587,4 +714,5 @@ def test_render_response_status_code_default(testrenderer, oas_fragment):
 
            foo,baz
            bar,42
-        """.rstrip())
+        """.rstrip()
+    )

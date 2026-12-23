@@ -1899,7 +1899,7 @@ class PreviewMultiAttachBillingControlsTypedDict(TypedDict):
     spend_limits: NotRequired[List[PreviewMultiAttachSpendLimitTypedDict]]
     r"""List of spend limits per feature. Each entry caps overage (overage_limit) and/or per-interval usage (usage_limit)."""
     usage_limits: NotRequired[List[PreviewMultiAttachUsageLimitTypedDict]]
-    r"""List of hard usage caps per feature for this entity. An entity entry overrides the customer's for that feature."""
+    r"""List of hard usage caps per feature for this entity. Applies together with the customer's limit for that feature. The entity's usage counts toward both, and whichever is reached first blocks."""
     usage_alerts: NotRequired[List[PreviewMultiAttachUsageAlertTypedDict]]
     r"""List of usage alert configurations per feature."""
     overage_allowed: NotRequired[List[PreviewMultiAttachOverageAllowedTypedDict]]
@@ -1913,7 +1913,7 @@ class PreviewMultiAttachBillingControls(BaseModel):
     r"""List of spend limits per feature. Each entry caps overage (overage_limit) and/or per-interval usage (usage_limit)."""
 
     usage_limits: Optional[List[PreviewMultiAttachUsageLimit]] = None
-    r"""List of hard usage caps per feature for this entity. An entity entry overrides the customer's for that feature."""
+    r"""List of hard usage caps per feature for this entity. Applies together with the customer's limit for that feature. The entity's usage counts toward both, and whichever is reached first blocks."""
 
     usage_alerts: Optional[List[PreviewMultiAttachUsageAlert]] = None
     r"""List of usage alert configurations per feature."""

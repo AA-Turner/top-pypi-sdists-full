@@ -18,6 +18,12 @@ def _get_kwargs(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ListPublicGuestPostSitesSort | Unset = ListPublicGuestPostSitesSort.DR,
     page: int | Unset = 1,
     per_page: ListPublicGuestPostSitesPerPage | Unset = ListPublicGuestPostSitesPerPage.VALUE_24,
@@ -34,6 +40,18 @@ def _get_kwargs(
     params["max_price_minor"] = max_price_minor
 
     params["link_type"] = link_type
+
+    params["niche"] = niche
+
+    params["min_traffic"] = min_traffic
+
+    params["min_da"] = min_da
+
+    params["min_tf"] = min_tf
+
+    params["min_cf"] = min_cf
+
+    params["max_spam"] = max_spam
 
     json_sort: str | Unset = UNSET
     if not isinstance(sort, Unset):
@@ -89,6 +107,12 @@ def sync_detailed(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ListPublicGuestPostSitesSort | Unset = ListPublicGuestPostSitesSort.DR,
     page: int | Unset = 1,
     per_page: ListPublicGuestPostSitesPerPage | Unset = ListPublicGuestPostSitesPerPage.VALUE_24,
@@ -99,9 +123,10 @@ def sync_detailed(
     signed in. ⛔ No site is NAMED: every row is `label` "Site 12" (its number) with `domain`,
     `domain_ascii`, `name` and `sample_url` null and `revealed: false`, even when a bearer token is sent
     (this endpoint reads no credentials at all). No filter or sort reads the real domain, so it cannot
-    be probed. Filters: `language`, `country`, `min_dr`, `max_price_minor`, `link_type`; `sort` `dr`
-    (default), `price` or `newest`; `per_page` 24, 48 or 96. Prices are integer minor units of
-    `currency`, before VAT. Cached 5 minutes; no authentication.
+    be probed. Filters: `language`, `country`, `min_dr`, `max_price_minor`, `link_type`, and `niche`,
+    `min_traffic`, `min_da`, `min_tf`, `min_cf`, `max_spam`; `sort` `dr` (default), `price` or `newest`;
+    `per_page` 24, 48 or 96. Prices are integer minor units of `currency`, before VAT. Cached 5 minutes;
+    no authentication.
 
     Args:
         language (str | Unset):
@@ -109,6 +134,12 @@ def sync_detailed(
         min_dr (int | Unset):
         max_price_minor (int | Unset):
         link_type (str | Unset):
+        niche (str | Unset):
+        min_traffic (int | Unset):
+        min_da (int | Unset):
+        min_tf (int | Unset):
+        min_cf (int | Unset):
+        max_spam (int | Unset):
         sort (ListPublicGuestPostSitesSort | Unset):  Default: ListPublicGuestPostSitesSort.DR.
         page (int | Unset):  Default: 1.
         per_page (ListPublicGuestPostSitesPerPage | Unset):  Default:
@@ -128,6 +159,12 @@ def sync_detailed(
         min_dr=min_dr,
         max_price_minor=max_price_minor,
         link_type=link_type,
+        niche=niche,
+        min_traffic=min_traffic,
+        min_da=min_da,
+        min_tf=min_tf,
+        min_cf=min_cf,
+        max_spam=max_spam,
         sort=sort,
         page=page,
         per_page=per_page,
@@ -148,6 +185,12 @@ def sync(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ListPublicGuestPostSitesSort | Unset = ListPublicGuestPostSitesSort.DR,
     page: int | Unset = 1,
     per_page: ListPublicGuestPostSitesPerPage | Unset = ListPublicGuestPostSitesPerPage.VALUE_24,
@@ -158,9 +201,10 @@ def sync(
     signed in. ⛔ No site is NAMED: every row is `label` "Site 12" (its number) with `domain`,
     `domain_ascii`, `name` and `sample_url` null and `revealed: false`, even when a bearer token is sent
     (this endpoint reads no credentials at all). No filter or sort reads the real domain, so it cannot
-    be probed. Filters: `language`, `country`, `min_dr`, `max_price_minor`, `link_type`; `sort` `dr`
-    (default), `price` or `newest`; `per_page` 24, 48 or 96. Prices are integer minor units of
-    `currency`, before VAT. Cached 5 minutes; no authentication.
+    be probed. Filters: `language`, `country`, `min_dr`, `max_price_minor`, `link_type`, and `niche`,
+    `min_traffic`, `min_da`, `min_tf`, `min_cf`, `max_spam`; `sort` `dr` (default), `price` or `newest`;
+    `per_page` 24, 48 or 96. Prices are integer minor units of `currency`, before VAT. Cached 5 minutes;
+    no authentication.
 
     Args:
         language (str | Unset):
@@ -168,6 +212,12 @@ def sync(
         min_dr (int | Unset):
         max_price_minor (int | Unset):
         link_type (str | Unset):
+        niche (str | Unset):
+        min_traffic (int | Unset):
+        min_da (int | Unset):
+        min_tf (int | Unset):
+        min_cf (int | Unset):
+        max_spam (int | Unset):
         sort (ListPublicGuestPostSitesSort | Unset):  Default: ListPublicGuestPostSitesSort.DR.
         page (int | Unset):  Default: 1.
         per_page (ListPublicGuestPostSitesPerPage | Unset):  Default:
@@ -188,6 +238,12 @@ def sync(
         min_dr=min_dr,
         max_price_minor=max_price_minor,
         link_type=link_type,
+        niche=niche,
+        min_traffic=min_traffic,
+        min_da=min_da,
+        min_tf=min_tf,
+        min_cf=min_cf,
+        max_spam=max_spam,
         sort=sort,
         page=page,
         per_page=per_page,
@@ -202,6 +258,12 @@ async def asyncio_detailed(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ListPublicGuestPostSitesSort | Unset = ListPublicGuestPostSitesSort.DR,
     page: int | Unset = 1,
     per_page: ListPublicGuestPostSitesPerPage | Unset = ListPublicGuestPostSitesPerPage.VALUE_24,
@@ -212,9 +274,10 @@ async def asyncio_detailed(
     signed in. ⛔ No site is NAMED: every row is `label` "Site 12" (its number) with `domain`,
     `domain_ascii`, `name` and `sample_url` null and `revealed: false`, even when a bearer token is sent
     (this endpoint reads no credentials at all). No filter or sort reads the real domain, so it cannot
-    be probed. Filters: `language`, `country`, `min_dr`, `max_price_minor`, `link_type`; `sort` `dr`
-    (default), `price` or `newest`; `per_page` 24, 48 or 96. Prices are integer minor units of
-    `currency`, before VAT. Cached 5 minutes; no authentication.
+    be probed. Filters: `language`, `country`, `min_dr`, `max_price_minor`, `link_type`, and `niche`,
+    `min_traffic`, `min_da`, `min_tf`, `min_cf`, `max_spam`; `sort` `dr` (default), `price` or `newest`;
+    `per_page` 24, 48 or 96. Prices are integer minor units of `currency`, before VAT. Cached 5 minutes;
+    no authentication.
 
     Args:
         language (str | Unset):
@@ -222,6 +285,12 @@ async def asyncio_detailed(
         min_dr (int | Unset):
         max_price_minor (int | Unset):
         link_type (str | Unset):
+        niche (str | Unset):
+        min_traffic (int | Unset):
+        min_da (int | Unset):
+        min_tf (int | Unset):
+        min_cf (int | Unset):
+        max_spam (int | Unset):
         sort (ListPublicGuestPostSitesSort | Unset):  Default: ListPublicGuestPostSitesSort.DR.
         page (int | Unset):  Default: 1.
         per_page (ListPublicGuestPostSitesPerPage | Unset):  Default:
@@ -241,6 +310,12 @@ async def asyncio_detailed(
         min_dr=min_dr,
         max_price_minor=max_price_minor,
         link_type=link_type,
+        niche=niche,
+        min_traffic=min_traffic,
+        min_da=min_da,
+        min_tf=min_tf,
+        min_cf=min_cf,
+        max_spam=max_spam,
         sort=sort,
         page=page,
         per_page=per_page,
@@ -259,6 +334,12 @@ async def asyncio(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ListPublicGuestPostSitesSort | Unset = ListPublicGuestPostSitesSort.DR,
     page: int | Unset = 1,
     per_page: ListPublicGuestPostSitesPerPage | Unset = ListPublicGuestPostSitesPerPage.VALUE_24,
@@ -269,9 +350,10 @@ async def asyncio(
     signed in. ⛔ No site is NAMED: every row is `label` "Site 12" (its number) with `domain`,
     `domain_ascii`, `name` and `sample_url` null and `revealed: false`, even when a bearer token is sent
     (this endpoint reads no credentials at all). No filter or sort reads the real domain, so it cannot
-    be probed. Filters: `language`, `country`, `min_dr`, `max_price_minor`, `link_type`; `sort` `dr`
-    (default), `price` or `newest`; `per_page` 24, 48 or 96. Prices are integer minor units of
-    `currency`, before VAT. Cached 5 minutes; no authentication.
+    be probed. Filters: `language`, `country`, `min_dr`, `max_price_minor`, `link_type`, and `niche`,
+    `min_traffic`, `min_da`, `min_tf`, `min_cf`, `max_spam`; `sort` `dr` (default), `price` or `newest`;
+    `per_page` 24, 48 or 96. Prices are integer minor units of `currency`, before VAT. Cached 5 minutes;
+    no authentication.
 
     Args:
         language (str | Unset):
@@ -279,6 +361,12 @@ async def asyncio(
         min_dr (int | Unset):
         max_price_minor (int | Unset):
         link_type (str | Unset):
+        niche (str | Unset):
+        min_traffic (int | Unset):
+        min_da (int | Unset):
+        min_tf (int | Unset):
+        min_cf (int | Unset):
+        max_spam (int | Unset):
         sort (ListPublicGuestPostSitesSort | Unset):  Default: ListPublicGuestPostSitesSort.DR.
         page (int | Unset):  Default: 1.
         per_page (ListPublicGuestPostSitesPerPage | Unset):  Default:
@@ -300,6 +388,12 @@ async def asyncio(
             min_dr=min_dr,
             max_price_minor=max_price_minor,
             link_type=link_type,
+            niche=niche,
+            min_traffic=min_traffic,
+            min_da=min_da,
+            min_tf=min_tf,
+            min_cf=min_cf,
+            max_spam=max_spam,
             sort=sort,
             page=page,
             per_page=per_page,

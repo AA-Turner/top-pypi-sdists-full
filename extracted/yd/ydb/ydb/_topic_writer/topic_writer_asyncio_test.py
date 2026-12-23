@@ -20,7 +20,7 @@ import grpc
 import pytest
 
 from .. import aio
-from .. import StatusCode, issues
+from .. import StatusCode, issues, retries
 from .._grpc.grpcwrapper.ydb_topic import (
     Codec,
     StreamWriteMessage,
@@ -47,6 +47,7 @@ from .._grpc.grpcwrapper.ydb_topic_public_types import PublicCodec
 from .._topic_common.test_helpers import StreamMock, wait_condition, wait_for_fast
 
 from .topic_writer_asyncio import (
+    _TopicWriterInitTimeout,
     _TopicWriterStreamClosedError,
     _TimedEncoderError,
     WriterBuffer,
@@ -511,6 +512,122 @@ class TestWriterAsyncIOReconnector:
 
         second_writer.from_server.put_nowait(self.make_default_ack_message(seq_no=2))
         await reconnector.close(flush=True)
+
+    @pytest.mark.parametrize(
+        "outcomes, expected_attempts, expected_delays_ms",
+        [
+            pytest.param(
+                [issues.Unavailable] * 12,
+                list(range(12)),
+                [3.75, 7.5, 15, 30, 60, 120, 240, 480, 960, 1920, 3840, 3840],
+                id="consecutive-open-failures",
+            ),
+            pytest.param(
+                [issues.Unavailable, issues.Unavailable, None, issues.Unavailable, None, issues.Unavailable],
+                [0, 1, 0, 1, 0, 1],
+                [3.75, 7.5] * 3,
+                id="reset-after-each-recovery",
+            ),
+            pytest.param(
+                [None, _TopicWriterInitTimeout, _TopicWriterInitTimeout, None, _TopicWriterInitTimeout],
+                [0, 1, 2, 0, 1],
+                [3.75, 1500, 3000, 3.75, 1500],
+                id="shared-counter-for-init-timeouts",
+            ),
+        ],
+    )
+    async def test_reconnect_backoff(
+        self, default_driver, default_settings, monkeypatch, outcomes, expected_attempts, expected_delays_ms
+    ):
+        def create_result(error):
+            if error is not None:
+                return error("failed to open stream")
+            stream = self.StreamWriterMock()
+            stream.from_server.put_nowait(issues.Unavailable("disconnected"))
+            return stream
+
+        attempts = []
+        calc_timeout = retries.BackoffSettings.calc_timeout
+
+        def record_timeout(settings, attempt):
+            attempts.append(attempt)
+            return calc_timeout(settings, attempt)
+
+        end = StopAsyncIteration()
+        create = mock.AsyncMock(side_effect=[create_result(error) for error in outcomes] + [end])
+        monkeypatch.setattr(WriterAsyncIOStream, "create", create)
+        monkeypatch.setattr(retries.BackoffSettings, "calc_timeout", record_timeout)
+        monkeypatch.setattr(retries, "random", mock.Mock(random=lambda: 0.5))
+        sleep = mock.AsyncMock()
+        monkeypatch.setattr(asyncio, "sleep", sleep)
+
+        writer = WriterAsyncIOReconnector(default_driver, default_settings)
+        assert await asyncio.wait_for(writer.wait_stop(), 1) is end
+        with pytest.raises(StopAsyncIteration):
+            await writer.close(flush=False)
+
+        assert attempts == expected_attempts
+        assert [call.args[0] * 1000 for call in sleep.await_args_list] == pytest.approx(expected_delays_ms)
+
+    @pytest.fixture
+    async def init_timeout(self, default_settings):
+        stream = StreamMock()
+        stream.from_server.put_nowait(asyncio.TimeoutError())
+        writer = WriterAsyncIOStream()
+        with pytest.raises(TopicWriterError, match="Timeout waiting for init response") as error:
+            await writer._start(stream, default_settings.create_init_request())
+        await writer.close()
+        return error.value
+
+    async def test_first_init_timeout_stops_writer(self, default_driver, default_settings, init_timeout, monkeypatch):
+        create = mock.AsyncMock(side_effect=[init_timeout])
+        monkeypatch.setattr(WriterAsyncIOStream, "create", create)
+        writer = WriterAsyncIOReconnector(default_driver, default_settings)
+        with pytest.raises(TopicWriterError, match="Timeout waiting for init response"):
+            await asyncio.wait_for(writer.wait_init(), timeout=2)
+        with pytest.raises(TopicWriterError):
+            await writer.close(flush=False)
+        create.assert_awaited_once()
+
+    @pytest.mark.parametrize("flush", [True, False])
+    async def test_init_timeout_during_reconnect(
+        self, default_driver, default_settings, init_timeout, monkeypatch, flush
+    ):
+        first, third = self.StreamWriterMock(), self.StreamWriterMock()
+        third.last_seqno = 1
+        create = mock.AsyncMock(side_effect=[first, init_timeout, third])
+        monkeypatch.setattr(WriterAsyncIOStream, "create", create)
+        # Keep the second retry pending until close(flush=False) cancels it.
+        monkeypatch.setattr(retries.BackoffSettings, "calc_timeout", mock.Mock(side_effect=[0, 0.01 if flush else 60]))
+        writer = WriterAsyncIOReconnector(default_driver, default_settings)
+        try:
+            ack1, ack2 = await writer.write_with_ack_future(
+                [PublicMessage(b"a", seqno=1), PublicMessage(b"b", seqno=2)]
+            )
+            sent = await asyncio.wait_for(first.from_client.get(), timeout=1)
+            assert [m.seq_no for m in sent] == [1, 2]
+            first.from_server.put_nowait(self.make_default_ack_message(seq_no=1))
+            first.from_server.put_nowait(issues.Unavailable("disconnected"))
+            assert isinstance(await asyncio.wait_for(ack1, timeout=1), PublicWriteResult.Written)
+
+            if not flush:
+                await wait_condition(lambda: create.await_count >= 2)
+                assert not ack2.done()
+                await asyncio.wait_for(writer.close(flush=False), timeout=1)
+                with pytest.raises(TopicWriterStopped):
+                    ack2.result()
+                assert all(task.done() for task in writer._background_tasks)
+                return
+
+            resent = await asyncio.wait_for(third.from_client.get(), timeout=2)
+            assert [call.args[1].producer_id for call in create.await_args_list] == ["test-producer"] * 3
+            assert [(m.seq_no, m.data) for m in resent] == [(2, b"b")]
+            assert not ack2.done()
+            third.from_server.put_nowait(self.make_default_ack_message(seq_no=2))
+            await asyncio.wait_for(writer.close(flush=True), timeout=1)
+            assert isinstance(ack2.result(), PublicWriteResult.Written)
+        finally:
+            await writer.close(flush=False)
 
     async def test_reconnect_on_cancelled_error_from_receive(self, default_driver, default_settings, monkeypatch):
         stream_creates = 0
@@ -2834,10 +2951,10 @@ class TestTopicWriterMultiAsyncIO:
         driver = _MultiFakeDescribeDriver([[_multi_partition(0), _multi_partition(1)]])
         chooser = _KeyMapChooser({"a": 0})
         settings = MultiWriterSettings(topic="/local/topic", producer_id_prefix="pfx", partition_chooser=chooser)
-        with mock.patch(
-            "ydb._topic_writer.topic_writer_multi_asyncio.WriterAsyncIO", _ControllableSubWriter
-        ), mock.patch("ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_DELAY", 0), mock.patch(
-            "ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_ATTEMPTS", 2
+        with (
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio.WriterAsyncIO", _ControllableSubWriter),
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_DELAY", 0),
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_ATTEMPTS", 2),
         ):
             writer = TopicWriterMultiAsyncIO(driver, settings)
             await writer.wait_init()
@@ -2918,12 +3035,11 @@ class TestTopicWriterMultiAsyncIO:
         driver = _MultiFakeDescribeDriver([before, partial])
         settings = MultiWriterSettings(topic="/local/topic", producer_id_prefix="pfx", partition_chooser=chooser)
 
-        with mock.patch(
-            "ydb._topic_writer.topic_writer_multi_asyncio.WriterAsyncIO", _HangingInitSubWriter
-        ), mock.patch("ydb._topic_writer.topic_writer_multi_asyncio._WRITER_INIT_TIMEOUT", 0.1), mock.patch(
-            "ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_DELAY", 0
-        ), mock.patch(
-            "ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_ATTEMPTS", 2
+        with (
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio.WriterAsyncIO", _HangingInitSubWriter),
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio._WRITER_INIT_TIMEOUT", 0.1),
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_DELAY", 0),
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_ATTEMPTS", 2),
         ):
             writer = TopicWriterMultiAsyncIO(driver, settings)
             await writer.wait_init()
@@ -3205,9 +3321,11 @@ class TestTopicWriterMultiAsyncIO:
         settings = MultiWriterSettings(
             topic="/local/topic", producer_id_prefix="pfx", partition_chooser=chooser, auto_seqno=auto_seqno
         )
-        with mock.patch("ydb._topic_writer.topic_writer_multi_asyncio.WriterAsyncIO", _SeqnoGuardSubWriter), mock.patch(
-            "ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_DELAY", 0
-        ), mock.patch("ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_ATTEMPTS", 2):
+        with (
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio.WriterAsyncIO", _SeqnoGuardSubWriter),
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_DELAY", 0),
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_ATTEMPTS", 2),
+        ):
             writer = TopicWriterMultiAsyncIO(driver, settings)
             await writer.wait_init()
             futures = [
@@ -3259,9 +3377,10 @@ class TestTopicWriterMultiAsyncIO:
         driver = _MultiFakeDescribeDriver([before, after])
         settings = MultiWriterSettings(topic="/local/topic", producer_id_prefix="pfx", partition_chooser=chooser)
 
-        with mock.patch(
-            "ydb._topic_writer.topic_writer_multi_asyncio.WriterAsyncIO", _HangingInitSubWriter
-        ), mock.patch("ydb._topic_writer.topic_writer_multi_asyncio._WRITER_INIT_TIMEOUT", 0.1):
+        with (
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio.WriterAsyncIO", _HangingInitSubWriter),
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio._WRITER_INIT_TIMEOUT", 0.1),
+        ):
             writer = TopicWriterMultiAsyncIO(driver, settings)
             await writer.wait_init()
             future = await writer.write_with_ack_future(PublicMessage(b"a", key="a"))
@@ -3303,8 +3422,9 @@ class TestTopicWriterMultiAsyncIO:
         driver = _MultiFakeDescribeDriver([before, partial, complete])
         settings = MultiWriterSettings(topic="/local/topic", producer_id_prefix="pfx")
 
-        with mock.patch("ydb._topic_writer.topic_writer_multi_asyncio.WriterAsyncIO", _FakeSubWriter), mock.patch(
-            "ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_DELAY", 0
+        with (
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio.WriterAsyncIO", _FakeSubWriter),
+            mock.patch("ydb._topic_writer.topic_writer_multi_asyncio._REPARTITION_DISCOVER_DELAY", 0),
         ):
             writer = TopicWriterMultiAsyncIO(driver, settings)
             await writer.wait_init()

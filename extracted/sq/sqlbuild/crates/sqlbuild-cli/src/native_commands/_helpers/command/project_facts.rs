@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use dagnet_commands::screen_text::models::{Problem, ProblemLevel};
 use dagnet_discovery::models::ConfigValue;
 use dagnet_store::store::errors::ControlError;
 use sqlbuild_config::project::errors::{LoadFailure, MessagePiece};
@@ -9,7 +10,6 @@ use sqlbuild_config::project::main::load_local_config::load_local_config;
 use sqlbuild_config::project::main::load_project_config::load_project_config;
 use sqlbuild_config::project::main::project_config_paths::project_config_paths;
 use sqlbuild_config::project::models::{Built, ConfigFile, ConfigPaths};
-use sqlbuild_core::screen_text::models::{Problem, ProblemLevel};
 
 use crate::native_commands::main::effective_target::effective_target;
 
@@ -106,9 +106,7 @@ fn load_problem(paths: &ConfigPaths, failure: LoadFailure) -> Box<Problem> {
     let name = |file: ConfigFile| -> String {
         let path = match file {
             ConfigFile::Project => &paths.project,
-            ConfigFile::LegacyProject => &paths.legacy_project,
             ConfigFile::Local => &paths.local,
-            ConfigFile::LegacyLocal => &paths.legacy_local,
         };
         path.file_name().map_or_else(
             || path.display().to_string(),

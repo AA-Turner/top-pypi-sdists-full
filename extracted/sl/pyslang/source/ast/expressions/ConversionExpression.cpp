@@ -57,6 +57,54 @@ bool isUnionMemberType(const Type& left, const Type& right) {
     return false;
 }
 
+// Checks whether two types are equivalent [6.22.2], except that integral
+// types are allowed to differ in four-statedness.
+bool isEquivalentExceptFourState(const Type& left, const Type& right) {
+    const Type& lt = left.getCanonicalType();
+    const Type& rt = right.getCanonicalType();
+    if (lt.isEquivalent(rt))
+        return true;
+
+    if (lt.isIntegral() && rt.isIntegral() && !lt.isEnum() && !rt.isEnum())
+        return lt.isSigned() == rt.isSigned() && lt.getBitWidth() == rt.getBitWidth();
+
+    if (lt.isUnpackedArray() && lt.kind == rt.kind) {
+        if (lt.hasFixedRange() && lt.getFixedRange().width() != rt.getFixedRange().width())
+            return false;
+
+        auto li = lt.getAssociativeIndexType();
+        auto ri = rt.getAssociativeIndexType();
+        if (bool(li) != bool(ri) || (li && !li->isEquivalent(*ri)))
+            return false;
+
+        return isEquivalentExceptFourState(*lt.getArrayElementType(), *rt.getArrayElementType());
+    }
+
+    return false;
+}
+
+// Checks whether an unpacked array of the source type could be assigned to the
+// target type if element types were allowed to differ in four-statedness.
+// See the RelaxArrayStateConversions flag.
+bool isArrayStateConvertible(const Type& target, const Type& source) {
+    const Type& lt = target.getCanonicalType();
+    const Type& rt = source.getCanonicalType();
+    if (!lt.isUnpackedArray() || !rt.isUnpackedArray())
+        return false;
+
+    // Associative arrays are only compatible with each other.
+    if (lt.isAssociativeArray() || rt.isAssociativeArray())
+        return isEquivalentExceptFourState(lt, rt);
+
+    // Otherwise fixed, dynamic, and queue types can be mixed, as in [7.6].
+    if (lt.hasFixedRange() && rt.hasFixedRange() &&
+        lt.getFixedRange().width() != rt.getFixedRange().width()) {
+        return false;
+    }
+
+    return isEquivalentExceptFourState(*lt.getArrayElementType(), *rt.getArrayElementType());
+}
+
 bool hasSameDims(const Type& left, const Type& right) {
     if (left.getFixedRange().width() != right.getFixedRange().width())
         return false;
@@ -100,6 +148,11 @@ bool Expression::isImplicitlyAssignableTo(Compilation& compilation, const Type& 
 
     if (targetType.isString() && type->isIntegral() &&
         compilation.hasFlag(CompilationFlags::RelaxStringConversions)) {
+        return true;
+    }
+
+    if (compilation.hasFlag(CompilationFlags::RelaxArrayStateConversions) &&
+        isArrayStateConvertible(targetType, *type)) {
         return true;
     }
 
@@ -276,7 +329,11 @@ Expression& ConversionExpression::fromSyntax(Compilation& comp, const CastExpres
         return comp.emplace<ConversionExpression>(*type, cast, operand, syntax.sourceRange());
     };
 
-    auto& targetExpr = bind(*syntax.left, context, ASTFlags::AllowDataType);
+    // The cast target is always a type, even when the cast itself is an operand
+    // of an equality operator where type references would otherwise be allowed.
+    ASTContext targetCtx(context);
+    targetCtx.flags &= ~ASTFlags::AllowTypeReferences;
+    auto& targetExpr = bind(*syntax.left, targetCtx, ASTFlags::AllowDataType);
     if (targetExpr.bad()) {
         return badExpr(comp, result(bindOperand()));
     }
@@ -314,6 +371,20 @@ Expression& ConversionExpression::fromSyntax(Compilation& comp, const CastExpres
             return badExpr(comp, result(bindOperand()));
         }
 
+        if (syntax.right->expression->kind == SyntaxKind::StreamingConcatenationExpression) {
+            // A streaming concatenation has no integral type of its own, so this is an
+            // error by default. Other tools treat the cast as an assignment of the stream
+            // to a packed vector of the given width, so it's left justified.
+            context.addDiag(diag::NonstandardStreamSizeCast, syntax.apostrophe.location())
+                << targetExpr.sourceRange;
+
+            type = &comp.getType(width, IntegralFlags::FourState);
+            operand = &bindOperand(type);
+            if (operand->bad())
+                return badExpr(comp, result(*operand));
+            return *result(*operand);
+        }
+
         operand = &bindOperand();
         if (operand->bad())
             return badExpr(comp, result(*operand));
@@ -326,6 +397,16 @@ Expression& ConversionExpression::fromSyntax(Compilation& comp, const CastExpres
         }
 
         type = &comp.getType(width, operand->type->getIntegralFlags());
+    }
+
+    // A string literal cast to an unpacked byte array follows the same rules as
+    // assigning it to one, so it's left justified if the sizes differ [5.9].
+    if (type->isByteArray() && operand->isImplicitString()) {
+        auto& conv = ConversionExpression::makeImplicit(context, *type, ConversionKind::Explicit,
+                                                        *operand, nullptr,
+                                                        syntax.apostrophe.range());
+        conv.sourceRange = syntax.sourceRange();
+        return conv;
     }
 
     if (!type->isCastCompatible(*operand->type)) {
@@ -348,7 +429,7 @@ Expression& ConversionExpression::fromSyntax(Compilation& comp, const CastExpres
             diag << targetExpr.sourceRange << operand->sourceRange;
             return badExpr(comp, result(*operand));
         }
-        else if (!Bitstream::checkClassAccess(*operand->type, context, operand->sourceRange)) {
+        else if (!Bitstream::checkClassAccess(*operand, context)) {
             return badExpr(comp, result(*operand));
         }
 
@@ -565,10 +646,36 @@ ConstantValue ConversionExpression::convert(EvalContext& context, const Type& fr
         return value.convertToStr();
 
     if (to.isUnpackedArray() && from.isUnpackedArray()) {
+        // Element types are normally equivalent, but they can differ in four-statedness
+        // when the RelaxArrayStateConversions flag is set, in which case each element
+        // needs to be converted.
+        auto& fromElem = *from.getArrayElementType();
+        auto& toElem = *to.getArrayElementType();
+        if (!fromElem.isEquivalent(toElem)) {
+            auto convertElem = [&](ConstantValue& elem) {
+                elem = convert(context, fromElem, toElem, sourceRange, std::move(elem),
+                               conversionKind, nullptr, operatorRange);
+            };
+
+            if (value.isQueue()) {
+                for (auto& elem : *value.queue())
+                    convertElem(elem);
+            }
+            else if (value.isMap()) {
+                auto& map = *value.map();
+                for (auto& [key, elem] : map)
+                    convertElem(elem);
+                convertElem(map.defaultValue);
+            }
+            else {
+                for (auto& elem : value.elements())
+                    convertElem(elem);
+            }
+        }
+
         // Conversion to a dynamic array just resizes. Conversion to a fixed array
         // must have the same number of elements in the source.
-        SLANG_ASSERT(!to.hasFixedRange() || !from.hasFixedRange());
-        if (to.hasFixedRange()) {
+        if (to.hasFixedRange() && !from.hasFixedRange()) {
             size_t size = value.size();
             if (size != to.getFixedRange().width()) {
                 addDiag(diag::ConstEvalDynamicToFixedSize) << from << size << to;

@@ -7,10 +7,14 @@ warning.
 Use at your own risk.
 """
 
+__lazy_modules__ = {"iminuit.util", "typing"}
+
+from typing import Any
+
 from .util import merge_signatures
 
 
-def expanded(*callables):
+def expanded(*callables) -> Any:
     """
     Return expanded callables with unified signatures.
 

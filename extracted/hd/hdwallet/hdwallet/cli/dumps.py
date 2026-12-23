@@ -24,7 +24,7 @@ from ..derivations import (
     IDerivation, DERIVATIONS
 )
 from ..cryptocurrencies import (
-    ICryptocurrency, get_cryptocurrency
+    ICryptocurrency, Tezos, TheOpenNetwork, get_cryptocurrency
 )
 from ..hdwallet import HDWallet
 from . import BIP38_CRYPTOCURRENCIES
@@ -75,6 +75,7 @@ def dumps(**kwargs) -> None:
             staking_public_key=kwargs.get("staking_public_key"),
             mode=kwargs.get("mode"),
             mnemonic_type=kwargs.get("mnemonic_type"),
+            legacy=kwargs.get("legacy"),
             checksum=kwargs.get("checksum"),
             payment_id=kwargs.get("payment_id"),
             semantic=semantic
@@ -101,7 +102,8 @@ def dumps(**kwargs) -> None:
                 hdwallet.from_mnemonic(
                     mnemonic=MNEMONICS.mnemonic(name=kwargs.get("mnemonic_client")).__call__(
                         mnemonic=kwargs.get("mnemonic"),
-                        mnemonic_type=kwargs.get("mnemonic_type")
+                        mnemonic_type=kwargs.get("mnemonic_type"),
+                        legacy=kwargs.get("legacy")
                     )
                 )
             else:
@@ -248,19 +250,29 @@ def dumps(**kwargs) -> None:
             raise Exception("Unknown HD")
 
         tmp_addresses = [
-            "Algorand", "Aptos", "Avalanche", "Cosmos", "EOS", "Ergo", "Ethereum", "Filecoin", "Harmony", "Icon", "Injective", "MultiversX",
-            "Nano", "Near", "Neo", "OKT-Chain", "Ripple", "Solana", "Stellar", "Sui", "Tezos", "Tron", "XinFin", "Zilliqa"
+            "Algorand", "Aptos", "Avalanche", "Cosmos", "EOS", "Ergo", "Ethereum", "Filecoin", "Harmony", "Icon", "Injective", "Internet-Computer", "MultiversX",
+            "Nano", "Near", "Neo", "OKT-Chain", "Polkadot", "Ripple", "Solana", "Stellar", "Sui", "Tezos", "Tron", "XinFin", "Zilliqa"
         ]
         tmp_cryptocurrency = get_cryptocurrency(symbol=hdwallet.symbol())
-        if hdwallet.cryptocurrency() in ("Bitcoin-Cash", "Bitcoin-Cash-SLP", "eCash"):
+        if kwargs.get("include"):
+            pass  # The columns asked for with --include are kept as they are
+        elif hdwallet.cryptocurrency() in ("Bitcoin-Cash", "Bitcoin-Cash-SLP", "eCash"):
             _include: str = "at:path,addresses:legacy-p2pkh,public_key,wif"
         elif any([address in tmp_addresses for address in tmp_cryptocurrency.ADDRESSES.get_addresses()]):
             _include: str = "at:path,address,public_key,private_key"
 
-        if hdwallet.cryptocurrency() == "Avalanche":
+        if kwargs.get("include"):
+            pass
+        elif hdwallet.cryptocurrency() == "Avalanche":
             _include: str = "at:path,addresses:p-chain,public_key,wif"
         elif hdwallet.cryptocurrency() == "Binance":
             _include: str = "at:path,addresses:chain,public_key,wif"
+        elif hdwallet.cryptocurrency() == "Internet-Computer":
+            _include: str = f"at:path,addresses:{kwargs.get('address_type') or 'account-id'},public_key,wif"
+        elif hdwallet.cryptocurrency() == "Tezos":
+            _include: str = f"at:path,addresses:{Tezos.DEFAULT_ADDRESS_PREFIX},public_key,private_key"
+        elif hdwallet.cryptocurrency() == "The-Open-Network":
+            _include: str = f"at:path,addresses:{TheOpenNetwork.PARAMS.DEFAULT_WALLET_VERSION},public_key,private_key"
 
 
         hdwallet_csv = csv.DictWriter(

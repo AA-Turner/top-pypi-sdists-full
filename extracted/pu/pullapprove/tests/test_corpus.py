@@ -41,7 +41,8 @@ def _compile_repo(repo_dir: Path) -> dict[str, Any]:
         for config_path in sorted(repo_dir.rglob(f"{CONFIG_FILENAME_PREFIX}*")):
             if not config_path.is_file():
                 continue
-            rel = config_path.relative_to(repo_dir)
+            # Stored as CODEREVIEW.toml.txt (see corpus/README.md)
+            rel = config_path.relative_to(repo_dir).with_suffix("")
             configs.add_config(
                 ConfigModel.from_content(config_path.read_text(), rel), rel
             )

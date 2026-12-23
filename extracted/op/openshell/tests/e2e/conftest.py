@@ -4,7 +4,7 @@
 """Fixtures for the E2E suite.
 
 The suite runs against the gateway named in ``OPENSHELL_GATEWAY``, for example
-the one ``scripts/e2e/start-gateway.sh`` registers as ``e2e``. Without it,
+the one ``hack/e2e/start-gateway.sh`` registers as ``e2e``. Without it,
 every test is skipped. See ``mise run e2e``.
 """
 

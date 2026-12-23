@@ -1,4 +1,8 @@
-from ._repr_text import pdg_format, matrix_format, fmin_fields, _parse_latex
+__lazy_modules__ = {"html", "iminuit._repr_text"}
+
+from html import escape
+
+from ._repr_text import _parse_latex, fmin_fields, matrix_format, pdg_format
 
 good_style = "background-color:#92CCA6;color:black"
 bad_style = "background-color:#c15ef7;color:black"
@@ -7,8 +11,6 @@ warn_style = "background-color:#FFF79A;color:black"
 
 class ColorGradient:
     """Color gradient."""
-
-    _steps = None
 
     def __init__(self, *steps):
         self._steps = steps
@@ -34,7 +36,7 @@ class ColorGradient:
         return (az * a[1] + z * b[1], az * a[2] + z * b[2], az * a[3] + z * b[3])
 
     def rgb(self, v):
-        return "rgb(%.0f,%.0f,%.0f)" % self(v)
+        return "rgb({:.0f},{:.0f},{:.0f})".format(*self(v))
 
 
 def to_str(tag):
@@ -47,8 +49,8 @@ def to_str(tag):
         else:
             b, *ch, e = x
             lines.append(indent + b)
-            for x in ch:
-                visit(x, level + 1)
+            for child in ch:
+                visit(child, level + 1)
             lines.append(indent + e)
 
     visit(tag, 0)
@@ -64,12 +66,17 @@ def tag(name, *args, **kwargs):
         if v is not None:
             head += f' {k}="{v}"'
     head += ">"
-    tail = "</%s>" % name
+    tail = f"</{name}>"
     if len(args) == 0:
         return [head + tail]
     if len(args) == 1 and isinstance(args[0], str):
-        return ["{} {} {}".format(head, args[0], tail)]
+        return [f"{head} {args[0]} {tail}"]
     return [head, *args, tail]
+
+
+def _name(name):
+    # parameter names are text chosen by the user, not markup
+    return escape(_parse_latex(name), quote=False)
 
 
 def table(*args, **kwargs):
@@ -205,17 +212,17 @@ def params(mps):
         rows.append(
             tr(
                 th(str(i)),
-                td(_parse_latex(mp.name), style=name_style),
+                td(_name(mp.name), style=name_style),
                 td(v),
                 td(e),  # Hesse error - no style from limits
                 td(mem),  # Minos Error- - no style from limits
                 td(mep),  # Minos Error+ - no style from limits
                 td(
-                    "%.3G" % mp.lower_limit if mp.lower_limit is not None else "",
+                    f"{mp.lower_limit:.3G}" if mp.lower_limit is not None else "",
                     style=limit_lower_style,
                 ),
                 td(
-                    "%.3G" % mp.upper_limit if mp.upper_limit is not None else "",
+                    f"{mp.upper_limit:.3G}" if mp.upper_limit is not None else "",
                     style=limit_upper_style,
                 ),
                 td("yes" if mp.is_fixed else ("CONST" if mp.is_const else "")),
@@ -253,7 +260,7 @@ def merrors(mes):
     for me in mes:
         header.append(
             th(
-                _parse_latex(me.name),
+                _name(me.name),
                 colspan=2,
                 title="Parameter name",
                 style="text-align:center",
@@ -289,11 +296,13 @@ def merrors(mes):
 
 
 def matrix(arr):
-    names = [_parse_latex(x) for x in arr._names()]
+    names = [_name(x) for x in arr._names()]
 
     n = len(names)
 
     nums = matrix_format(arr)
+    vals = arr.tolist()
+    corrs = arr.correlation().tolist()
 
     grad = ColorGradient(
         (-1.0, 120.0, 120.0, 250.0),
@@ -304,14 +313,10 @@ def matrix(arr):
     rows = []
     for i, v in enumerate(names):
         cols = [th(v)]
-        di = arr[i, i] ** 0.5
-        for j in range(len(names)):
-            val = arr[i, j]
-            dj = arr[j, j] ** 0.5
+        for j, (val, corr) in enumerate(zip(vals[i], corrs[i], strict=True)):
             if i == j:
                 t = td(nums[n * i + j])
             else:
-                corr = val / (di * dj + 1e-100)
                 color = grad.rgb(corr)
                 t = td(
                     nums[n * i + j]

@@ -11,14 +11,19 @@ runtime that names no input box, no dialog on screen for STALE_HOOK_SECONDS is e
 
 A live link to the agent's own server (`linked`: `sources/linked.py`) is authoritative: while it is up, its state
 and its pending request are the session's, and none of the above applies (no stale "busy", no screen dialog over
-it); the screen is still read for the terminal view. While it is down the rules above apply as for any pane."""
+it); the screen is still read for the terminal view. While it is down the rules above apply as for any pane.
+
+A turn that failed (`failures.py`) is the session's state until a later turn: over a hook's stale "busy" or "idle",
+under a dialog or a prompt the agent waits on, and under work the screen shows since."""
 
 import json
 import threading
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from typing import TYPE_CHECKING, TypeGuard
 
+from muxtower.runtimes.errors import ErrorKind
 from muxtower.runtimes.models import (
     APPROVABLE_STATES,
     ATTENTION_STATES,
@@ -30,11 +35,15 @@ from muxtower.runtimes.models import (
     Queue,
 )
 from muxtower.runtimes.spec import Classification
+from muxtower.sessions.failures import FailedTurn, TurnMark, after_screen, on_clock, prompt_digest
 from muxtower.sessions.models import PendingAction, StateSource
 from muxtower.sessions.naming import AgentName
 
+if TYPE_CHECKING:
+    from muxtower.hooks.events import HookEvent
+
 STALE_HOOK_SECONDS = 10.0
-ERROR_GRACE_SECONDS = 5.0  # a hook this long after the screen showed an error says the agent went on
+REDRAW_SECONDS = 2.0  # how long an answered dialog may stay on screen after the hook that says work goes on
 
 
 @dataclass
@@ -43,7 +52,9 @@ class HookState:
     at: float  # monotonic
     tool_name: str | None = None
     detail: str | None = None
+    description: str | None = None  # what the agent says its tool call is for, drawn under `detail`; not stored
     last_message: str | None = None
+    replied_at: float | None = None  # epoch seconds: when the turn that said `last_message` ended
     questions: list[PendingQuestion] = field(default_factory=list)  # a multiple-choice prompt's
     options: list[Option] = field(default_factory=list)  # a linked server's ways to answer its request
     request_id: str | None = None  # a linked server's id of the request it waits on
@@ -60,7 +71,8 @@ class HookState:
         age = time.monotonic() - self.at
         data: dict[str, object]
         data = {"state": self.state.value, "age": age, "tool_name": self.tool_name, "detail": self.detail,
-                "last_message": self.last_message, "questions": [q.model_dump() for q in self.questions],
+                "last_message": self.last_message, "replied_at": self.replied_at,
+                "questions": [q.model_dump() for q in self.questions],
                 "interrupted": self.interrupted, "options": [o.model_dump() for o in self.options],
                 "request_id": self.request_id}  # fmt: skip
         if self.launch:
@@ -78,6 +90,7 @@ class HookState:
             tool_name=data.get("tool_name"),
             detail=data.get("detail"),
             last_message=data.get("last_message"),
+            replied_at=data.get("replied_at"),
             questions=[PendingQuestion.model_validate(q) for q in data.get("questions") or []],
             interrupted=bool(data.get("interrupted")),
             options=[Option.model_validate(o) for o in data.get("options") or []],
@@ -107,6 +120,10 @@ class ScreenState:
     # Monotonic time the input box was first seen back at the bottom, in this run of screens showing it (None: it
     # does not show, or the runtime names none). Unset where the caller did not track it: `since`.
     box_since: float | None = None
+    # Monotonic time it was read, never later than that. Unset where the caller did not say: `since`.
+    read_at: float | None = None
+    # Its dialog was seen to outlive a hook's "working": no later one hides it, while it shows (`stays_up`).
+    outlived: bool = False
 
 
 @dataclass
@@ -121,7 +138,19 @@ class Effective:
 class LiveSession:
     hook: HookState | None = None
     screen: ScreenState | None = None
+    # The dialog the owner was last told of, while the screen shows it: back after a hook hid it, it is no news.
+    told: Classification | None = None
+    told_by_hook: HookState | None = None  # the hook that told them last, while its dialog was not read on screen
+    failure: FailedTurn | None = None  # the turn that failed last, while nothing came after it
+    kept_failure: FailedTurn | None = None  # as last stored
+    known_since: float = field(default_factory=time.monotonic)  # when this daemon first looked at it
+    prompt: str | None = None  # the last prompt a hook told of (`prompt_digest`); None: not known
+    # Its sign-in as it was at that failure (`SignIns.marker`): what differs later may have mended it.
+    sign_in: tuple[datetime, tuple[int, ...]] | None = None
+    mark: TurnMark | None = None  # its transcript's last turn mark, taken into account
+    turn_runs: bool = False  # the transcript it writes now says a turn started and none ended since
     last_message: str | None = None
+    replied: tuple[str, float] | None = None  # that message and when its turn ended, set as one
     effective: Effective | None = None
     remote_id: str | None = None  # the same agent's Remote Control session (see claude_processes.py)
     transcript: str | None = None  # its Claude Code transcript file, when it has one
@@ -156,17 +185,93 @@ class LiveSession:
         """The screen, its dialogs and the main's reports may belong to another thread: answer in Terminal."""
         return self.multiple_threads or self.conflict is not None
 
+    def heard(self, event: "HookEvent") -> None:
+        if event.hook_event_name == "UserPromptSubmit":
+            self.prompt = prompt_digest(event.prompt_text) if event.prompt_text else None
+        elif event.hook_event_name == "SessionStart":
+            self.prompt = None
+
+    def said(self, hook: HookState) -> None:
+        """The latest reply, as `hook` has it, with when its turn ended."""
+        self.last_message = hook.last_message
+        both = hook.last_message is not None and hook.replied_at is not None
+        self.replied = (hook.last_message, hook.replied_at) if both else None  # type: ignore[assignment]
+
     def advance(self, at: datetime) -> None:
         if self.updated_at is None or at > self.updated_at:
             self.updated_at = at
 
 
+def same_dialog(a: Classification, b: Classification) -> bool:
+    """Whether two screens show one dialog (or, in one state, none): the rule, what it asks about, its choices. Any
+    other change of the screen (a timer, output above it) is none of the dialog's."""
+    if a.state != b.state or a.state not in APPROVABLE_STATES:
+        return a.state == b.state
+    return (a.rule, a.tool_name, a.detail, a.options) == (b.rule, b.tool_name, b.detail, b.options)
+
+
+def is_live(c: Classification) -> bool:
+    """A dialog known to be up: its own live choices, and no input box. Words quoted on the screen lack one or both."""
+    return c.live_choices and c.box_shown is False
+
+
+def stays_up(previous: ScreenState | None, screen: ScreenState, hook: HookState | None) -> bool:
+    """Whether the dialog of `screen`, just read, has outlived a hook's "working": now, or before and still the same."""
+    c = screen.classification
+    if previous is not None and previous.outlived and is_live(c) and same_dialog(previous.classification, c):
+        return True
+    return hook is not None and hook.state == AgentState.BUSY and _outlives(hook, screen)
+
+
+def news(live: LiveSession, effective: Effective, entered: bool) -> bool:
+    """Whether a session that just came to need the owner (`entered`) is news to them; keeps what they were told of.
+    What a hook asks always is. A dialog on screen is, unless the owner was told of that very one: by the screen, before
+    a hook's "working" hid it, or by the hook that asked for it. In doubt it is news: told twice, never not at all."""
+    screen, hook, rang = live.screen, live.hook, live.told_by_hook
+    shown = screen.classification if screen and screen.classification.state in APPROVABLE_STATES else None
+    if live.told is not None and (shown is None or not same_dialog(live.told, shown)):
+        live.told = None
+    if rang is not None:
+        asked_since = hook is not None and hook is not rang and hook.state in APPROVABLE_STATES
+        if asked_since or (screen is not None and shown is None and _read_at(screen) > rang.at):
+            rang = None
+    if entered and effective.source == StateSource.HOOK:
+        rang = hook
+    if rang is not None and shown is not None and _asked_for(rang, shown):
+        live.told, rang = shown, None
+    if entered and shown is not None and effective.source == StateSource.SCREEN:
+        entered, live.told = live.told is None, shown
+    live.told_by_hook = rang
+    return entered
+
+
+def _asked_for(hook: HookState, shown: Classification) -> bool:
+    """Whether the dialog on screen is the one `hook` asked for: the same tool, and all it asks about the same (spaces
+    aside: the screen wraps). What either does not say, or says cut short, is no agreement."""
+    if hook.state != shown.state or not (hook.tool_name and hook.detail and shown.detail):
+        return False
+    asked = "".join(f"{hook.detail} {hook.description or ''}".split())
+    return hook.tool_name == shown.tool_name and asked == "".join(shown.detail.split())
+
+
+def _read_at(screen: ScreenState) -> float:
+    return screen.since if screen.read_at is None else screen.read_at
+
+
+def _outlives(hook: HookState, screen: ScreenState) -> bool:
+    """The dialog is still up after a hook said "working" (a parallel tool's, a subagent's): the screen was read again
+    REDRAW_SECONDS after it, shows the dialog's own live choices, and is known not to show the input box. The time alone
+    proves nothing: words a dialog uses can stay on screen for a whole turn."""
+    return is_live(screen.classification) and _read_at(screen) - hook.at >= REDRAW_SECONDS
+
+
 def _hook_knows_better(hook: HookState | None, screen: ScreenState) -> bool:
-    """A dialog (or an error) the screen rules see, when the agent's hooks say otherwise: words a dialog
+    """A dialog the screen rules see, when the agent's hooks say otherwise: words a dialog
     uses, quoted on the screen (a reply, a diff), are no dialog. Hooks report the agent's own prompts
-    (permission, question, plan), so a hook that said "working" or "done" since that screen showed wins;
+    (permission, question, plan), so a hook that said "working" or "done" since that screen showed wins, "working" only
+    until the dialog is seen to outlive it (`_outlives`);
     trust dialogs show only at startup, before any hook, so once one came the screen's trust is not
-    believed; and an error stands with the Stop that came with it, not against a hook well after it. A dialog
+    believed. A dialog
     the rules know only as one (`DIALOG`: a tip, /config, "Resume this conversation?") is no tool call: the
     agent shows it while idle, hooks never report it, and only one saying it went to work since ends it."""
     if hook is None or hook.state in ATTENTION_STATES:
@@ -175,10 +280,14 @@ def _hook_knows_better(hook: HookState | None, screen: ScreenState) -> bool:
     if screen.dialog_authoritative:
         # File hooks own ordinary turn state. Blocking dialogs are visible only on screen.
         return state in (AgentState.IDLE, AgentState.BUSY)
+    if (
+        hook.state == AgentState.BUSY
+        and state != AgentState.NEEDS_TRUST
+        and (screen.outlived or _outlives(hook, screen))
+    ):
+        return False
     if screen.classification.kind == DIALOG:
         return hook.state == AgentState.BUSY and hook.at >= screen.since
-    if state == AgentState.ERROR:  # an error the agent went on from: its Stop comes with it, a later hook after
-        return hook.at - screen.since > ERROR_GRACE_SECONDS
     return state == AgentState.NEEDS_TRUST or (state in APPROVABLE_STATES and hook.at >= screen.since)
 
 
@@ -214,11 +323,20 @@ def merge(
     busy_stale: float = 0.0,
     busy_stale_hidden: float = 0.0,
     linked: bool = False,
+    failure: FailedTurn | None = None,
+    turn_runs: bool = False,
 ) -> Effective:
+    """`turn_runs`: its transcript's last mark is the start of a turn (`TurnMark`), so a hook's "working" is not stale
+    while the input box shows, whatever a narrow screen shows of its work. Without the box the agent may be gone, killed
+    in that turn: the long wait ends it."""
+    if failure is None and hook is not None and hook.state == AgentState.ERROR:
+        since = on_clock(hook.at).replace(microsecond=0)  # nearly the same at every reading
+        failure = FailedTurn(ErrorKind.UNKNOWN, hook.at, hook.detail, since=since)  # stored before failures were
     if linked:
-        return _linked(hook)
+        return _failed(failure, None, StateSource.REMOTE) if _stands(failure, hook) else _linked(hook)
     if screen is not None and screen.classification.kind == PANEL:
-        return _with_panel(hook, screen, now, busy_stale, busy_stale_hidden)
+        return _with_panel(hook, screen, now, busy_stale, busy_stale_hidden, failure, turn_runs)
+    failure = after_screen(failure, hook, screen, None, now)
     screen_state = screen.classification.state if screen else AgentState.UNKNOWN
     options: list[Option] = screen.classification.options if screen else []
     rule = screen.classification.rule if screen else None
@@ -238,7 +356,7 @@ def merge(
             ),
         )
 
-    if hook is not None and hook.state in ATTENTION_STATES:
+    if hook is not None and hook.state in APPROVABLE_STATES:
         no_dialog = screen is not None and screen_state not in APPROVABLE_STATES
         if no_dialog and screen is not None and _hidden_too_long(hook, screen, now, busy_stale_hidden):
             # No box for that long, and no dialog the rules know: the prompt is no longer believed. As a stale
@@ -259,6 +377,7 @@ def merge(
                 detail=(shown.classification.detail or hook.detail) if shown and kind else hook.detail,
                 options=options if shown else [],
                 questions=hook.questions,
+                request_id=hook.request_id,
                 kind=kind,
                 sender=shown.classification.sender if shown else None,
                 resets_at=shown.classification.resets_at if shown else None,
@@ -266,7 +385,7 @@ def merge(
             return Effective(hook.state, StateSource.HOOK, rule, pending)
 
     overruled = screen is not None and _hook_knows_better(hook, screen)
-    if screen is not None and screen_state in ATTENTION_STATES and not overruled:
+    if screen is not None and screen_state in APPROVABLE_STATES and not overruled:
         assert screen is not None
         c = screen.classification
         pending = PendingAction(
@@ -280,19 +399,35 @@ def merge(
         )
         return Effective(screen_state, StateSource.SCREEN, rule, pending)
 
+    if failure is not None:
+        on_screen = failure.source == "screen"
+        return _failed(failure, rule, StateSource.SCREEN if on_screen else StateSource.HOOK)
+    if screen_state == AgentState.ERROR:  # drawn before what a hook just told of
+        screen_state, rule = AgentState.IDLE, None
+
     if screen is not None and rule is not None and not overruled:
         return Effective(screen_state, StateSource.SCREEN, rule, None)
     if hook and screen and screen.dialog_authoritative and screen_state == hook.state:
         return Effective(hook.state, StateSource.HOOK, None, None)
     if hook is not None and hook.state == AgentState.BUSY and busy_stale and screen is not None:
         # Without the box the screen may hide work (a view of the agent's own): only a far longer wait ends it.
-        wait = busy_stale_hidden if screen.classification.box_missing else busy_stale
-        if wait and now - max(hook.at, screen.since) > wait:
+        box_missing = screen.classification.box_missing
+        wait = busy_stale_hidden if box_missing else busy_stale
+        if (box_missing or not turn_runs) and wait and now - max(hook.at, screen.since) > wait:
             # No Stop ever came (the turn failed or was interrupted), and the screen has long shown nothing at work.
             return Effective(screen_state, StateSource.STALE_HOOK, None, None)
     if hook is not None and hook.state not in ATTENTION_STATES:
         return Effective(hook.state, StateSource.HOOK, None, None)
     return Effective(screen_state, StateSource.DEFAULT, None, None)
+
+
+def _stands(failure: FailedTurn | None, hook: HookState | None) -> TypeGuard[FailedTurn]:
+    """Over a linked server's word: not over a request it waits on, nor work."""
+    return failure is not None and (hook is None or hook.state in (AgentState.ERROR, AgentState.IDLE))
+
+
+def _failed(failure: FailedTurn, rule: str | None, source: StateSource) -> Effective:
+    return Effective(AgentState.ERROR, source, rule, failure.pending())
 
 
 def _linked(hook: HookState | None) -> Effective:
@@ -315,14 +450,20 @@ def _linked(hook: HookState | None) -> Effective:
 
 
 def _with_panel(
-    hook: HookState | None, screen: ScreenState, now: float, busy_stale: float, busy_stale_hidden: float
+    hook: HookState | None,
+    screen: ScreenState,
+    now: float,
+    busy_stale: float,
+    busy_stale_hidden: float,
+    failure: FailedTurn | None,
+    turn_runs: bool,
 ) -> Effective:
     """The agent's own panel the owner opened (`PANEL`: Claude Code's /config, /status…) asks nothing: the state
     is what it would be with no rule matching the screen (its hooks', else the screen's), and the panel is said
     as `pending.kind`, which no "needs you" counts. A prompt of the agent's that a hook still reports wins."""
     c = screen.classification
     plain = replace(screen, classification=replace(c, rule=None, kind=None, menu=None, detail=None))
-    under = merge(hook, plain, now, busy_stale, busy_stale_hidden)
+    under = merge(hook, plain, now, busy_stale, busy_stale_hidden, failure=failure, turn_runs=turn_runs)
     if under.state in ATTENTION_STATES:
         return under
     source = StateSource.SCREEN if under.source == StateSource.DEFAULT else under.source

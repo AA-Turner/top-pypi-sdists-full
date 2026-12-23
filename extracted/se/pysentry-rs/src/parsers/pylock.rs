@@ -40,9 +40,20 @@ struct PyLock {
     #[serde(default)]
     #[allow(dead_code)]
     default_groups: Vec<String>,
-    #[serde(rename = "package")]
-    #[serde(default)]
+    // PEP 751 names this table `[[packages]]` and makes it required. With a default, a file
+    // without it (e.g. the singular `[[package]]` of the PEP's first draft) scanned as zero
+    // packages and exited 0; a parse error is the honest result.
     packages: Vec<PyLockPackage>,
+}
+
+impl PyLock {
+    /// Whether any package carries the `dependencies` key. PEP 751 makes the key optional and
+    /// uv and pip leave it out; an explicit `dependencies = []` is a record.
+    fn records_dependencies(&self) -> bool {
+        self.packages
+            .iter()
+            .any(|package| package.dependencies.is_some())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -59,7 +70,7 @@ struct PyLockPackage {
     requires_python: Option<String>,
     #[serde(default)]
     #[allow(dead_code)]
-    dependencies: Vec<PyLockDependency>,
+    dependencies: Option<Vec<PyLockDependency>>,
     #[serde(default)]
     vcs: Option<PyLockVcsSource>,
     #[serde(default)]
@@ -67,8 +78,10 @@ struct PyLockPackage {
     #[serde(default)]
     archive: Option<PyLockArchiveSource>,
     #[serde(default)]
+    #[allow(dead_code)]
     sdist: Option<PyLockSdistSource>,
     #[serde(default)]
+    #[allow(dead_code)]
     wheels: Vec<PyLockWheelSource>,
     #[serde(default)]
     #[allow(dead_code)]
@@ -144,8 +157,10 @@ struct PyLockSdistSource {
     #[allow(dead_code)]
     name: Option<String>,
     #[serde(default)]
+    #[allow(dead_code)]
     url: Option<String>,
     #[serde(default)]
+    #[allow(dead_code)]
     path: Option<String>,
     #[serde(default)]
     #[allow(dead_code)]
@@ -164,8 +179,10 @@ struct PyLockWheelSource {
     #[allow(dead_code)]
     name: Option<String>,
     #[serde(default)]
+    #[allow(dead_code)]
     url: Option<String>,
     #[serde(default)]
+    #[allow(dead_code)]
     path: Option<String>,
     #[serde(default)]
     #[allow(dead_code)]
@@ -189,17 +206,39 @@ pub async fn pylock_edges(project_dir: &Path) -> HashMap<PackageName, HashSet<Pa
         return HashMap::new();
     };
 
-    lock.packages
-        .iter()
-        .map(|pkg| {
-            let children = pkg
-                .dependencies
-                .iter()
-                .map(|dep| PackageName::new(&dep.name))
-                .collect();
-            (PackageName::new(&pkg.name), children)
-        })
-        .collect()
+    crate::parsers::reachability::union_edges(lock.packages.iter().map(|pkg| {
+        let children = pkg
+            .dependencies
+            .iter()
+            .flatten()
+            .map(|dep| PackageName::new(&dep.name))
+            .collect();
+        (PackageName::new(&pkg.name), children)
+    }))
+}
+
+/// Every package name of the `pylock.toml` in `project_dir`, when the file has packages and
+/// none of them records `dependencies`; `None` for any other file, a missing one included.
+/// Like [`pylock_edges`], it reads only the plain `pylock.toml`, not a named variant.
+///
+/// Such a lock cannot show what the main dependencies pull in, so per-group policy has to
+/// treat all of its packages as main-reachable.
+pub async fn pylock_packages_without_dependency_records(
+    project_dir: &Path,
+) -> Option<HashSet<PackageName>> {
+    let content = tokio::fs::read_to_string(project_dir.join("pylock.toml"))
+        .await
+        .ok()?;
+    let lock = PyLockParser::deserialize_pylock(&content).ok()?;
+    if lock.packages.is_empty() || lock.records_dependencies() {
+        return None;
+    }
+    Some(
+        lock.packages
+            .iter()
+            .map(|package| PackageName::new(&package.name))
+            .collect(),
+    )
 }
 
 pub struct PyLockParser {
@@ -285,22 +324,10 @@ impl PyLockParser {
             }
         }
 
-        if let Some(sdist) = &package.sdist {
-            if let Some(url) = &sdist.url {
-                return DependencySource::Url(url.clone());
-            } else if sdist.path.is_some() {
-                return DependencySource::Path;
-            }
-        }
-
-        if let Some(wheel) = package.wheels.first() {
-            if let Some(url) = &wheel.url {
-                return DependencySource::Url(url.clone());
-            } else if wheel.path.is_some() {
-                return DependencySource::Path;
-            }
-        }
-
+        // PEP 751 makes only `vcs`, `directory` and `archive` direct URL references. `sdist`
+        // and `wheels` are a released version's files, so they stay `Registry` whatever their
+        // `url`/`path` says and whether or not the optional `index` key is present: pip and
+        // pdm never write `index`.
         DependencySource::Registry
     }
 }
@@ -393,10 +420,11 @@ impl ProjectParser for PyLockParser {
         for package in &lock.packages {
             let package_name = PackageName::new(&package.name);
 
-            if seen_packages.contains(&package_name) {
+            // PEP 751 repeats a package once per marker-selected version, and each of them
+            // gets installed somewhere, so only an exact (name, version) repeat is dropped.
+            if !seen_packages.insert((package_name.clone(), package.version.clone())) {
                 continue;
             }
-            seen_packages.insert(package_name.clone());
 
             let version = match &package.version {
                 Some(version_str) => match Version::from_str(version_str) {
@@ -464,19 +492,39 @@ impl ProjectParser for PyLockParser {
             // transitives a `mypkg[extra]` declaration activates, so extras-only
             // transitives cannot be recovered at reachability time. Edges therefore
             // only include each package's main dependencies.
-            let edges: HashMap<PackageName, HashSet<PackageName>> = lock
-                .packages
-                .iter()
-                .map(|pkg| {
+            let edges =
+                crate::parsers::reachability::union_edges(lock.packages.iter().map(|pkg| {
                     let key = PackageName::new(&pkg.name);
                     let vals: HashSet<PackageName> = pkg
                         .dependencies
                         .iter()
+                        .flatten()
                         .map(|d| PackageName::new(&d.name))
                         .collect();
                     (key, vals)
-                })
-                .collect();
+                }));
+            // `packages.dependencies` is optional in PEP 751, and a lock where no package
+            // has the key gives the closure nothing to follow: it would keep the seeds and
+            // silently drop everything they pull in. An explicit `dependencies = []` is a
+            // record and is trusted. Nothing is lost, and the scan goes on, when there are
+            // no seeds (the closure is empty whatever the edges) or no package beyond them.
+            let lock_records_dependencies = lock.records_dependencies();
+            let has_package_beyond_seeds = dependencies
+                .iter()
+                .any(|dependency| !seeds.contains(&dependency.name));
+            if !lock_records_dependencies && !seeds.is_empty() && has_package_beyond_seeds {
+                return Err(AuditError::DependencyRead(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "--group cannot be applied to {}: the file records no dependencies \
+                         between its packages (`packages.dependencies` is optional in PEP 751), \
+                         so the packages a group pulls in cannot be told apart from the rest. \
+                         Scan a uv.lock or poetry.lock instead, or export a pylock.toml limited \
+                         to the packages you want audited and scan it without --group.",
+                        pylock_path.display()
+                    ),
+                ))));
+            }
             let reachable = crate::parsers::reachability::reachable_closure(&seeds, &edges);
             dependencies.retain(|d| reachable.contains(&d.name));
         }
@@ -530,7 +578,7 @@ impl PyLockParser {
     fn infer_direct_deps(packages: &[PyLockPackage]) -> HashSet<PackageName> {
         let mut transitive_names: HashSet<PackageName> = HashSet::new();
         for package in packages {
-            for dep in &package.dependencies {
+            for dep in package.dependencies.iter().flatten() {
                 transitive_names.insert(PackageName::new(&dep.name));
             }
         }
@@ -593,12 +641,12 @@ mod tests {
 lock-version = "1.0"
 created-by = "test-tool"
 
-[[package]]
+[[packages]]
 name = "requests"
 version = "2.28.1"
 dependencies = [{ name = "urllib3" }, { name = "certifi" }]
 
-[[package]]
+[[packages]]
 name = "urllib3"
 version = "1.26.0"
 "#;
@@ -621,7 +669,7 @@ version = "1.26.0"
 lock-version = "1.0"
 created-by = "test-tool"
 
-[[package]]
+[[packages]]
 name = "requests"
 version = "2.28.1"
 "#;
@@ -646,13 +694,196 @@ version = "2.28.1"
         );
     }
 
+    // PEP 751 repeats a package once per marker-selected version. Dedup by name alone
+    // kept the first and silently dropped the rest.
+    #[tokio::test]
+    async fn test_pylock_keeps_every_pinned_version_of_a_package() {
+        let lock_content = r#"
+lock-version = "1.0"
+created-by = "test-tool"
+
+[[packages]]
+name = "django"
+version = "4.2.16"
+marker = "python_full_version < '3.10'"
+
+[[packages]]
+name = "django"
+version = "5.1.2"
+marker = "python_full_version >= '3.10'"
+
+[[packages]]
+name = "Django"
+version = "5.1.2"
+"#;
+
+        let (_temp_dir, project_path) = create_test_pylock_file(lock_content, "pylock.toml").await;
+        let (deps, _) = PyLockParser::new()
+            .parse_dependencies(&project_path, false, true, false)
+            .await
+            .unwrap();
+
+        let versions: Vec<String> = deps.iter().map(|d| d.version.to_string()).collect();
+        assert_eq!(
+            versions,
+            ["4.2.16", "5.1.2"],
+            "both pinned versions are scanned, the exact repeat is dropped"
+        );
+    }
+
+    // Verbatim `uv export --format pylock.toml` (uv 0.13.14) of a project pinning
+    // `django==4.2.16; python_version < '3.10'` and `django==5.1.2; python_version >= '3.10'`.
+    // Real files use `[[packages]]` and give every index package `sdist`/`wheels` URLs; the
+    // parser read `[[package]]` (0 packages) and classed URLs as `Url` (matcher skips them).
+    const UV_EXPORT_TWO_DJANGOS: &str = r#"# This file was autogenerated by uv via the following command:
+#    uv export --format pylock.toml -o pylock.toml
+lock-version = "1.0"
+created-by = "uv"
+requires-python = ">=3.9"
+
+[[packages]]
+name = "asgiref"
+version = "3.11.1"
+marker = "python_full_version < '3.10'"
+index = "https://pypi.org/simple"
+sdist = { url = "https://files.pythonhosted.org/packages/63/40/f03da1264ae8f7cfdbf9146542e5e7e8100a4c66ab48e791df9a03d3f6c0/asgiref-3.11.1.tar.gz", upload-time = 2026-02-03T13:30:14Z, size = 38550, hashes = { sha256 = "5f184dc43b7e763efe848065441eac62229c9f7b0475f41f80e207a114eda4ce" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/5c/0a/a72d10ed65068e115044937873362e6e32fab1b7dce0046aeb224682c989/asgiref-3.11.1-py3-none-any.whl", upload-time = 2026-02-03T13:30:13Z, size = 24345, hashes = { sha256 = "e8667a091e69529631969fd45dc268fa79b99c92c5fcdda727757e52146ec133" } }]
+
+[[packages]]
+name = "asgiref"
+version = "3.12.1"
+marker = "python_full_version == '3.10.*'"
+index = "https://pypi.org/simple"
+sdist = { url = "https://files.pythonhosted.org/packages/e6/26/3b59f2bdae5f640389becb1f673cded775287f5fc4f816309d9ca9a3f93d/asgiref-3.12.1.tar.gz", upload-time = 2026-07-14T09:56:18Z, size = 42378, hashes = { sha256 = "59dcb51c272ad209d59bed5708a64a333083e86017d7fcdd67498eeab7784340" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/c0/1b/54f4ad77cd8a584fa70746c47df988e002cf1ee1eba43364d46f87803647/asgiref-3.12.1-py3-none-any.whl", upload-time = 2026-07-14T09:56:16Z, size = 25478, hashes = { sha256 = "fe386d1c2bff7259ea95929266d12a8cf9a8b5a1c2598402967d8792e7a7c094" } }]
+
+[[packages]]
+name = "asgiref"
+version = "3.13.0"
+marker = "python_full_version >= '3.11'"
+index = "https://pypi.org/simple"
+sdist = { url = "https://files.pythonhosted.org/packages/6b/90/f5fce14e95fccf53b58e8e2c47cd84d40d105d64073ae1ac75166db150e0/asgiref-3.13.0.tar.gz", upload-time = 2026-10-23T08:13:14Z, size = 52941, hashes = { sha256 = "034cc8cbf72d00553b4be256703ac545120b4e50af13b49dec99da899aeeecb4" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/2e/b0/ec211e1f7966247cb6469158d856bac9aa4c2fe13621bd6a352e4f850453/asgiref-3.13.0-py3-none-any.whl", upload-time = 2026-10-23T08:13:13Z, size = 27593, hashes = { sha256 = "f9596a2434512686473d50f96ff6207fbba49ae1a785dfac614df4aeb085674d" } }]
+
+[[packages]]
+name = "django"
+version = "4.2.16"
+marker = "python_full_version < '3.10'"
+index = "https://pypi.org/simple"
+sdist = { url = "https://files.pythonhosted.org/packages/65/d8/a607ee443b54a4db4ad28902328b906ae6218aa556fb9b3ac45c0bcb313d/Django-4.2.16.tar.gz", upload-time = 2024-09-03T14:02:02Z, size = 10436023, hashes = { sha256 = "6f1616c2786c408ce86ab7e10f792b8f15742f7b7b7460243929cb371e7f1dad" } }
+wheels = [{ name = "django-4.2.16-py3-none-any.whl", url = "https://files.pythonhosted.org/packages/94/2c/6b6c7e493d5ea789416918658ebfa16be7a64c77610307497ed09a93c8c4/Django-4.2.16-py3-none-any.whl", upload-time = 2024-09-03T14:01:55Z, size = 7992936, hashes = { sha256 = "1ddc333a16fc139fd253035a1606bb24261951bbc3a6ca256717fa06cc41a898" } }]
+
+[[packages]]
+name = "django"
+version = "5.1.2"
+marker = "python_full_version >= '3.10'"
+index = "https://pypi.org/simple"
+sdist = { url = "https://files.pythonhosted.org/packages/9c/e5/a06e20c963b280af4aa9432bc694fbdeb1c8df9e28c2ffd5fbb71c4b1bec/Django-5.1.2.tar.gz", upload-time = 2024-10-08T14:53:12Z, size = 10711674, hashes = { sha256 = "bd7376f90c99f96b643722eee676498706c9fd7dc759f55ebfaf2c08ebcdf4f0" } }
+wheels = [{ name = "django-5.1.2-py3-none-any.whl", url = "https://files.pythonhosted.org/packages/a3/b8/f205f2b8c44c6cdc555c4f56bbe85ceef7f67c0cf1caa8abe078bb7e32bd/Django-5.1.2-py3-none-any.whl", upload-time = 2024-10-08T14:53:05Z, size = 8276058, hashes = { sha256 = "f11aa87ad8d5617171e3f77e1d5d16f004b79a2cf5d2e1d2b97a6a1f8e9ba5ed" } }]
+
+[[packages]]
+name = "sqlparse"
+version = "0.5.5"
+marker = "python_full_version < '3.10'"
+index = "https://pypi.org/simple"
+sdist = { url = "https://files.pythonhosted.org/packages/90/76/437d71068094df0726366574cf3432a4ed754217b436eb7429415cf2d480/sqlparse-0.5.5.tar.gz", upload-time = 2025-12-19T07:17:45Z, size = 120815, hashes = { sha256 = "e20d4a9b0b8585fdf63b10d30066c7c94c5d7a7ec47c889a2d83a3caa93ff28e" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/49/4b/359f28a903c13438ef59ebeee215fb25da53066db67b305c125f1c6d2a25/sqlparse-0.5.5-py3-none-any.whl", upload-time = 2025-12-19T07:17:46Z, size = 46138, hashes = { sha256 = "12a08b3bf3eec877c519589833aed092e2444e68240a3577e8e26148acc7b1ba" } }]
+
+[[packages]]
+name = "sqlparse"
+version = "0.6.1"
+marker = "python_full_version >= '3.10'"
+index = "https://pypi.org/simple"
+sdist = { url = "https://files.pythonhosted.org/packages/7e/e0/361c764ea58cc1a75f7b4b424a74b08449db8bfa5e9199c7275999fdd1b9/sqlparse-0.6.1.tar.gz", upload-time = 2026-11-01T18:06:45Z, size = 182236, hashes = { sha256 = "ca722573f848ff2d30e40ea30f53a104b7dea7635ea9285891263eb2c58fb6e7" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/df/ff/2fee788e82e75be8f210c65c5d103bf44c880e3769c884652a4cd911b8ba/sqlparse-0.6.1-py3-none-any.whl", upload-time = 2026-11-01T18:06:47Z, size = 51200, hashes = { sha256 = "3be5a72d04c873d690d7c6dedd33d6fae2ef82759881ceec02fc2efd0cba564f" } }]
+
+[[packages]]
+name = "typing-extensions"
+version = "4.16.0"
+marker = "python_full_version < '3.11'"
+index = "https://pypi.org/simple"
+sdist = { url = "https://files.pythonhosted.org/packages/f6/cc/6253133b5bb138fc3306cebfbda2c520f545d36b5be2c7255cc528bb45d6/typing_extensions-4.16.0.tar.gz", upload-time = 2026-07-02T08:40:05Z, size = 113555, hashes = { sha256 = "dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl", upload-time = 2026-07-02T08:40:04Z, size = 45571, hashes = { sha256 = "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8" } }]
+
+[[packages]]
+name = "tzdata"
+version = "2026.6"
+marker = "sys_platform == 'win32'"
+index = "https://pypi.org/simple"
+sdist = { url = "https://files.pythonhosted.org/packages/7a/29/6a1391d31cd00ff9e927215a224a880e1e84e826b64ba80a499e51c074d8/tzdata-2026.6.tar.gz", upload-time = 2026-10-28T09:57:09Z, size = 201017, hashes = { sha256 = "85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl", upload-time = 2026-10-28T09:57:07Z, size = 348210, hashes = { sha256 = "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec" } }]
+"#;
+
+    #[tokio::test]
+    async fn test_real_uv_export_scans_every_package_as_registry() {
+        let (_temp_dir, project_path) =
+            create_test_pylock_file(UV_EXPORT_TWO_DJANGOS, "pylock.toml").await;
+        let (deps, skipped) = PyLockParser::new()
+            .parse_dependencies(&project_path, false, true, false)
+            .await
+            .unwrap();
+
+        let pinned: Vec<String> = deps
+            .iter()
+            .map(|d| format!("{}=={}", d.name, d.version))
+            .collect();
+        assert_eq!(
+            pinned,
+            [
+                "asgiref==3.11.1",
+                "asgiref==3.12.1",
+                "asgiref==3.13.0",
+                "django==4.2.16",
+                "django==5.1.2",
+                "sqlparse==0.5.5",
+                "sqlparse==0.6.1",
+                "typing-extensions==4.16.0",
+                "tzdata==2026.6",
+            ],
+            "every [[packages]] entry is scanned, both Django versions included"
+        );
+        assert!(skipped.is_empty());
+        for dep in &deps {
+            assert!(
+                matches!(dep.source, DependencySource::Registry),
+                "{} {} must be Registry (index package), got {:?}",
+                dep.name,
+                dep.version,
+                dep.source
+            );
+        }
+    }
+
+    // The singular `[[package]]` exists only in PEP 751's first drafts (July 2024); no tool
+    // writes it. Without the required `[[packages]]`, the file is invalid, not empty.
+    #[tokio::test]
+    async fn test_singular_package_table_is_rejected() {
+        let lock_content = r#"
+lock-version = "1.0"
+created-by = "test-tool"
+
+[[package]]
+name = "django"
+version = "4.2.16"
+"#;
+        let (_temp_dir, project_path) = create_test_pylock_file(lock_content, "pylock.toml").await;
+        let result = PyLockParser::new()
+            .parse_dependencies(&project_path, false, true, false)
+            .await;
+
+        assert!(
+            matches!(result, Err(AuditError::LockFileParse(_))),
+            "a file without [[packages]] must fail to parse, got {result:?}"
+        );
+    }
+
     #[tokio::test]
     async fn test_parse_named_pylock_file() {
         let lock_content = r#"
 lock-version = "1.0"
 created-by = "test-tool"
 
-[[package]]
+[[packages]]
 name = "numpy"
 version = "1.24.0"
 "#;
@@ -704,10 +935,10 @@ version = "1.24.0"
 lock-version = "1.0"
 created-by = "test-tool"
 
-[[package]]
+[[packages]]
 name = "requests"
 
-[[package]]
+[[packages]]
 name = "numpy"
 version = "1.24.0"
 "#;
@@ -733,11 +964,11 @@ version = "1.24.0"
 lock-version = "1.0"
 created-by = "test-tool"
 
-[[package]]
+[[packages]]
 name = "requests"
 version = "2.28.1"
 
-[package.vcs]
+[packages.vcs]
 type = "git"
 url = "https://github.com/psf/requests.git"
 commit-id = "abc123"
@@ -769,15 +1000,15 @@ commit-id = "abc123"
 lock-version = "1.0"
 created-by = "test-tool"
 
-[[package]]
+[[packages]]
 name = "requests"
 version = "2.28.1"
 
-[[package.wheels]]
+[[packages.wheels]]
 name = "requests-2.28.1-py3-none-any.whl"
 url = "https://files.pythonhosted.org/packages/.../requests-2.28.1-py3-none-any.whl"
 size = 62826
-[package.wheels.hashes]
+[packages.wheels.hashes]
 sha256 = "7c5599b102feddaa661c826c56ab4fee28bfd17f5abca1ebbe3e7f19d7c97deff"
 "#;
 
@@ -792,12 +1023,13 @@ sha256 = "7c5599b102feddaa661c826c56ab4fee28bfd17f5abca1ebbe3e7f19d7c97deff"
         assert_eq!(dependencies.len(), 1);
         let dep = &dependencies[0];
         assert_eq!(dep.name.to_string(), "requests");
-        match &dep.source {
-            DependencySource::Url(url) => {
-                assert!(url.contains("requests-2.28.1-py3-none-any.whl"));
-            }
-            _ => panic!("Expected URL source for wheel"),
-        }
+        // A wheel URL is where a released version's file lives, not a direct reference;
+        // `Url` here made the matcher skip every package of a real pylock.toml.
+        assert!(
+            matches!(dep.source, DependencySource::Registry),
+            "got {:?}",
+            dep.source
+        );
     }
 
     #[tokio::test]
@@ -806,11 +1038,11 @@ sha256 = "7c5599b102feddaa661c826c56ab4fee28bfd17f5abca1ebbe3e7f19d7c97deff"
 lock-version = "1.0"
 created-by = "test-tool"
 
-[[package]]
+[[packages]]
 name = "local-package"
 version = "0.1.0"
 
-[package.directory]
+[packages.directory]
 path = "./local-package"
 editable = true
 "#;
@@ -845,7 +1077,7 @@ editable = true
 lock-version = "1.0"
 created-by = "preferred-tool"
 
-[[package]]
+[[packages]]
 name = "preferred-package"
 version = "1.0.0"
 "#;
@@ -858,7 +1090,7 @@ version = "1.0.0"
 lock-version = "1.0"
 created-by = "dev-tool"
 
-[[package]]
+[[packages]]
 name = "dev-package"
 version = "1.0.0"
 "#;
@@ -882,6 +1114,7 @@ version = "1.0.0"
         let lock_content = r#"
 lock-version = "1.0"
 created-by = "test-tool"
+packages = []
 "#;
 
         let (_temp_dir, project_path) = create_test_pylock_file(lock_content, "pylock.toml").await;
@@ -903,12 +1136,12 @@ created-by = "test-tool"
 lock-version = "1.0"
 created-by = "test-tool"
 
-[[package]]
+[[packages]]
 name = "django"
 version = "4.2.0"
 dependencies = [{name = "certifi"}]
 
-[[package]]
+[[packages]]
 name = "certifi"
 version = "2024.1.1"
 "#;
@@ -947,12 +1180,12 @@ dependencies = ["django>=4.2"]
 lock-version = "1.0"
 created-by = "test-tool"
 
-[[package]]
+[[packages]]
 name = "django"
 version = "4.2.0"
 dependencies = [{name = "certifi"}]
 
-[[package]]
+[[packages]]
 name = "certifi"
 version = "2024.1.1"
 "#;
@@ -983,12 +1216,12 @@ dependencies = ["django>=4.2"]
 lock-version = "1.0"
 created-by = "test-tool"
 
-[[package]]
+[[packages]]
 name = "requests"
 version = "2.31.0"
 dependencies = [{name = "certifi"}]
 
-[[package]]
+[[packages]]
 name = "certifi"
 version = "2024.1.1"
 "#;
@@ -1023,21 +1256,21 @@ version = "2024.1.1"
 lock-version = "1.0"
 created-by = "test-tool"
 
-[[package]]
+[[packages]]
 name = "a"
 version = "1.0.0"
 dependencies = [{name = "b"}]
 
-[[package]]
+[[packages]]
 name = "b"
 version = "1.0.0"
 
-[[package]]
+[[packages]]
 name = "c"
 version = "1.0.0"
 dependencies = [{name = "d"}]
 
-[[package]]
+[[packages]]
 name = "d"
 version = "1.0.0"
 "#;
@@ -1072,17 +1305,17 @@ dependencies = ["a>=1.0"]
 lock-version = "1.0"
 created-by = "test-tool"
 
-[[package]]
+[[packages]]
 name = "a"
 version = "1.0.0"
 dependencies = [{name = "b"}]
 
-[[package]]
+[[packages]]
 name = "b"
 version = "1.0.0"
 dependencies = [{name = "c"}]
 
-[[package]]
+[[packages]]
 name = "c"
 version = "1.0.0"
 "#;
@@ -1109,6 +1342,122 @@ dependencies = ["a>=1.0"]
         assert!(names.contains("c"));
     }
 
+    // Parses `lock_content` next to `pyproject_content` with the `dev` group selected.
+    async fn parse_with_dev_group(
+        lock_content: &str,
+        pyproject_content: &str,
+        direct_only: bool,
+    ) -> Result<Vec<String>> {
+        let (temp_dir, project_path) = create_test_pylock_file(lock_content, "pylock.toml").await;
+        tokio::fs::write(temp_dir.path().join("pyproject.toml"), pyproject_content)
+            .await
+            .unwrap();
+
+        let parser = PyLockParser::new().with_groups(Some(HashSet::from(["dev".to_string()])));
+        let (deps, _) = parser
+            .parse_dependencies(&project_path, false, false, direct_only)
+            .await?;
+        let mut names: Vec<String> = deps.iter().map(|d| d.name.to_string()).collect();
+        names.sort();
+        Ok(names)
+    }
+
+    // Two packages, neither with a `dependencies` key, as uv and pip export them.
+    const LOCK_WITHOUT_DEPENDENCY_KEYS: &str = r#"
+lock-version = "1.0"
+created-by = "test-tool"
+
+[[packages]]
+name = "a"
+version = "1.0.0"
+
+[[packages]]
+name = "b"
+version = "1.0.0"
+"#;
+
+    // With a group selected the closure kept the seed `a` and silently dropped `b`, which
+    // may be exactly what `a` pulls in.
+    #[tokio::test]
+    async fn test_pylock_group_without_dependency_keys_is_rejected() {
+        let pyproject = "[project]\nname = \"myapp\"\ndependencies = [\"a>=1.0\"]\n";
+
+        let error = parse_with_dev_group(LOCK_WITHOUT_DEPENDENCY_KEYS, pyproject, false)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            error.contains("--group cannot be applied") && error.contains("packages.dependencies"),
+            "the error names the flag and the missing key: {error}"
+        );
+    }
+
+    // Every package in the lock is a seed, so the closure has nothing to drop.
+    #[tokio::test]
+    async fn test_pylock_group_without_dependency_keys_accepts_seed_only_lock() {
+        let pyproject = "[project]\nname = \"myapp\"\ndependencies = [\"a>=1.0\", \"b>=1.0\"]\n";
+
+        let names = parse_with_dev_group(LOCK_WITHOUT_DEPENDENCY_KEYS, pyproject, false)
+            .await
+            .unwrap();
+
+        assert_eq!(names, vec!["a".to_string(), "b".to_string()]);
+    }
+
+    // `--direct-only` has already dropped `b`; the closure would not drop anything more.
+    #[tokio::test]
+    async fn test_pylock_group_without_dependency_keys_accepts_direct_only() {
+        let pyproject = "[project]\nname = \"myapp\"\ndependencies = [\"a>=1.0\"]\n";
+
+        let names = parse_with_dev_group(LOCK_WITHOUT_DEPENDENCY_KEYS, pyproject, true)
+            .await
+            .unwrap();
+
+        assert_eq!(names, vec!["a".to_string()]);
+    }
+
+    // No seeds means an empty closure whatever the lock records, so nothing is refused.
+    #[tokio::test]
+    async fn test_pylock_group_without_dependency_keys_accepts_empty_group() {
+        let pyproject = "[project]\nname = \"myapp\"\n\n[dependency-groups]\ndev = []\n";
+
+        let names = parse_with_dev_group(LOCK_WITHOUT_DEPENDENCY_KEYS, pyproject, false)
+            .await
+            .unwrap();
+
+        assert!(
+            names.is_empty(),
+            "an empty group selects nothing: {names:?}"
+        );
+    }
+
+    // `dependencies = []` says the package has none: `b` is unreachable, not unknown.
+    #[tokio::test]
+    async fn test_pylock_group_trusts_explicit_empty_dependencies() {
+        let lock_content = r#"
+lock-version = "1.0"
+created-by = "test-tool"
+
+[[packages]]
+name = "a"
+version = "1.0.0"
+dependencies = []
+
+[[packages]]
+name = "b"
+version = "1.0.0"
+dependencies = []
+"#;
+        let pyproject = "[project]\nname = \"myapp\"\ndependencies = [\"a>=1.0\"]\n";
+
+        let names = parse_with_dev_group(lock_content, pyproject, false)
+            .await
+            .unwrap();
+
+        assert_eq!(names, vec!["a".to_string()]);
+    }
+
     // groups=None: reachability block skipped; all packages returned.
     #[tokio::test]
     async fn test_pylock_groups_none_unchanged_behavior() {
@@ -1116,16 +1465,16 @@ dependencies = ["a>=1.0"]
 lock-version = "1.0"
 created-by = "test-tool"
 
-[[package]]
+[[packages]]
 name = "a"
 version = "1.0.0"
 dependencies = [{name = "b"}]
 
-[[package]]
+[[packages]]
 name = "b"
 version = "1.0.0"
 
-[[package]]
+[[packages]]
 name = "c"
 version = "1.0.0"
 "#;

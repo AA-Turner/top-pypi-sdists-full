@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from bisect import insort_right
-from re import Match
-from typing import Any, Callable, TypeVar, cast, overload
+from collections.abc import Callable, MutableSequence
+from typing import Any, TypeVar, cast, overload
 
-from regex import DOTALL, VERBOSE
+from regex import DOTALL, VERBOSE, Match
 
-from wikitextparser._spans import SpanData
+from wikitextparser._spans import SpanData, TypeToSpans
 
 from ._cell import (
     INLINE_HAEDER_CELL_MATCH,
@@ -57,7 +57,7 @@ FIRST_NON_CAPTION_LINE = rc(rb'\R[\t \0]*+(\|(?!\+)|!)|\Z').search
 FIRST_LINEBREAK = cast(Callable[..., Match[bytes]], rc(rb'\R').search)
 
 
-def head_int(value):
+def head_int(value: bytes | None) -> int:
     if value is None:
         return 1
     match = HEAD_DIGITS(value)
@@ -67,9 +67,17 @@ def head_int(value):
 class Table(SubWikiTextWithAttrs):
     __slots__ = ('_attrs_match_cache',)
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._attrs_match_cache: tuple[Match, str] | tuple[None, None] = (
+    def __init__(
+        self,
+        string: str | MutableSequence[str],
+        _type_to_spans: TypeToSpans | None = None,
+        _span: SpanData | None = None,
+        _type: str | int | None = None,
+    ) -> None:
+        super().__init__(string, _type_to_spans, _span, _type)
+        self._attrs_match_cache: (
+            tuple[Match[bytes], str] | tuple[None, None]
+        ) = (
             None,
             None,
         )
@@ -113,6 +121,7 @@ class Table(SubWikiTextWithAttrs):
             return [[]]
         # Start of the first row
         match_table = []
+        # pyrefly: ignore[missing-attribute]
         pos = FIRST_NON_CAPTION_LINE(table_shadow, pos).start()
         rsp = _row_separator_increase(table_shadow, pos)
         pos = -1
@@ -140,6 +149,7 @@ class Table(SubWikiTextWithAttrs):
                             match_row.append(m)
                             pos = m.end()
                             m = INLINE_HAEDER_CELL_MATCH(table_shadow, pos)
+                    # pyrefly: ignore[missing-attribute]
                     pos = FIRST_NON_CAPTION_LINE(table_shadow, pos).start()
                     m = NEWLINE_CELL_MATCH(table_shadow, pos)
             rsp = _row_separator_increase(table_shadow, pos)
@@ -220,7 +230,7 @@ class Table(SubWikiTextWithAttrs):
                     row_data.append(string[s:e].lstrip(' ').rstrip(WS))
         else:
             for match_row in match_table:
-                row_data = []
+                row_data: list[str | None] = []
                 table_data.append(row_data)
                 for m in match_row:
                     s, e = m.span('data')
@@ -233,6 +243,7 @@ class Table(SubWikiTextWithAttrs):
                 row_attrs_append = row_attrs.append
                 for m in match_row:
                     s, e = m.span('attrs')
+                    # pyrefly: ignore[missing-attribute]
                     captures = ATTRS_MATCH(
                         string.encode('ascii', 'replace'), s, e
                     ).captures
@@ -308,7 +319,7 @@ class Table(SubWikiTextWithAttrs):
         spans = type_to_spans.setdefault(type_, [])
         table_cells: list[list[Cell | None]] = []
         table_attrs: list[list[dict[bytes, bytes]]] = []
-        attrs_match = None
+        attrs_match: Match[bytes] | None = None
         for match_row in match_table:
             row_cells: list[Cell | None] = []
             table_cells.append(row_cells)
@@ -326,8 +337,10 @@ class Table(SubWikiTextWithAttrs):
                     # Also ATTRS_MATCH should match against the cell string
                     # so that it can be used easily as cache later in Cells.
                     attrs_match = ATTRS_MATCH(shadow[ms:me], s - ms, e - ms)
+                    # pyrefly: ignore[missing-attribute]
                     captures = attrs_match.captures
-                    row_attrs_append(  # type: ignore
+                    # pyrefly: ignore[unbound-name]
+                    row_attrs_append(
                         dict(
                             zip(captures('attr_name'), captures('attr_value'))
                         )
@@ -388,7 +401,8 @@ class Table(SubWikiTextWithAttrs):
         if cache_string == string:
             return cache_match
         shadow = self._shadow
-        attrs_match: Match = ATTRS_MATCH(
+        # pyrefly: ignore[bad-assignment]
+        attrs_match: Match[bytes] = ATTRS_MATCH(
             shadow, 2, FIRST_LINEBREAK(shadow).start()
         )
         self._attrs_match_cache = attrs_match, string
@@ -429,6 +443,7 @@ class Table(SubWikiTextWithAttrs):
         append = attrs.append
         for row_match in FIND_ROWS(shadow):
             s, e = row_match.span(1)
+            # pyrefly: ignore[missing-attribute]
             spans = ATTRS_MATCH(shadow, s, e).spans
             append(
                 {
@@ -441,7 +456,7 @@ class Table(SubWikiTextWithAttrs):
         return attrs
 
     @row_attrs.setter
-    def row_attrs(self, attrs: list[dict[str, str]]):
+    def row_attrs(self, attrs: list[dict[str, str]]) -> None:
         for row_match, attrs_dict in reversed(
             [*zip(FIND_ROWS(self._table_shadow), attrs)]
         ):
@@ -587,11 +602,13 @@ def _row_separator_increase(shadow: bytearray, pos: int) -> int:
     Also skips any semi-caption lines before and after the separator.
     """
     # General format of row separators: r'\|-[^\n]*\n'
+    # pyrefly: ignore[missing-attribute]
     ncl = FIRST_NON_CAPTION_LINE(shadow, pos).start()
     lsp = _lstrip_increase(shadow, ncl)
     while shadow[lsp : lsp + 2] == b'|-':  # type: ignore
         # We are on a row separator line.
         pos = FIRST_LINEBREAK(shadow, lsp + 2).start()
+        # pyrefly: ignore[missing-attribute]
         pos = FIRST_NON_CAPTION_LINE(shadow, pos).start()
         lsp = _lstrip_increase(shadow, pos)
     return pos

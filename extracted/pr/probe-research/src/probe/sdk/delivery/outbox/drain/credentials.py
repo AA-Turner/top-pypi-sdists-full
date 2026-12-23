@@ -327,7 +327,7 @@ def _find_settings_for_op(
         # D26: the stored login goes only to the server its own record names, never to one the
         # environment names (`PROBE_BASE_URL`), and never after the config changed between reads.
         # The write waits (an environment key of its own for that server sends it instead).
-        raise CredentialNotHere(
+        raise CredentialUnconfirmed(
             f"the login stored for context {name or '<default>'} is {record_base}'s, never sent to "
             f"{stored.base_url.rstrip('/')}; it waits"
         )
@@ -353,12 +353,13 @@ def _find_settings_for_op(
     except (errors.AuthError, HomeNotAnswering):
         raise  # refused too: set aside with the rest of its writes; or the home cannot say: it waits
     except Exception as exc:  # noqa: BLE001 -- cannot confirm: wait, never guess
-        raise CredentialNotHere(
+        raise CredentialUnconfirmed(
             f"could not confirm the account of context {name or '<default>'}'s login "
             f"({type(exc).__name__}); the write waits"
         ) from exc
     if now_as != queued_as:
-        raise CredentialNotHere(
+        # An answer naming no account says nothing about whose login it is.
+        raise (CredentialNotHere if now_as else CredentialUnconfirmed)(
             f"queued under another account than the one logged in to context "
             f"{name or '<default>'} now; it waits for that account's login",
             permanent=True,
@@ -400,4 +401,4 @@ from probe.sdk.delivery.journal.journal import Journal  # noqa: E402 -- pieces n
 from probe.sdk import routes  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.accounts import recorded_account  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.adoption import adopted_account  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.drain.report import CredentialNotHere  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.report import CredentialNotHere, CredentialUnconfirmed  # noqa: E402 -- pieces need each other; the front door loads this one first

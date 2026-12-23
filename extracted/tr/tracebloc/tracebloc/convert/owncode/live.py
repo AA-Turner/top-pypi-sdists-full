@@ -36,7 +36,7 @@ from tracebloc.convert.owncode import arguments as args
 from tracebloc.convert.owncode import remote
 from tracebloc.convert.owncode.assemble import FAMILY
 from tracebloc.convert.owncode.model_class import ClassIndex
-from tracebloc.convert.owncode.repo import class_state
+from tracebloc.convert.owncode.repo import class_methods, class_state
 from tracebloc.convert.owncode.source_tree import SourceTree
 from tracebloc.convert.training_versions import refuse_code_failure
 from tracebloc.utils.constants import Framework
@@ -314,7 +314,7 @@ def recognise(source: ConversionInput) -> Recognition | None:
     if key not in index.classes:
         raise _refuse(f"has a class, {cls.__name__}, that its source does not define")
     index.models.add(key)
-    params = args.parameters(index.method(key, "__init__"))
+    params = args.parameters(class_methods(index, key).get("__init__"))
     sources = args.Sources(tree, {}, detail)
     state = class_state(
         tree,

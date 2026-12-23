@@ -6,6 +6,7 @@ from .plans import (
     PLAN_SOURCE_CONFLICT,
     PLAN_STAGES_FEATURE,
     LinkRole,
+    PlanListUnavailable,
     PlansMixin,
     get_error_code,
 )
@@ -16,6 +17,7 @@ __all__ = [
     "PLAN_SOURCE_CONFLICT",
     "PLAN_STAGES_FEATURE",
     "LinkRole",
+    "PlanListUnavailable",
     "PlansMixin",
     "StageStatus",
     "get_error_code",

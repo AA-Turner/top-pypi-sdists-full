@@ -151,7 +151,8 @@ class _RetiringMCP(BaseServer):
                 refs = arguments.get("refs")
                 if not isinstance(refs, list) or not 1 <= len(refs) <= 20:
                     raise InvalidBudget(
-                        "refs must be a LIST of 1-20 addresses ('ref' is browse's parameter; entity takes refs)"
+                        'refs must be a LIST of 1-20 addresses such as ["run:<slug>", "paper:<uuid>"] '
+                        "('ref' is browse's parameter; entity takes refs)"
                     )
                 if any(not isinstance(ref, str) or not 1 <= len(ref) <= 256 for ref in refs):
                     raise InvalidBudget("Each reference must be a string of 1 to 256 characters")

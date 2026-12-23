@@ -7,16 +7,20 @@ this backend knows.
 
 from __future__ import annotations
 
+import re
+
 import numba as nb
 import numpy as np
 import pytest
 
+from numpy_groupies import OutOfRangeError
 from numpy_groupies.npg_numba import labeling, mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.labeling import factorize, to_labels
 from numpy_groupies.tests.labeling.helpers import (
     COLUMN_SCALES,
     COLUMN_SHAPES,
+    EVERY_VALUE_ONCE,
     NO_NUMBA_TYPE,
     SMALL_COLUMN_NAMES,
     assert_same_labelling,
@@ -24,6 +28,7 @@ from numpy_groupies.tests.labeling.helpers import (
     key_columns,
     shaped_key_columns,
 )
+from numpy_groupies.validation import LABELS_DO_NOT_FIT_PREFIX, LABELS_DTYPE_NOT_INTEGER, TO_LABELS_REFUSED
 
 
 @njit_stable
@@ -102,9 +107,10 @@ def test_jitted_labels_of_dtype(small_columns, column, sort):
 
 def test_jitted_refuses_dtype_of_labels():
     assert _labels_int8_jitted(np.zeros(128)).dtype == np.int8
-    with pytest.raises(OverflowError, match="do not fit into int8"):
+    with pytest.raises(OutOfRangeError, match=re.escape(LABELS_DO_NOT_FIT_PREFIX + "int8.")):
         _labels_int8_jitted(np.zeros(129))
-    with pytest.raises(nb.errors.TypingError, match="integer dtype"):
+    refusal = TO_LABELS_REFUSED.format(error=LABELS_DTYPE_NOT_INTEGER.format(dtype=np.dtype(np.float64)))
+    with pytest.raises(nb.errors.TypingError, match=re.escape(refusal)):
         _labels_float_jitted(np.zeros(2))
 
 
@@ -144,7 +150,7 @@ def test_pattern_table_growth(rng):
 @pytest.mark.parametrize("threads", [1, 2, 3, 6], indirect=True)
 @pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
 @pytest.mark.parametrize("scale", COLUMN_SCALES)
-@pytest.mark.parametrize("shape", [shape for shape in COLUMN_SHAPES if shape != "every value once"])
+@pytest.mark.parametrize("shape", [shape for shape in COLUMN_SHAPES if shape != EVERY_VALUE_ONCE])
 def test_labels_independent_of_threads(rng, threads, shape, scale, sort):
     """The labels are the ones of the sequential pass, whatever the number of the threads.
 

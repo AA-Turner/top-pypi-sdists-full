@@ -108,6 +108,7 @@ GENERATE_INPUT = obj({
     "references": many(text(), "Example ids of the chosen image type to send as style references. Nothing else is accepted."),
     "speed": choice("auto", "standard", "batch", description="Which lane: auto picks by who is asking (a person standard, an agent batch at half price)."),
 }, ("use", "brief"), "target may be left out: with no Story or Reference the round is private, there is nothing to apply, and it is for ad assets and section art.")
+GENERATE_ONLY_INPUT = {**GENERATE_INPUT, "properties": {**GENERATE_INPUT["properties"], "requestId": text("Your own id for this request. Asking again with the same id gives the first round back and makes and charges nothing more; use a new id to make new pictures.")}}
 ROUND_RESULT = record({
     "roundId": text(), "imageType": text(), "imageTypeChosenBy": TYPE_CHOSEN_BY, "candidates": many(CANDIDATE_SUMMARY), "estimate": COST_ESTIMATE,
 }, ("roundId", "candidates"), "Returned at once; the pictures arrive later (image_round_get).")
@@ -382,15 +383,16 @@ OPERATIONS: tuple[Operation, ...] = (
      command_line=NOT_ON_THE_COMMAND_LINE,),
     Operation(
         "image_generate", ("generate",), "Make pictures from a brief in the publication's style. The pictures arrive later.", "spend",
-        GENERATE_INPUT, ROUND_RESULT,
+        GENERATE_ONLY_INPUT, ROUND_RESULT,
         ("capability_unsupported", "constraint_conflict", "generation_not_configured", "image_type_required", "image_type_unknown", "not_found", "provider_busy",
          "set_needs_person", "source_not_allowed", "spend_ceiling_exceeded"),
         (Example({"target": _STORY, "use": "cover", "imageType": "cover-illustration", "brief": "A locked filing cabinet with one drawer ajar"},
                  {"roundId": "round-1", "imageType": "cover-illustration", "imageTypeChosenBy": "request",
-                  "candidates": [{"id": "candidate-1", "position": 0, "status": "queued", "imageType": "cover-illustration", "origin": "generated", "lane": "batch"}],
+                  "candidates": [{"id": "candidate-1", "position": 0, "status": "running", "imageType": "cover-illustration", "origin": "generated", "lane": "standard"}],
                   "estimate": _ESTIMATE}),),
-        flags=(("imageTypes", "image-types"), ("sectionId", "section")),
-        notes="Spends only when the site's image generation is configured and approved.",
+        flags=(("imageTypes", "image-types"), ("sectionId", "section"), ("requestId", "request-id")),
+        notes="Spends only when the site's image generation is configured and approved. Every refusal (no model, spending not approved, a ceiling, the style's rules) is answered before anything is made. "
+              "Over the connector the round is recorded with its pictures running and made by the site's background runner; read it with image_round_get until done. A round that cannot be made ends failed with a reason, never running.",
         agent_rung="draft",
     ),
     Operation(
@@ -1834,10 +1836,11 @@ AGENT_OPERATIONS: tuple[Operation, ...] = (
 _ISSUE_ENTRY = record({"story": text("The Story's lineage id."), "title": text(), "url": text("The Story's own page."), "blurb": text("The entry's words."), "owner": choice("machine", "human"),
                        "pinned": flag("True when a person wrote or pinned it: the inserter never changes it."), "block": whole("Its place in the Story body, counting from 1.")},
                       ("story", "title", "url", "blurb", "owner", "pinned", "block"))
-_ISSUE_LEFT_OUT = record({"story": text(), "title": text(), "kind": choice("excluded", "below_floor", "retired", "duplicate", "other"), "reason": text("Why, in words."),
+_ISSUE_LEFT_OUT = record({"story": text(), "title": text(), "kind": choice("excluded", "below_floor", "retired", "duplicate", "already_sent", "other"), "reason": text("Why, in words."),
                           "by": text("Who removed it, for a removal."), "at": text("When, for a removal.")}, ("story", "title", "kind", "reason"))
-_ISSUE_RESULT = record({"issue": text("The issue Story's lineage id."), "key": {"type": ["string", "null"], "description": "The issue's once-only key, roundup:<list>:<period>."}, "title": text(),
-                        "version": whole("The Story's newest version: the one a change names as replaces."), "status": choice("draft", "approved"),
+_ISSUE = "The issue: the issue Story's lineage id, or the Delivery's id when the list keeps its issue in the Delivery (announcements issues list gives it)."
+_ISSUE_RESULT = record({"issue": text(_ISSUE), "key": {"type": ["string", "null"], "description": "The issue's once-only key, roundup:<list>:<period>."}, "title": text(),
+                        "version": whole("The Story's newest version: the one a change names as replaces."), "status": choice("draft", "approved", "sent"),
                         "approvedBy": {"type": ["string", "null"]}, "sendsAt": {"type": ["string", "null"], "description": "When the issue goes (UTC)."},
                         "inserter": choice("running", "paused"), "entries": many(_ISSUE_ENTRY), "leftOut": many(_ISSUE_LEFT_OUT, "Each Story not in the issue, with the reason."),
                         "note": {"type": ["string", "null"], "description": "Why the issue last returned to draft."}},
@@ -1846,13 +1849,13 @@ _ISSUE_EXAMPLE = {"issue": "content-item-roundup-weekly-2026-w48", "key": "round
                   "sendsAt": "2026-11-23T09:00:00Z", "inserter": "running",
                   "entries": [{"story": "tide-tables", "title": "Tide tables", "url": "https://machines.example/tide-tables", "blurb": "[Tide tables](https://machines.example/tide-tables) The tables are out.",
                                "owner": "machine", "pinned": False, "block": 1}],
-                  "leftOut": [{"story": "slow-water", "title": "slow-water", "kind": "excluded", "reason": "off topic this week", "by": "ellie", "at": "2026-11-18T10:00:00Z"}], "note": None}
-_ISSUE_ID = {"issue": text("The issue Story's lineage id."), "replaces": whole("The Story version you read (show gives it).")}
+                  "leftOut": [{"story": "slow-water", "title": "Slow water", "kind": "excluded", "reason": "off topic this week", "by": "ellie", "at": "2026-11-18T10:00:00Z"}], "note": None}
+_ISSUE_ID = {"issue": text(_ISSUE), "replaces": whole("The version you read (show gives it).")}
 
 ISSUE_OPERATIONS = (
     Operation(
-        "announcements_issue_show", ("issues", "show"), "Show a weekly issue that is a Story: its entries and who owns each, what was left out and why, what a person removed, and whether it is approved.", "read",
-        obj({"issue": text("The issue Story's lineage id.")}, ("issue",)), _ISSUE_RESULT, ("not_found",), (Example({"issue": "content-item-roundup-weekly-2026-w48"}, _ISSUE_EXAMPLE),),
+        "announcements_issue_show", ("issues", "show"), "Show a newsletter issue: its entries and who owns each, what was left out and why, what a person removed, and whether it is approved.", "read",
+        obj({"issue": text(_ISSUE)}, ("issue",)), _ISSUE_RESULT, ("not_found",), (Example({"issue": "content-item-roundup-weekly-2026-w48"}, _ISSUE_EXAMPLE),),
         group="announcements", positional=("issue",),
         notes="Read this to know the version to name when you change the issue: a change names the version it replaces. An issue is approved for one Story version; an edit after it returns the issue to draft.",
     ),

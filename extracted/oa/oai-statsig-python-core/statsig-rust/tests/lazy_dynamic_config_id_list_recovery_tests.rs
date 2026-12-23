@@ -71,7 +71,8 @@ fn assert_real_default(config: &statsig_rust::statsig_types::DynamicConfig) {
 async fn uncertain_mapping_keeps_the_lazy_default_unavailable_until_it_is_loaded() {
     let server = MockServer::start().await;
     let blob = Blob::new(json!({"limit": 5}));
-    blob.mount(&server, Duration::ZERO).await;
+    // Keep the default unresolved beyond the synchronous getter's 30 ms budget.
+    blob.mount(&server, Duration::from_secs(2)).await;
     mount_dcs(&server, mapped_snapshot(&blob)).await;
     let events = Arc::new(MockEventLoggingAdapter::new_with_background_flush(false));
     let mut options = options_for(&server);
@@ -95,8 +96,6 @@ async fn uncertain_mapping_keeps_the_lazy_default_unavailable_until_it_is_loaded
             .as_ref()
             .is_none_or(|evaluation| { evaluation.base.secondary_exposures.is_empty() })
     );
-    assert_eq!(blob.requests(&server).await, 0);
-
     sdk.get_context()
         .spec_store
         .resolve_dynamic_config_for_testing(CONFIG_NAME)

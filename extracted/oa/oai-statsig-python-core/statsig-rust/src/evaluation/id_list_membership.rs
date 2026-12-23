@@ -21,12 +21,10 @@ impl EvaluatorContext<'_> {
             IdListResolution::MapLookup(lists) => lists.get(name),
         };
         if let Some(list) = list {
-            self.id_list_access_recorder.record(name);
-            return Some(with_id_list_fingerprint(
-                id,
-                IdListFingerprintWidth::Bits48,
-                |key| list.ids.contains(key),
-            ));
+            if !self.is_probe {
+                self.id_list_access_recorder.record(name);
+            }
+            return Some(list.contains_value(id));
         }
         self.resolve_unloaded_id_list(name, id, unit_id_type)
     }
@@ -39,8 +37,8 @@ impl EvaluatorContext<'_> {
         unit_id_type: Option<&str>,
     ) -> Option<bool> {
         let session = self.remote_id_lists.as_mut()?;
-        let revision = match session.observed(name) {
-            Some(ObservedList::Remote(revision)) => revision,
+        let identity = match session.observed(name) {
+            Some(ObservedList::Remote(identity)) => identity,
             Some(ObservedList::Local) => return None,
             None => {
                 // Return the usual fallback, but don't persist it before we know the list mode.
@@ -48,9 +46,11 @@ impl EvaluatorContext<'_> {
                 return None;
             }
         };
-        self.id_list_access_recorder.record(name);
+        if !self.is_probe {
+            self.id_list_access_recorder.record(name);
+        }
         let answer = unit_id_type
-            .and_then(|kind| session.lookup(self.user, name, kind, id, revision.as_ref()));
+            .and_then(|kind| session.lookup(self.user, name, kind, id, Some(&identity)));
         if self.missing_id_list == MissingIdList::Legacy && answer.is_none() {
             self.missing_id_list = MissingIdList::Required;
         }

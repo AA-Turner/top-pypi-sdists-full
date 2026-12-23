@@ -1,6 +1,6 @@
 // This is the implementatation of an embedded qt.conf file.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -95,7 +95,7 @@ bool qpycore_qt_conf()
     if (QFileInfo(qt_dir_name).exists())
     {
         // Get the prefix path with non-native separators.
-        static QByteArray qt_conf = qt_dir_name.toLatin1();
+        QByteArray qt_conf = qt_dir_name.toLatin1();
 
         qt_conf.prepend("[Paths]\nPrefix = ");
         qt_conf.append("\n");

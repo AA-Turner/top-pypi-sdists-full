@@ -21,12 +21,17 @@ class ContainerUsage:
         period (datetime.date): First day of the UTC month.
         sampled_at (datetime.datetime | None):
         bytes_in (int):
+        egress_bytes (int): Bytes the app's pods transmitted this month, whoever opened the connection (the bandwidth
+            meter is the larger of this and bytes_out).
+        throttled (bool): True when a free app near its bandwidth allowance runs with its outbound speed limited.
         meters (ContainerUsageMeters):
     """
 
     period: datetime.date
     sampled_at: datetime.datetime | None
     bytes_in: int
+    egress_bytes: int
+    throttled: bool
     meters: ContainerUsageMeters
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -41,6 +46,10 @@ class ContainerUsage:
 
         bytes_in = self.bytes_in
 
+        egress_bytes = self.egress_bytes
+
+        throttled = self.throttled
+
         meters = self.meters.to_dict()
 
         field_dict: dict[str, Any] = {}
@@ -50,6 +59,8 @@ class ContainerUsage:
                 "period": period,
                 "sampled_at": sampled_at,
                 "bytes_in": bytes_in,
+                "egress_bytes": egress_bytes,
+                "throttled": throttled,
                 "meters": meters,
             }
         )
@@ -80,12 +91,18 @@ class ContainerUsage:
 
         bytes_in = d.pop("bytes_in")
 
+        egress_bytes = d.pop("egress_bytes")
+
+        throttled = d.pop("throttled")
+
         meters = ContainerUsageMeters.from_dict(d.pop("meters"))
 
         container_usage = cls(
             period=period,
             sampled_at=sampled_at,
             bytes_in=bytes_in,
+            egress_bytes=egress_bytes,
+            throttled=throttled,
             meters=meters,
         )
 

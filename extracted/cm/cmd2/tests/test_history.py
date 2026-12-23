@@ -383,6 +383,15 @@ def test_history_regex_search(hist) -> None:
     assert items[2].statement.raw == "second"
 
 
+def test_history_regex_search_single_slash_is_literal(hist) -> None:
+    from cmd2.cmd2 import HistoryItem
+    from cmd2.parsing import Statement
+
+    hist.append(HistoryItem(Statement("", raw="ls /tmp")))
+    items = hist.regex_search("/")
+    assert [item.statement.raw for item in items.values()] == ["ls /tmp"]
+
+
 def test_history_max_length_zero(hist) -> None:
     hist.truncate(0)
     assert len(hist) == 0
@@ -1118,12 +1127,17 @@ def test_history_index_zero_has_clean_error(debug_history_app, debug, selector) 
     assert debug_history_app.last_result is False
 
 
-@pytest.mark.parametrize("selector", ["1", "1:"])
-@pytest.mark.parametrize("debug", [False, True])
+# One selector is enough with debug on: that only adds the traceback, which takes longer to print than all the rest.
+@pytest.mark.parametrize(("selector", "debug"), [("1", False), ("1:", False), ("1", True)])
 def test_history_does_not_hide_unexpected_index_errors(base_app, hist, monkeypatch, selector, debug) -> None:
+    def fail(*_args: object) -> None:
+        raise IndexError("unexpected lookup failure")
+
     base_app.history = hist
     base_app.debug = debug
-    monkeypatch.setattr(type(hist), "__getitem__", mock.Mock(side_effect=IndexError("unexpected lookup failure")))
+    # Rich highlights the whole source file of each frame it shows the source of. Leave it to name cmd2's frames without it.
+    base_app.traceback_kwargs["suppress"] = [cmd2]
+    monkeypatch.setattr(type(hist), "__getitem__", fail)
 
     with pytest.raises(IndexError, match="unexpected lookup failure"):
         base_app.onecmd(f"history {selector}")
@@ -1142,6 +1156,15 @@ def test_history_literal_search_containing_colon(base_app) -> None:
     assert err == []
     assert out == ["    3  !ls -hal :"]
     assert list(base_app.last_result) == [3]
+
+
+def test_history_literal_search_for_single_slash(base_app) -> None:
+    run_cmd(base_app, "help")
+    run_cmd(base_app, "set prompt /")
+    out, err = run_cmd(base_app, "history /")
+    assert err == []
+    assert out == ["    2  set prompt /"]
+    assert list(base_app.last_result) == [2]
 
 
 @pytest.mark.parametrize("separator", [":", ".."])
@@ -1729,19 +1752,29 @@ def test_history_file_bad_compression(capsys, tmp_path) -> None:
     assert "Error decompressing persistent history data" in err
 
 
-def test_history_file_bad_json(capsys, tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("data", "error"),
+    [
+        (b"THIS IS NOT JSON", "Error processing persistent history data"),
+        (b"[]", "Error processing persistent history data"),
+        (b"null", "Error processing persistent history data"),
+        (b"42", "Error processing persistent history data"),
+        (b"\xff", "Error decompressing persistent history data"),
+    ],
+)
+def test_history_file_bad_json(capsys, tmp_path, data, error) -> None:
     import lzma
 
-    data = b"THIS IS NOT JSON"
     compressed_data = lzma.compress(data)
 
     history_file = tmp_path / "doesntmatter"
     history_file.write_bytes(compressed_data)
 
-    cmd2.Cmd(persistent_history_file=str(history_file))
+    app = cmd2.Cmd(persistent_history_file=str(history_file))
     out, err = capsys.readouterr()
     assert not out
-    assert "Error processing persistent history data" in err
+    assert error in err
+    assert len(app.history) == 0
 
 
 def test_history_populates_pt(hist_file) -> None:

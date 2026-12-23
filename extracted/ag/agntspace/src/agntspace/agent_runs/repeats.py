@@ -79,7 +79,7 @@ _TEST_ID = re.compile(r"\btest_[A-Za-z0-9_]{4,}\b|[\w./-]+\.(?:test|spec)\.[cm]?
 LESSONS_LEARNED = "docs/LESSONS_LEARNED.md"
 # arch:deterministic — stable numbered headings and date-prefixed session IDs.
 _DOC_HEADING = re.compile(r"^##[ \t]{1,8}([^\r\n]*)", re.MULTILINE)
-_DOC_ID = re.compile(r"L\d{2,6}[ \t]{1,8}[—–-][ \t]{1,8}\S")
+_DOC_ID = re.compile(r"L\d{2,6}[a-z]?[ \t]{1,8}[—–-][ \t]{1,8}\S")
 _DOC_SESSION = re.compile(r"(\d{4}-\d\d-\d\d)-[a-z0-9-]+$")
 _LESSON_SECTION = re.compile(r"^##[ \t]{1,8}(?:(?P<number>L\d{3,6})[ \t]{1,8}[—–-][ \t]{1,8})?(\d{4}-\d{2}-\d{2})\b[ \t]*(?:[—–-][ \t]*)?([^\r\n]*)", re.MULTILINE)
 _FILE_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")

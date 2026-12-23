@@ -13,6 +13,7 @@ const MANIFEST_URL: &str = "https://manifest.test/lists";
 struct Provider {
     manifest: Mutex<Value>,
     bodies: Mutex<HashMap<String, String>>,
+    file_statuses: Mutex<HashMap<String, u16>>,
     requests: Mutex<Vec<RequestArgs>>,
     file_gate: Mutex<Option<Arc<Semaphore>>>,
     manifest_gate: Mutex<Option<Arc<Semaphore>>>,
@@ -20,6 +21,10 @@ struct Provider {
 
 #[async_trait]
 impl NetworkProvider for Provider {
+    fn does_not_follow_redirects(&self) -> bool {
+        true
+    }
+
     async fn send(&self, _: &HttpMethod, args: &RequestArgs) -> Response {
         self.requests.lock().push(args.clone());
         if args.url == MANIFEST_URL {
@@ -39,17 +44,22 @@ impl NetworkProvider for Provider {
         if let Some(gate) = gate {
             gate.acquire().await.unwrap().forget();
         }
-        let body = self
-            .bodies
-            .lock()
-            .get(&args.url)
-            .cloned()
-            .expect("unexpected ID-list URL");
+        let body = self.bodies.lock().get(&args.url).cloned();
         Response {
-            status_code: Some(200),
-            data: Some(ResponseData::from_bytes(body.into_bytes())),
+            status_code: Some(
+                self.file_statuses
+                    .lock()
+                    .get(&args.url)
+                    .copied()
+                    .unwrap_or(if body.is_some() { 200 } else { 404 }),
+            ),
+            data: body.map(|body| ResponseData::from_bytes(body.into_bytes())),
             error: None,
         }
+    }
+
+    async fn send_without_redirects(&self, method: &HttpMethod, args: &RequestArgs) -> Response {
+        self.send(method, args).await
     }
 }
 
@@ -134,6 +144,7 @@ fn setup_with_options(
             (file_url("selected"), "+a\n".into()),
             (file_url("lazy"), "+a\n".into()),
         ])),
+        file_statuses: Mutex::new(HashMap::new()),
         requests: Mutex::new(Vec::new()),
         file_gate: Mutex::new(None),
         manifest_gate: Mutex::new(None),
@@ -178,6 +189,261 @@ async fn lazy_initialization_downloads_no_list_bodies() {
     assert_eq!(provider.file_attempts("selected"), 0);
     assert_eq!(provider.file_attempts("lazy"), 0);
     assert!(store.load_data().id_lists.is_empty());
+}
+
+#[tokio::test]
+async fn selected_lists_load_during_lazy_init_and_remain_refreshed() {
+    for ef in [false, true] {
+        let (provider, adapter, store) = setup_with_options(StatsigOptions {
+            lazy_load_id_lists: Some(true),
+            id_lists_to_load_on_init: Some(vec![
+                "selected".into(),
+                "selected".into(),
+                "absent".into(),
+                "Lazy".into(),
+            ]),
+            enable_id_list_elias_fano: Some(ef),
+            ..Default::default()
+        });
+        adapter.sync_id_lists().await.unwrap();
+        assert_eq!(provider.file_attempts("selected"), 1);
+        assert_eq!(provider.file_attempts("default"), 0);
+        assert_eq!(provider.file_attempts("lazy"), 0);
+        assert_eq!(store.load_data().id_lists.len(), 1);
+        assert!(store.load_data().id_lists["selected"].ids.contains("a"));
+        // First use is already ready and does not redownload the selected body.
+        adapter.process_id_list("selected").await.unwrap();
+        assert_eq!(provider.file_attempts("selected"), 1);
+
+        provider.manifest.lock()["selected"] = manifest_entry("selected", 6);
+        provider
+            .bodies
+            .lock()
+            .insert(file_url("selected"), "+a\n+b\n".into());
+        adapter.refresh(RefreshTrigger::Background).await.unwrap();
+        assert_eq!(provider.file_attempts("selected"), 2);
+        assert!(store.load_data().id_lists["selected"].ids.contains("b"));
+        assert_eq!(provider.file_attempts("lazy"), 0);
+        adapter.process_id_list("lazy").await.unwrap();
+        assert_eq!(provider.file_attempts("lazy"), 1);
+    }
+}
+
+#[tokio::test]
+async fn selected_list_initialization_waits_for_body_publication() {
+    let (provider, adapter, store) = setup_with_options(StatsigOptions {
+        lazy_load_id_lists: Some(true),
+        id_lists_to_load_on_init: Some(vec!["selected".into()]),
+        ..Default::default()
+    });
+    let gate = Arc::new(Semaphore::new(0));
+    *provider.file_gate.lock() = Some(gate.clone());
+    let task = tokio::spawn(async move { adapter.sync_id_lists().await });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while provider.file_attempts("selected") == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!task.is_finished());
+    assert!(store.load_data().id_lists.is_empty());
+    gate.add_permits(1);
+    task.await.unwrap().unwrap();
+    assert!(store.load_data().id_lists["selected"].ids.contains("a"));
+    assert_eq!(provider.file_attempts("lazy"), 0);
+}
+
+#[tokio::test]
+async fn selected_list_missing_at_init_loads_when_manifest_catches_up() {
+    let (provider, adapter, store) = setup_with_options(StatsigOptions {
+        lazy_load_id_lists: Some(true),
+        id_lists_to_load_on_init: Some(vec!["selected".into()]),
+        ..Default::default()
+    });
+    provider
+        .manifest
+        .lock()
+        .as_object_mut()
+        .unwrap()
+        .remove("selected");
+    adapter.sync_id_lists().await.unwrap();
+    assert!(store.load_data().id_lists.is_empty());
+    provider.manifest.lock()["selected"] = manifest_entry("selected", 3);
+    adapter.refresh(RefreshTrigger::Background).await.unwrap();
+    assert!(store.load_data().id_lists["selected"].ids.contains("a"));
+    assert_eq!(provider.file_attempts("selected"), 1);
+    assert_eq!(provider.file_attempts("lazy"), 0);
+}
+
+#[tokio::test]
+async fn failed_selected_preload_does_not_block_background_refresh() {
+    for ef in [false, true] {
+        let (provider, adapter, store) = setup_with_options(StatsigOptions {
+            lazy_load_id_lists: Some(true),
+            id_lists_to_load_on_init: Some(vec!["selected".into(), "late-selected".into()]),
+            enable_id_list_elias_fano: Some(ef),
+            ..Default::default()
+        });
+        provider.bodies.lock().remove(&file_url("selected"));
+        assert!(adapter.sync_id_lists().await.is_err());
+        adapter.process_id_list("default").await.unwrap();
+        adapter.process_id_list("lazy").await.unwrap();
+
+        // A persistent preload 404 must not block ordinary updates, removals, or
+        // new manifest names (including another selection published after init).
+        provider
+            .manifest
+            .lock()
+            .as_object_mut()
+            .unwrap()
+            .remove("lazy");
+        for name in ["new", "late-selected"] {
+            provider.manifest.lock()[name] = manifest_entry(name, 3);
+            provider.bodies.lock().insert(file_url(name), "+a\n".into());
+        }
+        for (poll, member) in [(1, "b"), (2, "c")] {
+            let failed_attempts = provider.file_attempts("selected");
+            let body = format!("+{member}\n");
+            let mut entry = manifest_entry("default", body.len() as u64);
+            entry["fileID"] = json!(format!("generation-{}", poll + 1));
+            entry["creationTime"] = json!(poll + 1);
+            provider.manifest.lock()["default"] = entry;
+            provider.bodies.lock().insert(file_url("default"), body);
+
+            assert!(adapter.refresh(RefreshTrigger::Background).await.is_err());
+            let data = store.load_data();
+            assert!(
+                data.id_lists["default"].ids.contains(member),
+                "ef={ef}, poll={poll}"
+            );
+            assert!(!data.id_lists["default"].ids.contains("a"));
+            assert!(!data.id_lists.contains_key("lazy"));
+            assert!(data.id_lists["late-selected"].ids.contains("a"));
+            assert!(!data.id_lists.contains_key("selected"));
+            assert_eq!(provider.file_attempts("new"), 0);
+            assert!(provider.file_attempts("selected") > failed_attempts);
+        }
+        adapter.process_id_list("new").await.unwrap();
+        assert!(store.load_data().id_lists["new"].ids.contains("a"));
+        assert_eq!(provider.file_attempts("late-selected"), 1);
+
+        // Recovery still happens on the next poll without an evaluation.
+        provider
+            .bodies
+            .lock()
+            .insert(file_url("selected"), "+a\n".into());
+        adapter.refresh(RefreshTrigger::Background).await.unwrap();
+        assert!(store.load_data().id_lists["selected"].ids.contains("a"));
+        assert!(store.load_data().id_lists["new"].ids.contains("a"));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn selected_preload_fallback_is_not_reset_by_healthy_refreshes() {
+    assert_selected_preload_fallback_cadence(1, true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn selected_preload_fallback_counts_polls_not_failing_selections() {
+    assert_selected_preload_fallback_cadence(5, false).await;
+}
+
+async fn assert_selected_preload_fallback_cadence(selected_count: usize, healthy_refresh: bool) {
+    let names: Vec<_> = (0..selected_count)
+        .map(|n| format!("preload-{n}"))
+        .collect();
+    let (provider, adapter, store) = setup_with_options(StatsigOptions {
+        lazy_load_id_lists: Some(true),
+        id_lists_to_load_on_init: Some(names.clone()),
+        download_id_list_file_api: Some("https://files.test".into()),
+        fallback_to_statsig_api: Some(true),
+        enable_id_list_elias_fano: Some(false),
+        ..Default::default()
+    });
+    // Selections enter the manifest after init so only background failures count.
+    *provider.manifest.lock() = if healthy_refresh {
+        json!({"default": manifest_entry("default", 3)})
+    } else {
+        json!({})
+    };
+    adapter.sync_id_lists().await.unwrap();
+    if healthy_refresh {
+        adapter.process_id_list("default").await.unwrap();
+    }
+    for name in &names {
+        let cdn_url = format!("https://statsigcdn.openai.com/{name}");
+        let mut entry = manifest_entry(name, 3);
+        entry["url"] = json!(cdn_url);
+        provider.manifest.lock()[name] = entry;
+        provider.file_statuses.lock().insert(file_url(name), 503);
+        provider.bodies.lock().insert(cdn_url, "+a\n".into());
+    }
+
+    for poll in 1..=5 {
+        provider.requests.lock().clear();
+        if healthy_refresh {
+            let mut entry = manifest_entry("default", 3);
+            entry["fileID"] = json!(format!("generation-{}", poll + 1));
+            entry["creationTime"] = json!(poll + 1);
+            provider.manifest.lock()["default"] = entry;
+            provider
+                .bodies
+                .lock()
+                .insert(file_url("default"), "+b\n".into());
+        }
+
+        assert_eq!(
+            adapter.refresh(RefreshTrigger::Background).await.is_ok(),
+            poll == 5,
+            "poll={poll}, selections={selected_count}"
+        );
+        let data = store.load_data();
+        for name in &names {
+            assert_eq!(provider.file_attempts(name), 2, "primary retry budget");
+            let cdn_url = format!("https://statsigcdn.openai.com/{name}");
+            assert_eq!(
+                provider
+                    .requests
+                    .lock()
+                    .iter()
+                    .filter(|r| r.url == cdn_url)
+                    .count(),
+                usize::from(poll == 5),
+                "fallback for {name}, poll={poll}"
+            );
+            assert_eq!(data.id_lists.contains_key(name), poll == 5);
+        }
+        if healthy_refresh {
+            assert_eq!(provider.file_attempts("default"), 1);
+            assert!(data.id_lists["default"].ids.contains("b"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn empty_selection_and_eager_mode_preserve_existing_behavior() {
+    for lazy in [None, Some(false), Some(true)] {
+        for names in [None, Some(vec![]), Some(vec!["selected".into()])] {
+            let selected = names.as_ref().is_some_and(|names| !names.is_empty());
+            let (provider, adapter, store) = setup_with_options(StatsigOptions {
+                lazy_load_id_lists: lazy,
+                id_lists_to_load_on_init: names,
+                ..Default::default()
+            });
+            adapter.sync_id_lists().await.unwrap();
+            let eager = lazy != Some(true);
+            assert_eq!(
+                provider.file_attempts("selected"),
+                usize::from(eager || selected)
+            );
+            assert_eq!(provider.file_attempts("lazy"), usize::from(eager));
+            assert_eq!(
+                store.load_data().id_lists.len(),
+                if eager { 3 } else { usize::from(selected) }
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -385,6 +651,66 @@ async fn polling_a_warm_list_preserves_a_new_cold_lists_partial_cursor() {
         .collect();
     assert_eq!(ranges, ["bytes=0-", "bytes=3-"]);
     assert!(store.load_data().id_lists["lazy"].ids.contains("c"));
+}
+
+#[tokio::test]
+async fn lazy_load_racing_a_mode_change_rechecks_the_selected_file() {
+    for poll_commits_first in [true, false] {
+        let (provider, adapter, store) = setup_with_options(StatsigOptions {
+            lazy_load_id_lists: Some(true),
+            experimental_flags: Some(["variable_width_id_lists".to_owned()].into()),
+            ..StatsigOptions::default()
+        });
+        // Without RPC, both Remote rows can load their legacy files.
+        for name in ["selected", "lazy"] {
+            provider.manifest.lock()[name]["lookupMode"] = json!("remote");
+        }
+        adapter.sync_id_lists().await.unwrap();
+        adapter.process_id_list("selected").await.unwrap();
+
+        // Keep the cold row's source revision identical across the switch.
+        provider.manifest.lock()["lazy"]["lookupMode"] = json!("local");
+        provider.manifest.lock()["lazy"]["encodedFile"] = Value::Null;
+        provider.manifest.lock()["selected"]["size"] = json!(6);
+        provider
+            .bodies
+            .lock()
+            .insert(file_url("selected"), "+a\n+b\n".into());
+
+        let gate = Arc::new(Semaphore::new(0));
+        *provider.file_gate.lock() = Some(gate.clone());
+        let poll = adapter.sync_id_lists().boxed_local();
+        let load = adapter.process_id_list("lazy").boxed_local();
+        let (first, mut paused) = if poll_commits_first {
+            (poll, load)
+        } else {
+            (load, poll)
+        };
+        assert!(futures::poll!(&mut paused).is_pending());
+        assert_eq!(
+            provider.requests.lock().last().unwrap().url,
+            file_url(if poll_commits_first {
+                "lazy"
+            } else {
+                "selected"
+            })
+        );
+        *provider.file_gate.lock() = None;
+        first.await.unwrap();
+        gate.add_permits(1);
+        assert!(matches!(
+            paused.await,
+            Err(StatsigErr::InvalidOperation(message)) if message == "no selected ID-list file"
+        ));
+
+        let published = store.load_data();
+        assert_eq!(published.id_lists.contains_key("lazy"), !poll_commits_first);
+        assert_eq!(
+            published.id_lists["selected"].ids.contains("b"),
+            poll_commits_first
+        );
+        assert_eq!(provider.file_attempts("lazy"), 1);
+    }
 }
 
 #[tokio::test]

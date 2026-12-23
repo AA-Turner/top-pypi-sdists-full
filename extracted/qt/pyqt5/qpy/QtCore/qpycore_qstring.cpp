@@ -1,6 +1,6 @@
 // This is the support for QString.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -31,7 +31,6 @@
 
 // Work out if we should enable PEP 393 support.  This is complicated by the
 // broken LLVM that XCode v4 installs.
-#if PY_VERSION_HEX >= 0x03030000
 #if defined(Q_OS_MAC)
 #if !defined(__llvm__) || defined(__clang__)
 // Python v3.3 or later on a Mac using either g++ or Clang, but not LLVM.
@@ -40,7 +39,6 @@
 #else
 // Python v3.3 or later on a non-Mac.
 #define PYQT_PEP_393
-#endif
 #endif
 
 
@@ -161,18 +159,6 @@ PyObject *qpycore_PyObject_FromQString(const QString &qstr)
 // Convert a Python string object to a QString.
 QString qpycore_PyObject_AsQString(PyObject *obj)
 {
-#if PY_MAJOR_VERSION < 3
-    if (PyString_Check(obj))
-    {
-        const char *obj_s = PyString_AsString(obj);
-
-        if (!obj_s)
-            return QString();
-
-        return QString::fromUtf8(obj_s);
-    }
-#endif
-
 #if defined(PYQT_PEP_393)
     int char_size;
     Py_ssize_t len;

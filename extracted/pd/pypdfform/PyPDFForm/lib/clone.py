@@ -130,7 +130,7 @@ class SourceCopies:
             DictionaryObject: The working copy of the catalog.
         """
         return cast(
-            DictionaryObject, self.get_object(self.reader.trailer.raw_get(Root))
+            "DictionaryObject", self.get_object(self.reader.trailer.raw_get(Root))
         )
 
     def reference(self, reference: IndirectObject) -> IndirectObject:
@@ -224,9 +224,9 @@ class SourceCopies:
         """
         page = self.reader.pages[index]
         return cast(
-            PageObject,
+            "PageObject",
             self.copy(
-                page, self.reference(cast(IndirectObject, page.indirect_reference))
+                page, self.reference(cast("IndirectObject", page.indirect_reference))
             ),
         )
 
@@ -253,10 +253,25 @@ class SourceCopies:
         """
         if isinstance(value, IndirectObject):
             return self.reference(value) if value.pdf is self.reader else value
-        if not isinstance(value, (DictionaryObject, ArrayObject)):
-            return value
+        if isinstance(value, DictionaryObject):
+            dictionary = type(value).__new__(type(value))
+            self._copy_attributes(value, dictionary, reference)
+            if isinstance(dictionary, StreamObject):
+                dictionary.decoded_self = None
+            for key in value:
+                dict.__setitem__(dictionary, key, self.copy(value.raw_get(key)))
+            return dictionary
+        if isinstance(value, ArrayObject):
+            array = type(value).__new__(type(value))
+            self._copy_attributes(value, array, reference)
+            list.extend(array, (self.copy(each) for each in value))
+            return array
+        return value
 
-        result = type(value).__new__(type(value))
+    def _copy_attributes(
+        self, value: PdfObject, result: PdfObject, reference: Optional[IndirectObject]
+    ) -> None:
+        """Keep backend attributes but point the copy's reference at this map."""
         result.__dict__.update(vars(value))
         if "indirect_reference" in vars(value):
             result.indirect_reference = (
@@ -264,14 +279,6 @@ class SourceCopies:
                 if reference is not None
                 else self.copy(value.indirect_reference)
             )
-        if isinstance(value, StreamObject):
-            result.decoded_self = None
-        if isinstance(value, DictionaryObject):
-            for key in value:
-                dict.__setitem__(result, key, self.copy(value.raw_get(key)))
-        else:
-            list.extend(result, (self.copy(each) for each in value))
-        return result
 
 
 class NamedDestinations:
@@ -346,17 +353,47 @@ class NamedDestinations:
                 string and by the text of each string that pypdf decodes.
         """
         root = self._reader.root_object
-        names: Dict[str, Any] = {}
-        dests = get_dictionary(root, Dests)
-        if dests is not None:
-            for key in dests:
-                destination = self._get_destination(dests.raw_get(key))
-                if destination is not None:
-                    names.setdefault(str(key[1:]), destination)
+        names = self._read_dests(get_dictionary(root, Dests))
+        strings, texts = self._read_name_tree(get_dictionary(root, Names))
+        return names, strings, texts
 
+    @staticmethod
+    def _read_dests(dests: Optional[DictionaryObject]) -> Dict[str, Any]:
+        """
+        Reads the destinations of the catalog's `/Dests` dictionary.
+
+        Args:
+            dests (Optional[DictionaryObject]): The dictionary, or None.
+
+        Returns:
+            Dict[str, Any]: The destinations, by name without its slash.
+        """
+        names: Dict[str, Any] = {}
+        if dests is None:
+            return names
+        for key in dests:
+            destination = NamedDestinations._get_destination(dests.raw_get(key))
+            if destination is not None:
+                names.setdefault(str(key[1:]), destination)
+        return names
+
+    @staticmethod
+    def _read_name_tree(
+        tree: Optional[DictionaryObject],
+    ) -> tuple[Dict[bytes, Any], Dict[str, Any]]:
+        """
+        Reads the destinations of the catalog's name tree.
+
+        Args:
+            tree (Optional[DictionaryObject]): The catalog's `/Names`, or None.
+
+        Returns:
+            tuple[Dict[bytes, Any], Dict[str, Any]]: The destinations, by the
+                original bytes of each string and by the text of each string
+                that pypdf decodes.
+        """
         strings: Dict[bytes, Any] = {}
         texts: Dict[str, Any] = {}
-        tree = get_dictionary(root, Names)
         stack = [tree.raw_get(Dests)] if tree is not None and Dests in tree else []
         seen = set()
         while stack:
@@ -368,19 +405,34 @@ class NamedDestinations:
             node = node.get_object()
             if not isinstance(node, DictionaryObject):
                 continue
-            entries = get_array(node, Names)
-            for key, value in zip(entries[::2], entries[1::2], strict=False):
-                key = key.get_object()
-                if not isinstance(key, (TextStringObject, ByteStringObject)):
-                    continue
-                destination = self._get_destination(value)
-                if destination is None:
-                    continue
-                strings.setdefault(bytes(key.original_bytes), destination)
-                if isinstance(key, TextStringObject):
-                    texts.setdefault(str(key), destination)
+            NamedDestinations._read_names(get_array(node, Names), strings, texts)
             stack.extend(reversed(get_array(node, Kids)))
-        return names, strings, texts
+        return strings, texts
+
+    @staticmethod
+    def _read_names(
+        entries: ArrayObject, strings: Dict[bytes, Any], texts: Dict[str, Any]
+    ) -> None:
+        """
+        Reads the destinations of one node of the name tree.
+
+        Args:
+            entries (ArrayObject): The node's `/Names` array, of keys and values.
+            strings (Dict[bytes, Any]): The destinations by the original bytes
+                of each string, extended in place.
+            texts (Dict[str, Any]): The destinations by the text of each string
+                that pypdf decodes, extended in place.
+        """
+        for key, value in zip(entries[::2], entries[1::2], strict=False):
+            key = key.get_object()
+            if not isinstance(key, (TextStringObject, ByteStringObject)):
+                continue
+            destination = NamedDestinations._get_destination(value)
+            if destination is None:
+                continue
+            strings.setdefault(bytes(key.original_bytes), destination)
+            if isinstance(key, TextStringObject):
+                texts.setdefault(str(key), destination)
 
     @staticmethod
     def _get_destination(value: Any) -> Any:
@@ -489,49 +541,85 @@ class ClonePlan:
         forbidden = set()
         root = reader.trailer.raw_get(Root)
         self._references[root.idnum] = cast(
-            IndirectObject, writer.root_object.indirect_reference
+            "IndirectObject", writer.root_object.indirect_reference
         )
         acroform = root.get_object().get(AcroForm)
         if isinstance(acroform, IndirectObject):
             forbidden.add(acroform.idnum)
 
-        self._excluded_pages = {
-            cast(IndirectObject, page.indirect_reference).idnum for page in reader.pages
-        } - self._pages
+        self._excluded_pages: set[int] = set()
+        for page in reader.pages:
+            page_id = cast("IndirectObject", page.indirect_reference).idnum
+            if page_id not in self._pages:
+                self._excluded_pages.add(page_id)
+            forbidden.update(self._get_ancestors(page))
         forbidden |= self._excluded_pages
 
         self.annotations: List[List[tuple[int, Any]]] = []
+        self._dropped = self._select_annotations(select)
+        self._kept_fields = self._selected_ancestors()
+        self._excluded_fields: Dict[int, bool] = {}
+        self._field_names: Optional[Dict[str, IndirectObject]] = None
+        self._forbidden = (forbidden | self._dropped) - set(self._references)
+
+    def _select_annotations(
+        self, select: Optional[Callable[[DictionaryObject], bool]]
+    ) -> set[int]:
+        """Collect annotations by page and return the IDs of dropped annotations."""
         kept = set()
         dropped = set()
         owned = set()
-        for page in reader.pages:
-            reference = cast(IndirectObject, page.indirect_reference)
-            forbidden |= self._get_ancestors(page)
+        for page in self._source.reader.pages:
+            reference = cast("IndirectObject", page.indirect_reference)
             selected = []
             annots = page.get(Annots, ArrayObject()).get_object()
+            if reference.idnum not in self._pages:
+                dropped.update(
+                    annot.idnum for annot in annots if isinstance(annot, IndirectObject)
+                )
+                self.annotations.append(selected)
+                continue
             for index, annot in enumerate(annots):
-                if reference.idnum not in self._pages:
-                    if isinstance(annot, IndirectObject):
-                        dropped.add(annot.idnum)
-                    continue
-                annot = source.copy(annot)
-                obj = annot.get_object()
-                keep = self._is_selected(obj, select)
-                if isinstance(annot, IndirectObject):
-                    (kept if keep else dropped).add(annot.idnum)
+                annot, obj, keep = self._copy_annotation(annot, select, kept, dropped)
                 if not keep:
                     continue
                 selected.append((index, annot))
                 if P in obj and id(obj) not in owned:
-                    obj[NameObject(P)] = source.reference(reference)
+                    obj[NameObject(P)] = self._source.reference(reference)
                 owned.add(id(obj))
             self.annotations.append(selected)
 
-        self._kept_fields = self._selected_ancestors()
-        self._dropped = dropped - kept
-        self._excluded_fields: Dict[int, bool] = {}
-        self._field_names: Optional[Dict[str, IndirectObject]] = None
-        self._forbidden = (forbidden | self._dropped) - set(self._references)
+        return dropped - kept
+
+    def _copy_annotation(
+        self,
+        annot: Any,
+        select: Optional[Callable[[DictionaryObject], bool]],
+        kept: set[int],
+        dropped: set[int],
+    ) -> tuple[Any, Any, bool]:
+        """
+        Copies an annotation of a selected page and records whether it is kept.
+
+        Args:
+            annot (Any): The entry of the page's `/Annots` array.
+            select (Optional[Callable[[DictionaryObject], bool]]): Decides which
+                annotations are cloned, or None for all.
+            kept (set[int]): The object numbers of kept annotations, extended
+                in place.
+            dropped (set[int]): The object numbers of dropped annotations,
+                extended in place.
+
+        Returns:
+            tuple[Any, Any, bool]: The working copy of the entry, its resolved
+                object, and whether the annotation is kept.
+        """
+        annot = self._source.copy(annot)
+        obj = annot.get_object()
+        keep = self._is_selected(obj, select)
+        if isinstance(annot, IndirectObject):
+            (kept if keep else dropped).add(annot.idnum)
+        return annot, obj, keep
 
     def _source_graph(
         self, selection: dict[int, list[int]] | None = None
@@ -745,7 +833,10 @@ class ClonePlan:
             location = f"Cannot merge input {self._input_number}"
             if page_number is not None:
                 location += f", page {page_number}"
-            msg = f"{location}: {path} refers to content outside the copy, such as the source page tree or AcroForm."
+            msg = (
+                f"{location}: {path} refers to content outside the copy, "
+                "such as the source page tree or AcroForm."
+            )
         else:
             msg = (
                 f"Cannot copy page {page_number}: {path} refers to content that is "
@@ -770,26 +861,37 @@ class ClonePlan:
         """
         if self._field_names is None:
             self._field_names = {}
-            graph = self._full_graph
-            stack = [(node, "") for node in graph.roots]
-            seen = {node for node, _ in stack}
-            while stack:
-                node, prefix = stack.pop()
-                reference = getattr(node.obj, "indirect_reference", None)
-                if reference is None:
-                    continue
-                part = get_entry(node.obj, T)
-                if part is not None:
-                    prefix = f"{prefix}.{part}" if prefix else str(part)
-                    self._field_names.setdefault(
-                        prefix, self._source.reference(reference)
-                    )
-                for key in node.children:
-                    child = graph.nodes[key]
-                    if child not in seen:
-                        seen.add(child)
-                        stack.append((child, prefix))
+            self._index_field_names(self._field_names)
         return self._field_names.get(name)
+
+    def _index_field_names(self, field_names: Dict[str, IndirectObject]) -> None:
+        """
+        Indexes the source fields by their fully qualified names.
+
+        The first field with a name keeps it. A field stored inline has no
+        reference, so it is left out and its kids aren't followed.
+
+        Args:
+            field_names (Dict[str, IndirectObject]): The index, filled in place
+                with references to the working copies of the fields.
+        """
+        graph = self._full_graph
+        stack = [(node, "") for node in graph.roots]
+        seen = {node for node, _ in stack}
+        while stack:
+            node, prefix = stack.pop()
+            reference = getattr(node.obj, "indirect_reference", None)
+            if reference is None:
+                continue
+            part = get_entry(node.obj, T)
+            if part is not None:
+                prefix = f"{prefix}.{part}" if prefix else str(part)
+                field_names.setdefault(prefix, self._source.reference(reference))
+            for key in node.children:
+                child = graph.nodes[key]
+                if child not in seen:
+                    seen.add(child)
+                    stack.append((child, prefix))
 
     def _check_named_targets(
         self, action: DictionaryObject, path: str, page_number: int | None
@@ -811,7 +913,8 @@ class ClonePlan:
         Raises:
             ValueError: If the action names a field that is not cloned.
         """
-        key = NAMED_TARGETS.get(get_name(action, S))
+        kind = get_name(action, S)
+        key = NAMED_TARGETS.get(kind) if kind is not None else None
         if key is None or key not in action:
             return
 
@@ -898,8 +1001,8 @@ class ClonePlan:
 
         The field gets a new `/Kids` array, so the original array stays intact
         for anything else that refers to it, such as an action's `/Fields`,
-        and is still checked there. For a button field whose kids are widgets and whose `/Opt`, inherited
-        or not, has one entry per kid, the field gets its own `/Opt` with the
+        and is still checked there. For a button field whose kids are widgets and whose
+        `/Opt`, inherited or not, has one entry per kid, the field gets its own `/Opt` with the
         entries of the remaining kids, and their positional states are
         renumbered with `_renumber_states`.
 
@@ -914,7 +1017,7 @@ class ClonePlan:
                 and `full_name_message` by its full name if `get_full_name`
                 was given.
         """
-        kids = field[Kids]
+        kids = cast("ArrayObject", field[Kids])
         keep = [index for index, kid in enumerate(kids) if not self._is_excluded(kid)]
         if len(keep) == len(kids):
             return
@@ -981,6 +1084,39 @@ class ClonePlan:
         states = {
             NameObject(f"/{old}"): NameObject(f"/{new}") for new, old in enumerate(keep)
         }
+        ClonePlan._renumber_values(field, states, page_number)
+
+        copies: Dict[int, tuple[DictionaryObject, DictionaryObject]] = {}
+        for kid in kids:
+            if AS in kid and kid[AS] in states:
+                kid[NameObject(AS)] = states[cast("NameObject", kid[AS])]
+            if AP in kid:
+                kid[NameObject(AP)] = ClonePlan._rename_appearances(
+                    cast("DictionaryObject", kid[AP]), states, copies
+                )
+
+    @staticmethod
+    def _renumber_values(
+        field: DictionaryObject,
+        states: Dict[NameObject, NameObject],
+        page_number: int,
+    ) -> None:
+        """
+        Renumbers a button field's positional `/V` and `/DV`, inherited or not.
+
+        Each is set on the field itself. One naming the position of a removed
+        kid is deleted from the field, or set to `/Off` when an ancestor would
+        otherwise still supply a value.
+
+        Args:
+            field (DictionaryObject): The button field.
+            states (Dict[NameObject, NameObject]): The renumbered states.
+            page_number (int): The 1-based source page being guarded.
+
+        Raises:
+            ValueError: If the field's `/V` or `/DV` is looked up along a
+                `/Parent` chain with a cycle before it is found.
+        """
         for key in (V, DV):
             value = ClonePlan._get_inherited(field, key, page_number)
             if not (isinstance(value, NameObject) and value[1:].isdigit()):
@@ -992,15 +1128,6 @@ class ClonePlan:
                 del field[key]
             if ClonePlan._get_inherited(field, key, page_number) is not None:
                 field[NameObject(key)] = NameObject(Off)
-
-        copies: Dict[int, tuple[DictionaryObject, DictionaryObject]] = {}
-        for kid in kids:
-            if AS in kid and kid[AS] in states:
-                kid[NameObject(AS)] = states[kid[AS]]
-            if AP in kid:
-                kid[NameObject(AP)] = ClonePlan._rename_appearances(
-                    cast(DictionaryObject, kid[AP]), states, copies
-                )
 
     @staticmethod
     def _rename_appearances(
@@ -1118,39 +1245,94 @@ class ClonePlan:
                 continue
             self._visited[id(obj)] = obj
 
-            is_dict = isinstance(obj, DictionaryObject)
-            if is_dict:
-                if page_number is not None and Kids in obj:
-                    self._prune_kids(obj, page_number)
-                self._check_named_targets(obj, path, page_number)
-                self._resolve_destination(obj)
-            entries = (
-                [(key, obj.raw_get(key)) for key in list(obj)]
-                if is_dict
-                else list(enumerate(obj))
-            )
-            kept = []
-            for key, value in entries:
-                if is_dict and obj is root and key in skip:
-                    continue
-                entry_path = f"{path}{key}" if is_dict else f"{path}[{key}]"
-                result = self._check(value, entry_path, page_number)
-                if result is self._REMOVE:
-                    if is_dict:
-                        del obj[key]
-                    continue
-                if result is not None:
-                    value = result
-                    if is_dict:
-                        obj[key] = value
-                elif isinstance(
-                    target := value.get_object(), (DictionaryObject, ArrayObject)
-                ):
-                    stack.append((target, entry_path))
-                kept.append(value)
+            if isinstance(obj, DictionaryObject):
+                children = self._guard_dictionary(
+                    obj, path, page_number, skip if obj is root else ()
+                )
+            else:
+                children = self._guard_array(obj, path, page_number)
+            stack.extend(children)
 
-            if not is_dict:
-                obj[:] = kept
+    def _guard_dictionary(
+        self,
+        obj: DictionaryObject,
+        path: str,
+        page_number: int | None,
+        skip: Iterable[str],
+    ) -> List[tuple[Any, str]]:
+        """
+        Applies the plan to a dictionary and its entries.
+
+        Args:
+            obj (DictionaryObject): The dictionary, changed in place.
+            path (str): Its location, for error messages.
+            page_number (int | None): One-based source page, or None to leave
+                field `/Kids` unpruned.
+            skip (Iterable[str]): Keys that are not followed.
+
+        Returns:
+            List[tuple[Any, str]]: The dictionaries and arrays its kept entries
+                refer to, with their locations, in entry order.
+
+        Raises:
+            ValueError: If an entry refers to excluded content, or a field to
+                prune has a `/Parent` cycle before an entry it inherits.
+        """
+        if page_number is not None and Kids in obj:
+            self._prune_kids(obj, page_number)
+        self._check_named_targets(obj, path, page_number)
+        self._resolve_destination(obj)
+        children = []
+        for key, value in [(key, obj.raw_get(key)) for key in obj]:
+            if cast("str", key) in skip:
+                continue
+            entry_path = f"{path}{key}"
+            result = self._check(value, entry_path, page_number)
+            if result is self._REMOVE:
+                del obj[key]
+            elif result is not None:
+                obj[key] = result
+            elif isinstance(
+                target := value.get_object(), (DictionaryObject, ArrayObject)
+            ):
+                children.append((target, entry_path))
+        return children
+
+    def _guard_array(
+        self, obj: ArrayObject, path: str, page_number: int | None
+    ) -> List[tuple[Any, str]]:
+        """
+        Applies the plan to an array and its items.
+
+        Args:
+            obj (ArrayObject): The array, changed in place.
+            path (str): Its location, for error messages.
+            page_number (int | None): One-based source page, or None to leave
+                field `/Kids` unpruned.
+
+        Returns:
+            List[tuple[Any, str]]: The dictionaries and arrays its kept items
+                refer to, with their locations, in item order.
+
+        Raises:
+            ValueError: If an item refers to excluded content.
+        """
+        children = []
+        kept = []
+        for index, value in enumerate(obj):
+            entry_path = f"{path}[{index}]"
+            result = self._check(value, entry_path, page_number)
+            if result is self._REMOVE:
+                continue
+            if result is not None:
+                value = result
+            elif isinstance(
+                target := value.get_object(), (DictionaryObject, ArrayObject)
+            ):
+                children.append((target, entry_path))
+            kept.append(value)
+        obj[:] = kept
+        return children
 
     def clone_annotations(self) -> List[List[Any]]:
         """
@@ -1188,35 +1370,53 @@ class ClonePlan:
         if not isinstance(form, DictionaryObject):
             return
         for key in (Fields, CO):
-            entries = get_entry(form, key)
-            if entries is None:
-                continue
-            path = f"{AcroForm}{key}"
-            if not isinstance(entries, ArrayObject):
-                msg = (
-                    f"Cannot merge input {self._input_number}: {path} must be an array."
-                )
-                raise UnsupportedFeatureValueError(msg)
-            copied = ArrayObject()
-            for index, ref in enumerate(entries):
-                field = ref.get_object()
-                if field is None or isinstance(field, NullObject):
-                    continue
-                entry = f"{path}[{index}]"
-                if (
-                    not isinstance(field, DictionaryObject)
-                    or isinstance(field, StreamObject)
-                    or get_entry(field, Type) not in (None, Annot)
-                    or (key == CO and not isinstance(ref, IndirectObject))
-                ):
-                    msg = f"Cannot merge input {self._input_number}: {entry} must refer to a field."
-                    raise UnsupportedFeatureValueError(msg)
-                if key == CO and id(field) not in self._full_graph.nodes:
-                    continue
-                copy = self._source.copy(ref)
-                self.guard(copy.get_object(), entry, None)
-                copied.append(copy.clone(self._writer))
+            copied = self._copy_field_list(form, key)
             if copied:
                 root = self._writer.root_object
                 destination = root.setdefault(NameObject(AcroForm), DictionaryObject())
                 destination.setdefault(NameObject(key), ArrayObject()).extend(copied)
+
+    def _copy_field_list(self, form: DictionaryObject, key: str) -> ArrayObject:
+        """
+        Guards and clones the fields of a whole input's `/Fields` or `/CO`.
+
+        Args:
+            form (DictionaryObject): The input's AcroForm dictionary.
+            key (str): `/Fields` or `/CO`.
+
+        Returns:
+            ArrayObject: The cloned fields, in order, without null and missing
+                objects and, for `/CO`, without fields outside the original
+                graph. Empty when the AcroForm has no such list.
+
+        Raises:
+            UnsupportedFeatureError: If the list or a live entry has the wrong
+                type, or a field refers to an excluded object.
+        """
+        copied = ArrayObject()
+        entries = get_entry(form, key)
+        if entries is None:
+            return copied
+        path = f"{AcroForm}{key}"
+        if not isinstance(entries, ArrayObject):
+            msg = f"Cannot merge input {self._input_number}: {path} must be an array."
+            raise UnsupportedFeatureValueError(msg)
+        for index, ref in enumerate(entries):
+            field = ref.get_object()
+            if field is None or isinstance(field, NullObject):
+                continue
+            entry = f"{path}[{index}]"
+            if (
+                not isinstance(field, DictionaryObject)
+                or isinstance(field, StreamObject)
+                or get_entry(field, Type) not in (None, Annot)
+                or (key == CO and not isinstance(ref, IndirectObject))
+            ):
+                msg = f"Cannot merge input {self._input_number}: {entry} must refer to a field."
+                raise UnsupportedFeatureValueError(msg)
+            if key == CO and id(field) not in self._full_graph.nodes:
+                continue
+            copy = self._source.copy(ref)
+            self.guard(copy.get_object(), entry, None)
+            copied.append(copy.clone(self._writer))
+        return copied

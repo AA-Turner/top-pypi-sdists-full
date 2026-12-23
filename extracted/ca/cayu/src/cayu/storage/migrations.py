@@ -49,9 +49,11 @@ from cayu.storage._session_list_index_schema import (
     SESSION_LIST_INDEX_REVISION,
 )
 from cayu.storage._session_summary_schema import SESSION_SUMMARY_REVISION
+from cayu.storage._single_worker_schema import SINGLE_WORKER_REVISION
 from cayu.storage._task_index_schema import TASK_INDEX_REVISION
 from cayu.storage._task_progress_schema import TASK_PROGRESS_REVISION
 from cayu.storage._task_series_schema import TASK_SERIES_REVISION
+from cayu.storage._task_worker_stop_schema import TASK_WORKER_STOP_REVISION
 from cayu.storage._tool_call_preauthorization_schema import TOOL_CALL_PREAUTHORIZATION_REVISION
 from cayu.storage._trace_event_schema import TRACE_EVENTS_REVISION
 from cayu.storage._usage_projection_schema import (
@@ -844,6 +846,26 @@ REVISIONS: tuple[Revision, ...] = (
         kind=RevisionKind.ADDITIVE,
         compatible_from=TASK_SERIES_REVISION,
     ),
+    # cayu_task_single_workers keeps what a worker that declares it is the only one in its
+    # scope says of itself, so another process can say how a fenced task will be settled. A
+    # table of its own that settles nothing: older binaries never read it and keep working,
+    # and a worker they start leaves the row a newer one wrote, which then informs people
+    # wrongly until a newer worker starts. The floor stays at revision 161's. Task stores
+    # require it.
+    Revision(
+        revision=SINGLE_WORKER_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
+    # cayu_task_worker_stops keeps which held tasks' workers were asked to stop, so a restart
+    # after a deploy or a pause isn't counted as one after a crash. A table of its own: older
+    # binaries never read it and count every restart, as before. The floor stays at revision
+    # 161's. Task stores require it.
+    Revision(
+        revision=TASK_WORKER_STOP_REVISION,
+        kind=RevisionKind.ADDITIVE,
+        compatible_from=TASK_SERIES_REVISION,
+    ),
 )
 
 #: The previous minor release line and the newest revision it shipped. A revision
@@ -853,8 +875,8 @@ REVISIONS: tuple[Revision, ...] = (
 #: change that raises the floor sooner moves them itself, and the next release is
 #: then a minor), and ``scripts/verify_release_state.py`` checks the line against
 #: the release version.
-ROLLBACK_RELEASE = "0.30"
-ROLLBACK_REVISION = 169
+ROLLBACK_RELEASE = "0.31"
+ROLLBACK_REVISION = 170
 
 #: The revision an empty database is initialized to.
 BASELINE_REVISION = REVISIONS[0].revision

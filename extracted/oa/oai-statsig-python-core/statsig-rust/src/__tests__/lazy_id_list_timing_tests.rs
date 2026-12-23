@@ -7,7 +7,7 @@ use rusty_fork::rusty_fork_test;
 async fn lazy_load_timing_distinguishes_caller_timeout_from_background_completion() {
     let observer = crate::__tests__::mock_observability_client::observer();
     let (mut statsig, _provider) = tests::setup_lazy_config_test_with_observer(
-        Duration::from_millis(100),
+        Duration::from_millis(250),
         Some(Arc::downgrade(&observer)),
     )
     .await;
@@ -28,12 +28,12 @@ async fn lazy_load_timing_distinguishes_caller_timeout_from_background_completio
                 match event.metric_name.as_str() {
                     "lazy_id_list_load.wait_ms" => {
                         assert_eq!(event.tags.unwrap()["outcome"], "timeout");
-                        assert!(event.value >= 20.0);
+                        assert!(event.value >= 120.0);
                         waits += 1;
                     }
                     "lazy_id_list_load.batch_ms" => {
                         assert_eq!(event.tags.unwrap()["outcome"], "success");
-                        assert!(event.value >= 100.0);
+                        assert!(event.value >= 250.0);
                         break;
                     }
                     _ => {}

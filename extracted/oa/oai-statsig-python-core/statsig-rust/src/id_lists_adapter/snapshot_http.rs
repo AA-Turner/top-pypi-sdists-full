@@ -131,30 +131,13 @@ impl IdListHttpTransport {
             .filter(|s| is_sha256(s))
             .ok_or_else(invalid)?
             .to_owned();
-        // Keep the download slot while the body is live. The build slot covers only
-        // validation and is released before a raw retry.
-        let build_permit = match build {
-            Some(build) => Some(build.admit_worker().await),
-            None => None,
-        };
-        let stopped = Arc::clone(self.network.shutdown_flag());
-        let image = tokio::task::spawn_blocking(id_list_load_timing::with_current_timings(
-            Phase::BuildWorkerWait,
-            move || {
-                let _permits = (download_permit, build_permit);
-                if stopped.load(Ordering::SeqCst) {
-                    return Err(publication_stopped());
-                }
-                let image = id_list_load_timing::measure(Phase::Decode, || {
-                    read_verified_snapshot(&mut body, &expected)
-                        .and_then(|bytes| IdListImage::from_ef_v1_snapshot(bytes, end))
-                });
-                Ok(image)
-            },
-        ))
-        .await
-        .map_err(|e| StatsigErr::ThreadFailure(e.to_string()))??
-        .map_err(|error| invalid_response(error.to_string()))?;
+        let image = self
+            .decode_on_worker(download_permit, build, move || {
+                read_verified_snapshot(&mut body, &expected)
+                    .and_then(|bytes| IdListImage::from_ef_v1_snapshot(bytes, end))
+            })
+            .await?
+            .map_err(|error| invalid_response(error.to_string()))?;
         let mut metadata = job.metadata.clone();
         metadata.size = end;
         Ok(IdList {

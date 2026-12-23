@@ -48,7 +48,7 @@ __all__ = [
 AttributesDict: TypeAlias = typing.Mapping[builtins.str, ValidNestedPrimitives]
 CustomIdsDict: TypeAlias = typing.Mapping[builtins.str, builtins.str | builtins.int | builtins.float]
 EnvironmentDict: TypeAlias = typing.Mapping[builtins.str, builtins.str]
-ValidNestedPrimitives: TypeAlias = ValidPrimitives | typing.List[ValidPrimitives] | typing.Mapping[builtins.str, ValidPrimitives]
+ValidNestedPrimitives: TypeAlias = ValidPrimitives | typing.List[ValidPrimitives] | typing.Tuple[ValidPrimitives, ...] | typing.Mapping[builtins.str, ValidPrimitives]
 ValidPrimitives: TypeAlias = builtins.str | builtins.int | builtins.float | builtins.bool
 @typing.final
 class BulkEvaluationOptions:
@@ -352,6 +352,7 @@ class StatsigBasePy:
     def _INTERNAL_get_dynamic_config_async(self, user: StatsigUser, name: builtins.str, options: typing.Optional[DynamicConfigEvaluationOptions] = None, evaluation_cache_keys: typing.Optional[collections.abc.KeysView[builtins.int]] = None) -> typing.Any: ...
     def _INTERNAL_get_dynamic_config_fields(self, user: StatsigUser, name: builtins.str, field_names: collections.abc.Sequence[builtins.str], options: typing.Optional[DynamicConfigEvaluationOptions] = None) -> typing.Optional[dict]: ...
     def _INTERNAL_get_typed_config(self, user: StatsigUser, name: builtins.str, options: typing.Optional[DynamicConfigEvaluationOptions] = None, allow_packaged_fallback: builtins.bool = False) -> dict: ...
+    def _INTERNAL_get_typed_config_async(self, user: StatsigUser, name: builtins.str, options: typing.Optional[DynamicConfigEvaluationOptions] = None, allow_packaged_fallback: builtins.bool = False) -> typing.Any: ...
     def _INTERNAL_typed_config_context(self, user: StatsigUser, name: builtins.str) -> _TypedConfigContext: ...
     def _INTERNAL_typed_config_updates(self) -> _ConfigUpdates: ...
     def manually_log_dynamic_config_exposure(self, user: StatsigUser, name: builtins.str) -> None: ...
@@ -472,7 +473,9 @@ class StatsigOptions:
         r"""
         When true, fetch the manifest at startup and load all lists
         reachable from a spec before evaluation. Synchronous getters wait up to
-        30 ms. On timeout, they return a partial result while loading continues.
+        120 ms by default. On timeout, they return a partial result while loading continues.
+        Set STATSIG_LAZY_ID_LIST_LOAD_TIMEOUT_MS before SDK construction to override
+        the wait with 1..=4294967295 milliseconds; missing/invalid values use 120.
         False or None selects eager loading. Recreate the SDK to switch modes.
         """
     @lazy_load_id_lists.setter
@@ -480,8 +483,24 @@ class StatsigOptions:
         r"""
         When true, fetch the manifest at startup and load all lists
         reachable from a spec before evaluation. Synchronous getters wait up to
-        30 ms. On timeout, they return a partial result while loading continues.
+        120 ms by default. On timeout, they return a partial result while loading continues.
+        Set STATSIG_LAZY_ID_LIST_LOAD_TIMEOUT_MS before SDK construction to override
+        the wait with 1..=4294967295 milliseconds; missing/invalid values use 120.
         False or None selects eager loading. Recreate the SDK to switch modes.
+        """
+    @property
+    def id_lists_to_load_on_init(self) -> typing.Optional[builtins.list[builtins.str]]:
+        r"""
+        Exact list names to load at initialization even in lazy mode. Unset/empty keeps
+        all lists lazy; eager mode still loads everything. Missing names retry on polls,
+        remote lists stay remote, and selected lists stay refreshed. Recreate the SDK to change.
+        """
+    @id_lists_to_load_on_init.setter
+    def id_lists_to_load_on_init(self, value: typing.Optional[typing.Sequence[builtins.str]]) -> None:
+        r"""
+        Exact list names to load at initialization even in lazy mode. Unset/empty keeps
+        all lists lazy; eager mode still loads everything. Missing names retry on polls,
+        remote lists stay remote, and selected lists stay refreshed. Recreate the SDK to change.
         """
     @property
     def enable_id_list_elias_fano(self) -> typing.Optional[builtins.bool]:
@@ -671,7 +690,7 @@ class StatsigOptions:
     def evaluation_cache(self) -> typing.Optional[_evaluation_cache.EvaluationCache]: ...
     @evaluation_cache.setter
     def evaluation_cache(self, value: typing.Optional[_evaluation_cache.EvaluationCache]) -> None: ...
-    def __new__(cls, specs_url: typing.Optional[builtins.str] = None, specs_sync_interval_ms: typing.Optional[builtins.int] = None, init_timeout_ms: typing.Optional[builtins.int] = None, log_event_url: typing.Optional[builtins.str] = None, disable_all_logging: typing.Optional[builtins.bool] = None, disable_network: typing.Optional[builtins.bool] = None, log_event_connection_reuse: typing.Optional[builtins.bool] = None, event_logging_flush_interval_ms: typing.Optional[builtins.int] = None, event_logging_max_queue_size: typing.Optional[builtins.int] = None, event_logging_max_pending_batch_queue_size: typing.Optional[builtins.int] = None, *, enable_dcs_deltas: typing.Optional[builtins.bool] = None, wait_for_user_agent_init: typing.Optional[builtins.bool] = None, wait_for_country_lookup_init: typing.Optional[builtins.bool] = None, disable_country_lookup: typing.Optional[builtins.bool] = None, id_lists_url: typing.Optional[builtins.str] = None, download_id_list_file_api: typing.Optional[builtins.str] = None, id_lists_sync_interval_ms: typing.Optional[builtins.int] = None, fallback_to_statsig_api: typing.Optional[builtins.bool] = None, environment: typing.Optional[builtins.str] = None, service_name: typing.Optional[builtins.str] = None, sdk_instance_id: typing.Optional[builtins.str] = None, sdk_runtime_thread_count: typing.Optional[builtins.int] = None, runtime_thread_start_callback: typing.Optional[typing.Callable[[], None]] = None, output_log_level: typing.Optional[builtins.str] = None, global_custom_fields: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.int, builtins.float, builtins.bool, typing.List[typing.Optional[typing.Union[builtins.str, builtins.int, builtins.float, builtins.bool]]]]]] = None, observability_client: typing.Optional[ObservabilityClientBase] = None, data_store: typing.Optional[DataStoreBase] = None, data_store_key_schema_version: typing.Optional[builtins.str] = None, persistent_storage: typing.Optional[PersistentStorageBaseClass] = None, config_compression_mode: typing.Optional[builtins.str] = None, proxy_config: typing.Optional[ProxyConfig] = None, output_logger_provider: typing.Optional[OutputLoggerProviderBase] = None, spec_adapter_configs: typing.Optional[list] = None, use_third_party_ua_parser: typing.Optional[builtins.bool] = None, disable_disk_access: typing.Optional[builtins.bool] = None, experimental_flags: typing.Optional[builtins.set[builtins.str]] = None, event_logging_adapter: typing.Optional[EventLoggingAdapterBase] = None, evaluation_cache: typing.Optional[_evaluation_cache.EvaluationCache] = None, prefer_http2: typing.Optional[builtins.bool] = None, state_read_primary_attempts: typing.Optional[builtins.int] = None, shared_id_lists_dir: typing.Optional[builtins.str] = None, enable_id_list_elias_fano: typing.Optional[builtins.bool] = None, disable_remote_telemetry: typing.Optional[builtins.bool] = None, id_list_init_build_concurrency: typing.Optional[int] = None, enable_id_list_access_metrics: typing.Optional[builtins.bool] = None, lazy_load_id_lists: typing.Optional[builtins.bool] = None, enable_lazy_load_dc_to_lazy_load: typing.Optional[builtins.bool] = None) -> StatsigOptions: ...
+    def __new__(cls, specs_url: typing.Optional[builtins.str] = None, specs_sync_interval_ms: typing.Optional[builtins.int] = None, init_timeout_ms: typing.Optional[builtins.int] = None, log_event_url: typing.Optional[builtins.str] = None, disable_all_logging: typing.Optional[builtins.bool] = None, disable_network: typing.Optional[builtins.bool] = None, log_event_connection_reuse: typing.Optional[builtins.bool] = None, event_logging_flush_interval_ms: typing.Optional[builtins.int] = None, event_logging_max_queue_size: typing.Optional[builtins.int] = None, event_logging_max_pending_batch_queue_size: typing.Optional[builtins.int] = None, *, enable_dcs_deltas: typing.Optional[builtins.bool] = None, wait_for_user_agent_init: typing.Optional[builtins.bool] = None, wait_for_country_lookup_init: typing.Optional[builtins.bool] = None, disable_country_lookup: typing.Optional[builtins.bool] = None, id_lists_url: typing.Optional[builtins.str] = None, download_id_list_file_api: typing.Optional[builtins.str] = None, id_lists_sync_interval_ms: typing.Optional[builtins.int] = None, fallback_to_statsig_api: typing.Optional[builtins.bool] = None, environment: typing.Optional[builtins.str] = None, service_name: typing.Optional[builtins.str] = None, sdk_instance_id: typing.Optional[builtins.str] = None, sdk_runtime_thread_count: typing.Optional[builtins.int] = None, runtime_thread_start_callback: typing.Optional[typing.Callable[[], None]] = None, output_log_level: typing.Optional[builtins.str] = None, global_custom_fields: typing.Optional[typing.Mapping[builtins.str, typing.Union[builtins.str, builtins.int, builtins.float, builtins.bool, typing.List[typing.Optional[typing.Union[builtins.str, builtins.int, builtins.float, builtins.bool]]]]]] = None, observability_client: typing.Optional[ObservabilityClientBase] = None, data_store: typing.Optional[DataStoreBase] = None, data_store_key_schema_version: typing.Optional[builtins.str] = None, persistent_storage: typing.Optional[PersistentStorageBaseClass] = None, config_compression_mode: typing.Optional[builtins.str] = None, proxy_config: typing.Optional[ProxyConfig] = None, output_logger_provider: typing.Optional[OutputLoggerProviderBase] = None, spec_adapter_configs: typing.Optional[list] = None, use_third_party_ua_parser: typing.Optional[builtins.bool] = None, disable_disk_access: typing.Optional[builtins.bool] = None, experimental_flags: typing.Optional[builtins.set[builtins.str]] = None, event_logging_adapter: typing.Optional[EventLoggingAdapterBase] = None, evaluation_cache: typing.Optional[_evaluation_cache.EvaluationCache] = None, prefer_http2: typing.Optional[builtins.bool] = None, state_read_primary_attempts: typing.Optional[builtins.int] = None, shared_id_lists_dir: typing.Optional[builtins.str] = None, enable_id_list_elias_fano: typing.Optional[builtins.bool] = None, disable_remote_telemetry: typing.Optional[builtins.bool] = None, id_list_init_build_concurrency: typing.Optional[int] = None, enable_id_list_access_metrics: typing.Optional[builtins.bool] = None, lazy_load_id_lists: typing.Optional[builtins.bool] = None, enable_lazy_load_dc_to_lazy_load: typing.Optional[builtins.bool] = None, id_lists_to_load_on_init: typing.Optional[typing.Sequence[builtins.str]] = None) -> StatsigOptions: ...
 
 @typing.final
 class StatsigRandomUserID:
@@ -729,6 +748,12 @@ class StatsigUser:
     @statsig_environment.setter
     def statsig_environment(self, value: typing.Optional[typing.Mapping[builtins.str, builtins.str]]) -> None: ...
     def __new__(cls, user_id: typing.Optional[builtins.str] = None, email: typing.Optional[builtins.str] = None, ip: typing.Optional[builtins.str] = None, country: typing.Optional[builtins.str] = None, locale: typing.Optional[builtins.str] = None, app_version: typing.Optional[builtins.str] = None, user_agent: typing.Optional[builtins.str] = None, custom: typing.Optional[AttributesDict] = None, custom_ids: typing.Optional[CustomIdsDict] = None, private_attributes: typing.Optional[AttributesDict] = None, statsig_environment: typing.Optional[EnvironmentDict] = None) -> StatsigUser: ...
+    def as_context(self) -> StatsigUserContext:
+        r"""
+        Snapshot this user's targeting metadata for the existing with_context getters.
+        Pass user_id explicitly on each read. Subsequent edits to this user do not
+        change the snapshot, and per-read custom fields do not modify this user.
+        """
     def __getstate__(self) -> bytes: ...
     def __setstate__(self, state: bytes) -> None: ...
 

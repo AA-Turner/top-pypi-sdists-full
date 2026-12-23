@@ -1,6 +1,6 @@
 // This is the interface of the Chimera and related classes.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -31,7 +31,25 @@
 #include <QSet>
 #include <QVariant>
 
-#include "sipAPIQtCore.h"
+//#include "sipAPIQtCore.h"
+#include <sip.h>
+
+
+// Forward declarations.
+class ChimeraSignature;
+
+
+// The types related to QVariant to PyObject convertors.
+typedef bool (*FromQVariantConvertorFn)(const QVariant &, PyObject **);
+typedef QList<FromQVariantConvertorFn> FromQVariantConvertors;
+
+// The types related to PyObject to QVariant convertors.
+typedef bool (*ToQVariantConvertorFn)(PyObject *, QVariant &, bool *);
+typedef QList<ToQVariantConvertorFn> ToQVariantConvertors;
+
+// The types related to PyObject to QVariant data convertors.
+typedef bool (*ToQVariantDataConvertorFn)(PyObject *, void *, int, bool *);
+typedef QList<ToQVariantDataConvertorFn> ToQVariantDataConvertors;
 
 
 // This describes a type that can be understood by Python and C++ (specifically
@@ -54,82 +72,12 @@ public:
     // Parses a C++ type name as a type.  Return 0 if there was an error.
     static const Chimera *parse(const QByteArray &name);
 
-    // The registered QVariant to PyObject convertors.
-    typedef bool (*FromQVariantConvertorFn)(const QVariant &, PyObject **);
-    typedef QList<FromQVariantConvertorFn> FromQVariantConvertors;
-    static FromQVariantConvertors registeredFromQVariantConvertors;
-
-    // Register a function for converting a Python object to a QVariant.
-    typedef bool (*ToQVariantConvertorFn)(PyObject *, QVariant &, bool *);
-    typedef QList<ToQVariantConvertorFn> ToQVariantConvertors;
-    static ToQVariantConvertors registeredToQVariantConvertors;
-
-    // Register a function for converting a Python object to QVariant data.
-    typedef bool (*ToQVariantDataConvertorFn)(PyObject *, void *, int, bool *);
-    typedef QList<ToQVariantDataConvertorFn> ToQVariantDataConvertors;
-    static ToQVariantDataConvertors registeredToQVariantDataConvertors;
-
-    class Signature
-    {
-    public:
-        // Destroy the signature and any result type objects.
-        ~Signature();
-
-        // The list of parsed argument types.
-        QList<const Chimera *> parsed_arguments;
-
-        // The optional parsed result type.
-        const Chimera *result;
-
-        // The original normalised signature (possibly including a method name
-        // but excluding a return type).
-        QByteArray signature;
-
-        // The signature as declared by the user for use in exceptions.
-        QByteArray py_signature;
-
-        // The revision of a slot.  Putting this here is an awful hack.
-        int revision;
-
-        // Return the parsed signature wrapped in a Python object.  Ownership
-        // of the signature is passed to the Python object.  Return 0 if there
-        // was an error.
-        static PyObject *toPyObject(Signature *parsed_signature);
-
-        // Return the parsed signature extracted from a Python object.
-        static Signature *fromPyObject(PyObject *py);
-
-        // Return the name from the signature.
-        QByteArray name() const {return name(signature);}
-
-        // Return the name from a signature.
-        static QByteArray name(const QByteArray &signature);
-
-        // Return the arguments from the signature.
-        QByteArray arguments() const {return arguments(signature);}
-
-        // Return the arguments from a signature.
-        static QByteArray arguments(const QByteArray &signature);
-
-    private:
-        friend class Chimera;
-
-        // Set if the parsed arguments are cached.
-        bool _cached;
-
-        Signature(const QByteArray &sig, bool cached)
-            : result(0), signature(sig), py_signature(sig), _cached(cached) {}
-
-        Signature(const Signature &);
-        Signature &operator=(const Signature &);
-    };
-
     // Parses a normalised C++ signature.  Return 0 if there was an error.
-    static Signature *parse(const QByteArray &sig, const char *context);
+    static ChimeraSignature *parse(const QByteArray &sig, const char *context);
 
     // Parses a C++ signature given as a Python tuple of types and an optional
     // name.  Return 0 if there was an error.
-    static Signature *parse(PyObject *types, const char *name,
+    static ChimeraSignature *parse(PyObject *types, const char *name,
             const char *context);
 
     // Raise an exception after parse() has failed.
@@ -227,16 +175,16 @@ public:
     // Q_ENUMS or Q_FLAGS).
     bool isEnum() const;
 
-    // Returns the SIP generated type structure.
-    const sipTypeDef *typeDef() const {return _type;}
+    // Returns the SIP generated type ID.
+    sipTypeID typeDef() const {return _type;}
 
     // Register a type as a Python enum.
     static void registerPyEnum(PyObject *enum_type);
 
 private:
-    // The generated type structure.  This may be 0 if the type is known by Qt
-    // but hasn't been wrapped.
-    const sipTypeDef *_type;
+    // The generated type ID.  This may be sipType_Invalid if the type is known
+    // by Qt but hasn't been wrapped.
+    sipTypeID _type;
 
     // The Python type object if a Python type (rather than a C++ type string)
     // was given.
@@ -255,12 +203,6 @@ private:
     // The C++ name of the type.
     QByteArray _name;
 
-    // The registered int types.
-    static QSet<PyObject *> _py_enum_types;
-
-    // The cache of previously parsed argument type lists.
-    static QHash<QByteArray, QList<const Chimera *> > _previously_parsed;
-
     Chimera();
 
     bool parse_cpp_type(const QByteArray &type);
@@ -277,6 +219,62 @@ private:
     static QByteArray resolve_types(const QByteArray &type);
 
     Chimera &operator=(const Chimera &);
+};
+
+
+class ChimeraSignature
+{
+public:
+    // Destroy the signature and any result type objects.
+    ~ChimeraSignature();
+
+    // The list of parsed argument types.
+    QList<const Chimera *> parsed_arguments;
+
+    // The optional parsed result type.
+    const Chimera *result;
+
+    // The original normalised signature (possibly including a method name
+    // but excluding a return type).
+    QByteArray signature;
+
+    // The signature as declared by the user for use in exceptions.
+    QByteArray py_signature;
+
+    // The revision of a slot.  Putting this here is an awful hack.
+    int revision;
+
+    // Return the parsed signature wrapped in a Python object.  Ownership
+        // of the signature is passed to the Python object.  Return 0 if there
+        // was an error.
+    static PyObject *toPyObject(ChimeraSignature *parsed_signature);
+
+    // Return the parsed signature extracted from a Python object.
+    static ChimeraSignature *fromPyObject(PyObject *py);
+
+    // Return the name from the signature.
+    QByteArray name() const {return name(signature);}
+
+    // Return the name from a signature.
+    static QByteArray name(const QByteArray &signature);
+
+    // Return the arguments from the signature.
+    QByteArray arguments() const {return arguments(signature);}
+
+    // Return the arguments from a signature.
+    static QByteArray arguments(const QByteArray &signature);
+
+private:
+    friend class Chimera;
+
+    // Set if the parsed arguments are cached.
+    bool _cached;
+
+    ChimeraSignature(const QByteArray &sig, bool cached)
+        : result(0), signature(sig), py_signature(sig), _cached(cached) {}
+
+    ChimeraSignature(const ChimeraSignature &);
+    ChimeraSignature &operator=(const ChimeraSignature &);
 };
 
 

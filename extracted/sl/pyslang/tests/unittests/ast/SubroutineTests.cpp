@@ -9,6 +9,7 @@
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/InstanceSymbols.h"
 #include "slang/ast/symbols/MemberSymbols.h"
+#include "slang/ast/symbols/ParameterSymbols.h"
 #include "slang/ast/symbols/SubroutineSymbols.h"
 #include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/Type.h"
@@ -236,6 +237,16 @@ TEST_CASE("DPI integer/time return type invalid") {
 module m;
     import "DPI-C" function integer f1();
     import "DPI-C" function time f2();
+
+    // Enums are small values if their base type is [H.7.3].
+    typedef enum {A, B} e_int;
+    typedef enum bit {C, D} e_bit;
+    typedef enum integer {E, F} e_integer;
+    typedef enum bit [7:0] {G, H} e_byte;
+    import "DPI-C" function e_int f3();
+    import "DPI-C" function e_bit f4();
+    import "DPI-C" function e_integer f5();
+    import "DPI-C" function e_byte f6();
 endmodule
 )");
 
@@ -243,9 +254,11 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 2);
+    REQUIRE(diags.size() == 4);
     CHECK(diags[0].code == diag::InvalidDPIReturnType);
     CHECK(diags[1].code == diag::InvalidDPIReturnType);
+    CHECK(diags[2].code == diag::InvalidDPIReturnType);
+    CHECK(diags[3].code == diag::InvalidDPIReturnType);
 }
 
 TEST_CASE("DPI import with unnamed formal arguments missing values") {
@@ -429,6 +442,67 @@ endmodule
     CHECK(diags[5].code == diag::DPIExportDuplicateCId);
 }
 
+TEST_CASE("DPI signatures in uninstantiated scopes are not compared") {
+    auto tree = SyntaxTree::fromText(R"(
+module used;
+    import "DPI-C" function void c_inc(inout int v);
+    export "DPI-C" function inc;
+    function void inc(inout int v); v++; endfunction
+endmodule
+
+module unused;
+    import "DPI-C" function void c_inc(input int v);
+    export "DPI-C" function inc;
+    function void inc(input int v); endfunction
+
+    export "DPI-C" task f;
+    function void f; endfunction
+endmodule
+
+module top;
+    if (0) begin : g
+        import "DPI-C" function void c_dec(input int v);
+    end
+    import "DPI-C" function void c_dec(inout int v);
+
+    used u();
+endmodule
+)");
+
+    CompilationOptions options;
+    options.topModules.emplace("top");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::DPIExportKindMismatch);
+
+    auto exports = compilation.getDPIExports();
+    REQUIRE(exports.size() == 1);
+    CHECK(exports[0].subroutine->getHierarchicalPath() == "top.u.inc");
+
+    // Lint mode has no design and treats every scope as uninstantiated,
+    // so it still compares all of them.
+    auto lintTree = SyntaxTree::fromText(R"(
+module m;
+    import "DPI-C" function void c_inc(inout int v);
+    import "DPI-C" c_inc = function void c_inc2(input int v);
+endmodule
+)");
+
+    CompilationOptions lintOptions;
+    lintOptions.flags |= CompilationFlags::LintMode;
+
+    Compilation lintCompilation(lintOptions);
+    lintCompilation.addSyntaxTree(lintTree);
+
+    auto& lintDiags = lintCompilation.getAllDiagnostics();
+    REQUIRE(lintDiags.size() == 1);
+    CHECK(lintDiags[0].code == diag::DPISignatureMismatch);
+}
+
 TEST_CASE("Non-const subroutine check failures") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -463,13 +537,40 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 6);
+    REQUIRE(diags.size() == 5);
     CHECK(diags[0].code == diag::ConstEvalDPINotConstant);
-    CHECK(diags[1].code == diag::ConstEvalVoidNotConstant);
-    CHECK(diags[2].code == diag::TaskFromFunction);
-    CHECK(diags[3].code == diag::ConstEvalFunctionArgDirection);
-    CHECK(diags[4].code == diag::ConstEvalFunctionInsideGenerate);
-    CHECK(diags[5].code == diag::ConstEvalTaskNotConstant);
+    CHECK(diags[1].code == diag::TaskFromFunction);
+    CHECK(diags[2].code == diag::ConstEvalFunctionArgDirection);
+    CHECK(diags[3].code == diag::ConstEvalFunctionInsideGenerate);
+    CHECK(diags[4].code == diag::ConstEvalTaskNotConstant);
+}
+
+TEST_CASE("Void function calls inside constant functions") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic void inc(int a); endfunction
+    function automatic void early(int a);
+        if (a != 0) return;
+        $error("not reached");
+    endfunction
+    function automatic int g(int a); return a; endfunction
+    function automatic int f(int a);
+        inc(a);
+        early(1);
+        void'(g(a));
+        return a + 1;
+    endfunction
+
+    localparam int P = f(1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& p = compilation.getRoot().lookupName<ParameterSymbol>("m.P");
+    CHECK(p.getValue().integer() == 2);
 }
 
 TEST_CASE("Subroutine ref arguments") {
@@ -883,4 +984,63 @@ endclass
             "f3");
     REQUIRE(f3.returnValVar);
     CHECK(f3.returnValVar->lifetime == VariableLifetime::Automatic);
+}
+
+TEST_CASE("Subroutines in generate blocks inherit default lifetime -- GH #2144") {
+    auto tree = SyntaxTree::fromText(R"(
+module automatic m;
+    if (1) begin : g1
+        function int f; int n = 0; return n; endfunction
+        if (1) begin : g2
+            task t; endtask
+        end
+    end
+    for (genvar i = 0; i < 2; i++) begin : g3
+        function int f; int n = 0; return n; endfunction
+    end
+    case (1)
+        1: begin : g4
+            function int f; int n = 0; return n; endfunction
+        end
+    endcase
+endmodule
+
+interface automatic i;
+    if (1) begin : g
+        function int f; int n = 0; return n; endfunction
+    end
+endinterface
+
+program automatic p;
+    if (1) begin : g
+        function int f; int n = 0; return n; endfunction
+    end
+endprogram
+
+module s;
+    if (1) begin : g
+        function int f; return 0; endfunction
+    end
+    i i1();
+    p p1();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    auto lifetime = [&](std::string_view name) {
+        return root.lookupName<SubroutineSymbol>(name).defaultLifetime;
+    };
+
+    CHECK(lifetime("m.g1.f") == VariableLifetime::Automatic);
+    CHECK(lifetime("m.g1.g2.t") == VariableLifetime::Automatic);
+    CHECK(lifetime("m.g3[0].f") == VariableLifetime::Automatic);
+    CHECK(lifetime("m.g3[1].f") == VariableLifetime::Automatic);
+    CHECK(lifetime("m.g4.f") == VariableLifetime::Automatic);
+    CHECK(lifetime("s.i1.g.f") == VariableLifetime::Automatic);
+    CHECK(lifetime("s.p1.g.f") == VariableLifetime::Automatic);
+    CHECK(lifetime("s.g.f") == VariableLifetime::Static);
 }

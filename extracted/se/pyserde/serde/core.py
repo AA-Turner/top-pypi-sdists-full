@@ -286,6 +286,10 @@ class Scope:
     transparent: bool = False
     """If True, serialize/deserialize as the single inner field (serde-rs `transparent`)."""
 
+    se_plain: bool = False
+    """ True when no class-level option of serialize changes the output of to_dict, so
+    the output depends only on the fields (see serde.passthrough) """
+
     def __repr__(self) -> str:
         res: list[str] = []
 
@@ -370,6 +374,32 @@ def add_func(serde_scope: Scope, func_name: str, func_code: str, globals: dict[s
 
     if SETTINGS["debug"]:
         serde_scope.code[func_name] = code
+
+
+def is_plain_class(typ: Any) -> bool:
+    """
+    Test if `is_instance(obj, typ)` is the same as `isinstance(obj, typ)`: `typ` is a
+    dataclass, or a class that none of the special cases in `is_instance` handle, e.g.
+    `int`, `str` or an `Enum`. Generated code can then use the faster `isinstance`.
+    """
+    if not isinstance(typ, type):
+        return False
+    if dataclasses.is_dataclass(typ):
+        return True
+    return not (
+        is_opt(typ)
+        or is_union(typ)
+        or is_list(typ)
+        or is_set(typ)
+        or is_tuple(typ)
+        or is_counter(typ)
+        or is_dict(typ)
+        or is_deque(typ)
+        or is_generic(typ)
+        or is_literal(typ)
+        or is_new_type_primitive(typ)
+        or is_any(typ)
+    )
 
 
 def is_instance(obj: Any, typ: Any) -> bool:
@@ -1287,6 +1317,10 @@ class ClassDeserializer(Protocol):
 
 
 GLOBAL_CLASS_SERIALIZER: list[ClassSerializer] = []
+
+JSON_PASSTHROUGH_CHECKS: dict[type[Any], Callable[[Any], bool] | None] = {}
+""" Cache of serde.passthrough. serialize clears it, since a class it decorates can change
+the result for any class that has a field of that class. """
 
 GLOBAL_CLASS_DESERIALIZER: list[ClassDeserializer] = []
 

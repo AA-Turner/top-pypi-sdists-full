@@ -28,8 +28,12 @@ struct Expression::EvalVisitor {
         if (expr.getConstant())
             return *expr.getConstant();
 
+        // Class handles don't hold their object's bits, and computing a class's
+        // size can depend on the expression being evaluated (e.g. 'this.P' in
+        // the type of a class property), so skip the size check for them.
         if (expr.bad() ||
-            !context.checkBitCount(expr.type->getBitstreamWidth(), expr.sourceRange)) {
+            (!expr.type->isClass() &&
+             !context.checkBitCount(expr.type->getBitstreamWidth(), expr.sourceRange))) {
             if (context.cacheResults()) {
                 SLANG_ASSERT(!context.getCompilation().isFrozen());
                 expr.constant = &ConstantValue::Invalid;
@@ -343,7 +347,9 @@ static bool canConnectToRefArg(const ASTContext& context, const Expression& expr
 
     const bool isRefStatic = argFlags.has(VariableFlags::RefStatic);
     if (isRefStatic) {
-        if (var.lifetime == VariableLifetime::Automatic &&
+        // Struct fields don't have their own lifetime; the containing
+        // variable is checked when recursing through the member access.
+        if (var.lifetime == VariableLifetime::Automatic && var.kind != SymbolKind::Field &&
             !var.flags.has(VariableFlags::RefStatic)) {
             return false;
         }
@@ -557,8 +563,9 @@ bool Expression::requireLValue(const ASTContext& context, SourceLocation locatio
             return access.requireLValueImpl(context, location, flags);
         }
         case ExpressionKind::Concatenation: {
+            // An untyped concatenation is made of interconnect nets.
             auto& concat = as<ConcatenationExpression>();
-            if (!concat.type->isIntegral())
+            if (!concat.type->isIntegral() && !concat.type->isUntypedType())
                 break;
 
             for (auto op : concat.operands()) {
@@ -611,6 +618,28 @@ std::optional<bitwidth_t> Expression::getEffectiveWidth() const {
 Expression::EffectiveSign Expression::getEffectiveSign(bool isForConversion) const {
     EffectiveSignVisitor visitor(isForConversion);
     return visit(visitor);
+}
+
+bool Expression::isThisHandle() const {
+    if (kind != ExpressionKind::NamedValue)
+        return false;
+
+    auto& sym = as<NamedValueExpression>().symbol;
+    auto scope = sym.getParentScope();
+    if (sym.kind != SymbolKind::Variable || !scope)
+        return false;
+
+    auto& parent = scope->asSymbol();
+    switch (parent.kind) {
+        case SymbolKind::Subroutine:
+            return parent.as<SubroutineSymbol>().thisVar == &sym;
+        case SymbolKind::ConstraintBlock:
+            return parent.as<ConstraintBlockSymbol>().thisVar == &sym;
+        case SymbolKind::ClassType:
+            return parent.as<ClassType>().thisVar == &sym;
+        default:
+            return false;
+    }
 }
 
 const Symbol* Expression::getSymbolReference(bool allowPacked) const {
@@ -1017,6 +1046,9 @@ Expression& Expression::bindName(Compilation& comp, const NameSyntax& syntax,
     if (context.flags.has(ASTFlags::StaticInitializer))
         flags |= LookupFlags::StaticInitializer;
 
+    if (context.flags.has(ASTFlags::AllowCoverpoint))
+        flags |= LookupFlags::AllowCoverpoints;
+
     if (context.flags.has(ASTFlags::BindInstantiation))
         flags |= LookupFlags::DisallowWildcardImport | LookupFlags::DisallowUnitReferences;
 
@@ -1222,6 +1254,31 @@ Expression& Expression::bindLookupResult(Compilation& comp, LookupResult& result
                 expr = comp.emplace<MemberAccessExpression>(*type, *accessViaExpr, *symbol,
                                                             result.nameRange);
                 break;
+            }
+            [[fallthrough]];
+        case SymbolKind::InstanceArray:
+            if (accessViaExpr && symbol->kind == SymbolKind::InstanceArray) {
+                // An array of interface instances selected via a virtual interface
+                // is an array of virtual interfaces, which can then be selected into.
+                SmallVector<ConstantRange, 4> dims;
+                const Symbol* elem = symbol;
+                while (elem && elem->kind == SymbolKind::InstanceArray) {
+                    auto& array = elem->as<InstanceArraySymbol>();
+                    dims.push_back(array.range);
+                    elem = array.elements.empty() ? nullptr : array.elements[0];
+                }
+
+                if (elem && elem->kind == SymbolKind::Instance &&
+                    elem->as<InstanceSymbol>().isInterface()) {
+                    const Type* type = comp.emplace<VirtualInterfaceType>(
+                        elem->as<InstanceSymbol>(), nullptr,
+                        /* isRealIface */ true, result.nameRange.start());
+                    type = &FixedSizeUnpackedArrayType::fromDims(comp, context, *type, dims,
+                                                                 result.nameRange);
+                    expr = comp.emplace<MemberAccessExpression>(*type, *accessViaExpr, *symbol,
+                                                                result.nameRange);
+                    break;
+                }
             }
             [[fallthrough]];
         default: {

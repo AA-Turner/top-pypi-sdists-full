@@ -4,8 +4,8 @@
 // ---------------------------------------------------------------------------
 // Constraint plugins — umbrella header
 // ---------------------------------------------------------------------------
-// One component per file under constraints/, named after its struct
-// (MaxEndTimeCost -> constraints/max_end_time_cost.hpp); common.hpp holds what
+// One component per file under score/constraint/, named after its struct
+// (MaxEndTimeCost -> score/constraint/max_end_time_cost.hpp); common.hpp holds what
 // all of them need (the calculator aliases and the line chain walk) and
 // carries the pattern's documentation.
 //
@@ -13,12 +13,12 @@
 // to change. Adding a component is a file plus a line here (and a line in
 // defaultConstraints below when it belongs to the default assembly).
 
-#include "fp/constraints/after_ideal_end_time_cost.hpp"
-#include "fp/constraints/common.hpp"
-#include "fp/constraints/max_end_time_cost.hpp"
-#include "fp/constraints/operator_cleaning_conflict_cost.hpp"
-#include "fp/constraints/squared_makespan_cost.hpp"
-#include "fp/constraints/unassigned_jobs_cost.hpp"
+#include "fp/score/constraint/after_ideal_end_time_cost.hpp"
+#include "fp/score/constraint/common.hpp"
+#include "fp/score/constraint/max_end_time_cost.hpp"
+#include "fp/score/constraint/operator_cleaning_conflict_cost.hpp"
+#include "fp/score/constraint/squared_makespan_cost.hpp"
+#include "fp/score/constraint/unassigned_jobs_cost.hpp"
 
 namespace fp {
 
@@ -35,8 +35,8 @@ namespace fp {
 //
 // The medium weights are in medium units; the domain's kMediumFold (10^10,
 // domain.hpp) folds them into the engine's soft level. This assembly scores
-// bit-for-bit like ScoreCalculator::score and the monolithic
-// incremental calculator (both read the same kDefaultWeight constants). It is
+// bit-for-bit like ScoreCalculator::score, which reads the same
+// kDefaultWeight constants. It is
 // also the domain's constraint catalog: constraint_info() reads the defaults
 // off it, so they live in the component constructors and nowhere else.
 // list_constraints() / constraint_info() report the unit constraints first,

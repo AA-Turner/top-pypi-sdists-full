@@ -1,3 +1,4 @@
+pub use super::app_version::TargetAppVersion;
 use serde::Deserialize;
 use std::collections::HashSet;
 
@@ -7,6 +8,9 @@ use crate::{GCIRResponseFormat, HashAlgorithm};
 pub struct ClientInitResponseOptions {
     pub hash_algorithm: Option<HashAlgorithm>,
     pub client_sdk_key: Option<String>,
+    /// Resolved by the host against a pinned snapshot. Never read from client options.
+    #[serde(skip)]
+    pub target_app_version: Option<Box<TargetAppVersion>>,
     pub include_local_overrides: Option<bool>,
     pub feature_gate_filter: Option<HashSet<String>>,
     pub experiment_filter: Option<HashSet<String>>,
@@ -47,6 +51,7 @@ impl Default for ClientInitResponseOptions {
             remove_experiments_in_layers: Some(false),
             experiments_in_layers_allowlist: None,
             omit_gate_versions_from_checksum: false,
+            target_app_version: None,
         }
     }
 }

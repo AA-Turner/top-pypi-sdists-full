@@ -27,6 +27,8 @@ class SiteStorageOffer:
         price_minor (int): The monthly price in the caller's currency, in minor units.
         currency (str):
         first_charge_minor (int): What buying it today charges — prorated to `renews_on`.
+        first_charge_gross_minor (int): `first_charge_minor` with the tax this buyer pays on it: the amount actually
+            taken today, shown to the customer and checked against the wallet.
         renews_on (datetime.date): When it first renews at `price_minor` (the plan's renewal day).
         prorated (bool):
         can_buy (bool):
@@ -45,6 +47,7 @@ class SiteStorageOffer:
     price_minor: int
     currency: str
     first_charge_minor: int
+    first_charge_gross_minor: int
     renews_on: datetime.date
     prorated: bool
     can_buy: bool
@@ -69,6 +72,8 @@ class SiteStorageOffer:
         currency = self.currency
 
         first_charge_minor = self.first_charge_minor
+
+        first_charge_gross_minor = self.first_charge_gross_minor
 
         renews_on = self.renews_on.isoformat()
 
@@ -105,6 +110,7 @@ class SiteStorageOffer:
                 "price_minor": price_minor,
                 "currency": currency,
                 "first_charge_minor": first_charge_minor,
+                "first_charge_gross_minor": first_charge_gross_minor,
                 "renews_on": renews_on,
                 "prorated": prorated,
                 "can_buy": can_buy,
@@ -135,6 +141,8 @@ class SiteStorageOffer:
         currency = d.pop("currency")
 
         first_charge_minor = d.pop("first_charge_minor")
+
+        first_charge_gross_minor = d.pop("first_charge_gross_minor")
 
         renews_on = datetime.date.fromisoformat(d.pop("renews_on"))
 
@@ -190,6 +198,7 @@ class SiteStorageOffer:
             price_minor=price_minor,
             currency=currency,
             first_charge_minor=first_charge_minor,
+            first_charge_gross_minor=first_charge_gross_minor,
             renews_on=renews_on,
             prorated=prorated,
             can_buy=can_buy,

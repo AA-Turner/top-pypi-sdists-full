@@ -1,6 +1,6 @@
 // This implements the helpers for QMetaObject.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -28,7 +28,6 @@
 #include "qpycore_api.h"
 #include "qpycore_chimera.h"
 #include "qpycore_misc.h"
-#include "qpycore_objectified_strings.h"
 #include "qpycore_public_api.h"
 
 #include "sipAPIQtCore.h"
@@ -48,6 +47,14 @@ void qpycore_qmetaobject_connectslotsbyname(QObject *qobj,
     if (!dir)
         return;
 
+    PyObject *dunder_pyqtsignature = PyUnicode_InternFromString(
+            "__pyqtSignature__");
+    if (!dunder_pyqtsignature)
+    {
+        Py_DECREF(dir);
+        return;
+    }
+
     PyObject *slot_obj = 0;
 
     for (Py_ssize_t li = 0; li < PyList_Size(dir); ++li)
@@ -66,15 +73,15 @@ void qpycore_qmetaobject_connectslotsbyname(QObject *qobj,
             continue;
 
         // Use the signature attribute instead of the name if there is one.
-        PyObject *sigattr = PyObject_GetAttr(slot_obj,
-                qpycore_dunder_pyqtsignature);
+        PyObject *sigattr = PyObject_GetAttr(slot_obj, dunder_pyqtsignature);
 
         if (sigattr)
         {
             for (Py_ssize_t i = 0; i < PyList_Size(sigattr); ++i)
             {
                 PyObject *decoration = PyList_GetItem(sigattr, i);
-                Chimera::Signature *sig = Chimera::Signature::fromPyObject(decoration);
+                ChimeraSignature *sig = ChimeraSignature::fromPyObject(
+                        decoration);
                 QByteArray args = sig->arguments();
 
                 if (!args.isEmpty())
@@ -99,6 +106,7 @@ void qpycore_qmetaobject_connectslotsbyname(QObject *qobj,
     }
 
     Py_XDECREF(slot_obj);
+    Py_DECREF(dunder_pyqtsignature);
     Py_DECREF(dir);
 }
 
@@ -140,11 +148,11 @@ static void connect(QObject *qobj, PyObject *slot_obj,
 
         QByteArray sig(mm.methodSignature());
 
-        if (Chimera::Signature::name(sig) != sname)
+        if (ChimeraSignature::name(sig) != sname)
             continue;
 
         // If we have slot arguments then they must match as well.
-        if (!args.isEmpty() && Chimera::Signature::arguments(sig) != args)
+        if (!args.isEmpty() && ChimeraSignature::arguments(sig) != args)
             continue;
 
         QObject *receiver;

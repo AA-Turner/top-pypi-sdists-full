@@ -8,6 +8,7 @@
 //! modes spread across the cursor, margins, screen, saved-state, and sync
 //! sub-structs.
 
+use super::window::RectArea;
 use crate::conformance_level::ConformanceLevel;
 use crate::cursor::Cursor;
 use crate::grid::Grid;
@@ -127,7 +128,11 @@ impl Terminal {
             47 | 1047 | 1049 => mode_status(self.alt_screen_active),
             // 1048 is a save/restore action, not a persistent mode;
             // report whether a saved cursor is pending restore
-            1048 => mode_status(self.saved_state.saved_cursor.is_some()),
+            1048 => mode_status(
+                self.saved_state[usize::from(self.alt_screen_active)]
+                    .saved_cursor
+                    .is_some(),
+            ),
             2004 => mode_status(self.modes.bracketed_paste),
             2026 => mode_status(self.sync_state.synchronized_updates),
             80 => mode_status(self.modes.sixel_display_mode),
@@ -164,11 +169,16 @@ fn report_dsr(
             } else {
                 cursor.row
             };
+            let col = if modes.origin_mode && margins.use_lr_margins {
+                cursor.col.saturating_sub(margins.left_margin)
+            } else {
+                cursor.col
+            };
             if private {
-                let reply = format!("\x1b[?{};{};1R", row + 1, cursor.col + 1);
+                let reply = format!("\x1b[?{};{};1R", row + 1, col + 1);
                 response.extend_from_slice(reply.as_bytes());
             } else {
-                let reply = format!("\x1b[{};{}R", row + 1, cursor.col + 1);
+                let reply = format!("\x1b[{};{}R", row + 1, col + 1);
                 response.extend_from_slice(reply.as_bytes());
             }
         }
@@ -231,7 +241,12 @@ fn report_decreqtparm(response: &mut Vec<u8>, params: &Params) {
 /// DECRQCRA - Request Checksum of Rectangular Area
 /// CSI Pi ; Pg ; Pt ; Pl ; Pb ; Pr * y
 /// Response: DCS Pi ! ~ xxxx ST (4 hex-digit checksum)
-pub(crate) fn handle_decrqcra(grid: &Grid, response: &mut Vec<u8>, params: &Params) {
+pub(super) fn handle_decrqcra(
+    grid: &Grid,
+    area: RectArea,
+    response: &mut Vec<u8>,
+    params: &Params,
+) {
     let params_vec: Vec<u16> = params
         .iter()
         .flat_map(|subparams| subparams.iter().copied())
@@ -240,29 +255,13 @@ pub(crate) fn handle_decrqcra(grid: &Grid, response: &mut Vec<u8>, params: &Para
     let pi = params_vec.first().copied().unwrap_or(0); // Request ID
     let _pg = params_vec.get(1).copied().unwrap_or(1); // Page number (ignored, single page)
 
-    // Rectangle coordinates (1-indexed, default to full screen)
-    let top = params_vec.get(2).copied().unwrap_or(1).max(1) as usize - 1;
-    let left = params_vec.get(3).copied().unwrap_or(1).max(1) as usize - 1;
-    let bottom = params_vec
-        .get(4)
-        .copied()
-        .map(|v| if v == 0 { grid.rows() as u16 } else { v })
-        .unwrap_or(grid.rows() as u16) as usize
-        - 1;
-    let right = params_vec
-        .get(5)
-        .copied()
-        .map(|v| if v == 0 { grid.cols() as u16 } else { v })
-        .unwrap_or(grid.cols() as u16) as usize
-        - 1;
+    let [top, left, bottom, right] = area.bounds(&params_vec, 2);
 
-    let rows = grid.rows();
-    let cols = grid.cols();
-    let bottom = bottom.min(rows - 1);
-    let right = right.min(cols - 1);
-
-    // Compute checksum: sum of character values in the rectangle
+    // Compute checksum: sum of character values in the rectangle. A start
+    // past the area addresses no cell.
     let mut checksum: u16 = 0;
+    let bottom = if left > right { 0 } else { bottom };
+    let top = if left > right { 1 } else { top };
     for row in top..=bottom {
         if let Some(cells) = grid.row(row) {
             let cell_end = right.min(cells.len().saturating_sub(1));

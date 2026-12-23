@@ -52,6 +52,58 @@ class ContractRules:
     coaching: bool = True
     autopilot: bool = False
 
+    def evaluate(self, action: str, integration: str | None = None) -> ActionResult:
+        """Describe a permission on this snapshot. Only ContractEnforcer.check authorizes actions."""
+        # An explicit block is absolute, even when an integration lifts confirmation.
+        if action in self.block:
+            return ActionResult(action=action, allowed=False, reason=f"Blocked by contract: {action}")
+
+        if integration and integration in self.overrides:
+            result = self._apply_override(action, integration, self.overrides[integration])
+            if result is not None:
+                return result
+
+        if action in self.allow:
+            return ActionResult(action=action, allowed=True)
+        if action in self.confirm:
+            return ActionResult(
+                action=action, allowed=True, requires_confirmation=True,
+                reason=f"Requires confirmation: {action}",
+            )
+        if self.default == "allow":
+            return ActionResult(action=action, allowed=True)
+        return ActionResult(
+            action=action, allowed=False,
+            reason=f"Not permitted by contract (default-deny): {action}",
+        )
+
+    def _apply_override(self, action: str, integration: str, override: str) -> ActionResult | None:
+        """Apply a per-integration override. ``block_all`` and ``confirm_all``
+        narrow any action; ``allow_send`` lifts the confirmation of an action
+        that is in the allow or confirm tier and has NO opinion (None) on an
+        action the contract never granted — default-deny still decides.
+        The block tier is checked before this is ever called."""
+        if override == "block_all":
+            return ActionResult(
+                action=action, allowed=False,
+                reason=f"Integration '{integration}' is blocked by contract override",
+            )
+        if override == "allow_send":
+            if action in self.allow or action in self.confirm:
+                return ActionResult(action=action, allowed=True)
+            return None
+        if override == "confirm_all":
+            return ActionResult(
+                action=action, allowed=True,
+                requires_confirmation=True,
+                reason=f"Integration '{integration}' requires confirmation",
+            )
+        # Unknown override — default deny
+        return ActionResult(
+            action=action, allowed=False,
+            reason=f"Unknown override '{override}' for {integration}",
+        )
+
 
 class ContractEnforcer:
     """Parses CONTRACT.md and enforces permissions on every agent action.
@@ -103,73 +155,13 @@ class ContractEnforcer:
         Returns:
             ActionResult with allowed, requires_confirmation, and reason.
         """
-        rules = self.rules
-
-        # 1. Explicit block — ABSOLUTE. A per-integration override may narrow
-        #    (block_all / confirm_all) or lift a confirmation (allow_send); it
-        #    can never lift a block. Until 2026-09-02 the override ran FIRST
-        #    and never marked the scope authorized — a governance hole that
-        #    stayed latent only because no caller passed ``integration=``.
-        if action in rules.block:
-            result = ActionResult(
-                action=action, allowed=False,
-                reason=f"Blocked by contract: {action}",
-            )
-            self._audit(action, integration, result)
-            self._log_block(action, integration, result)
-            return result
-
-        # 2. Per-integration override (None = the override has no opinion on
-        #    this action; fall through to the tiers).
-        if integration and integration in rules.overrides:
-            override = rules.overrides[integration]
-            result = self._apply_override(action, integration, override)
-            if result is not None:
-                self._audit(action, integration, result)
-                if result.allowed:
-                    self._mark_authorized(action)
-                else:
-                    self._log_block(action, integration, result)
-                return result
-
-        # 3. Check explicit allow
-        if action in rules.allow:
-            result = ActionResult(action=action, allowed=True)
-            self._audit(action, integration, result)
-            self._mark_authorized(action)
-            return result
-
-        # 4. Check requires confirmation
-        if action in rules.confirm:
-            result = ActionResult(
-                action=action, allowed=True,
-                requires_confirmation=True,
-                reason=f"Requires confirmation: {action}",
-            )
-            self._audit(action, integration, result)
-            self._mark_authorized(action)
-            return result
-
-        # 5. Default policy
-        if rules.default == "allow":
-            result = ActionResult(action=action, allowed=True)
-        else:
-            # Default-deny: unknown action is blocked
-            result = ActionResult(
-                action=action, allowed=False,
-                reason=f"Not permitted by contract (default-deny): {action}",
-            )
-
+        result = self.rules.evaluate(action, integration)
         self._audit(action, integration, result)
-        if not result.allowed:
-            self._log_block(action, integration, result)
-
-        # Record allowed actions in the current correlation scope's
-        # authorized set — the VaultWriter runtime guard reads this to
-        # verify that a write is backed by a real contract decision.
         if result.allowed:
+            # VaultWriter requires a real permission check in the current scope.
             self._mark_authorized(action)
-
+        else:
+            self._log_block(action, integration, result)
         return result
 
     def _mark_authorized(self, action: str) -> None:
@@ -472,34 +464,6 @@ class ContractEnforcer:
         if match:
             return match.group(1)
         return None
-
-    def _apply_override(self, action: str, integration: str, override: str) -> ActionResult | None:
-        """Apply a per-integration override. ``block_all`` and ``confirm_all``
-        narrow any action; ``allow_send`` lifts the confirmation of an action
-        that is in the allow or confirm tier and has NO opinion (None) on an
-        action the contract never granted — default-deny still decides.
-        The block tier is checked before this is ever called."""
-        if override == "block_all":
-            return ActionResult(
-                action=action, allowed=False,
-                reason=f"Integration '{integration}' is blocked by contract override",
-            )
-        if override == "allow_send":
-            rules = self.rules
-            if action in rules.allow or action in rules.confirm:
-                return ActionResult(action=action, allowed=True)
-            return None
-        if override == "confirm_all":
-            return ActionResult(
-                action=action, allowed=True,
-                requires_confirmation=True,
-                reason=f"Integration '{integration}' requires confirmation",
-            )
-        # Unknown override — default deny
-        return ActionResult(
-            action=action, allowed=False,
-            reason=f"Unknown override '{override}' for {integration}",
-        )
 
     def _audit(self, action: str, integration: str | None, result: ActionResult) -> None:
         """Log the contract check to audit trail."""

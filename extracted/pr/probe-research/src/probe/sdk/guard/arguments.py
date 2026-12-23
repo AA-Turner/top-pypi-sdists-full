@@ -18,7 +18,7 @@ def drop_unknown_arguments(call: str, kw: dict, known: Collection[str]) -> list[
     dropped = sorted(set(kw) - set(known))
     for name in dropped:
         kw.pop(name)
-        _warn_dropped(call, name, f"{call} takes no argument of that name")
+        warn_dropped(call, name, f"{call} takes no argument of that name")
     return dropped
 
 
@@ -29,19 +29,20 @@ def drop_bad_argument(call: str, kw: dict, exc: BaseException) -> bool:
     if is_strict() or not isinstance(exc, errors.BadArgument) or exc.status is not None or name not in kw:
         return False
     kw.pop(name)
-    _warn_dropped(call, name, str(exc))
+    warn_dropped(call, name, str(exc))
     return True
 
 
-def _warn_dropped(call: str, name: str, why: str) -> None:
+def warn_dropped(call: str, name: str, why: str) -> None:
+    """Say ``call`` ignored ``name``, at the script's line."""
     _diagnostics.warn(f"probe: {call} ignored {name}= ({why}); it goes on without it.",
                       stacklevel=_find_script_level())
 
 
 def _find_script_level() -> int:
-    """The ``stacklevel`` from `_warn_dropped` to the first frame outside Probe: the line that called it, however many
+    """The ``stacklevel`` from `warn_dropped` to the first frame outside Probe: the line that called it, however many
     of Probe's own calls (a `probe.log` handing on to `run.log`) sit between. The guard's wrappers are not counted."""
-    frame = sys._getframe(2)  # `_warn_dropped`'s caller
+    frame = sys._getframe(2)  # `warn_dropped`'s caller
     level = 2
     while frame is not None and str(frame.f_globals.get("__name__", "")).startswith("probe."):
         frame = frame.f_back

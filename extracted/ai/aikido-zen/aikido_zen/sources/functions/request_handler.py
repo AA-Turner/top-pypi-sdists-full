@@ -1,5 +1,6 @@
 """Exports request_handler function"""
 
+import contextvars
 import aikido_zen.context as ctx
 from aikido_zen.api_discovery.get_api_info import get_api_info
 from aikido_zen.helpers.is_useful_route import is_useful_route
@@ -8,14 +9,15 @@ from aikido_zen.helpers.create_attack_wave_event import create_attack_wave_event
 from aikido_zen.thread.thread_cache import get_cache
 from .ip_allowed_to_access_route import ip_allowed_to_access_route
 from aikido_zen.background_process.ipc import IPCClient
-from aikido_zen.background_process.commands import check_firewall_lists, put_event
+from aikido_zen.background_process.commands import put_event
 from ...helpers.serialize_to_json import serialize_to_json
 from ...storage.attack_wave_detector_store import attack_wave_detector_store
 
 ANALYSIS_ON_FIRST_X_ROUTES = 20
+outer_request_state = contextvars.ContextVar("outer_request_state", default=None)
 
 
-def request_handler(stage, status_code=0):
+def request_handler(stage, status_code=0, discover_route=True):
     """This will check for rate limiting, Allowed IP's, useful routes, etc."""
     try:
         if stage == "init":
@@ -26,7 +28,7 @@ def request_handler(stage, status_code=0):
         if stage == "pre_response":
             return pre_response()
         if stage == "post_response":
-            return post_response(status_code)
+            return post_response(status_code, discover_route)
     except Exception as e:
         logger.debug("Exception occurred in request_handler : %s", e)
     return None
@@ -47,48 +49,46 @@ def pre_response():
         return
 
     # Bypassed IPs skip all allowlist and blocklist checks
-    if cache.is_bypassed_ip(context.remote_address):
+    ip = context.remote_address
+    if cache.is_bypassed_ip(ip):
         return None
 
     # Per endpoint IP Allowlist
-    matched_endpoints = cache.config.get_endpoints(context.get_route_metadata())
-    if not ip_allowed_to_access_route(
-        context.remote_address, context.get_route_metadata(), matched_endpoints
-    ):
+    route = context.get_route_metadata()
+    matched_endpoints = cache.config.get_endpoints(route)
+    if not ip_allowed_to_access_route(ip, route, matched_endpoints):
         message = "Your IP address is not allowed to access this resource."
-        if context.remote_address:
-            message += f" (Your IP: {context.remote_address})"
+        if ip:
+            message += f" (Your IP: {ip})"
         return message, 403
 
-    # Do a check on firewall lists, this happens in background because of the heavy data.
-    ipc = IPCClient.get()
-    check_fw_lists_res = ipc.send_message(
-        check_firewall_lists.generate(
-            ip=context.remote_address, user_agent=context.get_user_agent()
-        ),
-    )
-    if not check_fw_lists_res["success"] or not check_fw_lists_res["data"]["blocked"]:
-        return
+    lists = cache.firewall_lists
+    stats = cache.stats
+    # An app mounted in a Starlette app checks the request again, so count matches once.
+    outer_request = outer_request_state.get()
+    if outer_request is not None:
+        stats = None if outer_request.get("counted_list_matches") else stats
+        outer_request["counted_list_matches"] = True
+    if isinstance(ip, str):
+        if not lists.is_allowed_ip(ip):
+            return f"Your IP address is not allowed. (Your IP: {ip})", 403
 
-    block_type = check_fw_lists_res["data"]["type"]
+        reason = lists.get_ip_block_reason(ip, stats)
+        if reason:
+            return f"Your IP address is blocked due to {reason} (Your IP: {ip})", 403
 
-    if block_type == "allowlist":
-        message = "Your IP address is not allowed."
-        message += " (Your IP: " + context.remote_address + ")"
-        return message, 403
-    if block_type == "blocklist":
-        message = "Your IP address is blocked due to "
-        message += check_fw_lists_res["data"]["reason"]
-        message += " (Your IP: " + context.remote_address + ")"
-        return message, 403
-    if block_type == "bot-blocking":
+    if lists.is_user_agent_blocked(context.get_user_agent(), stats):
         msg = "You are not allowed to access this resource because you have been identified as a bot."
         return msg, 403
     return None
 
 
-def post_response(status_code):
+def post_response(status_code, discover_route=True):
     """Checks if the current route is useful and performs attack wave detection"""
+    # An app mounted in a Starlette app reports first, so Starlette skips the response.
+    outer_request = outer_request_state.get()
+    if outer_request is not None:
+        outer_request["skip_post_response"] = True
     context = ctx.get_current_context()
     if not context:
         return
@@ -113,7 +113,7 @@ def post_response(status_code):
             ipc.send_message_async(put_event.generate(event))
 
     # Check if the current route is useful for API discovery
-    is_curr_route_useful = is_useful_route(
+    is_curr_route_useful = discover_route and is_useful_route(
         status_code,
         context.route,
         context.method,

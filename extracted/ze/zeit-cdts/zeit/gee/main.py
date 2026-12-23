@@ -10,7 +10,6 @@ from .harmonization import (
     _CLEAR_BAND,
     check_mask_harmonize,
     check_sensor_options,
-    deduplicate_by_date_orbit,
     get_harmonized_collection,
     get_sensor_collection,
 )
@@ -205,7 +204,7 @@ def _filter_dense_stack_noise(
 
     Expects ``raw_path`` to hold ``len(dates) * len(per_date_bands)`` bands ordered by date
     then band (the layout of ``ee.ImageCollection.toBands()``), including ``blue_band`` and
-    ``"_zeit_clear"``. Writes ``out_path`` containing only ``keep_bands`` per date, with
+    ``"zeit_clear"``. Writes ``out_path`` containing only ``keep_bands`` per date, with
     rejected observations set to nodata and coherent masked observations restored.
     """
     import numpy as np
@@ -318,7 +317,7 @@ def download_gee_timeseries_drive(
     Args:
         roi: Region of interest: a Landsat WRS-2 tile id ('217/076'), a
             (min_lon, min_lat, max_lon, max_lat) bbox, or an ee.Geometry.
-        start_date, end_date (str): YYYY-MM-DD.
+        start_date, end_date (str): YYYY-MM-DD, both included.
         out_dir (str): Local directory to save the downloaded GeoTIFFs.
         tile_label (str): Identifier (e.g. "214_064") used to prefix filenames
             and the Drive export description, so concurrent tiles don't collide.
@@ -459,7 +458,7 @@ def download_gee_timeseries(
             bounding box), a (min_lon, min_lat, max_lon, max_lat) bbox, or an
             ee.Geometry.
         start_date (str): Start date (YYYY-MM-DD).
-        end_date (str): End date (YYYY-MM-DD).
+        end_date (str): End date (YYYY-MM-DD), included.
         out_dir (str): Output directory to save the files.
         method (str): Download method passed to download_gee_image: 'auto' (default;
             tiled direct download, falling back to Drive export for very large or
@@ -490,7 +489,7 @@ def download_gee_timeseries(
             applied server-side with ``focalMax``.
         noise (tuple[float, float], optional): ``(above, below)`` thresholds for FORCE's noise
             filter (``zeit.screen_noise``). Supported for ``composite_type="dense"``: downloads
-            unmasked bands with ``"_zeit_clear"``, filters locally on blue reflectance x 10000,
+            unmasked bands with ``"zeit_clear"``, filters locally on blue reflectance x 10000,
             and drops temporary bands. Rejected for ``"annual"`` and ``"stm"``.
     """
     if composite_type not in ('annual', 'dense', 'stm'):
@@ -567,10 +566,6 @@ def download_gee_timeseries(
             filename = os.path.join(out_dir, f"{file_prefix}_medoid_{year}.tif")
             download_gee_image(img_medoid, geom, filename, method=method, scale=cfg["scale"])
     elif composite_type == 'dense':
-        # Collapse overlapping Sentinel-2 granules from the same UTC date and orbit
-        # so each overpass produces one observation in the dense stack and dates CSV.
-        if sensor_name == "sentinel2":
-            col = deduplicate_by_date_orbit(col)
         keep_bands = _band_names(indices, sensor=sensor_name)
         blue_band = _GEE_BANDS[sensor_name]["blue"]
         if use_noise:

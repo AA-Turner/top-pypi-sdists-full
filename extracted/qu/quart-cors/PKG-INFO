@@ -1,6 +1,6 @@
 Metadata-Version: 2.1
 Name: quart-cors
-Version: 0.8.0
+Version: 0.9.0
 Summary: A Quart extension to provide Cross Origin Resource Sharing, access control, support
 Author-Email: pgjones <philip.graham.jones@googlemail.com>
 License: MIT
@@ -11,16 +11,13 @@ Classifier: License :: OSI Approved :: MIT License
 Classifier: Operating System :: OS Independent
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
-Classifier: Programming Language :: Python :: 3.11
-Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
 Classifier: Topic :: Internet :: WWW/HTTP :: Dynamic Content
 Classifier: Topic :: Software Development :: Libraries :: Python Modules
-Requires-Python: >=3.9
+Requires-Python: >=3.13
 Requires-Dist: quart>=0.15
-Requires-Dist: typing_extensions; python_version < "3.11"
 Description-Content-Type: text/x-rst
 
 Quart-CORS

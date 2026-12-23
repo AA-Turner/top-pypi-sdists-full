@@ -108,6 +108,17 @@ class KimiK3StateDictAdapter(MoEStateDictAdapter):
             "language_model.model.layers.{}.self_attn.kv_b_proj.weight": "layers.{}.attention.inner_attention.wkv_b.weight",
             "language_model.model.layers.{}.self_attn.g_proj.weight": "layers.{}.attention.gate.weight",
             "language_model.model.layers.{}.self_attn.o_proj.weight": "layers.{}.attention.wo.weight",
+            "language_model.model.layers.{}.self_attn.indexer.wq_b.weight": "layers.{}.attention.indexer.wq_b.weight",
+            "language_model.model.layers.{}.self_attn.indexer.wk.weight": "layers.{}.attention.indexer.wk.weight",
+            "language_model.model.layers.{}.self_attn.indexer.k_norm.weight": (
+                "layers.{}.attention.indexer.k_norm.weight"
+            ),
+            "language_model.model.layers.{}.self_attn.indexer.k_norm.bias": (
+                "layers.{}.attention.indexer.k_norm.bias"
+            ),
+            "language_model.model.layers.{}.self_attn.indexer.weights_proj.weight": (
+                "layers.{}.attention.indexer.weights_proj.weight"
+            ),
         }
         self.kda_from_hf_map = {
             "language_model.model.layers.{}.self_attn.q_proj.weight": "layers.{}.attention.q_proj.weight",
@@ -128,18 +139,12 @@ class KimiK3StateDictAdapter(MoEStateDictAdapter):
 
         # Loading MXFP4 dequantizes routed experts to BF16; HF saves write
         # unquantized weights rather than re-quantizing them. Remap the released
-        # index from X.weight_packed to X.weight and drop X.weight_scale so saves
-        # retain the original file assignments for the unquantized tensors.
-        # Text-only exports omit the vision tower and its projector.
+        # index from X.weight_packed to X.weight so saves retain the original
+        # file assignments for the unquantized tensors.
         if self.fqn_to_index_mapping is not None:
             self.fqn_to_index_mapping = {
                 key.removesuffix("_packed"): index
                 for key, index in self.fqn_to_index_mapping.items()
-                if not key.endswith(".weight_scale")
-                and (
-                    model_config.vision_encoder is not None
-                    or not key.startswith(("vision_tower.", "mm_projector."))
-                )
             }
         # Restore KDA DTensor layouts after converting the checkpoint's padded
         # A_log and flattened dt_bias back to Titan's parameter shapes.
@@ -310,11 +315,13 @@ class KimiK3StateDictAdapter(MoEStateDictAdapter):
                 unmapped.append(key)
                 continue
             if key == "vision_encoder.patch_embed.weight":
-                vision_config = self.kimi_config.vision_encoder
-                if vision_config is None:
+                from .model import KimiK3MultimodalModel
+
+                if not isinstance(self.kimi_config, KimiK3MultimodalModel.Config):
                     raise ValueError(
                         "Vision state was provided for a text-only config."
                     )
+                vision_config = self.kimi_config.vision_encoder
                 value = value.reshape(
                     value.shape[0],
                     vision_config.in_channels,

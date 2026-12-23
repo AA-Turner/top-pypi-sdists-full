@@ -9,9 +9,9 @@
 #include <vector>
 
 #include "ks/construct/construction.hpp"
-#include "ks/score/incremental_calculator.hpp"
-#include "ks/search/moves/moves.hpp"
-#include "ks/score/score_calculator.hpp"
+#include "ks/constraints.hpp"
+#include "ks/move/custom/moves.hpp"
+#include "ks/score/calculation/score_calculator.hpp"
 #include "optimaru/solver.hpp"
 #include "optimaru/settings.hpp"
 #include "optimaru/solver_config.hpp"
@@ -83,8 +83,8 @@ bool construct(KnapsackProblem& problem) {
 
 // The use case's own moves (in Python: config.custom_moves), each an entry of the
 // step's move table beside the small moves and the built-in strategies
-// (core/optimaru/search/move_table.hpp). To add a move:
-// write it in search/moves/ and register it here, behind a switch of the Config.
+// (core/optimaru/move/move_table.hpp). To add a move:
+// write it in move/custom/ and register it here, behind a switch of the Config.
 void registerMoves(optimaru::Solver<KnapsackProblem>& engine, const Solver::Config& config,
                    const KnapsackProblem& problem) {
     if (config.core_repack_moves && problem.itemCount() >= 2) {
@@ -93,7 +93,7 @@ void registerMoves(optimaru::Solver<KnapsackProblem>& engine, const Solver::Conf
 }
 
 // One single-start search of a constructed problem, with the domain's macro
-// move (ks/search/moves/moves.hpp) registered, driven by whichever calculator the caller
+// move (ks/move/custom/moves.hpp) registered, driven by whichever calculator the caller
 // brought. Returns the engine's best score.
 Score runEngine(const Solver::Config& config, KnapsackProblem& problem,
                 optimaru::Objective<KnapsackProblem>& calculator, bool seeded) {
@@ -117,11 +117,13 @@ void Solver::solve(KnapsackProblem& problem) {
         // its copy, which is what the starts are compared by.
         optimaru::solve_parallel_starts(
                 config_, problem, [seeded](const Config& config, KnapsackProblem& candidate, int) {
-                    KnapsackIncrementalScoreCalculator calculator;
+                    DecomposedCalculator calculator;
+                    addDefaultConstraints(calculator);
                     candidate.score = runEngine(config, candidate, calculator, seeded);
                 });
     }
-    // The authoritative final score: a full recompute on the best solution.
+    // The final score: the full recompute, which scores the default
+    // constraints exactly as the default assembly does.
     ScoreCalculator::score(problem);
 }
 

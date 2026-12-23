@@ -14,6 +14,10 @@ from typing import Any, Literal, NoReturn, TypeVar, cast, overload
 from boss_agent_cli.services.job_identity import deduplicate_job_result
 from boss_agent_cli.output import json_safe_value
 from boss_agent_cli.services.text_files import is_utf8_encodable, sanitize_surrogates
+from boss_agent_cli.services.private_files import (
+	ensure_private_directory,
+	tighten_private_file,
+)
 
 _SEARCH_TTL = 86400  # 24 hours
 _MAX_SEARCH_CACHE = 100
@@ -598,6 +602,11 @@ class _GuardedConnection(sqlite3.Connection):
 	def __init__(self, database: str, *args: Any, **kwargs: Any) -> None:
 		super().__init__(database, *args, **kwargs)
 		self.db_path = Path(database)
+		# 事务深度：`CacheStore.__init__` 会把 store 侧的 `_transaction_depths`
+		# 列表对象挂过来（两端共享同一对象），`transaction()` 的增减对
+		# `commit()` 守卫即时可见，事务内连接级提交降级为 no-op（Issue #3574）。
+		# 这里先给空列表兜底：未挂接前 commit() 照常生效。
+		self._transaction_depths: list[object] = []
 
 	def _translate(self, exc: sqlite3.DatabaseError) -> Exception | None:
 		if isinstance(exc, sqlite3.ProgrammingError):
@@ -680,7 +689,7 @@ class _GuardedConnection(sqlite3.Connection):
 
 	def commit(self) -> None:
 		try:
-			if getattr(self, "_transaction_depths", None):
+			if self._transaction_depths:
 				# 处于批量事务上下文：提交由最外层统一执行（见 transaction()）。
 				return
 			super().commit()
@@ -710,7 +719,12 @@ class CacheStore:
 	def __init__(self, db_path: Path, *, search_ttl_seconds: int = _SEARCH_TTL) -> None:
 		self._db_path = db_path
 		self._search_ttl = search_ttl_seconds
-		db_path.parent.mkdir(parents=True, exist_ok=True)
+		# 缓存库装候选池姓名 / 公司、简历关联、搜索响应与 claim 记录，属敏感数据：
+		# cache/ 目录与库文件按 ai/、auth/、resumes/ 同口径收紧到 0700 / 0600。裸
+		# mkdir 在宽松 umask 下会落成 0755，库文件 0644，当 --data-dir 落在世界可
+		# 遍历目录时同机其他用户能 listdir 读到候选人 PII。只收紧本次新建的目录，
+		# 不动调用方已存在或有意锁定的目录。
+		ensure_private_directory(db_path.parent)
 		# 符号链接 / 特殊文件不能作为缓存库：连接会在链接目标处创建或改写数据库
 		# （Issue #1739，与 clean 的 #1712 同口径）。
 		problem = database_path_problem(db_path)
@@ -724,7 +738,13 @@ class CacheStore:
 			)
 			self._conn.execute("PRAGMA journal_mode=WAL")
 			self._transaction_depths: list[object] = []
+			# commit 守卫按 Issue #3574 检查连接对象上的 `_transaction_depths`：把
+			# 深度列表同步挂到连接上，事务内连接级 commit 才真正降级为 no-op。
+			self._conn._transaction_depths = self._transaction_depths
 			self._init_tables()
+			# sqlite 建库与 WAL 用的是进程 umask，不走上面的目录权限：连接后把库
+			# 文件与 -wal / -shm 一并收紧到 0600（best-effort，符号链接 / 缺失跳过）。
+			self._tighten_database_files()
 		except sqlite3.OperationalError as exc:
 			# 库文件头正常时多为并发锁或磁盘压力：锁冲突等锁释放后重试即可，单独
 			# 报 CACHE_BUSY；其余仍按原错误上抛（重试可能有效）。
@@ -739,6 +759,18 @@ class CacheStore:
 			raise CacheDatabaseInvalid(db_path, str(exc)) from exc
 		except sqlite3.DatabaseError as exc:
 			raise CacheDatabaseInvalid(db_path, str(exc)) from exc
+
+	def _tighten_database_files(self) -> None:
+		"""把缓存库及其 WAL / 共享内存文件尽力收紧到 0600。
+
+		sqlite 建库与 ``-wal`` / ``-shm`` 用的是进程 umask，不继承上面 cache/ 目录
+		的 0700：目录收紧已挡住同机其他用户进入，这里再对库文件本身收一道，和
+		``auth/session.enc``、``ai/api_key.enc`` 同口径（best-effort，符号链接 /
+		缺失 / 特殊文件一律跳过）。WAL 文件可能尚未落盘，缺失时静默跳过。
+		"""
+		tighten_private_file(self._db_path)
+		for suffix in ("-wal", "-shm"):
+			tighten_private_file(self._db_path.with_name(self._db_path.name + suffix))
 
 	@contextmanager
 	def _text_columns_as_bytes(self) -> Iterator[None]:
@@ -2280,30 +2312,62 @@ class CacheStore:
 		旧的 greet_records / apply_records 仍然参与判断（历史去重不能丢），
 		命中时返回 ``sent``；并发进程已经抢到 pending 时返回 ``pending``，
 		调用方必须按结果未知处理，不能再发。
+
+		greet 与 apply 在平台层落到**同一个写端点** ``friend/add.json``（建会话
+		即打招呼；apply 的请求体是 greet 去掉 greeting 的子集，不含简历/附件），
+		因此同一 ``(account, job_id)`` 上二者是「同一次平台写」，不能各发一条。
+		物理预约键仍是 ``(account, job_id, action)``，但预约时在同一写事务内检查
+		同 job 的跨动作记录：任一动作已有 pending / sent 即视为同一物理写，
+		本次不再发送（已有 sent 返回 ``sent``，仍在 pending 返回 ``pending``），
+		并撤销本次多写的 pending，避免留下一条从未发送的 phantom 预约。若将来
+		apply 改为带简历的独立业务动作（请求体不再等于 greet），这条跨动作阻断
+		必须随平台语义一起放开，不能一概禁止合法投递。
 		"""
 		if not job_id.strip():
 			# 旧智能体依赖 claim 返回值判断；缺 ID 条目统一按「结果未知」拒绝，
 			# 由调用方如实报告跳过，不能当成普通可重试失败（Issue #1645）。
 			return "pending"
-		legacy_seen = (
-			self.is_greeted(security_id, job_id=job_id, account=account)
-			if action == "greet"
-			else self.is_applied(security_id, job_id, account=account)
-		)
+		if action == "greet":
+			# apply 成功后已建立会话（也写 greet_records），此时再 greet 是同一次
+			# 平台写；历史记录跨动作一并拦截。
+			legacy_seen = self.is_greeted(security_id, job_id=job_id, account=account) or self.is_applied(
+				security_id, job_id, account=account
+			)
+		else:
+			legacy_seen = self.is_applied(security_id, job_id, account=account)
 		if legacy_seen:
 			return "sent"
+		account_key = _text_key(account)
+		job_key = _text_key(job_id)
+		other_action = "apply" if action == "greet" else "greet"
 		with self._conn:
 			cursor = self._conn.execute(
 				"INSERT OR IGNORE INTO candidate_action_claims "
 				"(account, job_id, action, security_id, status, updated_at, recovery_id) "
 				"VALUES (?, ?, ?, ?, 'pending', ?, ?)",
-				(_text_key(account), _text_key(job_id), action, _text_key(security_id), time.time(), secrets.token_hex(16)),
+				(account_key, job_key, action, _text_key(security_id), time.time(), secrets.token_hex(16)),
 			)
 			if cursor.rowcount:
+				# 本次新建了本动作的 pending：同一物理写端点上的另一动作若已有
+				# pending / sent，本次不能再发。写事务已持写锁，跨动作行不会并发改写。
+				cross = self._conn.execute(
+					"SELECT status FROM candidate_action_claims WHERE account = ? AND job_id = ? AND action = ?",
+					(account_key, job_key, other_action),
+				).fetchone()
+				if cross is not None:
+					# 撤销本次刚建的 pending，不留下从未发送、却会永久挡住合法重试的
+					# phantom 预约。
+					self._conn.execute(
+						"DELETE FROM candidate_action_claims "
+						"WHERE account = ? AND job_id = ? AND action = ? AND status = 'pending'",
+						(account_key, job_key, action),
+					)
+					# 另一动作仍 pending → 本次结果未知；已 sent → 同一物理写已完成。
+					return "pending" if str(cross[0]) != "sent" else "sent"
 				return None
 			row = self._conn.execute(
 				"SELECT status FROM candidate_action_claims WHERE account = ? AND job_id = ? AND action = ?",
-				(_text_key(account), _text_key(job_id), action),
+				(account_key, job_key, action),
 			).fetchone()
 		# 冲突行只可能来自已提交的另一个进程；读不到时按 pending 保守处理。
 		return str(row[0]) if row is not None else "pending"
@@ -2469,7 +2533,7 @@ class CacheStore:
 				1 if source_unspecified else 0,
 			),
 		)
-		if not getattr(self, "_transaction_depths", None):
+		if not self._transaction_depths:
 			self._conn.commit()
 		stored = self.get_shortlist_item(security_id, job_id)
 		return stored if stored is not None else {}

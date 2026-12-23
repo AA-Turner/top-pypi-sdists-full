@@ -1,13 +1,14 @@
-from iminuit.util import describe, make_func_code
-from iminuit.typing import Annotated, Gt, Lt, Ge, Le, Interval
+import functools
+from argparse import Namespace
+from functools import partial, wraps
 from math import ldexp
-import platform
-from functools import wraps
-import pytest
+
 import numpy as np
+import pytest
 from numpy.typing import NDArray
 
-is_pypy = platform.python_implementation() == "PyPy"
+from iminuit.typing import Annotated, Ge, Gt, Interval, Le, Lt
+from iminuit.util import describe
 
 
 def test_function():
@@ -89,13 +90,12 @@ def test_generic_functor():
 def test_generic_functor_with_fake_func():
     class A:
         def __init__(self):
-            self.func_code = make_func_code(["x", "y"])
+            self.func_code = Namespace(co_varnames=("x", "y"), co_argcount=2)
 
         def __call__(self, *args):
             pass
 
-    with pytest.warns(FutureWarning):
-        assert describe(A()) == ["x", "y"]
+    assert describe(A()) == ["x", "y"]
 
 
 def test_decorated_function():
@@ -163,7 +163,6 @@ def test_from_docstring_2():
     class Foo:
         def bar(self, *args):
             """Foo.bar(self, int ncall_me =10000, [resume=True, int nsplit=1])"""
-            pass
 
         def baz(self, *args):
             """Foo.baz(self: Foo, ncall_me: int =10000, arg: np.ndarray = [])"""
@@ -183,10 +182,37 @@ def test_from_docstring_4():
     assert describe(f) == ["a", "b"]
 
 
+def test_from_docstring_5():
+    # see item 27 in #1192
+    def f(*args, **kwargs):
+        """f(x, y, **kwargs) -> value"""
+
+    def g(*args, **kwargs):
+        """g(**kwargs)"""
+
+    assert describe(f) == ["x", "y"]
+    assert describe(g) == []
+
+
+def test_from_docstring_6():
+    # a starred name ends the positional parameters, whatever it is called
+    def f(*args, **kwargs):
+        """f(x, *vals, **kw) -> value"""
+
+    def g(*args):
+        """g(x, y, * rest)"""
+
+    def h(*args):
+        """h(x, *args: float)"""
+
+    assert describe(f) == ["x"]
+    assert describe(g) == ["x", "y"]
+    assert describe(h) == ["x"]
+
+
 def test_from_bad_docstring_2():
     def foo(*args):
         """foo is some function"""
-        pass
 
     assert describe(foo) == []
 
@@ -337,3 +363,64 @@ def test_keyword_only():
 
     assert describe(f) == ["x"]
     assert describe(f, annotations=True) == {"x": None}
+
+
+def _logpdf(x, mu, offset, sigma=1.0):
+    return x
+
+
+def _f4(x, a, b, c):
+    return x
+
+
+def _kwonly(x, a, b, *, k=2):
+    return x
+
+
+@pytest.mark.parametrize(
+    "fn, hidden",
+    [
+        (lambda: partial(_f4, b=1), "'c'"),
+        (lambda: partial(_logpdf, offset=0.0), "'sigma'"),
+        (lambda: partial(partial(_logpdf, offset=0.0)), "'sigma'"),
+    ],
+    ids=["kw", "kw-sigma", "nested"],
+)
+def test_partial_keyword_hides_parameters(fn, hidden):
+    with pytest.raises(ValueError, match=hidden):
+        describe(fn())
+
+
+def test_partial_keyword_hides_parameters_nested_with_attribute():
+    # an attribute on the inner partial prevents CPython from flattening the layers
+    inner = partial(_logpdf, offset=0.0)
+    inner.label = "Gaussian"
+    with pytest.raises(ValueError, match="'sigma'"):
+        describe(partial(inner))
+
+
+def test_partial_keyword_ok():
+    inner = partial(_logpdf, offset=0.0)
+    inner.label = "Gaussian"
+    assert describe(partial(inner, sigma=1.0)) == ["x", "mu"]
+    assert describe(partial(_f4, c=1)) == ["x", "a", "b"]
+    assert describe(partial(_kwonly, b=1)) == ["x", "a"]
+    assert describe(partial(_f4, 0)) == ["a", "b", "c"]
+
+
+@pytest.mark.skipif(
+    not hasattr(functools, "Placeholder"), reason="requires Python 3.14+"
+)
+def test_partial_placeholder_ok():
+    # binding offset positionally with Placeholder keeps sigma as a fit parameter
+    p = partial(_logpdf, functools.Placeholder, functools.Placeholder, 0.0)
+    assert describe(p) == ["x", "mu", "sigma"]
+
+
+def test_partial_keyword_with_explicit_signature():
+    # the partial provides __signature__, while the wrapped builtin has none
+    from inspect import Parameter, Signature
+
+    f = partial(max, 0.0, key=abs)
+    f.__signature__ = Signature([Parameter("x", Parameter.POSITIONAL_OR_KEYWORD)])
+    assert describe(f) == ["x"]

@@ -1,6 +1,7 @@
 // momwire#1517 step 1: the B-spline basis' answers to the seam --
 // see `_nec5_bspline_seam_core.h`.
 #include "_nec5_bspline_seam_core.h"
+#include "_py_text.h"
 #include "_near_interface_eval.h"  // `py_repr`
 
 #if defined(_MSC_VER)
@@ -220,6 +221,7 @@ SeamEngine::Built BSplineSeamEngine::build(Prepared &p) const {
                                            refine.sites.empty() ? nullptr : &refine.sites);
         const bspline::WireSites breaks =
             feed_break ? bspline::feed_break_sites(fr->args, fr->geom, refine) : bspline::WireSites();
+        fr->feed_breaks = breaks;
         fr->radii = fr->args.radius;
         if (!fr->args.radius_per_wire) fr->radii.assign(fr->args.polylines.size(), fr->args.radius[0]);
         std::vector<std::pair<int64_t, bool>> gap_members;
@@ -340,8 +342,9 @@ SeamEngine::Built BSplineSeamEngine::build(Prepared &p) const {
             for (const auto &gp : fr->args.node_gaps) gaps.emplace_back(gp.wire, gp.at_start);
             const double est = bspline::exact_kernel_gap_estimate(fr->geom, fr->radii, gaps, fr->args.junctions,
                                                                   fr->buried ? &fr->basis.below_wire : nullptr,
-                                                                  &skip, in.extended_kernel, k, k_below);
-            fr->exact_kernel = est > bspline::EXACT_KERNEL_AUTO_GAP_ERROR;
+                                                                  &skip, in.extended_kernel, k, k_below,
+                                                                  fr->feed_breaks.empty() ? nullptr : &fr->feed_breaks);
+            fr->exact_kernel = bspline::exact_kernel_gap_engages(est);
         }
     }
     // `self.c = 1 / np.sqrt(self.eps * self.mu)`, `freq = c / wavelength`,
@@ -364,13 +367,11 @@ SeamEngine::Built BSplineSeamEngine::build(Prepared &p) const {
         }
         const double zmin = std::min(zl, zr) - fr->ground_z;
         if (zmin < -1e-12) {
-            char buf[64];
-            std::snprintf(buf, sizeof buf, "%.3g", zmin);
             b.kind = Built::raised;
             b.error_kind = "ValueError";
             b.message = std::string("ground_model='sommerfeld' requires every wire at or above ground_z (min "
                                     "height above plane: ") +
-                        buf + ")";
+                        ::mw::pytext::py_format_g(zmin, 3) + ")";
             return b;
         }
     }

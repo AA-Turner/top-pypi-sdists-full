@@ -233,6 +233,37 @@ class Statsig(StatsigBasePy):
             allow_packaged_fallback=allow_packaged_fallback,
         )
 
+    async def get_typed_config_async(
+        self,
+        name: str,
+        user: StatsigUser,
+        *,
+        message_type: type[_TypedConfigValue],
+        options: Optional[DynamicConfigEvaluationOptions] = None,
+        allow_packaged_fallback: bool = True,
+        packaged_fallback_package: Optional[ModuleType] = None,
+    ) -> TypedDynamicConfig[_TypedConfigValue]:
+        """Await lazy values and convert the same evaluation to a protobuf message.
+
+        Uses ``get_typed_config`` metadata, exposure, packaged-fallback, and
+        error semantics. It does not initialize the SDK or register callbacks.
+        Cold remote values use the async resolver, without the synchronous
+        getter's 30 ms wait limit. Cancelling this waiter leaves shared loads
+        available to other callers.
+        """
+        if options is not None and not isinstance(
+            options, DynamicConfigEvaluationOptions
+        ):
+            raise TypeError("options must be DynamicConfigEvaluationOptions")
+        return await self._typed_configs.get_async(
+            name,
+            user,
+            message_type,
+            options,
+            packaged_fallback_package,
+            allow_packaged_fallback=allow_packaged_fallback,
+        )
+
     def register_typed_config_callback(
         self,
         name: str,

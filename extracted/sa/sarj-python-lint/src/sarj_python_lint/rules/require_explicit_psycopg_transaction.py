@@ -32,6 +32,8 @@ if TYPE_CHECKING:
 type _Function = ast.FunctionDef | ast.AsyncFunctionDef
 type _Kind = Literal["pool", "connection", "cursor"]
 _BLOCKING_ADVISORY_LOCKS = frozenset({"pg_advisory_xact_lock", "pg_advisory_xact_lock_shared"})
+_SPLICE = "{spliced}"
+_SPLICE_STAND_INS = (_SPLICE, "spliced", " ")
 _BAD = 'from psycopg_pool import AsyncConnectionPool\nasync def save(pool: AsyncConnectionPool):\n    async with pool.connection() as conn:\n        await conn.execute("SELECT id FROM items FOR UPDATE")\n        await conn.execute("UPDATE items SET n = 1")\n'
 _GOOD = _BAD.replace("as conn:", "as conn, conn.transaction():")
 _ADVISORY = _BAD.replace("SELECT id FROM items FOR UPDATE", "SELECT pg_advisory_xact_lock(hashtext('items'))")
@@ -54,6 +56,7 @@ class RequireExplicitPsycopgTransaction(Rule):
             "A locking SELECT followed by a write on the same connection outside transaction() is reported; a single statement containing a mutation is treated as atomic. Multiple writes on a reachable local path are a warning because independent writes can be intentional.",
             "Advisory locking reads are limited to a bare SELECT with one direct blocking transaction-lock call as its projection. Unqualified calls are assumed to resolve to PostgreSQL built-ins. Try-lock results and argument values are not analyzed.",
             "A later commit() on the same connection is taken as proof of an implicit non-autocommit transaction and exempts the preceding statements; a write after a commit that followed an earlier write or lock is reported. Autocommit configured elsewhere cannot be seen, so a needless commit() on an autocommit connection is missed.",
+            "A context manager counts as this connection's transaction when the connection is passed to a function or class whose name ends in transaction, such as PipelineTransaction(conn).opened(). The helper's body is not checked.",
             "Loops, match statements, comprehensions, and nested closures are not analyzed as execution paths. A try statement is followed through its body, else and finally blocks; each exception handler starts from the state before the try merged with the state at each raise statement in the body, so a lock or write inside the body is paired with a handler statement only through an explicit raise. Manual BEGIN statements are not inferred. Tests, support fixtures, and generated files are excluded.",
             "The rule cannot prove isolation level, database constraints, or application-level atomicity; fault-injection integration tests remain necessary.",
         ),
@@ -299,6 +302,11 @@ class _Analysis:
                 binding = state.bindings.get(_key(call.func.value))
                 if binding and call.func.attr == "transaction" and binding.kind == "connection":
                     state.transactions.add(binding.connection)
+            state.transactions.update(
+                binding.connection
+                for argument in _transaction_helper_arguments(call)
+                if (binding := state.bindings.get(_key(argument))) and binding.kind == "connection"
+            )
             if item.optional_vars:
                 self.bind(item.optional_vars, call, state)
         result = self.block(statement.body, state)
@@ -420,7 +428,17 @@ class _Analysis:
                 return None
             case _:
                 pass
-        return sql_string_value(node)
+        return sql_string_value(node, interpolation_placeholder=_SPLICE)
+
+
+def _transaction_helper_arguments(node: ast.expr) -> Iterator[ast.expr]:
+    while isinstance(node, ast.Call | ast.Attribute):
+        match node:
+            case ast.Call(func=ast.Name(id=name) | ast.Attribute(attr=name)) if name.lower().endswith("transaction"):
+                yield from (*node.args, *(keyword.value for keyword in node.keywords))
+            case _:
+                pass
+        node = node.func if isinstance(node, ast.Call) else node.value
 
 
 def _merge(*states: _State | None) -> _State | None:
@@ -456,7 +474,16 @@ class _SqlEffects:
     locking: bool
 
 
+_NO_EFFECTS = _SqlEffects(mutation=False, locking=False)
+
+
 def _sql_effects(sql: str) -> _SqlEffects:
+    texts = dict.fromkeys(sql.replace(_SPLICE, stand_in) for stand_in in _SPLICE_STAND_INS)
+    readings = map(_parsed_effects, texts)
+    return next((effects for effects in readings if effects.mutation or effects.locking), _NO_EFFECTS)
+
+
+def _parsed_effects(sql: str) -> _SqlEffects:
     import sqlglot  # ruff: ignore[import-outside-top-level] -- defer sqlglot import until SQL is parsed.
     from sqlglot import exp  # ruff: ignore[import-outside-top-level] -- paired with the lazy parser.
     from sqlglot.errors import SqlglotError  # ruff: ignore[import-outside-top-level] -- paired with the lazy parser.
@@ -464,7 +491,7 @@ def _sql_effects(sql: str) -> _SqlEffects:
     try:
         queries = sqlglot.parse(sql, read="postgres")
     except SqlglotError:
-        return _SqlEffects(mutation=False, locking=False)
+        return _NO_EFFECTS
     mutations = (exp.Insert, exp.Update, exp.Delete, exp.Merge)
     mutation = False
     locking = False

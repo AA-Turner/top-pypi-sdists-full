@@ -1,5 +1,4 @@
 import hashlib
-import inspect
 import logging
 from base64 import urlsafe_b64encode
 
@@ -109,19 +108,17 @@ class TokenEndpoint:
                 # TODO: We should explain the error.
                 if not (new_code_challenge == self.code.code_challenge):
                     raise TokenError("invalid_grant")
+            elif self.params["code_verifier"] is not None:
+                # PKCE downgrade: a verifier without a challenge (RFC 9700 2.1.1).
+                logger.debug("[Token] code_verifier sent but the code has no code_challenge.")
+                raise TokenError("invalid_grant")
 
         elif self.params["grant_type"] == "password":
             if not settings.get("OIDC_GRANT_TYPE_PASSWORD_ENABLE"):
                 raise TokenError("unsupported_grant_type")
 
-            auth_args = (self.request,)
-            try:
-                inspect.getcallargs(authenticate, *auth_args)
-            except TypeError:
-                auth_args = ()
-
             user = authenticate(
-                *auth_args, username=self.params["username"], password=self.params["password"]
+                self.request, username=self.params["username"], password=self.params["password"]
             )
 
             if not user:
@@ -151,6 +148,10 @@ class TokenEndpoint:
                 logger.debug("[Token] Refresh token has expired")
                 raise TokenError("invalid_grant")
         elif self.params["grant_type"] == "client_credentials":
+            # Only confidential clients can use it (RFC 6749, 4.4).
+            if self.client.client_type != "confidential":
+                logger.debug("[Token] Public client using client credentials")
+                raise TokenError("unauthorized_client")
             if not self.client._scope:
                 logger.debug("[Token] Client using client credentials with empty scope")
                 raise TokenError("invalid_scope")

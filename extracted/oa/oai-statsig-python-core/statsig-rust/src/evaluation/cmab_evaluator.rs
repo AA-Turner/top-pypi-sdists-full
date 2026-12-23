@@ -1,5 +1,6 @@
 use super::dynamic_string::DynamicString;
 use super::evaluator::Evaluator;
+use super::lazy_config_continuation::{ResumeFrame, is_suspended, push_frame, take_frame};
 use crate::evaluation::evaluation_types::SecondaryExposure;
 use crate::evaluation::evaluator::SpecType;
 use crate::evaluation::evaluator_context::{EvaluatorContext, MissingIdList};
@@ -128,7 +129,11 @@ pub(crate) fn evaluate_cmab(
         return true;
     }
 
-    if !get_passes_targeting(ctx, cmab) {
+    let passes_targeting = get_passes_targeting(ctx, cmab);
+    if is_suspended(ctx) {
+        return true;
+    }
+    if !passes_targeting {
         ctx.result.id_type = Some(cmab.id_type.value.clone());
         ctx.result.version = Some(cmab.version);
         ctx.result.is_experiment_active = cmab.enabled;
@@ -171,12 +176,19 @@ fn get_passes_targeting<'a>(ctx: &mut EvaluatorContext<'a>, cmab: &'a CMABConfig
         None => return true,
     };
 
-    match ctx.prep_for_nested_evaluation() {
-        Ok(_) => {}
-        Err(_) => {
-            ctx.result.bool_value = false;
-            ctx.result.rule_id = Some(FAILS_TARGETING.clone());
-            return false;
+    let resuming_targeting = match take_frame(ctx) {
+        Some(ResumeFrame::CmabTargeting) => true,
+        None => false,
+        Some(_) => unreachable!("CMAB targeting must resume its own frame"),
+    };
+    if !resuming_targeting {
+        match ctx.prep_for_nested_evaluation() {
+            Ok(_) => {}
+            Err(_) => {
+                ctx.result.bool_value = false;
+                ctx.result.rule_id = Some(FAILS_TARGETING.clone());
+                return false;
+            }
         }
     }
 
@@ -184,6 +196,11 @@ fn get_passes_targeting<'a>(ctx: &mut EvaluatorContext<'a>, cmab: &'a CMABConfig
         Ok(_) => ctx.result.bool_value,
         Err(_) => false,
     };
+
+    if is_suspended(ctx) {
+        push_frame(ctx, ResumeFrame::CmabTargeting);
+        return false;
+    }
 
     if ctx.missing_id_list == MissingIdList::Required {
         return false;
@@ -314,7 +331,7 @@ fn apply_best_group<'a>(
 fn cmab_draw<'a>(ctx: &mut EvaluatorContext<'a>, name: &'a str, groups: usize) -> Option<f64> {
     let draws = &mut ctx.recorded.cmab_draws;
     if ctx.is_probe {
-        if let Some(index) = draws.iter().position(|(key, _)| *key == name) {
+        if let Some(index) = draws.iter().position(|(key, _)| key.as_ref() == name) {
             return Some(draws.remove(index).1);
         }
         if groups == 1 {
@@ -323,12 +340,16 @@ fn cmab_draw<'a>(ctx: &mut EvaluatorContext<'a>, name: &'a str, groups: usize) -
         ctx.missing_id_list = MissingIdList::Required;
         return None;
     }
-    let draw = crate::utils::random::rng().random::<f64>();
+    let fresh = || crate::utils::random::rng().random::<f64>();
+    let draw = match ctx.hydration_cmab_draws.as_mut() {
+        Some(replay) => replay.draw(name, fresh),
+        None => fresh(),
+    };
     if matches!(
         ctx.missing_id_list,
         MissingIdList::Track | MissingIdList::Observed
     ) {
-        draws.push((name, draw));
+        draws.push((name.into(), draw));
     }
     Some(draw)
 }

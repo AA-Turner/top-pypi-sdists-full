@@ -9,7 +9,7 @@ use crate::{
         DirectEvaluatorHandle, EvaluatorValue, EvaluatorValueType, MemoizedEvaluatorValue,
     },
     interned_values::mmap_data_v2::MmapEvaluatorValueType,
-    specs_response::spec_types::{Condition, ConditionOperator, ConditionType},
+    specs_response::spec_types::{Condition, ConditionMetadata, ConditionOperator},
 };
 use rkyv::{Archive, Serialize};
 use std::{collections::HashMap, sync::Arc};
@@ -74,30 +74,27 @@ impl ArchivedDirectCondition {
             .operator
             .as_ref()
             .map(ArchivedDirectString::to_interned);
-        let mut condition = Condition {
-            compiled_cron_window: None,
-            compiled_condition_type: ConditionType::from_str(condition_type.as_str()),
-            compiled_operator: ConditionOperator::from_str(operator.as_deref()),
-            condition_type,
-            operator,
+        let compiled_operator = ConditionOperator::from_str(operator.as_deref());
+        Condition::from_parts(
+            ConditionMetadata {
+                condition_type,
+                operator,
+                additional_values: self.additional_values.as_ref().map(|v| {
+                    v.iter()
+                        .map(|e| (e.0.to_interned(), e.1.to_interned()))
+                        .collect()
+                }),
+            },
+            compiled_operator,
             target_value,
-            field: self
-                .field
+            self.field
                 .as_ref()
                 .map(ArchivedDirectDynamicString::to_dynamic),
-            id_type: self.id_type.to_dynamic(),
-            additional_values: self.additional_values.as_ref().map(|v| {
-                v.iter()
-                    .map(|e| (e.0.to_interned(), e.1.to_interned()))
-                    .collect()
-            }),
-            checksum: self
-                .checksum
+            self.id_type.to_dynamic(),
+            self.checksum
                 .as_ref()
                 .map(ArchivedDirectString::to_interned),
-        };
-        condition.compile_cron_window();
-        condition
+        )
     }
 }
 

@@ -76,7 +76,8 @@ def sync_detailed(
     yet, and `security.reached=false` means the app could not be reached: neither is ever "clean". Image
     CVEs are `GET /v1/containers/{app_id}/vulnerabilities`. `code` reads the build log of the build that
     made the live release for type errors, lint errors and warnings, build warnings and deprecated
-    packages (`source=image`: the live release was a ready-made image, nothing of ours to read).
+    packages (`source=image`: the live release was a ready-made image, nothing of ours to read;
+    `source=none`: nothing built or live yet; `building=true`: the first build is still running).
     `runtime` is what the same scan read from the app's own output (live run and last crashed run:
     uncaught exceptions, error log lines, restarts) and our edge's 5xx answers of the last 24 h;
     `reached=false` is never clean.
@@ -118,7 +119,8 @@ def sync(
     yet, and `security.reached=false` means the app could not be reached: neither is ever "clean". Image
     CVEs are `GET /v1/containers/{app_id}/vulnerabilities`. `code` reads the build log of the build that
     made the live release for type errors, lint errors and warnings, build warnings and deprecated
-    packages (`source=image`: the live release was a ready-made image, nothing of ours to read).
+    packages (`source=image`: the live release was a ready-made image, nothing of ours to read;
+    `source=none`: nothing built or live yet; `building=true`: the first build is still running).
     `runtime` is what the same scan read from the app's own output (live run and last crashed run:
     uncaught exceptions, error log lines, restarts) and our edge's 5xx answers of the last 24 h;
     `reached=false` is never clean.
@@ -155,7 +157,8 @@ async def asyncio_detailed(
     yet, and `security.reached=false` means the app could not be reached: neither is ever "clean". Image
     CVEs are `GET /v1/containers/{app_id}/vulnerabilities`. `code` reads the build log of the build that
     made the live release for type errors, lint errors and warnings, build warnings and deprecated
-    packages (`source=image`: the live release was a ready-made image, nothing of ours to read).
+    packages (`source=image`: the live release was a ready-made image, nothing of ours to read;
+    `source=none`: nothing built or live yet; `building=true`: the first build is still running).
     `runtime` is what the same scan read from the app's own output (live run and last crashed run:
     uncaught exceptions, error log lines, restarts) and our edge's 5xx answers of the last 24 h;
     `reached=false` is never clean.
@@ -195,7 +198,8 @@ async def asyncio(
     yet, and `security.reached=false` means the app could not be reached: neither is ever "clean". Image
     CVEs are `GET /v1/containers/{app_id}/vulnerabilities`. `code` reads the build log of the build that
     made the live release for type errors, lint errors and warnings, build warnings and deprecated
-    packages (`source=image`: the live release was a ready-made image, nothing of ours to read).
+    packages (`source=image`: the live release was a ready-made image, nothing of ours to read;
+    `source=none`: nothing built or live yet; `building=true`: the first build is still running).
     `runtime` is what the same scan read from the app's own output (live run and last crashed run:
     uncaught exceptions, error log lines, restarts) and our edge's 5xx answers of the last 24 h;
     `reached=false` is never clean.

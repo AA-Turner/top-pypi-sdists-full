@@ -28,7 +28,8 @@ import re
 import shutil
 import tarfile
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,14 +52,20 @@ FLOOR_SIDES = ("floor-2", "floor-3")
 # Both revisions rebuilt in one fresh path, to settle a delta near the build floor.
 RECHECK_SIDES = ("recheck-before", "recheck-after")
 SRC_DIR = ".bench-src"
+# Every side runs from this one path, because a different path alone can move an
+# instruction count by 2%.
+RUN_DIR = "running"
 # The overlay moves the crates whose names start with this, and nothing else.
 GUNGRAUN_FAMILY = "gungraun"
 LOCK = "Cargo.lock"
+# Cargo's defaults for the profile settings that move an instruction count.
+_RELEASE_PROFILE = {"opt-level": 3, "lto": False, "codegen-units": 16}
+_DEV_PROFILE = {"opt-level": 0, "lto": False, "codegen-units": 256}
 # The committed or generated lockfile before the overlay, kept for audit.
 ORIGINAL_LOCK = "Cargo.original.lock"
 MANIFEST = "manifest.json"
 SUMS = "MD5SUMS"
-# The committed baseline, one row an arm a revision (bench standard section 7).
+# The committed baseline, one row an arm a revision.
 BASELINE_TSV = "docs/performance.tsv"
 # Beside the baseline, one reads file a run id, holding its cold calibration.
 READS_DIR = "performance-reads"
@@ -423,6 +430,25 @@ def check_sums(directory: Path) -> list[str]:
     return bad
 
 
+@contextmanager
+def run_dir(out: Path, side: str) -> Generator[Path]:
+    """Move a side to ``out/running`` while it runs, then back."""
+    running = out / RUN_DIR
+    (out / side).rename(running)
+    try:
+        yield running
+    finally:
+        running.rename(out / side)
+
+
+def restore_run_dir(out: Path) -> None:
+    """Move back a side that a killed run left in ``out/running``."""
+    running = out / RUN_DIR
+    if running.is_dir():
+        manifest = json.loads((running / MANIFEST).read_text(encoding="utf-8"))
+        running.rename(out / manifest["side"])
+
+
 def missing_lock(directory: Path) -> bool:
     """Say whether a side built from a cargo tree lacks its effective lockfile."""
     manifest = json.loads((directory / MANIFEST).read_text(encoding="utf-8"))
@@ -430,13 +456,68 @@ def missing_lock(directory: Path) -> bool:
     return bool(cargo) and not (directory / LOCK).is_file()
 
 
-def _provenance(tree: Path, profile: str) -> dict[str, str]:
+def _toml(path: Path) -> dict[str, Any]:
+    """Return the file's table, empty when it's absent or cargo couldn't read it."""
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return {}
+
+
+def _cargo_config(tree: Path) -> dict[str, Any]:
+    folder = tree / ".cargo"
+    return _toml(folder / "config") or _toml(folder / "config.toml")
+
+
+def profile_settings(tree: Path, profile: str) -> dict[str, Any]:
+    """Return the profile's opt-level, lto and codegen-units as cargo resolves them.
+
+    ``.cargo/config.toml`` overrides Cargo.toml key by key, and a setting neither
+    names comes down the profile's ``inherits`` chain to cargo's own default.
+    """
+    manifest = _toml(tree / "Cargo.toml").get("profile", {})
+    config = _cargo_config(tree).get("profile", {})
+    settings: dict[str, Any] = {}
+    name, seen = profile, set[str]()
+    while name not in seen:
+        seen.add(name)
+        table = {**manifest.get(name, {}), **config.get(name, {})}
+        for key in _RELEASE_PROFILE:
+            if key in table:
+                settings.setdefault(key, table[key])
+        name = table.get("inherits") or {"bench": "release", "test": "dev"}.get(
+            name, name
+        )
+    defaults = _DEV_PROFILE if name == "dev" else _RELEASE_PROFILE
+    return {key: settings.get(key, value) for key, value in defaults.items()}
+
+
+def config_rustflags(tree: Path) -> dict[str, Any]:
+    """Return the ``rustflags`` the tree's cargo config sets, by table.
+
+    Empty when the environment sets them, because cargo then reads no config.
+    """
+    if "CARGO_ENCODED_RUSTFLAGS" in os.environ or "RUSTFLAGS" in os.environ:
+        return {}
+    cargo = _cargo_config(tree)
+    tables = {"build": cargo.get("build", {})}
+    tables |= {f"target.{k}": v for k, v in cargo.get("target", {}).items()}
+    return {
+        name: table["rustflags"]
+        for name, table in tables.items()
+        if isinstance(table, Mapping) and "rustflags" in table
+    }
+
+
+def _provenance(tree: Path, profile: str) -> dict[str, Any]:
     rustc = run_cmd(["rustc", "-vV"], check=False, capture=True, cwd=tree)
     lock = tree / LOCK
     return {
         "rustc": (rustc.stdout or "").strip(),
         "rustflags": os.environ.get("RUSTFLAGS", ""),
+        "config_rustflags": config_rustflags(tree),
         "profile": profile,
+        "profile_settings": profile_settings(tree, profile),
         "cargo_lock": hashlib.sha256(lock.read_bytes()).hexdigest()
         if lock.is_file()
         else "",
@@ -736,7 +817,7 @@ def build_only(
             shutil.rmtree(repo / src_dir, ignore_errors=True)
     # Rebuilds left by an earlier run would be read as this one's.
     stale = (() if build_floor else FLOOR_SIDES) + (() if recheck else RECHECK_SIDES)
-    for name in stale:
+    for name in (RUN_DIR, *stale):
         shutil.rmtree(out / name, ignore_errors=True)
     success(f"  bench table: {len(sides)} side(s) built into {out}")
     return 0

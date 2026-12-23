@@ -8,6 +8,19 @@ use statsig_rust::{
 
 use crate::utils::helpers::load_contents;
 
+#[cfg(not(feature = "experimental_compact_conditions"))]
+#[test]
+fn condition_wire_fields_can_be_moved_out_by_rust_callers() {
+    use statsig_rust::specs_response::spec_types::Condition;
+    let Condition { condition_type, operator, additional_values, .. } =
+        serde_json::from_str::<Condition>(
+            r#"{"type":"user_bucket","operator":"lt","idType":"userID","additionalValues":{"salt":"a"}}"#,
+        ).unwrap();
+    assert_eq!(condition_type.as_str(), "user_bucket");
+    assert_eq!(operator.as_deref(), Some("lt"));
+    assert_eq!(additional_values.unwrap().len(), 1);
+}
+
 #[test]
 fn test_full_response_serialization_from_str() {
     let raw_dcs = load_contents("eval_proj_dcs.json");

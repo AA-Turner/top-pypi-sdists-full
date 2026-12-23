@@ -11,7 +11,11 @@
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
 #include "slang/ast/Expression.h"
+#include "slang/ast/Lookup.h"
+#include "slang/ast/expressions/LiteralExpressions.h"
 #include "slang/ast/expressions/MiscExpressions.h"
+#include "slang/ast/symbols/SubroutineSymbols.h"
+#include "slang/ast/types/AllTypes.h"
 #include "slang/ast/types/Type.h"
 #include "slang/diagnostics/ExpressionsDiags.h"
 #include "slang/diagnostics/StatementsDiags.h"
@@ -48,6 +52,12 @@ TimingControl& TimingControl::bind(const TimingControlSyntax& syntax, const ASTC
 
     ASTContext ctx(context);
     ctx.flags |= ASTFlags::AssignmentDisallowed;
+
+    // Automatic variables are only disallowed in the event controls of
+    // nonblocking assignments [13.3.2]. A delay value is evaluated when the
+    // statement executes, so it can refer to them.
+    if (syntax.kind == SyntaxKind::DelayControl || syntax.kind == SyntaxKind::CycleDelay)
+        ctx.flags &= ~ASTFlags::NonBlockingTimingControl;
 
     TimingControl* result;
     switch (syntax.kind) {
@@ -375,6 +385,20 @@ static TimingControl& cloneClockingEvent(Compilation& comp, const TimingControl&
 TimingControl& SignalEventControl::fromExpr(Compilation& compilation, EdgeKind edge,
                                             const Expression& expr, const Expression* iffCondition,
                                             const ASTContext& context, SourceRange sourceRange) {
+    if (edge != EdgeKind::None && expr.kind == ExpressionKind::NullLiteral) {
+        // Some tools accept 'null' as an edge event expression and treat it as
+        // a constant that never triggers. This is an error by default.
+        context.addDiag(diag::NonstandardNullEdge, expr.sourceRange);
+        auto& zero = *compilation.emplace<IntegerLiteral>(compilation, compilation.getBitType(),
+                                                          SVInt(1, 0, false), false,
+                                                          expr.sourceRange);
+        auto result = compilation.emplace<SignalEventControl>(edge, zero, iffCondition,
+                                                              sourceRange);
+        if (iffCondition && !context.requireBooleanConvertible(*iffCondition))
+            return badCtrl(compilation, result);
+        return *result;
+    }
+
     auto result = compilation.emplace<SignalEventControl>(edge, expr, iffCondition, sourceRange);
     if (expr.bad())
         return badCtrl(compilation, result);
@@ -613,12 +637,49 @@ void CycleDelayControl::serializeTo(ASTSerializer& serializer) const {
     serializer.write("expr", expr);
 }
 
+// Looks up a block event target of the form `handle.method`, where the handle
+// is a class variable and the method is a member of that class [19.3].
+static const SubroutineSymbol* findClassMethodTarget(const NameSyntax& name,
+                                                     const ASTContext& context) {
+    if (name.kind != SyntaxKind::ScopedName)
+        return nullptr;
+
+    LookupResult result;
+    Lookup::name(name, context, LookupFlags::ForceHierarchical, result);
+    if (!result.found || result.hasError() || result.selectors.size() != 1 ||
+        !result.found->isValue()) {
+        return nullptr;
+    }
+
+    auto selector = std::get_if<LookupResult::MemberSelector>(&result.selectors[0]);
+    if (!selector)
+        return nullptr;
+
+    auto& type = result.found->as<ValueSymbol>().getType().getCanonicalType();
+    if (!type.isClass())
+        return nullptr;
+
+    auto member = type.as<ClassType>().find(selector->name);
+    if (!member || member->kind != SymbolKind::Subroutine)
+        return nullptr;
+
+    return &member->as<SubroutineSymbol>();
+}
+
 TimingControl& BlockEventListControl::fromSyntax(const BlockEventExpressionSyntax& syntax,
                                                  const ASTContext& context) {
     auto& comp = context.getCompilation();
     SmallVector<Event, 4> events;
 
     auto addEvent = [&](const PrimaryBlockEventExpressionSyntax& evSyntax) {
+        if (auto method = findClassMethodTarget(*evSyntax.name, context)) {
+            auto expr = comp.emplace<ArbitrarySymbolExpression>(*context.scope, *method,
+                                                                comp.getVoidType(), nullptr,
+                                                                evSyntax.name->sourceRange());
+            events.push_back({expr, evSyntax.keyword.kind == TokenKind::BeginKeyword});
+            return true;
+        }
+
         auto& expr = ArbitrarySymbolExpression::fromSyntax(comp, *evSyntax.name, context);
         if (auto symbol = expr.getSymbolReference()) {
             if (symbol->kind != SymbolKind::StatementBlock &&

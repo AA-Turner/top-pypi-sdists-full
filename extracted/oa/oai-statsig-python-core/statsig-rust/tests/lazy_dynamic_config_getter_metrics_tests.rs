@@ -143,7 +143,7 @@ impl Drop for ResponseGate {
 }
 
 #[tokio::test]
-async fn shared_cold_and_ready_getters_each_emit_once_and_empty_values_are_successful() {
+async fn shared_cold_getters_emit_once_each_and_ready_success_is_suppressed() {
     let server = MockServer::builder().start().await;
     let blob = Blob::new(json!({}));
     let gate = ResponseGate::new();
@@ -153,7 +153,7 @@ async fn shared_cold_and_ready_getters_each_emit_once_and_empty_values_are_succe
         dcs([(CONFIG_NAME, blob.config(Some("lazy"), 1))], 1),
     )
     .await;
-    let (sdk, observer) = sdk_with_metrics(&server, true, Some(&[ENABLE]));
+    let (sdk, observer) = sdk_with_metrics(&server, true, None);
     sdk.initialize().await.unwrap();
     let user = StatsigUser::with_user_id("shared-cold");
     let mut first = Box::pin(sdk.get_dynamic_config_async(&user, CONFIG_NAME));
@@ -169,31 +169,26 @@ async fn shared_cold_and_ready_getters_each_emit_once_and_empty_values_are_succe
     let warm = sdk.get_dynamic_config_async(&user, CONFIG_NAME).await;
     assert_eq!(warm.value, first.value);
     let observed = samples(&sdk, &observer).await;
-    assert_eq!(observed.len(), 3);
-    for sample in &observed[..2] {
+    assert_eq!(observed.len(), 2);
+    for sample in &observed {
         assert_sample(sample, "lazy", "waited", "success");
         assert!(sample.0 >= HELD_WAIT.as_secs_f64() * 1000.0);
     }
-    assert_sample(&observed[2], "lazy", "ready", "success");
     assert_eq!(blob.requests(&server).await, 1);
     sdk.shutdown().await.unwrap();
 }
 
 #[tokio::test]
-async fn disabled_missing_and_malformed_timing_flags_emit_no_getter_samples() {
+async fn explicit_disable_suppresses_getter_samples_even_with_enable_flag() {
     let server = MockServer::builder().start().await;
+    let blob = Blob::new(json!({"answer": true}));
+    blob.mount(&server, Duration::ZERO).await;
     mount_dcs(
         &server,
-        dcs([(CONFIG_NAME, inline_config(json!({"answer": true})))], 1),
+        dcs([(CONFIG_NAME, blob.config(Some("lazy"), 1))], 1),
     )
     .await;
-    let cases: &[Option<&[&str]>] = &[
-        None,
-        Some(&[]),
-        Some(&["enable_lazy_dynamic_config_load_timings=true"]),
-        Some(&[DISABLE]),
-        Some(&[ENABLE, DISABLE]),
-    ];
+    let cases: &[Option<&[&str]>] = &[Some(&[DISABLE]), Some(&[ENABLE, DISABLE])];
     for &flags in cases {
         let (sdk, observer) = sdk_with_metrics(&server, true, flags);
         sdk.initialize().await.unwrap();
@@ -202,13 +197,14 @@ async fn disabled_missing_and_malformed_timing_flags_emit_no_getter_samples() {
             sdk.get_dynamic_config_async(&user, CONFIG_NAME).await.value["answer"],
             true
         );
+        sdk.get_dynamic_config_async(&user, "missing_config").await;
         #[cfg(feature = "ffi-support")]
         sdk.use_raw_dynamic_config_with_options_async(
             &user,
-            CONFIG_NAME,
+            "missing_config",
             Default::default(),
             |raw| {
-                assert_eq!(raw.value.unwrap().get_json().unwrap()["answer"], true);
+                assert!(raw.details.reason.ends_with(":Unrecognized"));
             },
         )
         .await;
@@ -221,19 +217,17 @@ async fn disabled_missing_and_malformed_timing_flags_emit_no_getter_samples() {
 }
 
 #[tokio::test]
-async fn eager_async_getters_use_the_same_metric_without_a_lazy_load() {
+async fn eager_inline_success_does_not_emit_a_getter_sample() {
     let server = MockServer::builder().start().await;
     mount_dcs(&server, dcs([(CONFIG_NAME, inline_config(json!({})))], 1)).await;
-    let (sdk, observer) = sdk_with_metrics(&server, false, Some(&[ENABLE]));
+    let (sdk, observer) = sdk_with_metrics(&server, false, None);
     sdk.initialize().await.unwrap();
     let value = sdk
         .get_dynamic_config_async(&StatsigUser::with_user_id("eager"), CONFIG_NAME)
         .await;
     assert!(value.value.is_empty());
     assert!(value.details.reason.ends_with(":Recognized"));
-    let observed = samples(&sdk, &observer).await;
-    assert_eq!(observed.len(), 1);
-    assert_sample(&observed[0], "eager", "ready", "success");
+    assert!(samples(&sdk, &observer).await.is_empty());
     sdk.shutdown().await.unwrap();
 }
 
@@ -342,8 +336,8 @@ async fn cancelled_getters_emit_once_and_leave_the_shared_job_running() {
         "survived"
     );
     let observed = samples(&sdk, &observer).await;
-    assert_eq!(observed.len(), 2);
-    assert_sample(&observed[1], "lazy", "ready", "success");
+    assert_eq!(observed.len(), 1);
+    assert_sample(&observed[0], "lazy", "waited", "cancelled");
     sdk.shutdown().await.unwrap();
 }
 
@@ -424,7 +418,7 @@ async fn whole_getter_duration_includes_waiting_for_job_admission() {
 
 #[cfg(feature = "ffi-support")]
 #[tokio::test]
-async fn raw_and_internal_user_getters_include_conversion_without_double_counting() {
+async fn raw_getters_time_cold_conversion_and_suppress_ready_success() {
     use statsig_rust::user::StatsigUserInternal;
     for lazy in [false, true] {
         let server = MockServer::builder().start().await;
@@ -436,7 +430,7 @@ async fn raw_and_internal_user_getters_include_conversion_without_double_countin
             inline_config(json!({"answer": "raw"}))
         };
         mount_dcs(&server, dcs([(CONFIG_NAME, config)], 1)).await;
-        let (sdk, observer) = sdk_with_metrics(&server, lazy, Some(&[ENABLE]));
+        let (sdk, observer) = sdk_with_metrics(&server, lazy, None);
         sdk.initialize().await.unwrap();
         let user = StatsigUser::with_user_id("raw");
         let callback = |raw: &statsig_rust::statsig_types_raw::DynamicConfigRaw<'_>| {
@@ -463,16 +457,9 @@ async fn raw_and_internal_user_getters_include_conversion_without_double_countin
             .await;
         assert_eq!(result, "raw");
         let observed = samples(&sdk, &observer).await;
-        assert_eq!(observed.len(), 2);
-        let mode = if lazy { "lazy" } else { "eager" };
-        assert_sample(
-            &observed[0],
-            mode,
-            if lazy { "waited" } else { "ready" },
-            "success",
-        );
-        assert_sample(&observed[1], mode, "ready", "success");
+        assert_eq!(observed.len(), usize::from(lazy));
         for sample in &observed {
+            assert_sample(sample, "lazy", "waited", "success");
             assert!(sample.0 >= HELD_WAIT.as_secs_f64() * 1000.0);
         }
         assert_eq!(blob.requests(&server).await, usize::from(lazy));

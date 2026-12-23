@@ -8,6 +8,7 @@ appearances and delegates temporary ReportLab registration to reportlab_fonts.
 
 from io import BytesIO
 from re import sub
+from typing import Protocol, cast
 from zlib import compress
 
 from fontTools.ttLib import TTFont as FT_TTFont
@@ -28,6 +29,10 @@ from .constants import (
     EM_TO_PDF_FACTOR,
     ENCODING_TABLE_SIZE,
     FIRST_CHAR_CODE,
+    FONT_CMAP,
+    FONT_HEAD,
+    FONT_HMTX,
+    FONT_NOTDEF,
     LAST_CHAR_CODE,
     AcroForm,
     BaseFont,
@@ -37,13 +42,9 @@ from .constants import (
     FirstChar,
     FlateDecode,
     Font,
-    FontCmap,
     FontDescriptor,
     FontFile2,
-    FontHead,
-    FontHmtx,
     FontName,
-    FontNotdef,
     LastChar,
     Length,
     Length1,
@@ -60,6 +61,12 @@ from .pypdf_adapter import add_object, edit_pdf, read_pdf, reading_pdf, write_pd
 from .raw.text import RawText
 from .reportlab_fonts import get_base_font_name, temporary_font_registration
 from .watermark import create_watermarks_and_draw
+
+
+class FontHeadTable(Protocol):  # pylint: disable=too-few-public-methods
+    """fontTools populates this field dynamically when reading the head table."""
+
+    unitsPerEm: int  # noqa: N815
 
 
 def _get_additional_font_params(pdf: bytes, base_font_name: str) -> tuple:
@@ -88,13 +95,18 @@ def _get_additional_font_params(pdf: bytes, base_font_name: str) -> tuple:
     reader = read_pdf(pdf)
     first_page = reader.get_page(0)
 
-    for font in first_page[Resources][Font].values():
-        font = font.get_object()
+    resources = cast("DictionaryObject", first_page[Resources])
+    fonts = cast("DictionaryObject", resources[Font])
+    for entry in fonts.values():
+        font = cast("DictionaryObject", entry.get_object())
         if (
             FontDescriptor in font
-            and sub(r"^[A-Z]{6}\+", "", font[BaseFont][1:]) == base_font_name[1:]
+            and sub(r"^[A-Z]{6}\+", "", cast("NameObject", font[BaseFont])[1:])
+            == base_font_name[1:]
         ):
-            font_descriptor_params = dict(font[FontDescriptor])
+            font_descriptor_params = dict(
+                cast("DictionaryObject", font[FontDescriptor])
+            )
             # resolved, so no reference into this PDF is copied, such as /ToUnicode
             font_dict_params = {key: font[key] for key in font}
             break
@@ -131,18 +143,18 @@ def compute_font_glyph_widths(ttf_file: BytesIO, missing_width: float) -> list[f
                      If font tables are missing, the list will be filled with `missing_width`.
     """
     font = FT_TTFont(ttf_file)
-    head_table = font.get(FontHead)
-    cmap_table = font.get(FontCmap)
-    hmtx_table = font.get(FontHmtx)
+    head_table = font.get(FONT_HEAD)
+    cmap_table = font.get(FONT_CMAP)
+    hmtx_table = font.get(FONT_HMTX)
 
     widths: list[float] = []
     if head_table and cmap_table and hmtx_table:
         cmap = cmap_table.getBestCmap()
         if cmap:
-            units_per_em: int = head_table.unitsPerEm or 1
+            units_per_em: int = cast("FontHeadTable", head_table).unitsPerEm or 1
 
             for codepoint in range(ENCODING_TABLE_SIZE):
-                glyph_name: str = cmap.get(codepoint, FontNotdef)
+                glyph_name: str = cmap.get(codepoint, FONT_NOTDEF)
                 advance_width, _ = hmtx_table[glyph_name]
                 pdf_width: float = (advance_width / units_per_em) * EM_TO_PDF_FACTOR
                 widths.append(pdf_width)
@@ -227,6 +239,13 @@ def _add_metrics(
         )
 
 
+def _form_fonts(root: DictionaryObject) -> DictionaryObject:
+    """Read the required font dictionary, letting missing entries raise KeyError."""
+    form = cast("DictionaryObject", root[AcroForm])
+    resources = cast("DictionaryObject", form[DR])
+    return cast("DictionaryObject", resources[Font])
+
+
 @cached
 def add_font_metrics(pdf: bytes, fonts: tuple[tuple[str, bytes], ...]) -> bytes:
     """
@@ -246,10 +265,12 @@ def add_font_metrics(pdf: bytes, fonts: tuple[tuple[str, bytes], ...]) -> bytes:
         bytes: The PDF with the font metrics added.
     """
     writer = edit_pdf(pdf)
-    resources = writer.root_object[AcroForm][DR][Font]
+    resources = _form_fonts(writer.root_object)
     for name, ttf_stream in fonts:
-        font_dict = resources[name]
-        _add_metrics(font_dict, font_dict[FontDescriptor], ttf_stream)
+        font_dict = cast("DictionaryObject", resources[name])
+        _add_metrics(
+            font_dict, cast("DictionaryObject", font_dict[FontDescriptor]), ttf_stream
+        )
 
     return write_pdf(writer)
 
@@ -328,15 +349,15 @@ def register_font_acroform(
         writer.root_object[NameObject(AcroForm)] = DictionaryObject(
             {NameObject(Fields): ArrayObject([])}
         )
-    acroform = writer.root_object[AcroForm]
+    acroform = cast("DictionaryObject", writer.root_object[AcroForm])
 
     if DR not in acroform:
         acroform[NameObject(DR)] = DictionaryObject()
-    dr = acroform[DR]
+    dr = cast("DictionaryObject", acroform[DR])
 
     if Font not in dr:
         dr[NameObject(Font)] = DictionaryObject()
-    fonts = dr[Font]
+    fonts = cast("DictionaryObject", dr[Font])
 
     new_font_name = get_new_font_name({*fonts, *get_font_names_in_use(writer)})
     fonts[NameObject(new_font_name)] = font_dict_ref
@@ -360,7 +381,7 @@ def get_font_resource_names(pdf: bytes) -> set:
     """
     reader = read_pdf(pdf)
     try:
-        fonts = reader.root_object[AcroForm][DR][Font]
+        fonts = _form_fonts(reader.root_object)
     except KeyError:
         return set()
 
@@ -389,13 +410,16 @@ def get_all_available_fonts(pdf: bytes) -> dict:
     """
     reader = read_pdf(pdf)
     try:
-        fonts = reader.root_object[AcroForm][DR][Font]
+        fonts = _form_fonts(reader.root_object)
     except KeyError:
         return {}
 
     result = {}
     for key, value in fonts.items():
         # pypdf decodes escapes in names, such as #20 for a space
-        result[value[BaseFont].replace("/", "")] = NameObject(key).renumber().decode()
+        base = cast("DictionaryObject", value)[BaseFont]
+        result[cast("NameObject", base).replace("/", "")] = (
+            NameObject(key).renumber().decode()
+        )
 
     return result

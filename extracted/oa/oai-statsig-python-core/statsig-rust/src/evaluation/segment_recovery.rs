@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use super::evaluation_data::SpecView;
 use crate::specs_response::spec_types::Condition;
@@ -9,7 +9,7 @@ pub(super) enum SegmentDecision {
     NeedsList,
 }
 
-type ListKey<'a> = (&'a str, &'a str); // (list name, ID type)
+type ListKey<'a> = (Cow<'a, str>, Cow<'a, str>); // (list name, ID type)
 
 // Can this rule match, given that all earlier rules missed?
 #[derive(PartialEq, Eq)]
@@ -30,6 +30,26 @@ pub(super) struct PossibleSegmentMatches<'a> {
 }
 
 impl<'a> PossibleSegmentMatches<'a> {
+    pub fn into_owned(self) -> PossibleSegmentMatches<'static> {
+        PossibleSegmentMatches {
+            membership: self.membership,
+            possible_rules: self.possible_rules,
+            on_fallthrough: self
+                .on_fallthrough
+                .into_iter()
+                .map(|((name, id_type), value)| {
+                    (
+                        (
+                            Cow::Owned(name.into_owned()),
+                            Cow::Owned(id_type.into_owned()),
+                        ),
+                        value,
+                    )
+                })
+                .collect(),
+        }
+    }
+
     pub fn observe_unknown_rule(
         &mut self,
         spec: SpecView<'_>,
@@ -78,11 +98,12 @@ impl<'a> PossibleSegmentMatches<'a> {
                 result = Unknown;
                 continue;
             };
+            let key = (Cow::Borrowed(key.0), Cow::Borrowed(key.1));
             match self.on_fallthrough.get(&key) {
                 Some(&known) if known != required => return Never,
                 Some(_) => (),
                 None if result == Always => result = IfMembership(key, required),
-                None if result == IfMembership(key, required) => (),
+                None if result == IfMembership(key.clone(), required) => (),
                 None => result = Unknown,
             }
         }

@@ -1102,6 +1102,10 @@ from .affiliate_join_commission_plan import AffiliateJoinCommissionPlan
 from .affiliate_join_payout_destination import AffiliateJoinPayoutDestination
 from .affiliate_link import AffiliateLink
 from .affiliate_money import AffiliateMoney
+from .affiliate_payout_method import AffiliatePayoutMethod
+from .affiliate_payout_method_envelope import AffiliatePayoutMethodEnvelope
+from .affiliate_payout_method_rail import AffiliatePayoutMethodRail
+from .affiliate_payout_method_state import AffiliatePayoutMethodState
 from .affiliate_referral import AffiliateReferral
 from .affiliate_referral_plan import AffiliateReferralPlan
 from .affiliate_referral_state import AffiliateReferralState
@@ -2435,6 +2439,7 @@ from .compute_vps_quote import ComputeVpsQuote
 from .compute_vps_quote_interval import ComputeVpsQuoteInterval
 from .compute_zone import ComputeZone
 from .compute_zone_price import ComputeZonePrice
+from .confirm_affiliate_payout_method_body import ConfirmAffiliatePayoutMethodBody
 from .confirm_client_report_reply_to_body import ConfirmClientReportReplyToBody
 from .confirm_direct_invoice_payment_body import ConfirmDirectInvoicePaymentBody
 from .confirm_marketplace_vendor_payout_method_body import ConfirmMarketplaceVendorPayoutMethodBody
@@ -2480,6 +2485,7 @@ from .connected_server_existing_sites_item import ConnectedServerExistingSitesIt
 from .connected_server_mode import ConnectedServerMode
 from .connected_server_os_family import ConnectedServerOsFamily
 from .connected_server_panel_line import ConnectedServerPanelLine
+from .connected_server_panel_saving import ConnectedServerPanelSaving
 from .connected_server_panel_state import ConnectedServerPanelState
 from .connected_server_quote import ConnectedServerQuote
 from .connected_server_state import ConnectedServerState
@@ -2518,9 +2524,11 @@ from .container_app_create_plan import ContainerAppCreatePlan
 from .container_app_env import ContainerAppEnv
 from .container_app_list import ContainerAppList
 from .container_app_list_plans_item import ContainerAppListPlansItem
+from .container_app_sleep import ContainerAppSleep
 from .container_app_status import ContainerAppStatus
 from .container_app_update import ContainerAppUpdate
 from .container_app_update_env import ContainerAppUpdateEnv
+from .container_app_upgrade_to_type_1 import ContainerAppUpgradeToType1
 from .container_build import ContainerBuild
 from .container_build_failure_code import ContainerBuildFailureCode
 from .container_build_status import ContainerBuildStatus
@@ -2541,6 +2549,10 @@ from .container_error_finding_code import ContainerErrorFindingCode
 from .container_error_finding_severity import ContainerErrorFindingSeverity
 from .container_health import ContainerHealth
 from .container_health_scan import ContainerHealthScan
+from .container_health_summary import ContainerHealthSummary
+from .container_health_summary_counts import ContainerHealthSummaryCounts
+from .container_health_summary_top_item import ContainerHealthSummaryTopItem
+from .container_health_summary_worst import ContainerHealthSummaryWorst
 from .container_logs import ContainerLogs
 from .container_logs_cause import ContainerLogsCause
 from .container_logs_cause_cause import ContainerLogsCauseCause
@@ -2567,6 +2579,8 @@ from .container_vulnerabilities_counts import ContainerVulnerabilitiesCounts
 from .container_vulnerabilities_findings_item import ContainerVulnerabilitiesFindingsItem
 from .container_vulnerabilities_findings_item_severity import ContainerVulnerabilitiesFindingsItemSeverity
 from .container_vulnerabilities_secrets_item import ContainerVulnerabilitiesSecretsItem
+from .container_wake_state import ContainerWakeState
+from .container_wake_state_state import ContainerWakeStateState
 from .content_campaign import ContentCampaign
 from .content_campaign_action_result import ContentCampaignActionResult
 from .content_campaign_page import ContentCampaignPage
@@ -2824,6 +2838,7 @@ from .deny_seo_connect_response_200_status import DenySeoConnectResponse200Statu
 from .deploy_and_migrate import DeployAndMigrate
 from .deploy_and_migrate_site import DeployAndMigrateSite
 from .deploy_container_body import DeployContainerBody
+from .deploy_container_response_202 import DeployContainerResponse202
 from .deploy_site_body import DeploySiteBody
 from .deploy_status import DeployStatus
 from .deploy_target import DeployTarget
@@ -3089,12 +3104,14 @@ from .email_marketing_cold_lead_row import EmailMarketingColdLeadRow
 from .email_marketing_cold_lead_row_attributes import EmailMarketingColdLeadRowAttributes
 from .email_marketing_cold_lead_verification import EmailMarketingColdLeadVerification
 from .email_marketing_cold_mailbox import EmailMarketingColdMailbox
+from .email_marketing_cold_mailbox_alerts_item import EmailMarketingColdMailboxAlertsItem
 from .email_marketing_cold_mailbox_auth_mode import EmailMarketingColdMailboxAuthMode
 from .email_marketing_cold_mailbox_create import EmailMarketingColdMailboxCreate
 from .email_marketing_cold_mailbox_create_imap_port import EmailMarketingColdMailboxCreateImapPort
 from .email_marketing_cold_mailbox_create_provider import EmailMarketingColdMailboxCreateProvider
 from .email_marketing_cold_mailbox_create_smtp_port import EmailMarketingColdMailboxCreateSmtpPort
 from .email_marketing_cold_mailbox_create_smtp_tls import EmailMarketingColdMailboxCreateSmtpTls
+from .email_marketing_cold_mailbox_hold import EmailMarketingColdMailboxHold
 from .email_marketing_cold_mailbox_list import EmailMarketingColdMailboxList
 from .email_marketing_cold_mailbox_o_auth_callback_provider import EmailMarketingColdMailboxOAuthCallbackProvider
 from .email_marketing_cold_mailbox_send_ramp import EmailMarketingColdMailboxSendRamp
@@ -3608,6 +3625,8 @@ from .get_compute_server_managed_care_response_200 import GetComputeServerManage
 from .get_compute_server_metrics_history_window import GetComputeServerMetricsHistoryWindow
 from .get_compute_server_plan_response_200 import GetComputeServerPlanResponse200
 from .get_connected_server_discovery_response_200 import GetConnectedServerDiscoveryResponse200
+from .get_connected_server_panel_move_response_200 import GetConnectedServerPanelMoveResponse200
+from .get_connected_server_panel_move_response_200_data import GetConnectedServerPanelMoveResponse200Data
 from .get_connected_server_response_200 import GetConnectedServerResponse200
 from .get_connector_status_response_200 import GetConnectorStatusResponse200
 from .get_connector_status_response_200_reason_key import GetConnectorStatusResponse200ReasonKey
@@ -3794,7 +3813,9 @@ from .guest_post_site_niches_item import GuestPostSiteNichesItem
 from .guest_post_site_offers_item import GuestPostSiteOffersItem
 from .guest_post_site_page import GuestPostSitePage
 from .guest_post_site_page_applied import GuestPostSitePageApplied
+from .guest_post_site_page_niche_options_item import GuestPostSitePageNicheOptionsItem
 from .guest_post_site_placement import GuestPostSitePlacement
+from .guest_post_site_signals import GuestPostSiteSignals
 from .guest_post_site_verified_traffic import GuestPostSiteVerifiedTraffic
 from .health import Health
 from .health_status import HealthStatus
@@ -3966,7 +3987,9 @@ from .leads_facets import LeadsFacets
 from .leads_facets_flags import LeadsFacetsFlags
 from .leads_filters import LeadsFilters
 from .leads_filters_audiences_item import LeadsFiltersAudiencesItem
+from .leads_filters_fresh_days import LeadsFiltersFreshDays
 from .leads_filters_grades_item import LeadsFiltersGradesItem
+from .leads_filters_sources_item import LeadsFiltersSourcesItem
 from .leads_live_query import LeadsLiveQuery
 from .leads_privacy_accepted import LeadsPrivacyAccepted
 from .leads_privacy_request import LeadsPrivacyRequest
@@ -4265,6 +4288,7 @@ from .list_seo_autopilot_access_response_200 import ListSeoAutopilotAccessRespon
 from .list_seo_checklist_response_200 import ListSeoChecklistResponse200
 from .list_seo_connections_status import ListSeoConnectionsStatus
 from .list_seo_directory_packs_response_200 import ListSeoDirectoryPacksResponse200
+from .list_seo_local_listings_response_200 import ListSeoLocalListingsResponse200
 from .list_seo_loyalty_bonus_response_200 import ListSeoLoyaltyBonusResponse200
 from .list_seo_press_releases_response_200 import ListSeoPressReleasesResponse200
 from .list_seo_sitemaps_response_200 import ListSeoSitemapsResponse200
@@ -4363,6 +4387,12 @@ from .local_find_request import LocalFindRequest
 from .local_find_result import LocalFindResult
 from .local_keyword import LocalKeyword
 from .local_keyword_frequency import LocalKeywordFrequency
+from .local_listings_category import LocalListingsCategory
+from .local_listings_details import LocalListingsDetails
+from .local_listings_job import LocalListingsJob
+from .local_listings_job_citations_item import LocalListingsJobCitationsItem
+from .local_listings_job_nap import LocalListingsJobNap
+from .local_listings_job_state import LocalListingsJobState
 from .local_place import LocalPlace
 from .local_place_device import LocalPlaceDevice
 from .local_place_option import LocalPlaceOption
@@ -4768,6 +4798,8 @@ from .match_ads_offerings_body import MatchAdsOfferingsBody
 from .match_ads_offerings_response_200 import MatchAdsOfferingsResponse200
 from .mcp_client import McpClient
 from .mcp_connection import McpConnection
+from .mcp_connection_call import McpConnectionCall
+from .mcp_connection_call_page import McpConnectionCallPage
 from .mcp_connection_create import McpConnectionCreate
 from .mcp_connection_created import McpConnectionCreated
 from .mcp_connection_created_config import McpConnectionCreatedConfig
@@ -4776,6 +4808,7 @@ from .mcp_connection_created_note_type_2_type_1 import McpConnectionCreatedNoteT
 from .mcp_connection_created_note_type_3_type_1 import McpConnectionCreatedNoteType3Type1
 from .mcp_connection_kind import McpConnectionKind
 from .mcp_connection_page import McpConnectionPage
+from .mcp_connection_update import McpConnectionUpdate
 from .mcp_grantable_scope import McpGrantableScope
 from .mcp_grantable_scope_page import McpGrantableScopePage
 from .mcp_o_auth_approve_request import McpOAuthApproveRequest
@@ -4953,6 +4986,9 @@ from .open_pay_pal_order_body import OpenPayPalOrderBody
 from .open_pay_pal_order_body_rail import OpenPayPalOrderBodyRail
 from .open_pay_pal_order_response_200 import OpenPayPalOrderResponse200
 from .open_pay_pal_order_subscription_response_200 import OpenPayPalOrderSubscriptionResponse200
+from .open_wallet_pay_pal_top_up_subscription_body import OpenWalletPayPalTopUpSubscriptionBody
+from .open_wallet_pay_pal_top_up_subscription_body_schedule import OpenWalletPayPalTopUpSubscriptionBodySchedule
+from .open_wallet_pay_pal_top_up_subscription_response_200 import OpenWalletPayPalTopUpSubscriptionResponse200
 from .order import Order
 from .order_addon import OrderAddon
 from .order_addon_group import OrderAddonGroup
@@ -5851,6 +5887,10 @@ from .receive_email_marketing_provider_webhook_response_200_outcome import (
 )
 from .receive_git_hub_projects_webhook_body import ReceiveGitHubProjectsWebhookBody
 from .receive_git_hub_projects_webhook_response_202 import ReceiveGitHubProjectsWebhookResponse202
+from .receive_git_hub_projects_webhook_response_202_push_deploy import ReceiveGitHubProjectsWebhookResponse202PushDeploy
+from .receive_git_hub_projects_webhook_response_202_push_deploy_skipped import (
+    ReceiveGitHubProjectsWebhookResponse202PushDeploySkipped,
+)
 from .receive_git_push_webhook_body import ReceiveGitPushWebhookBody
 from .receive_git_push_webhook_provider import ReceiveGitPushWebhookProvider
 from .receive_inbound_email_x_zinn_replayed import ReceiveInboundEmailXZinnReplayed
@@ -5989,6 +6029,12 @@ from .report_zinn_hub_moz_usage_body import ReportZinnHubMozUsageBody
 from .report_zinn_hub_moz_usage_response_200 import ReportZinnHubMozUsageResponse200
 from .report_zinn_hub_moz_usage_response_200_project import ReportZinnHubMozUsageResponse200Project
 from .request_connected_server_panel_body import RequestConnectedServerPanelBody
+from .request_connected_server_panel_move_body import RequestConnectedServerPanelMoveBody
+from .request_connected_server_panel_move_response_202 import RequestConnectedServerPanelMoveResponse202
+from .request_connected_server_panel_move_response_202_data import RequestConnectedServerPanelMoveResponse202Data
+from .request_connected_server_panel_move_response_202_data_state import (
+    RequestConnectedServerPanelMoveResponse202DataState,
+)
 from .request_container_abuse_review_body import RequestContainerAbuseReviewBody
 from .request_domain_vetting_bulk_body import RequestDomainVettingBulkBody
 from .request_marketplace_listing_data_room_access_body import RequestMarketplaceListingDataRoomAccessBody
@@ -6183,6 +6229,7 @@ from .reseller_vendor_service_draw import ResellerVendorServiceDraw
 from .reseller_vendor_usage import ResellerVendorUsage
 from .reseller_vendor_usage_seo_data_mode import ResellerVendorUsageSeoDataMode
 from .reseller_webhook_list import ResellerWebhookList
+from .resend_affiliate_payout_method_confirmation_body import ResendAffiliatePayoutMethodConfirmationBody
 from .resolved_malware_detection import ResolvedMalwareDetection
 from .resolved_malware_detection_resolution import ResolvedMalwareDetectionResolution
 from .restore_ads_zaraz_version_response_200 import RestoreAdsZarazVersionResponse200
@@ -6261,6 +6308,7 @@ from .scim_user_name import ScimUserName
 from .search_ads_call_numbers_response_200 import SearchAdsCallNumbersResponse200
 from .search_local_places_response_200 import SearchLocalPlacesResponse200
 from .search_public_marketplace_sort import SearchPublicMarketplaceSort
+from .search_seo_local_listings_categories_response_200 import SearchSeoLocalListingsCategoriesResponse200
 from .search_seo_offer_domains_body import SearchSeoOfferDomainsBody
 from .search_social_stock_source import SearchSocialStockSource
 from .sellable_line_kind import SellableLineKind
@@ -6740,6 +6788,8 @@ from .set_ads_tracking_hub_key_kind import SetAdsTrackingHubKeyKind
 from .set_ads_webhook_events_body import SetAdsWebhookEventsBody
 from .set_ads_webhook_events_response_200 import SetAdsWebhookEventsResponse200
 from .set_ads_x_campaign_budget_body import SetAdsXCampaignBudgetBody
+from .set_affiliate_payout_method_body import SetAffiliatePayoutMethodBody
+from .set_affiliate_payout_method_body_rail import SetAffiliatePayoutMethodBodyRail
 from .set_compute_server_backup_tier_response_200 import SetComputeServerBackupTierResponse200
 from .set_compute_server_install_media_body import SetComputeServerInstallMediaBody
 from .set_compute_server_rescue_body import SetComputeServerRescueBody
@@ -6888,6 +6938,14 @@ from .site_ai_crawlers_ledger_crawlers_item_paths_item import SiteAiCrawlersLedg
 from .site_ai_crawlers_rules import SiteAiCrawlersRules
 from .site_ai_crawlers_rules_additional_property import SiteAiCrawlersRulesAdditionalProperty
 from .site_ai_readiness import SiteAiReadiness
+from .site_ai_readiness_fix import SiteAiReadinessFix
+from .site_ai_readiness_fix_applied_item import SiteAiReadinessFixAppliedItem
+from .site_ai_readiness_fix_findings_item import SiteAiReadinessFixFindingsItem
+from .site_ai_readiness_fix_plan import SiteAiReadinessFixPlan
+from .site_ai_readiness_fix_plan_quote import SiteAiReadinessFixPlanQuote
+from .site_ai_readiness_fix_plan_quote_billing import SiteAiReadinessFixPlanQuoteBilling
+from .site_ai_readiness_fix_plan_tasks_item import SiteAiReadinessFixPlanTasksItem
+from .site_ai_readiness_fix_plan_tasks_item_kind import SiteAiReadinessFixPlanTasksItemKind
 from .site_ai_readiness_history_item import SiteAiReadinessHistoryItem
 from .site_apm_hotspot import SiteApmHotspot
 from .site_apm_hotspot_kind import SiteApmHotspotKind
@@ -7719,6 +7777,8 @@ from .site_translation_bundle import SiteTranslationBundle
 from .site_translation_document import SiteTranslationDocument
 from .site_translation_document_fields import SiteTranslationDocumentFields
 from .site_translation_locale import SiteTranslationLocale
+from .site_translation_measure import SiteTranslationMeasure
+from .site_translation_measure_status import SiteTranslationMeasureStatus
 from .site_translation_refresh import SiteTranslationRefresh
 from .site_translation_served import SiteTranslationServed
 from .site_translation_served_state import SiteTranslationServedState
@@ -8751,6 +8811,7 @@ from .wallet_purse import WalletPurse
 from .wallet_purse_purpose import WalletPursePurpose
 from .wallet_settings import WalletSettings
 from .wallet_settings_auto_topup_paused_reason import WalletSettingsAutoTopupPausedReason
+from .wallet_settings_auto_topup_paypal_status import WalletSettingsAutoTopupPaypalStatus
 from .wallet_settings_auto_topup_rail import WalletSettingsAutoTopupRail
 from .wallet_settings_auto_topup_schedule import WalletSettingsAutoTopupSchedule
 from .wallet_settings_update import WalletSettingsUpdate
@@ -9978,6 +10039,10 @@ __all__ = (
     "AffiliateJoinPayoutDestination",
     "AffiliateLink",
     "AffiliateMoney",
+    "AffiliatePayoutMethod",
+    "AffiliatePayoutMethodEnvelope",
+    "AffiliatePayoutMethodRail",
+    "AffiliatePayoutMethodState",
     "AffiliateReferral",
     "AffiliateReferralPlan",
     "AffiliateReferralState",
@@ -11303,6 +11368,7 @@ __all__ = (
     "ComputeVpsQuoteInterval",
     "ComputeZone",
     "ComputeZonePrice",
+    "ConfirmAffiliatePayoutMethodBody",
     "ConfirmClientReportReplyToBody",
     "ConfirmDirectInvoicePaymentBody",
     "ConfirmMarketplaceVendorPayoutMethodBody",
@@ -11336,6 +11402,7 @@ __all__ = (
     "ConnectedServerMode",
     "ConnectedServerOsFamily",
     "ConnectedServerPanelLine",
+    "ConnectedServerPanelSaving",
     "ConnectedServerPanelState",
     "ConnectedServerQuote",
     "ConnectedServerState",
@@ -11386,9 +11453,11 @@ __all__ = (
     "ContainerAppEnv",
     "ContainerAppList",
     "ContainerAppListPlansItem",
+    "ContainerAppSleep",
     "ContainerAppStatus",
     "ContainerAppUpdate",
     "ContainerAppUpdateEnv",
+    "ContainerAppUpgradeToType1",
     "ContainerBuild",
     "ContainerBuildFailureCode",
     "ContainerBuildStatus",
@@ -11409,6 +11478,10 @@ __all__ = (
     "ContainerErrorFindingSeverity",
     "ContainerHealth",
     "ContainerHealthScan",
+    "ContainerHealthSummary",
+    "ContainerHealthSummaryCounts",
+    "ContainerHealthSummaryTopItem",
+    "ContainerHealthSummaryWorst",
     "ContainerLogs",
     "ContainerLogsCause",
     "ContainerLogsCauseCause",
@@ -11435,6 +11508,8 @@ __all__ = (
     "ContainerVulnerabilitiesFindingsItem",
     "ContainerVulnerabilitiesFindingsItemSeverity",
     "ContainerVulnerabilitiesSecretsItem",
+    "ContainerWakeState",
+    "ContainerWakeStateState",
     "ContentCampaign",
     "ContentCampaignActionResult",
     "ContentCampaignPage",
@@ -11688,6 +11763,7 @@ __all__ = (
     "DeployAndMigrate",
     "DeployAndMigrateSite",
     "DeployContainerBody",
+    "DeployContainerResponse202",
     "DeploySiteBody",
     "DeployStatus",
     "DeployTarget",
@@ -11951,12 +12027,14 @@ __all__ = (
     "EmailMarketingColdLeadRowAttributes",
     "EmailMarketingColdLeadVerification",
     "EmailMarketingColdMailbox",
+    "EmailMarketingColdMailboxAlertsItem",
     "EmailMarketingColdMailboxAuthMode",
     "EmailMarketingColdMailboxCreate",
     "EmailMarketingColdMailboxCreateImapPort",
     "EmailMarketingColdMailboxCreateProvider",
     "EmailMarketingColdMailboxCreateSmtpPort",
     "EmailMarketingColdMailboxCreateSmtpTls",
+    "EmailMarketingColdMailboxHold",
     "EmailMarketingColdMailboxList",
     "EmailMarketingColdMailboxOAuthCallbackProvider",
     "EmailMarketingColdMailboxSendRamp",
@@ -12436,6 +12514,8 @@ __all__ = (
     "GetComputeServerMetricsHistoryWindow",
     "GetComputeServerPlanResponse200",
     "GetConnectedServerDiscoveryResponse200",
+    "GetConnectedServerPanelMoveResponse200",
+    "GetConnectedServerPanelMoveResponse200Data",
     "GetConnectedServerResponse200",
     "GetConnectorStatusResponse200",
     "GetConnectorStatusResponse200ReasonKey",
@@ -12582,7 +12662,9 @@ __all__ = (
     "GuestPostSiteOffersItem",
     "GuestPostSitePage",
     "GuestPostSitePageApplied",
+    "GuestPostSitePageNicheOptionsItem",
     "GuestPostSitePlacement",
+    "GuestPostSiteSignals",
     "GuestPostSiteVerifiedTraffic",
     "Health",
     "HealthStatus",
@@ -12753,7 +12835,9 @@ __all__ = (
     "LeadsFacetValue",
     "LeadsFilters",
     "LeadsFiltersAudiencesItem",
+    "LeadsFiltersFreshDays",
     "LeadsFiltersGradesItem",
+    "LeadsFiltersSourcesItem",
     "LeadShareRefusedSet",
     "LeadsLiveQuery",
     "LeadsPrivacyAccepted",
@@ -13039,6 +13123,7 @@ __all__ = (
     "ListSeoChecklistResponse200",
     "ListSeoConnectionsStatus",
     "ListSeoDirectoryPacksResponse200",
+    "ListSeoLocalListingsResponse200",
     "ListSeoLoyaltyBonusResponse200",
     "ListSeoPressReleasesResponse200",
     "ListSeoSitemapsResponse200",
@@ -13119,6 +13204,12 @@ __all__ = (
     "LocalFindResult",
     "LocalKeyword",
     "LocalKeywordFrequency",
+    "LocalListingsCategory",
+    "LocalListingsDetails",
+    "LocalListingsJob",
+    "LocalListingsJobCitationsItem",
+    "LocalListingsJobNap",
+    "LocalListingsJobState",
     "LocalPlace",
     "LocalPlaceDevice",
     "LocalPlaceOption",
@@ -13502,6 +13593,8 @@ __all__ = (
     "MatchAdsOfferingsResponse200",
     "McpClient",
     "McpConnection",
+    "McpConnectionCall",
+    "McpConnectionCallPage",
     "McpConnectionCreate",
     "McpConnectionCreated",
     "McpConnectionCreatedConfig",
@@ -13510,6 +13603,7 @@ __all__ = (
     "McpConnectionCreatedNoteType3Type1",
     "McpConnectionKind",
     "McpConnectionPage",
+    "McpConnectionUpdate",
     "McpGrantableScope",
     "McpGrantableScopePage",
     "McpOAuthApproveRequest",
@@ -13683,6 +13777,9 @@ __all__ = (
     "OpenPayPalOrderBodyRail",
     "OpenPayPalOrderResponse200",
     "OpenPayPalOrderSubscriptionResponse200",
+    "OpenWalletPayPalTopUpSubscriptionBody",
+    "OpenWalletPayPalTopUpSubscriptionBodySchedule",
+    "OpenWalletPayPalTopUpSubscriptionResponse200",
     "Order",
     "OrderAddon",
     "OrderAddonGroup",
@@ -14533,6 +14630,8 @@ __all__ = (
     "ReceiveEmailMarketingProviderWebhookResponse200Outcome",
     "ReceiveGitHubProjectsWebhookBody",
     "ReceiveGitHubProjectsWebhookResponse202",
+    "ReceiveGitHubProjectsWebhookResponse202PushDeploy",
+    "ReceiveGitHubProjectsWebhookResponse202PushDeploySkipped",
     "ReceiveGitPushWebhookBody",
     "ReceiveGitPushWebhookProvider",
     "ReceiveInboundEmailXZinnReplayed",
@@ -14671,6 +14770,10 @@ __all__ = (
     "ReportZinnHubMozUsageResponse200",
     "ReportZinnHubMozUsageResponse200Project",
     "RequestConnectedServerPanelBody",
+    "RequestConnectedServerPanelMoveBody",
+    "RequestConnectedServerPanelMoveResponse202",
+    "RequestConnectedServerPanelMoveResponse202Data",
+    "RequestConnectedServerPanelMoveResponse202DataState",
     "RequestContainerAbuseReviewBody",
     "RequestDomainVettingBulkBody",
     "RequestMarketplaceListingDataRoomAccessBody",
@@ -14859,6 +14962,7 @@ __all__ = (
     "ResellerVendorUsage",
     "ResellerVendorUsageSeoDataMode",
     "ResellerWebhookList",
+    "ResendAffiliatePayoutMethodConfirmationBody",
     "ResolvedMalwareDetection",
     "ResolvedMalwareDetectionResolution",
     "RestoreAdsZarazVersionResponse200",
@@ -14935,6 +15039,7 @@ __all__ = (
     "SearchAdsCallNumbersResponse200",
     "SearchLocalPlacesResponse200",
     "SearchPublicMarketplaceSort",
+    "SearchSeoLocalListingsCategoriesResponse200",
     "SearchSeoOfferDomainsBody",
     "SearchSocialStockSource",
     "SellableLineKind",
@@ -15402,6 +15507,8 @@ __all__ = (
     "SetAdsWebhookEventsBody",
     "SetAdsWebhookEventsResponse200",
     "SetAdsXCampaignBudgetBody",
+    "SetAffiliatePayoutMethodBody",
+    "SetAffiliatePayoutMethodBodyRail",
     "SetComputeServerBackupTierResponse200",
     "SetComputeServerInstallMediaBody",
     "SetComputeServerRescueBody",
@@ -15548,6 +15655,14 @@ __all__ = (
     "SiteAiCrawlersRules",
     "SiteAiCrawlersRulesAdditionalProperty",
     "SiteAiReadiness",
+    "SiteAiReadinessFix",
+    "SiteAiReadinessFixAppliedItem",
+    "SiteAiReadinessFixFindingsItem",
+    "SiteAiReadinessFixPlan",
+    "SiteAiReadinessFixPlanQuote",
+    "SiteAiReadinessFixPlanQuoteBilling",
+    "SiteAiReadinessFixPlanTasksItem",
+    "SiteAiReadinessFixPlanTasksItemKind",
     "SiteAiReadinessHistoryItem",
     "SiteApmHotspot",
     "SiteApmHotspotKind",
@@ -16357,6 +16472,8 @@ __all__ = (
     "SiteTranslationDocument",
     "SiteTranslationDocumentFields",
     "SiteTranslationLocale",
+    "SiteTranslationMeasure",
+    "SiteTranslationMeasureStatus",
     "SiteTranslationRefresh",
     "SiteTranslationServed",
     "SiteTranslationServedState",
@@ -17377,6 +17494,7 @@ __all__ = (
     "WalletPursePurpose",
     "WalletSettings",
     "WalletSettingsAutoTopupPausedReason",
+    "WalletSettingsAutoTopupPaypalStatus",
     "WalletSettingsAutoTopupRail",
     "WalletSettingsAutoTopupSchedule",
     "WalletSettingsUpdate",

@@ -41,6 +41,7 @@ pub(in crate::adapters) async fn describe_table(
                     char_length: row.try_get(4)?,
                 }),
                 fraction_digits: None,
+                held_by: None,
             })
         })
         .collect::<Result<Vec<LiveColumn>, tokio_postgres::Error>>()

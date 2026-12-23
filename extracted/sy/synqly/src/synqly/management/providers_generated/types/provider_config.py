@@ -45,6 +45,7 @@ from .big_fix_credential import BigFixCredential
 from .bitdefender_credential import BitdefenderCredential
 from .bmc_helix_credential import BmcHelixCredential
 from .channel_join_behavior import ChannelJoinBehavior
+from .check_point_credential import CheckPointCredential
 from .cisco_asa_credential import CiscoAsaCredential
 from .cisco_fmc_credential import CiscoFmcCredential
 from .claroty_apiurl import ClarotyApiurl
@@ -74,6 +75,7 @@ from .entra_id_credential import EntraIdCredential
 from .eset_credential import EsetCredential
 from .exchange_online_credential import ExchangeOnlineCredential
 from .freshdesk_credential import FreshdeskCredential
+from .freshservice_credential import FreshserviceCredential
 from .gcs_credential import GcsCredential
 from .gcs_json_credential import GcsJsonCredential
 from .git_hub_credential import GitHubCredential
@@ -110,6 +112,7 @@ from .jira_credential import JiraCredential
 from .jupiter_one_credential import JupiterOneCredential
 from .know_be_4_credential import KnowBe4Credential
 from .know_be_4_region import KnowBe4Region
+from .lansweeper_credential import LansweeperCredential
 from .linear_credential import LinearCredential
 from .malwarebytes_credential import MalwarebytesCredential
 from .microsoft_defender_region import MicrosoftDefenderRegion
@@ -140,6 +143,7 @@ from .ping_one_credential import PingOneCredential
 from .q_radar_credential import QRadarCredential
 from .qualys_cloud_credential import QualysCloudCredential
 from .rapid_7_insight_cloud_credential import Rapid7InsightCloudCredential
+from .rippling_credential import RipplingCredential
 from .secureframe_credential import SecureframeCredential
 from .secureframe_region import SecureframeRegion
 from .sentinel_credential import SentinelCredential
@@ -537,6 +541,21 @@ class ProviderConfig_AssetsJupiterone(UncheckedBaseModel):
             extra = pydantic.Extra.allow
 
 
+class ProviderConfig_AssetsLansweeper(UncheckedBaseModel):
+    type: typing.Literal["assets_lansweeper"] = "assets_lansweeper"
+    credential: LansweeperCredential
+    site_id: typing.Optional[str] = None
+    url: typing.Optional[str] = None
+
+    if IS_PYDANTIC_V2:
+        model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
+    else:
+
+        class Config:
+            smart_union = True
+            extra = pydantic.Extra.allow
+
+
 class ProviderConfig_AssetsNozomiVantage(UncheckedBaseModel):
     type: typing.Literal["assets_nozomi_vantage"] = "assets_nozomi_vantage"
     credential: NozomiVantageCredential
@@ -554,6 +573,21 @@ class ProviderConfig_AssetsNozomiVantage(UncheckedBaseModel):
 class ProviderConfig_AssetsNozomiVantageMock(UncheckedBaseModel):
     type: typing.Literal["assets_nozomi_vantage_mock"] = "assets_nozomi_vantage_mock"
     dataset: AssetsNozomiVantageDataset
+
+    if IS_PYDANTIC_V2:
+        model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
+    else:
+
+        class Config:
+            smart_union = True
+            extra = pydantic.Extra.allow
+
+
+class ProviderConfig_AssetsOrca(UncheckedBaseModel):
+    type: typing.Literal["assets_orca"] = "assets_orca"
+    credential: OrcaCredential
+    region: OrcaRegion
+    url: typing.Optional[str] = None
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
@@ -1661,6 +1695,20 @@ class ProviderConfig_IdentityPingoneMock(UncheckedBaseModel):
             extra = pydantic.Extra.allow
 
 
+class ProviderConfig_IdentityRippling(UncheckedBaseModel):
+    type: typing.Literal["identity_rippling"] = "identity_rippling"
+    credential: RipplingCredential
+    url: typing.Optional[str] = None
+
+    if IS_PYDANTIC_V2:
+        model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
+    else:
+
+        class Config:
+            smart_union = True
+            extra = pydantic.Extra.allow
+
+
 class ProviderConfig_IdentityWorkday(UncheckedBaseModel):
     type: typing.Literal["identity_workday"] = "identity_workday"
     credential: WorkdayCredential
@@ -1724,6 +1772,22 @@ class ProviderConfig_NetworksecurityAzure(UncheckedBaseModel):
     subscription_id: str
     tenant_id: str
     traffic_log_configuration_ids: typing.Optional[typing.List[str]] = None
+
+    if IS_PYDANTIC_V2:
+        model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
+    else:
+
+        class Config:
+            smart_union = True
+            extra = pydantic.Extra.allow
+
+
+class ProviderConfig_NetworksecurityCheckpoint(UncheckedBaseModel):
+    type: typing.Literal["networksecurity_checkpoint"] = "networksecurity_checkpoint"
+    credential: CheckPointCredential
+    domain: typing.Optional[str] = None
+    tls_verification: typing.Optional[TlsVerification] = None
+    url: str
 
     if IS_PYDANTIC_V2:
         model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
@@ -2680,6 +2744,21 @@ class ProviderConfig_TicketingFreshdesk(UncheckedBaseModel):
             extra = pydantic.Extra.allow
 
 
+class ProviderConfig_TicketingFreshservice(UncheckedBaseModel):
+    type: typing.Literal["ticketing_freshservice"] = "ticketing_freshservice"
+    credential: FreshserviceCredential
+    default_contact: typing.Optional[str] = None
+    url: str
+
+    if IS_PYDANTIC_V2:
+        model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
+    else:
+
+        class Config:
+            smart_union = True
+            extra = pydantic.Extra.allow
+
+
 class ProviderConfig_TicketingGithub(UncheckedBaseModel):
     type: typing.Literal["ticketing_github"] = "ticketing_github"
     credential: GitHubCredential
@@ -3043,6 +3122,21 @@ class ProviderConfig_VulnerabilitiesNucleus(UncheckedBaseModel):
             extra = pydantic.Extra.allow
 
 
+class ProviderConfig_VulnerabilitiesOrca(UncheckedBaseModel):
+    type: typing.Literal["vulnerabilities_orca"] = "vulnerabilities_orca"
+    credential: OrcaCredential
+    region: OrcaRegion
+    url: typing.Optional[str] = None
+
+    if IS_PYDANTIC_V2:
+        model_config: typing.ClassVar[pydantic.ConfigDict] = pydantic.ConfigDict(extra="allow")  # type: ignore # Pydantic v2
+    else:
+
+        class Config:
+            smart_union = True
+            extra = pydantic.Extra.allow
+
+
 class ProviderConfig_VulnerabilitiesPentera(UncheckedBaseModel):
     type: typing.Literal["vulnerabilities_pentera"] = "vulnerabilities_pentera"
     credential: PenteraCredential
@@ -3250,8 +3344,10 @@ ProviderConfig = typing_extensions.Annotated[
         ProviderConfig_AssetsIvantiNeurons,
         ProviderConfig_AssetsIvantiNeuronsMock,
         ProviderConfig_AssetsJupiterone,
+        ProviderConfig_AssetsLansweeper,
         ProviderConfig_AssetsNozomiVantage,
         ProviderConfig_AssetsNozomiVantageMock,
+        ProviderConfig_AssetsOrca,
         ProviderConfig_AssetsQualysCloud,
         ProviderConfig_AssetsQualysCloudMock,
         ProviderConfig_AssetsServicenow,
@@ -3328,11 +3424,13 @@ ProviderConfig = typing_extensions.Annotated[
         ProviderConfig_IdentityOpenaiPlatform,
         ProviderConfig_IdentityPingone,
         ProviderConfig_IdentityPingoneMock,
+        ProviderConfig_IdentityRippling,
         ProviderConfig_IdentityWorkday,
         ProviderConfig_IncidentresponseIncidentio,
         ProviderConfig_IncidentresponsePagerduty,
         ProviderConfig_NetworksecurityAws,
         ProviderConfig_NetworksecurityAzure,
+        ProviderConfig_NetworksecurityCheckpoint,
         ProviderConfig_NetworksecurityCiscoAsa,
         ProviderConfig_NetworksecurityCiscoFmc,
         ProviderConfig_NetworksecurityGoogle,
@@ -3394,6 +3492,7 @@ ProviderConfig = typing_extensions.Annotated[
         ProviderConfig_TicketingAzureDevops,
         ProviderConfig_TicketingBmchelix,
         ProviderConfig_TicketingFreshdesk,
+        ProviderConfig_TicketingFreshservice,
         ProviderConfig_TicketingGithub,
         ProviderConfig_TicketingIvanti,
         ProviderConfig_TicketingIvantiMock,
@@ -3418,6 +3517,7 @@ ProviderConfig = typing_extensions.Annotated[
         ProviderConfig_VulnerabilitiesHorizon3,
         ProviderConfig_VulnerabilitiesIru,
         ProviderConfig_VulnerabilitiesNucleus,
+        ProviderConfig_VulnerabilitiesOrca,
         ProviderConfig_VulnerabilitiesPentera,
         ProviderConfig_VulnerabilitiesQualysCloud,
         ProviderConfig_VulnerabilitiesQualysCloudMock,

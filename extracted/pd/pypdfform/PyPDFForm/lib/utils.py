@@ -136,8 +136,8 @@ def map_page_references(
             numbers of their source pages.
     """
     return {
-        cast(IndirectObject, source.indirect_reference).idnum: cast(
-            IndirectObject, target.indirect_reference
+        cast("IndirectObject", source.indirect_reference).idnum: cast(
+            "IndirectObject", target.indirect_reference
         )
         for source, target in zip(source_pages, writer_pages, strict=False)
     }
@@ -236,7 +236,7 @@ class PageSplitter:
         writer = PdfWriter()
         source = SourceCopies(self.reader)
         page = source.copy_page(index)
-        reference = cast(IndirectObject, page.indirect_reference)
+        reference = cast("IndirectObject", page.indirect_reference)
         plan = ClonePlan(
             source,
             writer,
@@ -319,7 +319,7 @@ def _guard_fonts(
     for name, font in get_form_fonts(source).items():
         if names is None or name in names:
             path = f"{AcroForm}{DR}{Font}{name}"
-            plan.guard(cast(DictionaryObject, font.get_object()), path, page_number)
+            plan.guard(cast("DictionaryObject", font.get_object()), path, page_number)
 
 
 def _guard_extensions(
@@ -356,15 +356,7 @@ def _copy_form_fonts(
         for name, font in get_form_fonts(source).items():
             if name in fonts or (names is not None and name not in names):
                 continue
-            digest = get_content_digest(font)
-            if digest not in copies:
-                copy = font.clone(output)
-                copies[digest] = (
-                    copy
-                    if isinstance(copy, IndirectObject)
-                    else add_object(output, copy)
-                )
-            fonts[NameObject(name)] = copies[digest]
+            fonts[NameObject(name)] = _copy_font(font, output, copies)
 
     if fonts:
         output.root_object[NameObject(AcroForm)] = DictionaryObject(
@@ -373,6 +365,30 @@ def _copy_form_fonts(
                 NameObject(DR): DictionaryObject({NameObject(Font): fonts}),
             }
         )
+
+
+def _copy_font(
+    font: PdfObject, output: PdfWriter, copies: Dict[bytes, IndirectObject]
+) -> IndirectObject:
+    """
+    Copies a font into an output PDF, once for each content.
+
+    Args:
+        font (PdfObject): The font, as a form's fonts hold it.
+        output (PdfWriter): The output PDF.
+        copies (Dict[bytes, IndirectObject]): The fonts already copied, by
+            the digest of their content, which the copy is added to.
+
+    Returns:
+        IndirectObject: The copy, or an earlier copy of the same content.
+    """
+    digest = get_content_digest(font)
+    if digest not in copies:
+        copy = font.clone(output)
+        copies[digest] = (
+            copy if isinstance(copy, IndirectObject) else add_object(output, copy)
+        )
+    return copies[digest]
 
 
 def _copy_extensions(sources: Sequence[SourceCopies], output: PdfWriter) -> None:
@@ -410,16 +426,7 @@ def _copy_extensions(sources: Sequence[SourceCopies], output: PdfWriter) -> None
             value = value.get_object()
             if isinstance(value, ArrayObject):
                 arrays.add(prefix)
-            entries = kept.setdefault(prefix, {})
-            for entry in value if isinstance(value, ArrayObject) else [value]:
-                entry = entry.get_object()
-                if not isinstance(entry, DictionaryObject):
-                    continue
-                level = _get_extension_level(entry)
-                # (2, 0) is PDF 2.0; all older levels are one extension
-                key = level[1] if level[0] >= (2, 0) else None
-                if key not in entries or level > entries[key][0]:
-                    entries[key] = (level, entry)
+            _keep_highest_levels(kept.setdefault(prefix, {}), value)
 
     result = DictionaryObject()
     for prefix, entries in kept.items():
@@ -430,6 +437,28 @@ def _copy_extensions(sources: Sequence[SourceCopies], output: PdfWriter) -> None
             result[NameObject(prefix)] = ArrayObject(values)
     if result:
         output.root_object[NameObject(Extensions)] = result
+
+
+def _keep_highest_levels(entries: Dict[Optional[int], tuple], value: PdfObject) -> None:
+    """
+    Keeps the highest entry for each extension of one developer prefix.
+
+    Args:
+        entries (Dict[Optional[int], tuple]): The level and dictionary of the
+            highest entry kept for each extension, by its level for PDF 2.0
+            or later, and None for older ones, updated in place.
+        value (PdfObject): The prefix's entry in an `/Extensions`, a
+            dictionary or an array of them.
+    """
+    for entry in value if isinstance(value, ArrayObject) else [value]:
+        entry = entry.get_object()
+        if not isinstance(entry, DictionaryObject):
+            continue
+        level = _get_extension_level(entry)
+        # (2, 0) is PDF 2.0; all older levels are one extension
+        key = level[1] if level[0] >= (2, 0) else None
+        if key not in entries or level > entries[key][0]:
+            entries[key] = (level, entry)
 
 
 def _get_extension_level(entry: DictionaryObject) -> tuple:
@@ -789,6 +818,23 @@ def get_required_version(pdf: bytes) -> str | None:
         return None
 
 
+def _merged_version_boundaries(reader: PdfReader) -> list[IndirectObject]:
+    """Collect references a page scan must skip to avoid counting other inputs."""
+    stop = [cast("IndirectObject", reader.trailer.raw_get(Root))]
+    for owner, key in ((reader.root_object, AcroForm), (reader.trailer, Info)):
+        value = owner.get(key)
+        if isinstance(value, IndirectObject):
+            stop.append(value)
+    for page in reader.pages:
+        stop.append(cast("IndirectObject", page.indirect_reference))
+        parent = page.get(Parent)
+        while isinstance(parent, IndirectObject) and parent not in stop:
+            stop.append(parent)
+            parent = cast("DictionaryObject", parent.get_object()).get(Parent)
+
+    return stop
+
+
 def get_kept_versions(
     merged: bytes, sources: Sequence[bytes], with_form: bool = False
 ) -> List[Optional[str]]:
@@ -822,18 +868,7 @@ def get_kept_versions(
             among the features found, or None when there are none.
     """
     reader = read_pdf(merged)
-    stop = [cast(IndirectObject, reader.trailer.raw_get(Root))]
-    for owner, key in ((reader.root_object, AcroForm), (reader.trailer, Info)):
-        value = owner.get(key)
-        if isinstance(value, IndirectObject):
-            stop.append(value)
-    for page in reader.pages:
-        stop.append(cast(IndirectObject, page.indirect_reference))
-        parent = page.get(Parent)
-        while isinstance(parent, IndirectObject) and parent not in stop:
-            stop.append(parent)
-            parent = cast(DictionaryObject, parent.get_object()).get(Parent)
-
+    stop = _merged_version_boundaries(reader)
     result = []
     offset = 0
     for i, source in enumerate(sources):
@@ -904,13 +939,32 @@ def _get_features_version(
         if isinstance(obj, ArrayObject):
             stack.extend(obj)
         elif isinstance(obj, DictionaryObject):
-            for key, value in obj.items():
-                stack.append(value)
-                if key not in _FEATURE_KEYS:
-                    continue
-                result = get_newest_version(
-                    [result, _get_feature_version(key, value.get_object())]
-                )
+            result = _read_dictionary_features(obj, stack, result)
+    return result
+
+
+def _read_dictionary_features(
+    obj: DictionaryObject, stack: list, result: str | None
+) -> str | None:
+    """
+    Reads the features of a dictionary's entries, and follows its values.
+
+    Args:
+        obj (DictionaryObject): The dictionary.
+        stack (list): The objects left to check, which its values are added to.
+        result (str | None): The highest minimum version found so far.
+
+    Returns:
+        str | None: The highest minimum version, with the dictionary's
+            features.
+    """
+    for key, value in obj.items():
+        stack.append(value)
+        if key not in _FEATURE_KEYS:
+            continue
+        result = get_newest_version(
+            [result, _get_feature_version(key, value.get_object())]
+        )
     return result
 
 

@@ -1,7 +1,6 @@
 import numpy as np
 from collections.abc import Iterable, Sequence
 from typing import Any
-from _typeshed import Incomplete
 
 __all__ = [
     "INK_SIGNATURES",
@@ -17,7 +16,7 @@ __all__ = [
     "unpack_device_domain",
 ]
 
-INK_SIGNATURES: Incomplete
+INK_SIGNATURES: frozenset
 
 def is_ink_signature(signature: bytes | str) -> bool: ...
 def default_device_domain(signature: bytes | str, n_channels: int) -> list[tuple[float, float]]: ...

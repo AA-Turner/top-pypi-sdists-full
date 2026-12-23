@@ -64,7 +64,8 @@ impl SharedInitialBaseCache {
     }
 
     pub(super) fn eligible(metadata: &IdListMetadata) -> bool {
-        metadata.size > 0
+        !metadata.is_encoded_file()
+            && metadata.size > 0
             && metadata.creation_time >= 0
             && metadata.file_id.as_deref().is_some_and(|id| !id.is_empty())
     }

@@ -16,6 +16,7 @@ from .dict_read_write import DictReader
 from .dict_read_write import DictWriter
 from .exceptions import Error
 from .read import reader
+from .standardization import standardize
 from .wrappers import detect_dialect
 from .wrappers import read_dataframe
 from .wrappers import read_dicts
@@ -45,6 +46,7 @@ __all__ = [
     "read_dataframe",
     "read_dicts",
     "read_table",
+    "standardize",
     "stream_dicts",
     "stream_table",
     "write_table",

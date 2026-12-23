@@ -220,7 +220,9 @@ def _memory(args, agent):
     except (AttributeError, OSError): pass
     tid = os.environ.get('TASKUARY_TASK')
     if not str(tid).isdigit(): print('not in a Taskuary session - TASKUARY_TASK is not set, so there is no task to read the memory for'); return
-    got = _get('/api/agent/memory', {'task_id': int(tid), 'about': args.memory or args.about or ''}, agent)
+    params = {'task_id': int(tid), 'about': args.memory or args.about or ''}
+    if args.changes is not None: params['changes'] = args.changes
+    got = _get('/api/agent/memory', params, agent)
     if not got: return
     r, out = got
     print(out.get('says') or '' if r.status_code == 200 else f"not read: {out.get('detail') or r.text[:200]}")
@@ -390,9 +392,12 @@ def main():
                                                    'signature"} or {"page": 1, "box": [x, y, width, height]}, "date": true or a field name}')
     ap.add_argument('--memory', metavar='WHO', nargs='?', const='',
                     help="print the owner's memory - what they said, the facts, what they confirmed of what was learned - all of it, or about one person")
+    ap.add_argument('--changes', metavar='N', type=int, help='with --memory, show the latest N changes in LEARNED.md (1 to 100)')
     ap.add_argument('--guide', metavar='TOPIC', help="print one of Taskuary's how-tos for an agent - browser, number (guides.py)")
     ap.add_argument('--browser', metavar='URL', help="open this task's browser on a page - for an agent whose own shell cannot launch one; then drive it with agent-browser")
     args = ap.parse_args()
+    if args.changes is not None and (args.memory != '' or args.about or not 1 <= args.changes <= 100):
+        ap.error('use --memory --changes N without a person, with N from 1 to 100')
     # ...static text, nothing of the owner's in it: any session may read one, before any server or task is asked for
     if args.guide is not None:
         from . import guides
@@ -610,6 +615,7 @@ def main():
         if args.upvote or args.downvote or args.comment:
             from urllib.parse import quote
             from . import handbook
+            if store and not handbook.enabled(store): print(f'not done: {handbook.OFF}'); return
             lid = args.upvote or args.downvote or args.comment
             def comment(): return store.lore_comment(lid, args.body.strip()[:handbook.BODY_MAX], who) if store else                 hub(f'/api/hub/{lid}/comment', {'body': args.body.strip()[:handbook.BODY_MAX], 'author': who})
             try:
@@ -626,6 +632,7 @@ def main():
             return
         if args.learned:
             from . import handbook
+            if store and not handbook.enabled(store): print(f'not filed: {handbook.OFF}'); return
             if len(' '.join(args.why_earned.split())) < 20:
                 print('not filed: --why-earned must name the substantial investigation, tests, or reasoning behind this Hub post')
                 return

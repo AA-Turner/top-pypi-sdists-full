@@ -1,6 +1,6 @@
 // This is the initialisation support code for the QtDBus module.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -32,6 +32,7 @@ void qpydbus_post_init()
     // Get the Chimera helper registration function.
     void (*register_from_qvariant_convertor)(FromQVariantConvertorFn);
 
+    // TODO ABI v14: Deregistration
     register_from_qvariant_convertor = (void (*)(FromQVariantConvertorFn))sipImportSymbol("pyqt5_register_from_qvariant_convertor");
     Q_ASSERT(register_from_qvariant_convertor);
     register_from_qvariant_convertor(qpydbus_from_qvariant_convertor);

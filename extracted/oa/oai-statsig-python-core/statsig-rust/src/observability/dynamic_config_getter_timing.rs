@@ -1,5 +1,10 @@
-//! Opt-in timing for the Rust async dynamic-config getter, including its waiters.
-//! Each polled invocation emits one distribution sample, even when cancelled.
+//! Timing for the Rust async dynamic-config getter, including its waiters.
+//! Emit one distribution sample for calls that need dynamic-config resolution or
+//! do not succeed, including cancellation. Completed ready-value successes are skipped.
+//! Enabled at SDK construction when a live observability client is configured,
+//! or with the exact `enable_lazy_dynamic_config_load_timings` experimental flag.
+//! `disable_lazy_dynamic_config_load_timings` and silent output always win.
+//! Other flag strings are ignored; changing the control requires a new SDK.
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -27,10 +32,15 @@ pub(crate) struct DynamicConfigGetterTiming {
 
 impl DynamicConfigGetterTiming {
     pub(crate) fn from_options(options: &StatsigOptions) -> Self {
+        let has_flag = |flag| {
+            options
+                .experimental_flags
+                .as_ref()
+                .is_some_and(|flags| flags.contains(flag))
+        };
         let enabled = !OutputPolicy::from_options(Some(options)).is_silent()
-            && options.experimental_flags.as_ref().is_some_and(|flags| {
-                flags.contains(ENABLE_TIMINGS) && !flags.contains(DISABLE_TIMINGS)
-            });
+            && !has_flag(DISABLE_TIMINGS)
+            && (options.active_observability_client().is_some() || has_flag(ENABLE_TIMINGS));
         Self {
             mode: enabled.then_some(if options.lazy_dynamic_configs_enabled() {
                 "lazy"
@@ -82,13 +92,22 @@ impl AsyncDynamicConfigTimer<'_> {
 
     pub(crate) fn complete(&mut self) {
         if self.completed.is_none() {
-            self.completed = Some(self.started.elapsed());
+            // Ready successes need no elapsed time. Distinguish completion from
+            // cancellation or a conversion panic after selecting success.
+            self.completed = Some(if !self.waited && self.outcome == "success" {
+                Duration::ZERO
+            } else {
+                self.started.elapsed()
+            });
         }
     }
 }
 
 impl Drop for AsyncDynamicConfigTimer<'_> {
     fn drop(&mut self) {
+        if self.completed.is_some() && !self.waited && self.outcome == "success" {
+            return;
+        }
         let (elapsed, outcome) = match self.completed {
             Some(elapsed) => (elapsed, self.outcome),
             None => (

@@ -58,6 +58,20 @@ TEST_CASE("Driver valid column unit") {
     CHECK(driver.options.diagColumnUnit == ColumnUnit::Display);
 }
 
+TEST_CASE("Driver include order options reach the source manager") {
+    for (bool given : {false, true}) {
+        Driver driver;
+        driver.addStandardArgs();
+
+        // --compat=vcs implies --incdir-first.
+        CHECK(driver.parseCommandLine(given ? "testfoo --compat=vcs --disable-local-includes"
+                                            : "testfoo"));
+        CHECK(driver.processOptions(false));
+        CHECK(driver.sourceManager.getIncDirFirst() == given);
+        CHECK(driver.sourceManager.getDisableLocalIncludes() == given);
+    }
+}
+
 TEST_CASE("Driver file preprocess -- obfuscation") {
     auto guard = OS::captureOutput();
 
@@ -543,4 +557,48 @@ TEST_CASE("SourceLoader owns strings in uniqueExtensions") {
     auto path = commandFile.path.string();
     const char* argv[] = {"testfoo", "-f", path.c_str(), "-f", path.c_str()};
     CHECK(driver.parseCommandLine(5, argv));
+}
+
+TEST_CASE("Driver --diag-json flushes parse diagnostics") {
+    auto guard = OS::captureOutput();
+
+    Driver driver;
+    driver.addStandardArgs();
+    CHECK(driver.parseCommandLine("testfoo --diag-json -"));
+    CHECK(driver.processOptions(/* checkFiles */ false));
+
+    driver.syntaxTrees.push_back(SyntaxTree::fromFileInMemory(
+        "module m; logic x\nendmodule\n", driver.sourceManager, "", "broken.sv"));
+
+    CHECK_FALSE(driver.reportParseDiags());
+    CHECK_FALSE(driver.reportDiagnostics(/* quiet */ true));
+    CHECK(contains(OS::capturedStdout, "\"severity\": \"error\""));
+    CHECK(contains(OS::capturedStdout, "\"code\": \"ExpectedToken\""));
+    CHECK(contains(OS::capturedStdout, "broken.sv:1:18"));
+}
+
+TEST_CASE("Library map file path that can't be a path") {
+    auto mapPath = fs::temp_directory_path() / "slang_invalid_utf8.map";
+    {
+        std::ofstream out(mapPath, std::ios::binary);
+        out << "library lib \"\xff.sv\";\n";
+    }
+
+    SourceManager sm;
+    SourceLoader loader(sm);
+    loader.addLibraryMaps(getU8Str(mapPath), {}, {});
+
+    auto errors = loader.getErrors();
+    auto isEncodingError = [](auto& e) {
+        return e.find("slang_invalid_utf8.map': ") != std::string::npos &&
+               e.ends_with("library map file path is not valid UTF-8");
+    };
+#if defined(_WIN32)
+    CHECK(std::ranges::count_if(errors, isEncodingError) == 1);
+#else
+    CHECK(std::ranges::none_of(errors, isEncodingError));
+#endif
+
+    std::error_code ec;
+    fs::remove(mapPath, ec);
 }

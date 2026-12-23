@@ -25,7 +25,8 @@ Rendered in two stages:
 Dhruv resolves a declared DNA by that name inside the record's purpose lineage instead of guessing a variant.
 
 metadata.recurrence ({mode: sightings | thread | none, key}) says what a repeat signal means; recurrence_of() reads
-it from a rendered DNA.
+it from a rendered DNA. metadata.admission ({priority, when_full}) says how it competes with other due missions;
+see guardianhub.sentinels.admission.
 """
 import re
 from typing import Any, Dict, List
@@ -73,6 +74,9 @@ def validate_dna(block: Any, where: str = "dna") -> List[str]:
             errors.append(f"{where}.metadata.{f} must be a string")
     if "recurrence" in meta:
         errors += validate_recurrence(meta["recurrence"], f"{where}.metadata.recurrence")
+    if "admission" in meta:
+        from guardianhub.sentinels.admission import validate_admission
+        errors += validate_admission(meta["admission"], f"{where}.metadata.admission")
     return errors
 
 

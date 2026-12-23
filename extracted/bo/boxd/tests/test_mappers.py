@@ -657,6 +657,15 @@ def test_os_is_linux_unless_the_server_says_windows():
     assert m.machine(a_vm()).os == "linux"
 
 
+def test_a_failed_machine_says_why():
+    failed = m.machine(
+        a_vm(status="failed", failure_reason="the create failed: VM did not become ready")
+    )
+    assert failed.failure_reason == "the create failed: VM did not become ready"
+    # "" on the wire (not failed, no reason, or an older server) is None.
+    assert m.machine(a_vm()).failure_reason is None
+
+
 def test_rdp_is_none_for_a_linux_machine():
     # Even with RDP fields set, only a Windows machine has RDP.
     assert m.machine(a_vm()).rdp is None

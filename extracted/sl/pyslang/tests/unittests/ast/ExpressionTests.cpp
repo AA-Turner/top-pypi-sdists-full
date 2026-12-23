@@ -739,6 +739,38 @@ endmodule
     CHECK(elems[2].integer() == 3);
 }
 
+TEST_CASE("Scoped type names as struct assignment pattern keys") {
+    auto tree = SyntaxTree::fromText(R"(
+package pk;
+    typedef logic [3:0] nib;
+    localparam int P = 1;
+endpackage
+
+class C;
+    typedef byte bt;
+endclass
+
+module top;
+    typedef struct { pk::nib d; C::bt e; } S;
+    localparam S A = '{pk::nib: 3, C::bt: 4};
+    localparam S B = '{pk::P: 1, default: 0};
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::AssignmentPatternKeyExpr);
+
+    auto& a = compilation.getRoot().lookupName<ParameterSymbol>("top.A");
+    auto elems = a.getValue().elements();
+    REQUIRE(elems.size() == 2);
+    CHECK(elems[0].integer() == 3);
+    CHECK(elems[1].integer() == 4);
+}
+
 TEST_CASE("Replicated assignment patterns") {
     auto tree = SyntaxTree::fromText(R"(
 module n(input int frob[3]);
@@ -1300,6 +1332,53 @@ endmodule
     CHECK(diags[0].code == diag::ConstEvalDynamicToFixedSize);
 }
 
+TEST_CASE("Fixed / dynamic array assignments with inner dimensions") {
+    // The example from [7.6]: A = D[2], with dynamic inner dimensions.
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic int func(int n);
+        int A[2][3:1];
+        int D[3][][];
+        int row[] = new[n];
+        foreach (row[j]) row[j] = 10 + j;
+        D[2] = new[2];
+        D[2][0] = row;
+        D[2][1] = row;
+        A = D[2];
+        return A[1][1];
+    endfunction
+
+    localparam int ok = func(3);
+    localparam int bad = func(4);
+
+    int B[2][3];
+    int C[2][];
+    int E[2][4];
+    byte F[][];
+    int G[$][3];
+    initial begin
+        B = C;
+        C = B;
+        G = C;
+        B = E;
+        B = F;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& ok = compilation.getRoot().lookupName<ParameterSymbol>("m.ok");
+    CHECK(ok.getValue().integer() == 12);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::ConstEvalDynamicToFixedSize);
+    CHECK(diags[1].code == diag::BadAssignment);
+    CHECK(diags[2].code == diag::NoImplicitConversion);
+}
+
 TEST_CASE("New array expression") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1406,7 +1485,7 @@ endmodule
     CHECK(diags[3].code == diag::EmptyAssignmentPattern);
     CHECK(diags[4].code == diag::WrongNumberAssignmentPatterns);
     CHECK(diags[5].code == diag::EmptyAssignmentPattern);
-    CHECK(diags[6].code == diag::AssignmentPatternAssociativeType);
+    CHECK(diags[6].code == diag::EmptyAssociativePattern);
     CHECK(diags[7].code == diag::EmptyAssignmentPattern);
     CHECK(diags[8].code == diag::WrongNumberAssignmentPatterns);
     CHECK(diags[9].code == diag::EmptyAssignmentPattern);
@@ -1572,6 +1651,36 @@ endmodule
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::BadAssignment);
+}
+
+TEST_CASE("String literal cast to unpacked array of bytes") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef byte ba5_t[0:4];
+    typedef byte ba2_t[2];
+    typedef byte bd_t[];
+    typedef byte bq_t[$];
+    localparam ba5_t a = ba5_t'("AB");
+    localparam ba2_t b = ba2_t'("ABC");
+    localparam ba2_t c = ba2_t'("AB");
+    localparam bd_t d = bd_t'("ABC");
+    localparam bq_t e = bq_t'("ABC");
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    auto get = [&](std::string_view name) {
+        return root.lookupName<ParameterSymbol>(name).getValue().toString();
+    };
+    CHECK(get("m.a") == "[8'sd65,8'sd66,8'sd0,8'sd0,8'sd0]");
+    CHECK(get("m.b") == "[8'sd65,8'sd66]");
+    CHECK(get("m.c") == "[8'sd65,8'sd66]");
+    CHECK(get("m.d") == "[8'sd65,8'sd66,8'sd67]");
+    CHECK(get("m.e") == "[8'sd65,8'sd66,8'sd67]");
 }
 
 auto testBitstream(const std::string& text, DiagCode code = DiagCode()) {
@@ -2639,19 +2748,25 @@ module m;
         foo = tagged baz 1;
         foo = tagged b;
         foo = tagged c 52;
+        foo = tagged a 1 + 1;
     end
+    union tagged packed { void N; bit [7:0] B; } pu = tagged B 1 + 1;
 endmodule
 )");
 
     Compilation compilation;
     compilation.addSyntaxTree(tree);
 
+    // A trailing binary operator applies to the whole tagged union expression,
+    // which then isn't the source of an assignment.
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 4);
+    REQUIRE(diags.size() == 6);
     CHECK(diags[0].code == diag::TaggedUnionTarget);
     CHECK(diags[1].code == diag::UnknownMember);
     CHECK(diags[2].code == diag::TaggedUnionMissingInit);
     CHECK(diags[3].code == diag::BadAssignment);
+    CHECK(diags[4].code == diag::TaggedUnionTarget);
+    CHECK(diags[5].code == diag::TaggedUnionTarget);
 }
 
 TEST_CASE("Assignment pattern expressions") {
@@ -3576,6 +3691,54 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("v1800-2023: ref static arguments can be traced by $monitor") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    task automatic t(ref static logic r);
+        $monitor("r=%b", r);
+    endtask
+    task automatic u(ref logic r);
+        $monitor("r=%b", r);
+    endtask
+endmodule
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::AutoVarTraced);
+}
+
+TEST_CASE("v1800-2023: ref static arguments from struct members") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef struct { int a; int d[]; } st;
+    st sst;
+    task automatic t(ref static int r); r = 5; endtask
+    initial begin
+        automatic st ast;
+        t(sst.a);
+        t(ast.a);
+        t(sst.d[0]);
+    end
+endmodule
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::AutoVarToRefStatic);
+    CHECK(diags[1].code == diag::AutoVarToRefStatic);
+}
+
 TEST_CASE("v1800-2023: ref static errors") {
     auto options = optionsFor(LanguageVersion::v1800_2023);
     auto tree = SyntaxTree::fromText(R"(
@@ -4207,6 +4370,43 @@ endmodule
     CHECK(diags[1].code == diag::BareAssociativePattern);
 }
 
+TEST_CASE("Untyped assignment pattern in comparison infers type from other operand") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    typedef int unsigned coords_t[4];
+    typedef struct { int a; logic [3:0] b; } S;
+
+    localparam coords_t c = '{1, 1, 8, 8};
+    localparam S s = '{3, 4'd5};
+
+    localparam bit p1 = c != '{1, 1, 8, 8};
+    localparam bit p2 = '{1, 1, 8, 9} == c;
+    localparam bit p3 = s === '{a: 3, b: 5};
+    localparam bit p4 = '{1, 2} == '{1, 2};
+    localparam bit p5 = foo == '{1, 2};
+    localparam bit p6 = c == '{1, 2};
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& m = compilation.getRoot().lookupName<InstanceSymbol>("top").body;
+    CHECK(m.find<ParameterSymbol>("p1").getValue().integer() == 0);
+    CHECK(m.find<ParameterSymbol>("p2").getValue().integer() == 0);
+    CHECK(m.find<ParameterSymbol>("p3").getValue().integer() == 1);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 7);
+    CHECK(diags[0].code == diag::ComparisonPatternInferredType);
+    CHECK(diags[1].code == diag::ComparisonPatternInferredType);
+    CHECK(diags[2].code == diag::ComparisonPatternInferredType);
+    CHECK(diags[3].code == diag::AssignmentPatternNoContext);
+    CHECK(diags[4].code == diag::AssignmentPatternNoContext);
+    CHECK(diags[5].code == diag::UndeclaredIdentifier);
+    CHECK(diags[6].code == diag::WrongNumberAssignmentPatterns);
+}
+
 TEST_CASE("Bare associative pattern in unpacked array concat -- without option") {
     // Without the flag, each inner bare pattern raises BareAssociativePattern.
     // The element type is not propagated, so AssignmentPatternNoContext fires too.
@@ -4260,8 +4460,8 @@ function RT f2;
     return '{0:8, 1:9, default:'{-1{foo}}};
 endfunction
 
-$static_assert($sformatf("%p", f1()) == "'{8'd8, 8'd9}");
-$static_assert($sformatf("%p", f2()) == "'{8'd8, 8'd9}");
+$static_assert($sformatf("%p", f1()) == "'{8, 9}");
+$static_assert($sformatf("%p", f2()) == "'{8, 9}");
 )");
 
     Compilation compilation;
@@ -4932,4 +5132,71 @@ endmodule
     CHECK(m.find<VariableSymbol>("x").getType().getBitWidth() == 5);
     CHECK(m.find<VariableSymbol>("y").getType().getBitWidth() == 11);
     CHECK(m.find("g"));
+}
+
+TEST_CASE("Type reference cast as an equality operand") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    localparam logic [0:1] a = 2'b00, b = 2'b01;
+    localparam bit p1 = type(logic [0:3])'({a, b}) == 1;
+    localparam bit p2 = type(logic [0:3])'({a, b}) !== 4'd2;
+    localparam bit p3 = type(a) == type(logic [0:1]);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("m.p1").getValue().integer() == 1);
+    CHECK(root.lookupName<ParameterSymbol>("m.p2").getValue().integer() == 1);
+    CHECK(root.lookupName<ParameterSymbol>("m.p3").getValue().integer() == 1);
+}
+
+TEST_CASE("Element select of signed packed array keeps declared range") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef bit signed [1:-1][0:3] T;
+    localparam T P = T'(12'hc3a);
+    localparam string t = $typename(P[1]);
+    localparam bit b = P[1][0];
+    localparam bit [1:0] p = P[1][0 +: 2];
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("m.t").getValue().str() == "bit[0:3]");
+    CHECK(root.lookupName<ParameterSymbol>("m.b").getValue().integer() == 1);
+    CHECK(root.lookupName<ParameterSymbol>("m.p").getValue().integer() == 3);
+}
+
+TEST_CASE("Size cast of streaming concatenation") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    localparam logic [3:0] x = 4'hA;
+    localparam p = 16'({>>{x}});
+    localparam q = 8'({<<4{x, 4'h5}});
+    wire [2:0] r = 3'({>>{x}});
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 4);
+    CHECK(diags[0].code == diag::NonstandardStreamSizeCast);
+    CHECK(diags[1].code == diag::NonstandardStreamSizeCast);
+    CHECK(diags[2].code == diag::NonstandardStreamSizeCast);
+    CHECK(diags[3].code == diag::BadStreamSize);
+
+    // The stream is left justified, like an assignment to a wider target.
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("m.p").getValue().integer() == 0xA000);
+    CHECK(root.lookupName<ParameterSymbol>("m.q").getValue().integer() == 0x5A);
 }

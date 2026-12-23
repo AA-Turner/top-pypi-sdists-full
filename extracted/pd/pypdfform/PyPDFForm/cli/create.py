@@ -17,9 +17,9 @@ import typer
 
 from .. import BlankPage, PdfArray, PdfWrapper
 from .common import (
-    INPUT_PDF,
-    OPTIONAL_OUTPUT_PDF,
-    REQUIRED_OUTPUT_PDF,
+    InputPdf,
+    OptionalOutputPdf,
+    RequiredOutputPdf,
     cli_bad_parameter,
     create_elements_from_file,
     data_file_option,
@@ -39,7 +39,7 @@ create_cli = typer.Typer(
 )
 def blank(
     ctx: typer.Context,
-    output: REQUIRED_OUTPUT_PDF,
+    output: RequiredOutputPdf,
     count: Annotated[
         int,
         typer.Option(
@@ -104,8 +104,8 @@ def blank(
 )
 def extract(
     ctx: typer.Context,
-    pdf: INPUT_PDF,
-    output: REQUIRED_OUTPUT_PDF,
+    pdf: InputPdf,
+    output: RequiredOutputPdf,
     start: Annotated[
         int,
         typer.Option(
@@ -186,7 +186,7 @@ def merge(
             help="Input PDF paths in merge order.",
         ),
     ],
-    output: REQUIRED_OUTPUT_PDF,
+    output: RequiredOutputPdf,
     fail_on_duplicate_names: Annotated[
         bool,
         typer.Option(
@@ -232,11 +232,11 @@ def merge(
 )
 def field(
     ctx: typer.Context,
-    pdf: INPUT_PDF,
+    pdf: InputPdf,
     data: Annotated[
         Path | None, data_file_option("YAML or JSON file with form field definitions.")
     ] = None,
-    output: OPTIONAL_OUTPUT_PDF = None,
+    output: OptionalOutputPdf = None,
     element_type: Annotated[
         str | None,
         typer.Option("--type", help="Type of form field to create without --file."),
@@ -270,7 +270,6 @@ def field(
         element_map=FIELD_TYPES,
         method_name="bulk_create_fields",
         ctx=ctx,
-        file_param_hint="--file",
         options_param_hint="field options",
         output=output,
         element_type=element_type,
@@ -284,11 +283,11 @@ def field(
 )
 def raw(
     ctx: typer.Context,
-    pdf: INPUT_PDF,
+    pdf: InputPdf,
     data: Annotated[
         Path | None, data_file_option("YAML or JSON file with raw element definitions.")
     ] = None,
-    output: OPTIONAL_OUTPUT_PDF = None,
+    output: OptionalOutputPdf = None,
     element_type: Annotated[
         str | None,
         typer.Option("--type", help="Type of element to draw without --file."),
@@ -322,7 +321,6 @@ def raw(
         element_map=RAW_TYPES,
         method_name="draw",
         ctx=ctx,
-        file_param_hint="--file",
         options_param_hint="element options",
         output=output,
         element_type=element_type,
@@ -336,11 +334,11 @@ def raw(
 )
 def annotation(
     ctx: typer.Context,
-    pdf: INPUT_PDF,
+    pdf: InputPdf,
     data: Annotated[
         Path | None, data_file_option("YAML or JSON file with annotation definitions.")
     ] = None,
-    output: OPTIONAL_OUTPUT_PDF = None,
+    output: OptionalOutputPdf = None,
     element_type: Annotated[
         str | None,
         typer.Option("--type", help="Type of annotation to add without --file."),
@@ -375,7 +373,6 @@ def annotation(
         element_map=ANNOTATION_TYPES,
         method_name="annotate",
         ctx=ctx,
-        file_param_hint="--file",
         options_param_hint="annotation options",
         output=output,
         element_type=element_type,
@@ -388,8 +385,8 @@ def annotation(
 )
 def grid(
     ctx: typer.Context,
-    pdf: INPUT_PDF,
-    output: OPTIONAL_OUTPUT_PDF = None,
+    pdf: InputPdf,
+    output: OptionalOutputPdf = None,
     red: Annotated[
         float,
         typer.Option(

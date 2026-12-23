@@ -37,6 +37,7 @@ pub mod handshake;
 pub mod hooks;
 #[path = "agent/host_probe.rs"]
 pub(crate) mod host_probe;
+pub(crate) mod host_reset;
 pub mod ids;
 // The installers back the binary's one-shot flags only (ARC-143, the
 // ARC-106 binary-only rule).
@@ -126,6 +127,16 @@ pub fn strip_controls(s: &str) -> std::borrow::Cow<'_, str> {
     } else {
         std::borrow::Cow::Borrowed(s)
     }
+}
+
+/// [`strip_controls`] for a multi-line message bound for a terminal: line
+/// breaks and tabs stay, every other control and spoofing character goes.
+pub fn strip_controls_keeping_lines(s: &str) -> String {
+    s.chars()
+        .filter(|c| {
+            matches!(c, '\n' | '\t') || (!char::is_control(*c) && !is_spoofing_format_char(*c))
+        })
+        .collect()
 }
 
 /// Invisible format characters that reorder or hide text: the bidi

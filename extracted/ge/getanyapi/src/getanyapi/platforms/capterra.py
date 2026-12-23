@@ -96,17 +96,17 @@ class CapterraReviewsItem(BaseModel):
     customer_support_rating: float | None = Field(
         default=None,
         alias="customerSupportRating",
-        description="Reviewer's customer support rating, on a 1 to 5 scale. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="Reviewer's customer support rating, on a 1 to 5 scale; left out when the reviewer gave none. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     ease_of_use_rating: float | None = Field(
         default=None,
         alias="easeOfUseRating",
-        description="Reviewer's ease of use rating, on a 1 to 5 scale. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="Reviewer's ease of use rating, on a 1 to 5 scale; left out when the reviewer gave none. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     functionality_rating: float | None = Field(
         default=None,
         alias="functionalityRating",
-        description="Reviewer's functionality rating, on a 1 to 5 scale. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="Reviewer's functionality rating, on a 1 to 5 scale; left out when the reviewer gave none. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     id: str = Field(
         description="Capterra identifier for the review. Populated whenever the provider has data for the entity."
@@ -173,7 +173,7 @@ class CapterraReviewsItem(BaseModel):
     value_for_money_rating: float | None = Field(
         default=None,
         alias="valueForMoneyRating",
-        description="Reviewer's value for money rating, on a 1 to 5 scale. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
+        description="Reviewer's value for money rating, on a 1 to 5 scale; left out when the reviewer gave none. Populated whenever the provider has data for the entity. Present whenever the upstream returns this record.",
     )
     verified_linked_in: bool | None = Field(
         default=None,

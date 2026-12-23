@@ -1,6 +1,6 @@
 // This defines the interfaces for the pyqtSignal type.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -54,7 +54,7 @@ typedef struct _qpycore_pyqtSignal {
     int revision;
 
     // The parsed signature, not set if there is an emitter.
-    Chimera::Signature *parsed_signature;
+    ChimeraSignature *parsed_signature;
 
     // An optional emitter.
     pyqt5EmitFunc emitter;
@@ -64,13 +64,9 @@ typedef struct _qpycore_pyqtSignal {
 } qpycore_pyqtSignal;
 
 
-int qpycore_get_lazy_attr(const sipTypeDef *td, PyObject *dict);
+int qpycore_get_lazy_attr(sipTypeID td, PyObject *dict);
 
 }
-
-
-// The type object.
-extern PyTypeObject *qpycore_pyqtSignal_TypeObject;
 
 
 bool qpycore_pyqtSignal_init_type();

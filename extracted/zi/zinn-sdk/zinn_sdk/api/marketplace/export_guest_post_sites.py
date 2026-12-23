@@ -17,6 +17,12 @@ def _get_kwargs(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ExportGuestPostSitesSort | Unset = ExportGuestPostSitesSort.DR,
 ) -> dict[str, Any]:
 
@@ -31,6 +37,18 @@ def _get_kwargs(
     params["max_price_minor"] = max_price_minor
 
     params["link_type"] = link_type
+
+    params["niche"] = niche
+
+    params["min_traffic"] = min_traffic
+
+    params["min_da"] = min_da
+
+    params["min_tf"] = min_tf
+
+    params["min_cf"] = min_cf
+
+    params["max_spam"] = max_spam
 
     json_sort: str | Unset = UNSET
     if not isinstance(sort, Unset):
@@ -82,6 +100,12 @@ def sync_detailed(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ExportGuestPostSitesSort | Unset = ExportGuestPostSitesSort.DR,
 ) -> Response[Error | str]:
     """The filtered guest-post list as a CSV download (signed in).
@@ -96,6 +120,12 @@ def sync_detailed(
         min_dr (int | Unset):
         max_price_minor (int | Unset):
         link_type (str | Unset):
+        niche (str | Unset):
+        min_traffic (int | Unset):
+        min_da (int | Unset):
+        min_tf (int | Unset):
+        min_cf (int | Unset):
+        max_spam (int | Unset):
         sort (ExportGuestPostSitesSort | Unset):  Default: ExportGuestPostSitesSort.DR.
 
     Raises:
@@ -112,6 +142,12 @@ def sync_detailed(
         min_dr=min_dr,
         max_price_minor=max_price_minor,
         link_type=link_type,
+        niche=niche,
+        min_traffic=min_traffic,
+        min_da=min_da,
+        min_tf=min_tf,
+        min_cf=min_cf,
+        max_spam=max_spam,
         sort=sort,
     )
 
@@ -130,6 +166,12 @@ def sync(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ExportGuestPostSitesSort | Unset = ExportGuestPostSitesSort.DR,
 ) -> Error | str | None:
     """The filtered guest-post list as a CSV download (signed in).
@@ -144,6 +186,12 @@ def sync(
         min_dr (int | Unset):
         max_price_minor (int | Unset):
         link_type (str | Unset):
+        niche (str | Unset):
+        min_traffic (int | Unset):
+        min_da (int | Unset):
+        min_tf (int | Unset):
+        min_cf (int | Unset):
+        max_spam (int | Unset):
         sort (ExportGuestPostSitesSort | Unset):  Default: ExportGuestPostSitesSort.DR.
 
     Raises:
@@ -161,6 +209,12 @@ def sync(
         min_dr=min_dr,
         max_price_minor=max_price_minor,
         link_type=link_type,
+        niche=niche,
+        min_traffic=min_traffic,
+        min_da=min_da,
+        min_tf=min_tf,
+        min_cf=min_cf,
+        max_spam=max_spam,
         sort=sort,
     ).parsed
 
@@ -173,6 +227,12 @@ async def asyncio_detailed(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ExportGuestPostSitesSort | Unset = ExportGuestPostSitesSort.DR,
 ) -> Response[Error | str]:
     """The filtered guest-post list as a CSV download (signed in).
@@ -187,6 +247,12 @@ async def asyncio_detailed(
         min_dr (int | Unset):
         max_price_minor (int | Unset):
         link_type (str | Unset):
+        niche (str | Unset):
+        min_traffic (int | Unset):
+        min_da (int | Unset):
+        min_tf (int | Unset):
+        min_cf (int | Unset):
+        max_spam (int | Unset):
         sort (ExportGuestPostSitesSort | Unset):  Default: ExportGuestPostSitesSort.DR.
 
     Raises:
@@ -203,6 +269,12 @@ async def asyncio_detailed(
         min_dr=min_dr,
         max_price_minor=max_price_minor,
         link_type=link_type,
+        niche=niche,
+        min_traffic=min_traffic,
+        min_da=min_da,
+        min_tf=min_tf,
+        min_cf=min_cf,
+        max_spam=max_spam,
         sort=sort,
     )
 
@@ -219,6 +291,12 @@ async def asyncio(
     min_dr: int | Unset = UNSET,
     max_price_minor: int | Unset = UNSET,
     link_type: str | Unset = UNSET,
+    niche: str | Unset = UNSET,
+    min_traffic: int | Unset = UNSET,
+    min_da: int | Unset = UNSET,
+    min_tf: int | Unset = UNSET,
+    min_cf: int | Unset = UNSET,
+    max_spam: int | Unset = UNSET,
     sort: ExportGuestPostSitesSort | Unset = ExportGuestPostSitesSort.DR,
 ) -> Error | str | None:
     """The filtered guest-post list as a CSV download (signed in).
@@ -233,6 +311,12 @@ async def asyncio(
         min_dr (int | Unset):
         max_price_minor (int | Unset):
         link_type (str | Unset):
+        niche (str | Unset):
+        min_traffic (int | Unset):
+        min_da (int | Unset):
+        min_tf (int | Unset):
+        min_cf (int | Unset):
+        max_spam (int | Unset):
         sort (ExportGuestPostSitesSort | Unset):  Default: ExportGuestPostSitesSort.DR.
 
     Raises:
@@ -251,6 +335,12 @@ async def asyncio(
             min_dr=min_dr,
             max_price_minor=max_price_minor,
             link_type=link_type,
+            niche=niche,
+            min_traffic=min_traffic,
+            min_da=min_da,
+            min_tf=min_tf,
+            min_cf=min_cf,
+            max_spam=max_spam,
             sort=sort,
         )
     ).parsed

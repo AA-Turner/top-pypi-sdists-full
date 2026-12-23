@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: django-tree-queries
-Version: 0.31.0
+Version: 0.33.0
 Summary: Tree queries with explicit opt-in, without configurability
 Project-URL: Changelog, https://github.com/feincms/django-tree-queries/blob/main/CHANGELOG.rst
 Project-URL: Documentation, https://django-tree-queries.readthedocs.io/en/latest/
@@ -86,6 +86,16 @@ Features and limitations
   (single field ordering, no tree filters, no custom tree fields) and uses an
   optimized CTE that avoids creating a rank table, significantly improving
   performance for basic tree queries.
+- **Sibling ordering values must be distinct** when ordering by a single integer
+  field. Siblings with the same value get their descendants mixed up otherwise,
+  so nodes may appear below the wrong parent. ``OrderableTreeNode`` assigns
+  distinct positions unless you set them yourself. If your values may repeat,
+  add the primary key: ``ordering = ["position", "id"]``. This is slower,
+  because it needs the rank table.
+- **Sibling ordering values must not be negative** when ordering by a single
+  integer field on SQLite, MySQL or MariaDB. The values are compared as
+  zero-padded strings there, which sorts negative numbers incorrectly. If you
+  need negative values, add the primary key to the ordering as above.
 
 Here's a blog post offering some additional insight (hopefully) into the
 reasons for `django-tree-queries' existence <https://406.ch/writing/django-tree-queries/>`_.
@@ -1019,6 +1029,26 @@ is shown as an error message:
     class CategoryAdmin(TreeAdmin):
         def is_valid_move(self, request, node, *, parent, after):
             # Only superusers may create new root nodes
+            return parent is not None or request.user.is_superuser
+
+Moves require the change permission on the moved node and on its new parent,
+and both have to be in the admin's ``get_queryset()``. A move to the root
+level has no parent to check, though: if your ``get_queryset()`` restricts
+users to a subtree, they could still move one of its nodes out to the root
+level. Reject those moves in ``is_valid_move``, for example with the same
+condition ``get_queryset()`` uses:
+
+.. code-block:: python
+
+    class CategoryAdmin(TreeAdmin):
+        def get_queryset(self, request):
+            qs = super().get_queryset(request)
+            if request.user.is_superuser:
+                return qs
+            return qs.descendants(request.user.root_category, include_self=True)
+
+        def is_valid_move(self, request, node, *, parent, after):
+            # Nodes stay inside the user's subtree
             return parent is not None or request.user.is_superuser
 
 

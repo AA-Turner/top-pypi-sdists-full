@@ -4,7 +4,7 @@ requires = ["setuptools>=82.0.1"]
 
 [project]
 name = "types-Authlib"
-version = "1.9.12.20261220"
+version = "1.9.12.20261223"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 description = "Typing stubs for Authlib"
@@ -17,6 +17,11 @@ to check code that uses `Authlib`. This version of
 `types-Authlib` aims to provide accurate annotations for
 `Authlib==1.9.12`.
 
+*Note:* The `Authlib` package includes type annotations or type stubs
+since version 1.10.0. Please uninstall the `types-Authlib`
+package if you use this or a newer version.
+
+
 This package is part of the [typeshed project](https://github.com/python/typeshed).
 All fixes for types and metadata should be contributed there.
 See [the README](https://github.com/python/typeshed/blob/main/README.md)
@@ -25,13 +30,13 @@ for more details. The source for this package can be found in the
 directory.
 
 This package was tested with the following type checkers:
-* [mypy](https://www.mypy-lang.org/) 2.4.1
+* [mypy](https://www.mypy-lang.org/) 2.5.0
 * [pyrefly](https://pyrefly.org/) 1.5.3
 * [pyright](https://microsoft.github.io/pyright/) 1.1.414
 * [ty](https://docs.astral.sh/ty/) 1.4.0
 
 It was generated from typeshed commit
-[`d121a9d399c51811ddff03efb3bdeba119191ad6`](https://github.com/python/typeshed/commit/d121a9d399c51811ddff03efb3bdeba119191ad6).
+[`c5f18d4d257e9cc0faf38886b4fa04dc7f6d8beb`](https://github.com/python/typeshed/commit/c5f18d4d257e9cc0faf38886b4fa04dc7f6d8beb).
 
 ## Optional dependencies
 

@@ -391,7 +391,14 @@ ForLoopStatementSyntax& Parser::parseForLoopStatement(NamedLabelSyntax* label,
     else {
         parseList<isPossibleExpressionOrComma, isEndOfParenList>(
             initializers, TokenKind::Semicolon, TokenKind::Comma, semi1, RequireItems::False,
-            diag::ExpectedForInitializer, [this] {
+            diag::ExpectedForInitializer, [this]() -> SyntaxNode* {
+                // Either all or none of the loop variables must be declared [12.7.1].
+                if (isVariableDeclaration()) {
+                    auto& decl = parseForInitializer();
+                    addDiag(diag::MixedForInitializer, decl.sourceRange());
+                    return &decl;
+                }
+
                 auto& expr = parseExpression();
                 if (expr.kind != SyntaxKind::AssignmentExpression &&
                     (expr.kind != SyntaxKind::IdentifierName ||
@@ -983,7 +990,7 @@ RsRuleSyntax& Parser::parseRsRule() {
     RsWeightClauseSyntax* weightClause = nullptr;
     if (peek(TokenKind::ColonEquals)) {
         auto colonEqual = consume();
-        auto& weight = parsePrimaryExpression(ExpressionOptions::DisallowVectors);
+        auto& weight = parsePrimaryExpression(ExpressionOptions::None);
 
         RsCodeBlockSyntax* codeBlock = nullptr;
         if (peek(TokenKind::OpenBrace))

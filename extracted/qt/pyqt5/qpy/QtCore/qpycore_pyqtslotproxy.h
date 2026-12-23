@@ -1,6 +1,6 @@
 // This contains the definition of the PyQtSlotProxy class.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -25,31 +25,27 @@
 #include <Python.h>
 
 #include <QByteArray>
-#include <QMultiHash>
 #include <QMetaObject>
+#include <QMultiHash>
+#include <QMutex>
 #include <QObject>
 
-#include "qpycore_namespace.h"
-#include "qpycore_chimera.h"
 
-
-QT_BEGIN_NAMESPACE
-class QMutex;
-QT_END_NAMESPACE
-
+class ChimeraSignature;
 class PyQtSlot;
+class QtCoreState;
 
 
-// This class is implements a slot on behalf of Python callables.  It is
-// derived from QObject but is not run through moc.  Instead the normal
-// moc-generated methods are handwritten in order to implement a universal
-// slot.  This requires some knowledge of the internal structure of QObject but
-// it is likely that they will only change between major Qt versions.
+// This class implements a slot on behalf of Python callables.  It is derived
+// from QObject but is not run through moc.  Instead the normal moc-generated
+// methods are handwritten in order to implement a universal slot.  This
+// requires some knowledge of the internal structure of QObject but it is
+// likely that they will only change between major Qt versions.
 class PyQtSlotProxy : public QObject
 {
 public:
-    PyQtSlotProxy(PyObject *slot, QObject *transmitter,
-            const Chimera::Signature *slot_signature, bool single_shot);
+    PyQtSlotProxy(QtCoreState *state, PyObject *slot, QObject *transmitter,
+            const ChimeraSignature *slot_signature, bool single_shot);
     ~PyQtSlotProxy();
 
     static const QMetaObject staticMetaObject;
@@ -77,21 +73,15 @@ public:
     // The signature of the slot that receives connections.
     static const QByteArray proxy_slot_signature;
 
-    // The mutex around the proxies hash.
-    static QMutex *mutex;
-
     // The connection to the proxy.
     QMetaObject::Connection connection;
 
 private:
+    // The QtCore module state.
+    QtCoreState *ms;
+
     // The last QObject sender.
     static QObject *last_sender;
-
-    // The type of a proxy hash.
-    typedef QMultiHash<const QObject *, PyQtSlotProxy *> ProxyHash;
-
-    // The hash of proxies.
-    static ProxyHash proxy_slots;
 
     // The proxy flags.
     int proxy_flags;
@@ -111,6 +101,10 @@ private:
     PyQtSlotProxy(const PyQtSlotProxy &);
     PyQtSlotProxy &operator=(const PyQtSlotProxy &);
 };
+
+
+// The type of a proxy hash.
+typedef QMultiHash<const QObject *, PyQtSlotProxy *> ProxyHash;
 
 
 #endif

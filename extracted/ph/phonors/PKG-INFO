@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: phonors
-Version: 0.9.0
+Version: 0.9.1
 Classifier: Development Status :: 4 - Beta
 Classifier: Intended Audience :: Science/Research
 Classifier: Operating System :: OS Independent
@@ -15,7 +15,6 @@ Classifier: Programming Language :: Rust
 Classifier: Topic :: Scientific/Engineering :: Physics
 License-File: LICENSE
 Summary: Rust kernels for phonopy and phono3py
-Home-Page: https://github.com/phonopy/phonors
 Author-email: Atsushi Togo <atztogo@gmail.com>
 License-Expression: BSD-3-Clause
 Requires-Python: >=3.10

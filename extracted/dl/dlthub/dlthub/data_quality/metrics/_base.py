@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import abc
-from collections.abc import Mapping, Sequence
-from typing import Any, ClassVar, Optional, Union
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, ClassVar, Dict, Optional, Union
 
 from dlt.common.data_types import TDataType
 from dlt.common.schema.typing import TColumnType
@@ -16,6 +16,30 @@ from dlthub.data_quality.typing import TMetricLevel
 
 MAX_DESCRIBED_VALUES = 10
 """Values of an argument shown in a description"""
+COLUMN_ARGUMENTS = ("column", "columns", "other_columns")
+"""Arguments of built-in checks and metrics that hold names of columns"""
+TABLE_ARGUMENTS = ("other_table",)
+"""Arguments of built-in checks and metrics that hold names of tables"""
+
+TRenameName = Callable[[str], str]
+
+
+def rename_arguments(
+    arguments: Mapping[str, Any], rename_column: TRenameName, rename_table: TRenameName
+) -> Dict[str, Any]:
+    """`arguments` of a built-in check or metric with the names of columns and tables renamed"""
+    renamed = dict(arguments)
+    for key, value in arguments.items():
+        if value is None:
+            continue
+        if key in COLUMN_ARGUMENTS:
+            if isinstance(value, str):
+                renamed[key] = rename_column(value)
+            else:
+                renamed[key] = [rename_column(name) for name in value]
+        elif key in TABLE_ARGUMENTS:
+            renamed[key] = rename_table(value)
+    return renamed
 
 
 def format_description(template: str, **arguments: Any) -> str:

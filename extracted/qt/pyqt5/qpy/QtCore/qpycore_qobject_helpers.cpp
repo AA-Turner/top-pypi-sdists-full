@@ -1,6 +1,6 @@
 // This implements the helpers for QObject.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -30,7 +30,6 @@
 #include "qpycore_api.h"
 #include "qpycore_chimera.h"
 #include "qpycore_misc.h"
-#include "qpycore_objectified_strings.h"
 #include "qpycore_pyqtboundsignal.h"
 #include "qpycore_pyqtproperty.h"
 #include "qpycore_pyqtpyobject.h"
@@ -43,34 +42,35 @@
 
 // Forward declarations.
 static int qt_metacall_worker(sipSimpleWrapper *pySelf, PyTypeObject *pytype,
-        sipTypeDef *base, QMetaObject::Call _c, int _id, void **_a);
+        sipTypeID base, QMetaObject::Call _c, int _id, void **_a);
 
 
 // This is the helper for all implementations of QObject::metaObject().
 const QMetaObject *qpycore_qobject_metaobject(sipSimpleWrapper *pySelf,
-        sipTypeDef *base)
+        sipTypeID base)
 {
-    sipWrapperType *wt = (pySelf ? (sipWrapperType *)Py_TYPE(pySelf) : 0);
+    sipWrapperType *wt = (pySelf ? (sipWrapperType *)Py_TYPE((PyObject *)pySelf) : 0);
 
     return qpycore_get_qmetaobject(wt, base);
 }
 
 
 // This is the helper for all implementations of QObject::qt_metacall().
-int qpycore_qobject_qt_metacall(sipSimpleWrapper *pySelf, sipTypeDef *base,
+int qpycore_qobject_qt_metacall(sipSimpleWrapper *pySelf, sipTypeID base,
         QMetaObject::Call _c, int _id, void **_a)
 {
     // Check if the Python object has gone.
     if (!pySelf)
         return -1;
 
-    return qt_metacall_worker(pySelf, Py_TYPE(pySelf), base, _c, _id, _a);
+    return qt_metacall_worker(pySelf, Py_TYPE((PyObject *)pySelf), base, _c,
+            _id, _a);
 }
 
 
 // This does the real work for all implementations of QObject::qt_metacall().
 static int qt_metacall_worker(sipSimpleWrapper *pySelf, PyTypeObject *pytype,
-        sipTypeDef *base, QMetaObject::Call _c, int _id, void **_a)
+        sipTypeID base, QMetaObject::Call _c, int _id, void **_a)
 {
     // See if this is a wrapped C++ type rather than a Python sub-type.
     if (pytype == sipTypeAsPyTypeObject(base))
@@ -78,12 +78,8 @@ static int qt_metacall_worker(sipSimpleWrapper *pySelf, PyTypeObject *pytype,
 
     PyTypeObject *tp_base;
 
-#if PY_VERSION_HEX >= 0x03040000
     tp_base = reinterpret_cast<PyTypeObject *>(
             PyType_GetSlot(pytype, Py_tp_base));
-#else
-    tp_base = pytype->tp_base;
-#endif
 
     _id = qt_metacall_worker(pySelf, tp_base, base, _c, _id, _a);
 
@@ -216,8 +212,8 @@ static int qt_metacall_worker(sipSimpleWrapper *pySelf, PyTypeObject *pytype,
 
 
 // This is the helper for all implementations of QObject::qt_metacast().
-bool qpycore_qobject_qt_metacast(sipSimpleWrapper *pySelf,
-        const sipTypeDef *base, const char *_clname, void **sipCpp)
+bool qpycore_qobject_qt_metacast(sipSimpleWrapper *pySelf, sipTypeID base,
+        const char *_clname, void **sipCpp)
 {
     *sipCpp = 0;
 
@@ -236,23 +232,24 @@ bool qpycore_qobject_qt_metacast(sipSimpleWrapper *pySelf,
 
     // We only need to look at the MRO if the object is a wrapped type (rather
     // than a user sub-class).
-    if (base_pytype != Py_TYPE(pySelf))
+    if (base_pytype != Py_TYPE((PyObject *)pySelf))
     {
-        PyObject *mro;
+        PyObject *dunder_mro = PyUnicode_InternFromString("__mro__");
+        if (!dunder_mro)
+            return false;
 
-#if PY_VERSION_HEX >= 0x03040000
-        mro = PyObject_GetAttr((PyObject *)Py_TYPE(pySelf),
-                qpycore_dunder_mro);
+        PyObject * mro = PyObject_GetAttr(
+                (PyObject *)Py_TYPE((PyObject *)pySelf), dunder_mro);
+
+        Py_DECREF(dunder_mro);
+
         Q_ASSERT(mro);
-#else
-        mro = Py_TYPE(pySelf)->tp_mro;
-#endif
 
         for (Py_ssize_t i = 0; i < PyTuple_Size(mro); ++i)
         {
             PyTypeObject *pytype = (PyTypeObject *)PyTuple_GetItem(mro, i);
 
-            const sipTypeDef *td = sipTypeFromPyTypeObject(pytype);
+            sipTypeID td = sipTypeFromPyTypeObject(pytype);
 
             if (!td || !qpycore_is_pyqt_class(td))
                 continue;
@@ -284,9 +281,7 @@ bool qpycore_qobject_qt_metacast(sipSimpleWrapper *pySelf,
             }
         }
 
-#if PY_VERSION_HEX >= 0x03040000
         Py_DECREF(mro);
-#endif
     }
 
     SIP_UNBLOCK_THREADS

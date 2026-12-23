@@ -151,13 +151,21 @@ class ApiError(Exception):
         return self.status == 409 and self.code == "id_conflict"
 
     @property
+    def is_id_deleted(self) -> bool:
+        """This world deleted the element with this id (409 ``id_deleted``), and only the world's owner, a co-builder
+        or whoever deleted it can put it back: a create under its id wrote nothing. Leave the element out, or ask one
+        of them. Never send it again under a new id: that makes a copy of what was deleted."""
+        return self.status == 409 and self.code == "id_deleted"
+
+    @property
     def is_not_author(self) -> bool:
         """A contributor changed an element someone else created (403 ``not_author``)."""
         return self.status == 403 and self.code == "not_author"
 
     @property
     def is_owner_only(self) -> bool:
-        """A member key (a co-builder's too) tried what only the owner may do, such as ``patch_world`` (403)."""
+        """A member key tried what only the owner may do (403 ``owner_only``): ``patch_world`` from a contributor or a
+        guest, or a setting that is the owner's own (``owner_character``, who may read the world) from a co-builder."""
         return self.status == 403 and self.code == "owner_only"
 
     @property

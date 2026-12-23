@@ -29,6 +29,8 @@ from botocore.exceptions import ClientError as BotocoreClientError
 from .paginator import (
     GetMetricDataPaginator,
     ListAgentStatusesPaginator,
+    ListAnalyticsDashboardsPaginator,
+    ListAnalyticsWidgetsPaginator,
     ListApprovedOriginsPaginator,
     ListAttachedFilesConfigurationsPaginator,
     ListAuthenticationProfilesPaginator,
@@ -93,6 +95,8 @@ from .paginator import (
     ListWorkspacePagesPaginator,
     ListWorkspacesPaginator,
     SearchAgentStatusesPaginator,
+    SearchAnalyticsDashboardsPaginator,
+    SearchAnalyticsWidgetsPaginator,
     SearchAvailablePhoneNumbersPaginator,
     SearchContactFlowModulesPaginator,
     SearchContactFlowsPaginator,
@@ -167,6 +171,10 @@ from .type_defs import (
     CompleteAttachedFileUploadRequestTypeDef,
     CreateAgentStatusRequestTypeDef,
     CreateAgentStatusResponseTypeDef,
+    CreateAnalyticsDashboardRequestTypeDef,
+    CreateAnalyticsDashboardResponseTypeDef,
+    CreateAnalyticsWidgetRequestTypeDef,
+    CreateAnalyticsWidgetResponseTypeDef,
     CreateAttachedFileRequestTypeDef,
     CreateAttachedFileResponseTypeDef,
     CreateAuthCodeRequestTypeDef,
@@ -250,6 +258,8 @@ from .type_defs import (
     DeactivateEvaluationFormRequestTypeDef,
     DeactivateEvaluationFormResponseTypeDef,
     DeleteAllEntitySessionsRequestTypeDef,
+    DeleteAnalyticsDashboardRequestTypeDef,
+    DeleteAnalyticsWidgetRequestTypeDef,
     DeleteAttachedFileRequestTypeDef,
     DeleteContactDataRequestTypeDef,
     DeleteContactEvaluationRequestTypeDef,
@@ -295,6 +305,10 @@ from .type_defs import (
     DeleteWorkspaceRequestTypeDef,
     DescribeAgentStatusRequestTypeDef,
     DescribeAgentStatusResponseTypeDef,
+    DescribeAnalyticsDashboardRequestTypeDef,
+    DescribeAnalyticsDashboardResponseTypeDef,
+    DescribeAnalyticsWidgetRequestTypeDef,
+    DescribeAnalyticsWidgetResponseTypeDef,
     DescribeAttachedFilesConfigurationRequestTypeDef,
     DescribeAttachedFilesConfigurationResponseTypeDef,
     DescribeAuthenticationProfileRequestTypeDef,
@@ -427,10 +441,14 @@ from .type_defs import (
     ImportWorkspaceMediaRequestTypeDef,
     ListAgentStatusRequestTypeDef,
     ListAgentStatusResponseTypeDef,
+    ListAnalyticsDashboardsRequestTypeDef,
+    ListAnalyticsDashboardsResponseTypeDef,
     ListAnalyticsDataAssociationsRequestTypeDef,
     ListAnalyticsDataAssociationsResponseTypeDef,
     ListAnalyticsDataLakeDataSetsRequestTypeDef,
     ListAnalyticsDataLakeDataSetsResponseTypeDef,
+    ListAnalyticsWidgetsRequestTypeDef,
+    ListAnalyticsWidgetsResponseTypeDef,
     ListApprovedOriginsRequestTypeDef,
     ListApprovedOriginsResponseTypeDef,
     ListAssociatedContactsRequestTypeDef,
@@ -586,6 +604,10 @@ from .type_defs import (
     ResumeContactRequestTypeDef,
     SearchAgentStatusesRequestTypeDef,
     SearchAgentStatusesResponseTypeDef,
+    SearchAnalyticsDashboardsRequestTypeDef,
+    SearchAnalyticsDashboardsResponseTypeDef,
+    SearchAnalyticsWidgetsRequestTypeDef,
+    SearchAnalyticsWidgetsResponseTypeDef,
     SearchAvailablePhoneNumbersRequestTypeDef,
     SearchAvailablePhoneNumbersResponseTypeDef,
     SearchContactEvaluationsRequestTypeDef,
@@ -690,6 +712,10 @@ from .type_defs import (
     UntagContactRequestTypeDef,
     UntagResourceRequestTypeDef,
     UpdateAgentStatusRequestTypeDef,
+    UpdateAnalyticsDashboardContentRequestTypeDef,
+    UpdateAnalyticsDashboardMetadataRequestTypeDef,
+    UpdateAnalyticsWidgetContentRequestTypeDef,
+    UpdateAnalyticsWidgetMetadataRequestTypeDef,
     UpdateAttachedFilesConfigurationRequestTypeDef,
     UpdateAttachedFilesConfigurationResponseTypeDef,
     UpdateAuthenticationProfileRequestTypeDef,
@@ -916,7 +942,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[AssociateEmailAddressAliasRequestTypeDef]
     ) -> dict[str, Any]:
         """
-        Associates an email address alias with an existing email address in an Connect
+        Associates an email address alias with an existing email address in a Connect
         Customer instance.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/associate_email_address_alias.html)
@@ -1191,6 +1217,26 @@ class ConnectClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#create_agent_status)
         """
 
+    def create_analytics_dashboard(
+        self, **kwargs: Unpack[CreateAnalyticsDashboardRequestTypeDef]
+    ) -> CreateAnalyticsDashboardResponseTypeDef:
+        """
+        Creates an analytics dashboard for the specified Connect Customer instance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/create_analytics_dashboard.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#create_analytics_dashboard)
+        """
+
+    def create_analytics_widget(
+        self, **kwargs: Unpack[CreateAnalyticsWidgetRequestTypeDef]
+    ) -> CreateAnalyticsWidgetResponseTypeDef:
+        """
+        Creates an analytics widget for the specified Connect Customer instance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/create_analytics_widget.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#create_analytics_widget)
+        """
+
     def create_attached_file(
         self, **kwargs: Unpack[CreateAttachedFileRequestTypeDef]
     ) -> CreateAttachedFileResponseTypeDef:
@@ -1349,8 +1395,8 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[CreateHoursOfOperationOverrideRequestTypeDef]
     ) -> CreateHoursOfOperationOverrideResponseTypeDef:
         """
-        Creates an hours of operation override in an Connect Customer hours of
-        operation resource.
+        Creates an hours of operation override in a Connect Customer hours of operation
+        resource.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/create_hours_of_operation_override.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#create_hours_of_operation_override)
@@ -1370,7 +1416,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[CreateIntegrationAssociationRequestTypeDef]
     ) -> CreateIntegrationAssociationResponseTypeDef:
         """
-        Creates an Amazon Web Services resource association with an Connect Customer
+        Creates an Amazon Web Services resource association with a Connect Customer
         instance.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/create_integration_association.html)
@@ -1521,8 +1567,8 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[CreateTrafficDistributionGroupRequestTypeDef]
     ) -> CreateTrafficDistributionGroupResponseTypeDef:
         """
-        Creates a traffic distribution group given an Connect Customer instance that
-        has been replicated.
+        Creates a traffic distribution group given a Connect Customer instance that has
+        been replicated.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/create_traffic_distribution_group.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#create_traffic_distribution_group)
@@ -1625,6 +1671,26 @@ class ConnectClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/delete_all_entity_sessions.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#delete_all_entity_sessions)
+        """
+
+    def delete_analytics_dashboard(
+        self, **kwargs: Unpack[DeleteAnalyticsDashboardRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes an analytics dashboard from the specified Connect Customer instance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/delete_analytics_dashboard.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#delete_analytics_dashboard)
+        """
+
+    def delete_analytics_widget(
+        self, **kwargs: Unpack[DeleteAnalyticsWidgetRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Deletes an analytics widget from the specified Connect Customer instance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/delete_analytics_widget.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#delete_analytics_widget)
         """
 
     def delete_attached_file(
@@ -1783,8 +1849,8 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[DeleteHoursOfOperationOverrideRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
         """
-        Deletes an hours of operation override in an Connect Customer hours of
-        operation resource.
+        Deletes an hours of operation override in a Connect Customer hours of operation
+        resource.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/delete_hours_of_operation_override.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#delete_hours_of_operation_override)
@@ -1804,7 +1870,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[DeleteIntegrationAssociationRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
         """
-        Deletes an Amazon Web Services resource association from an Connect Customer
+        Deletes an Amazon Web Services resource association from a Connect Customer
         instance.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/delete_integration_association.html)
@@ -2040,6 +2106,28 @@ class ConnectClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/describe_agent_status.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#describe_agent_status)
+        """
+
+    def describe_analytics_dashboard(
+        self, **kwargs: Unpack[DescribeAnalyticsDashboardRequestTypeDef]
+    ) -> DescribeAnalyticsDashboardResponseTypeDef:
+        """
+        Retrieves the full definition of an analytics dashboard in the specified
+        Connect Customer instance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/describe_analytics_dashboard.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#describe_analytics_dashboard)
+        """
+
+    def describe_analytics_widget(
+        self, **kwargs: Unpack[DescribeAnalyticsWidgetRequestTypeDef]
+    ) -> DescribeAnalyticsWidgetResponseTypeDef:
+        """
+        Retrieves the full definition of an analytics widget in the specified Connect
+        Customer instance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/describe_analytics_widget.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#describe_analytics_widget)
         """
 
     def describe_attached_files_configuration(
@@ -2445,8 +2533,8 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[DisassociateEmailAddressAliasRequestTypeDef]
     ) -> dict[str, Any]:
         """
-        Removes the alias association between two email addresses in an Connect
-        Customer instance.
+        Removes the alias association between two email addresses in a Connect Customer
+        instance.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/disassociate_email_address_alias.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#disassociate_email_address_alias)
@@ -2785,7 +2873,7 @@ class ConnectClient(BaseClient):
     ) -> ImportPhoneNumberResponseTypeDef:
         """
         Imports a claimed phone number from an external service, such as Amazon Web
-        Services End User Messaging, into an Connect Customer instance.
+        Services End User Messaging, into a Connect Customer instance.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/import_phone_number.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#import_phone_number)
@@ -2811,6 +2899,17 @@ class ConnectClient(BaseClient):
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#list_agent_statuses)
         """
 
+    def list_analytics_dashboards(
+        self, **kwargs: Unpack[ListAnalyticsDashboardsRequestTypeDef]
+    ) -> ListAnalyticsDashboardsResponseTypeDef:
+        """
+        Retrieves a paginated list of analytics dashboard summaries for the specified
+        Connect Customer instance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/list_analytics_dashboards.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#list_analytics_dashboards)
+        """
+
     def list_analytics_data_associations(
         self, **kwargs: Unpack[ListAnalyticsDataAssociationsRequestTypeDef]
     ) -> ListAnalyticsDataAssociationsResponseTypeDef:
@@ -2831,6 +2930,17 @@ class ConnectClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/list_analytics_data_lake_data_sets.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#list_analytics_data_lake_data_sets)
+        """
+
+    def list_analytics_widgets(
+        self, **kwargs: Unpack[ListAnalyticsWidgetsRequestTypeDef]
+    ) -> ListAnalyticsWidgetsResponseTypeDef:
+        """
+        Retrieves a paginated list of analytics widget summaries for the specified
+        Connect Customer instance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/list_analytics_widgets.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#list_analytics_widgets)
         """
 
     def list_approved_origins(
@@ -3607,7 +3717,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[ReleasePhoneNumberRequestTypeDef]
     ) -> EmptyResponseMetadataTypeDef:
         """
-        Releases a phone number previously claimed to an Connect Customer instance or
+        Releases a phone number previously claimed to a Connect Customer instance or
         traffic distribution group.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/release_phone_number.html)
@@ -3618,7 +3728,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[ReplicateInstanceRequestTypeDef]
     ) -> ReplicateInstanceResponseTypeDef:
         """
-        Replicates an Connect Customer instance in the specified Amazon Web Services
+        Replicates a Connect Customer instance in the specified Amazon Web Services
         Region and copies configuration information for Connect Customer resources
         across Amazon Web Services Regions.
 
@@ -3650,10 +3760,32 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchAgentStatusesRequestTypeDef]
     ) -> SearchAgentStatusesResponseTypeDef:
         """
-        Searches AgentStatuses in an Connect Customer instance, with optional filtering.
+        Searches AgentStatuses in a Connect Customer instance, with optional filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_agent_statuses.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#search_agent_statuses)
+        """
+
+    def search_analytics_dashboards(
+        self, **kwargs: Unpack[SearchAnalyticsDashboardsRequestTypeDef]
+    ) -> SearchAnalyticsDashboardsResponseTypeDef:
+        """
+        Searches for analytics dashboards in the specified Connect Customer instance
+        using search criteria and optional tag-based filters.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_analytics_dashboards.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#search_analytics_dashboards)
+        """
+
+    def search_analytics_widgets(
+        self, **kwargs: Unpack[SearchAnalyticsWidgetsRequestTypeDef]
+    ) -> SearchAnalyticsWidgetsResponseTypeDef:
+        """
+        Searches for analytics widgets in the specified Connect Customer instance using
+        search criteria and optional tag-based filters.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_analytics_widgets.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#search_analytics_widgets)
         """
 
     def search_available_phone_numbers(
@@ -3671,7 +3803,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchContactEvaluationsRequestTypeDef]
     ) -> SearchContactEvaluationsResponseTypeDef:
         """
-        Searches contact evaluations in an Connect Customer instance, with optional
+        Searches contact evaluations in a Connect Customer instance, with optional
         filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_contact_evaluations.html)
@@ -3682,7 +3814,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchContactFlowModulesRequestTypeDef]
     ) -> SearchContactFlowModulesResponseTypeDef:
         """
-        Searches the flow modules in an Connect Customer instance, with optional
+        Searches the flow modules in a Connect Customer instance, with optional
         filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_contact_flow_modules.html)
@@ -3693,7 +3825,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchContactFlowsRequestTypeDef]
     ) -> SearchContactFlowsResponseTypeDef:
         """
-        Searches the flows in an Connect Customer instance, with optional filtering.
+        Searches the flows in a Connect Customer instance, with optional filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_contact_flows.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#search_contact_flows)
@@ -3703,7 +3835,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchContactsRequestTypeDef]
     ) -> SearchContactsResponseTypeDef:
         """
-        Searches contacts in an Connect Customer instance.
+        Searches contacts in a Connect Customer instance.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_contacts.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#search_contacts)
@@ -3733,7 +3865,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchEvaluationFormsRequestTypeDef]
     ) -> SearchEvaluationFormsResponseTypeDef:
         """
-        Searches evaluation forms in an Connect Customer instance, with optional
+        Searches evaluation forms in a Connect Customer instance, with optional
         filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_evaluation_forms.html)
@@ -3754,7 +3886,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchHoursOfOperationsRequestTypeDef]
     ) -> SearchHoursOfOperationsResponseTypeDef:
         """
-        Searches the hours of operation in an Connect Customer instance, with optional
+        Searches the hours of operation in a Connect Customer instance, with optional
         filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_hours_of_operations.html)
@@ -3796,7 +3928,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchPromptsRequestTypeDef]
     ) -> SearchPromptsResponseTypeDef:
         """
-        Searches prompts in an Connect Customer instance, with optional filtering.
+        Searches prompts in a Connect Customer instance, with optional filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_prompts.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#search_prompts)
@@ -3806,7 +3938,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchQueuesRequestTypeDef]
     ) -> SearchQueuesResponseTypeDef:
         """
-        Searches queues in an Connect Customer instance, with optional filtering.
+        Searches queues in a Connect Customer instance, with optional filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_queues.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#search_queues)
@@ -3816,8 +3948,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchQuickConnectsRequestTypeDef]
     ) -> SearchQuickConnectsResponseTypeDef:
         """
-        Searches quick connects in an Connect Customer instance, with optional
-        filtering.
+        Searches quick connects in a Connect Customer instance, with optional filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_quick_connects.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#search_quick_connects)
@@ -3827,7 +3958,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchResourceTagsRequestTypeDef]
     ) -> SearchResourceTagsResponseTypeDef:
         """
-        Searches tags used in an Connect Customer instance using optional search
+        Searches tags used in a Connect Customer instance using optional search
         criteria.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_resource_tags.html)
@@ -3838,7 +3969,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchRoutingProfilesRequestTypeDef]
     ) -> SearchRoutingProfilesResponseTypeDef:
         """
-        Searches routing profiles in an Connect Customer instance, with optional
+        Searches routing profiles in a Connect Customer instance, with optional
         filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_routing_profiles.html)
@@ -3849,7 +3980,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchRulesRequestTypeDef]
     ) -> SearchRulesResponseTypeDef:
         """
-        Searches rules in an Connect Customer instance, with optional filtering.
+        Searches rules in a Connect Customer instance, with optional filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_rules.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#search_rules)
@@ -3859,7 +3990,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchSecurityProfilesRequestTypeDef]
     ) -> SearchSecurityProfilesResponseTypeDef:
         """
-        Searches security profiles in an Connect Customer instance, with optional
+        Searches security profiles in a Connect Customer instance, with optional
         filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_security_profiles.html)
@@ -3881,7 +4012,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchUserHierarchyGroupsRequestTypeDef]
     ) -> SearchUserHierarchyGroupsResponseTypeDef:
         """
-        Searches UserHierarchyGroups in an Connect Customer instance, with optional
+        Searches UserHierarchyGroups in a Connect Customer instance, with optional
         filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_user_hierarchy_groups.html)
@@ -3892,7 +4023,7 @@ class ConnectClient(BaseClient):
         self, **kwargs: Unpack[SearchUsersRequestTypeDef]
     ) -> SearchUsersResponseTypeDef:
         """
-        Searches users in an Connect Customer instance, with optional filtering.
+        Searches users in a Connect Customer instance, with optional filtering.
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/search_users.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#search_users)
@@ -4271,6 +4402,50 @@ class ConnectClient(BaseClient):
 
         [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/update_agent_status.html)
         [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#update_agent_status)
+        """
+
+    def update_analytics_dashboard_content(
+        self, **kwargs: Unpack[UpdateAnalyticsDashboardContentRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Updates the content of an analytics dashboard in the specified Connect Customer
+        instance: its data segments, filters, filter options, template, and widgets.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/update_analytics_dashboard_content.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#update_analytics_dashboard_content)
+        """
+
+    def update_analytics_dashboard_metadata(
+        self, **kwargs: Unpack[UpdateAnalyticsDashboardMetadataRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Updates the name, description, status, and owner of an analytics dashboard in
+        the specified Connect Customer instance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/update_analytics_dashboard_metadata.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#update_analytics_dashboard_metadata)
+        """
+
+    def update_analytics_widget_content(
+        self, **kwargs: Unpack[UpdateAnalyticsWidgetContentRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Updates the presentation and metric configuration of an analytics widget in the
+        specified Connect Customer instance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/update_analytics_widget_content.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#update_analytics_widget_content)
+        """
+
+    def update_analytics_widget_metadata(
+        self, **kwargs: Unpack[UpdateAnalyticsWidgetMetadataRequestTypeDef]
+    ) -> dict[str, Any]:
+        """
+        Updates the name, description, and status of an analytics widget in the
+        specified Connect Customer instance.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/update_analytics_widget_metadata.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#update_analytics_widget_metadata)
         """
 
     def update_attached_files_configuration(
@@ -5018,6 +5193,28 @@ class ConnectClient(BaseClient):
 
     @overload  # type: ignore[override]
     def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_analytics_dashboards"]
+    ) -> ListAnalyticsDashboardsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["list_analytics_widgets"]
+    ) -> ListAnalyticsWidgetsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["list_approved_origins"]
     ) -> ListApprovedOriginsPaginator:
         """
@@ -5713,6 +5910,28 @@ class ConnectClient(BaseClient):
     def get_paginator(  # type: ignore[override]
         self, operation_name: Literal["search_agent_statuses"]
     ) -> SearchAgentStatusesPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["search_analytics_dashboards"]
+    ) -> SearchAnalyticsDashboardsPaginator:
+        """
+        Create a paginator for an operation.
+
+        [Show boto3 documentation](https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/connect/client/get_paginator.html)
+        [Show boto3-stubs documentation](https://youtype.github.io/boto3_stubs_docs/mypy_boto3_connect/client/#get_paginator)
+        """
+
+    @overload  # type: ignore[override]
+    def get_paginator(  # type: ignore[override]
+        self, operation_name: Literal["search_analytics_widgets"]
+    ) -> SearchAnalyticsWidgetsPaginator:
         """
         Create a paginator for an operation.
 

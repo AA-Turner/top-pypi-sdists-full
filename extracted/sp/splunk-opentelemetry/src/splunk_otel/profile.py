@@ -1,23 +1,23 @@
 import atexit as _atexit
 import base64
 import gzip
+import logging
 import sys
 import threading
 import time
 import traceback
 from collections import OrderedDict
+from dataclasses import dataclass
 from traceback import StackSummary
 from typing import Literal
 from collections.abc import Callable
 
 import opentelemetry.context
 import wrapt
-from opentelemetry._logs import Logger, LogRecord, SeverityNumber, get_logger
-from opentelemetry._logs import LoggerProvider as _LoggerProvider
+from opentelemetry.logs import Logger, LogRecord, SeverityNumber, get_logger
+from opentelemetry.logs import LoggerProvider as _LoggerProvider
 from opentelemetry.context import Context
-from opentelemetry.instrumentation.version import __version__ as version
-from opentelemetry.sdk._logs import ReadWriteLogRecord
-from opentelemetry.sdk.environment_variables import OTEL_SERVICE_NAME
+from opentelemetry.sdk.logs import ReadWriteLogRecord
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.trace import (
     NonRecordingSpan,
@@ -28,20 +28,25 @@ from opentelemetry.trace import (
 from opentelemetry.trace.propagation import _SPAN_KEY
 
 from splunk_otel import profile_pb2
-from splunk_otel.env import (
-    SPLUNK_PROFILER_CALL_STACK_INTERVAL,
-    SPLUNK_PROFILER_ENABLED,
-    Env,
-)
+from splunk_otel.error_logging import log_exception
+from splunk_otel.env import Env
 
 _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS = 1000
-_SERVICE_NAME_ATTR = "service.name"
-_SPLUNK_DISTRO_VERSION_ATTR = "splunk.distro.version"
 _SCOPE_VERSION = "0.2.0"
 _SCOPE_NAME = "otel.profiling"
+_SAMPLING_ERROR_LOG_INTERVAL_SECONDS = 60
 
 _thread_states: dict[int, tuple[int, int] | None] = {}
 _context_tracking_started = False
+_logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ProfilingStartupResult:
+    continuous_interval_millis: int | None = None
+    snapshot_interval_millis: int | None = None
+    snapshot_selection_probability: float | None = None
+    profiling_exporter_endpoint: str | None = None
 
 
 class ProfilingContext:
@@ -52,8 +57,7 @@ class ProfilingContext:
         logger: Logger,
         stacktrace_filter: Callable[[list[dict], dict], list[dict]] | None = None,
         instrumentation_source: Literal["continuous", "snapshot"] | None = "continuous",
-    ):
-        start_thread_context_tracking()
+    ) -> None:
         scraper = _ProfileScraper(
             resource,
             _thread_states,
@@ -63,38 +67,38 @@ class ProfilingContext:
             instrumentation_source=instrumentation_source,
         )
         self._timer: _IntervalTimer = _IntervalTimer(interval_millis, scraper.tick)
+        start_thread_context_tracking()
 
-    def start(self):
-        self._timer.start()
+    def start(self) -> None:
+        try:
+            self._timer.start()
+        except Exception:  # noqa: BLE001
+            log_exception(_logger, "Failed to start profiling timer")
 
-    def stop(self):
-        self._timer.stop()
+    def stop(self) -> None:
+        try:
+            self._timer.stop()
+        except Exception:  # noqa: BLE001
+            log_exception(_logger, "Failed to stop profiling timer")
 
-    def pause_after(self, seconds: float):
-        self._timer.pause_after(seconds)
+    def pause_after(self, seconds: float) -> None:
+        try:
+            self._timer.pause_after(seconds)
+        except Exception:  # noqa: BLE001
+            log_exception(_logger, "Failed to pause profiling timer")
 
 
-def _start_profiling_if_enabled(env=None):
-    env = env or Env()
-    if env.is_true(SPLUNK_PROFILER_ENABLED):
-        start_profiling(env)
+def start_profiling(env: Env | None = None) -> ProfilingContext | None:
+    """Start continuous profiling using environment settings; return None on failure."""
+    from splunk_otel.environment_profiling import start_continuous_profiling_from_env
 
-
-def start_profiling(env=None):
-    """Start continuous profiling using environment settings."""
-    env = env or Env()
-    interval_millis = env.getint(SPLUNK_PROFILER_CALL_STACK_INTERVAL, _DEFAULT_PROF_CALL_STACK_INTERVAL_MILLIS)
-    service_name = env.getval(OTEL_SERVICE_NAME)
-    return _start_continuous_profiling(
-        resource=_mk_resource(service_name),
-        interval_millis=interval_millis,
-        logger=_get_profiling_logger(),
-    )
+    started = start_continuous_profiling_from_env(env or Env())
+    return started[0] if started is not None else None
 
 
 def _start_continuous_profiling(resource: Resource, interval_millis: int, logger: Logger) -> ProfilingContext:
     context = ProfilingContext(resource, interval_millis, logger)
-    context.start()
+    context._timer.start()  # noqa: SLF001
     # Providers register shutdown first; stop sampling before they flush at exit.
     _atexit.register(context.stop)
     return context
@@ -102,15 +106,6 @@ def _start_continuous_profiling(resource: Resource, interval_millis: int, logger
 
 def _get_profiling_logger(logger_provider: _LoggerProvider | None = None) -> Logger:
     return get_logger(_SCOPE_NAME, _SCOPE_VERSION, logger_provider=logger_provider)
-
-
-def _mk_resource(service_name) -> Resource:
-    return Resource.create(
-        {
-            _SPLUNK_DISTRO_VERSION_ATTR: version,
-            _SERVICE_NAME_ATTR: service_name,
-        }
-    )
 
 
 def start_thread_context_tracking():
@@ -270,7 +265,15 @@ def _pb_profile_to_str(pb_profile) -> str:
 
 class _IntervalTimer:
     def __init__(self, interval_millis, target):
+        if interval_millis <= 0:
+            message = "Profiling sampling interval must be positive"
+            raise ValueError(message)
+
         self.interval_seconds = interval_millis / 1e3
+        if self.interval_seconds > threading.TIMEOUT_MAX:
+            message = "Profiling sampling interval exceeds the platform timeout limit"
+            raise ValueError(message)
+
         self.target = target
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.running = False
@@ -278,7 +281,7 @@ class _IntervalTimer:
         self.wakeup_event = threading.Event()
         self._stop_event = threading.Event()
 
-    def start(self):
+    def start(self) -> None:
         self.pause_at = None
         self.wakeup_event.set()
 
@@ -290,6 +293,13 @@ class _IntervalTimer:
         self.thread.start()
 
     def _loop(self):
+        try:
+            self._sample_until_stopped()
+        except Exception:  # noqa: BLE001
+            log_exception(_logger, "Profiling timer stopped unexpectedly")
+
+    def _sample_until_stopped(self) -> None:
+        last_error_log_at = None
         while self.running:
             start_time_seconds = time.monotonic()
 
@@ -302,7 +312,13 @@ class _IntervalTimer:
                 self.wakeup_event.wait()
                 continue
 
-            self.target()
+            try:
+                self.target()
+            except Exception:  # noqa: BLE001
+                now = time.monotonic()
+                if last_error_log_at is None or now - last_error_log_at >= _SAMPLING_ERROR_LOG_INTERVAL_SECONDS:
+                    last_error_log_at = now
+                    log_exception(_logger, "Failed to collect profiling sample")
             elapsed_seconds = time.monotonic() - start_time_seconds
             sleep_seconds = max(0, self.interval_seconds - elapsed_seconds)
             self._stop_event.wait(sleep_seconds)

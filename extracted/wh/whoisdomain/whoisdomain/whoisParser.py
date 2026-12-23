@@ -1,34 +1,21 @@
 import logging
 import re
-from typing import (
-    Any,
-    # cast,
-)
+from typing import Any
 
 from .context.dataContext import DataContext
 from .context.parameterContext import ParameterContext
 from .domain import Domain
-
-# import sys
 from .exceptions import (
     FailedParsingWhoisOutputError,
     WhoisPrivateRegistryError,
     WhoisQuotaExceededError,
 )
 from .helpers import get_TLD_RE
-from .strings.ignoreStrings import IgnoreStrings
+from .strings.ignoreStrings import isIgnoredValue
 from .strings.noneStrings import NoneStrings
 from .strings.quotaStrings import QuotaStrings
 
 log = logging.getLogger(__name__)
-
-
-def _ignorePattern(item: str) -> str:
-    # a word at the start or end of the item must be a whole word: "hidden" does not match "hidden-valley.com"
-    # or "ns.hidden.net" (dots and dashes count as part of a name)
-    start = r"(?<![\w.-])" if re.match(r"\w", item) else ""
-    end = r"(?![\w.-])" if re.search(r"\w$", item) else ""
-    return start + re.escape(item) + end
 
 
 def _hasIgnoreString(line: str) -> bool:
@@ -43,7 +30,7 @@ def _hasIgnoreString(line: str) -> bool:
 
     """
     value = line.split(":", 1)[1] if ":" in line else line
-    return any(re.search(_ignorePattern(item), value) for item in IgnoreStrings())
+    return isIgnoredValue(value)
 
 
 NN2 = 2
@@ -179,8 +166,14 @@ class WhoisParser:
             msg = "DEGUG: i have seen dnssec: {whoisDnsSecStr}"
             log.debug(msg)
 
-            whoisDnsSecStr: str = whoisDnsSecList[1].split("\n")[0]
-            if whoisDnsSecStr.strip() == "signedDelegation" or whoisDnsSecStr.strip() == "yes":
+            lines = whoisDnsSecList[1].split("\n")
+            whoisDnsSecStr: str = lines[0].strip()
+            if not whoisDnsSecStr:  # .hk: the value is on the next line (S35)
+                whoisDnsSecStr = next((line.strip() for line in lines[1:] if line.strip()), "")
+            # .香港 / bundled .hk names: "signedDelegation / signedDelegation"
+            # .bg: "active" / "inactive" (S36; exact match, so "inactive" stays False)
+            values = {v.strip() for v in whoisDnsSecStr.split("/")}
+            if values & {"signedDelegation", "yes", "active"}:
                 return True
 
         return False
@@ -269,10 +262,10 @@ class WhoisParser:
             if ":101: no entries found" in line.lower():  # google.co.cz has a response longer than 5 but no data
                 break
 
-            if self.pc.with_cleanup_results is True and line.startswith("%"):  # only remove if requested
+            if self.pc.with_cleanup_results and line.startswith("%"):  # only remove if requested
                 continue
 
-            if self.pc.withRedacted is False:
+            if not self.pc.withRedacted:
                 if _hasIgnoreString(line):
                     continue
 
@@ -301,7 +294,7 @@ class WhoisParser:
         if not self.dc.thisTld.get("_privateRegistry"):
             return False
 
-        if self.pc.simplistic is False:
+        if not self.pc.simplistic:
             msg = "WhoisPrivateRegistry"
             raise WhoisPrivateRegistryError(msg)
 

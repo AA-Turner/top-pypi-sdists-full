@@ -537,6 +537,13 @@ class StartedTrace:
                 start_time=at or _now(),
             )
 
+    def _entered_api(self) -> None:
+        """Record a nested API call on the frontend's existing trace."""
+        with self._lock:
+            if self._labels.get("cmpnd.execution") == "frontend":
+                self._labels["cmpnd.execution"] = ("frontend", "api")
+                self._report_labels_locked()
+
     def change_labels(
         self,
         *,

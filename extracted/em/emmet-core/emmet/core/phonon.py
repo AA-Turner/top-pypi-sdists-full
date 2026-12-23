@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, cast, Literal, TypedDict
@@ -17,6 +18,7 @@ from emmet.core.base import CalcMeta
 from emmet.core.io.pymatgen import (
     BandStructureSymmLine,
     CompletePhononDos,
+    Incar,
     Kpoint,
     Lattice,
     PhononBandStructureSymmLine,
@@ -59,6 +61,87 @@ class PhononMethod(ValueEnum):
     DFPT = "dfpt"
     PHONOPY = "phonopy"
     PHEASY = "pheasy"
+
+
+_PHONON_VERSION_PATTERN = re.compile(r"^v?(\d+(?:\.\d+)*)$", re.IGNORECASE)
+
+
+def phonon_version_key(version: str) -> tuple[int, ...]:
+    """Sort key of a release version of the Harmonic Phonon Database.
+
+    Versions compare numerically by component, so "v1.10" sorts after "v1.2".
+    The leading "v" is optional and case-insensitive.
+
+    Args:
+        version: a release version such as "v1.2"
+
+    Returns:
+        tuple of the numeric components, e.g. (1, 2)
+
+    Raises:
+        ValueError: if `version` is not "v<major>[.<minor>...]".
+    """
+    if not (match := _PHONON_VERSION_PATTERN.match(version.strip())):
+        raise ValueError(f"Invalid phonon database version: {version!r}")
+    return tuple(int(part) for part in match.group(1).split("."))
+
+
+class PhononStabilityClass(ValueEnum):
+    """Dynamical stability class of a phonon band structure.
+
+    The three translational modes are identified at Gamma from their eigenvectors and tracked
+    along each continuous path segment by one-to-one eigenvector overlap.
+    """
+
+    REAL_FREQUENCIES = "real_frequencies"
+    GAMMA_ARTIFACT = "gamma_artifact"
+    IMAG_OPTICAL = "imag_optical"
+    IMAG_ACOUSTIC_AWAY_FROM_GAMMA = "imag_acoustic_away_from_gamma"
+
+
+class PheasyFitRoute(ValueEnum):
+    """Invariance conditions imposed on the fitted second-order force constants."""
+
+    ASR = "ASR"
+    ASR_BH = "ASR + BH"
+    ASR_BH_H = "ASR + BH + H"
+    ASR_BH_DIPOLE = "ASR + BH(dipole)"
+    ASR_BH_DIPOLE_H = "ASR + BH(dipole) + H"
+    ASR_BH_DIPOLE_H_DIPOLE = "ASR + BH(dipole) + H(dipole)"
+
+
+class NoNacReason(ValueEnum):
+    """Reason non-analytical correction was not applied."""
+
+    NO_DIELECTRIC_RUN = "no_dielectric_run"
+    IDENTITY_DIELECTRIC_TENSOR = "identity_dielectric_tensor"
+    UNUSABLE_DIELECTRIC_RUN = "unusable_dielectric_run"
+
+
+class PhononQpointType(ValueEnum):
+    """Where in the Brillouin zone a q-point lies."""
+
+    GAMMA = "gamma"
+    HIGH_SYMMETRY = "high_symmetry"
+    PATH = "path"
+
+
+# Temperatures, in K, of `PhononThermoGrid`
+THERMO_GRID_TEMPERATURES = tuple(float(t) for t in range(0, 1001, 50))
+
+
+class PhononThermoGrid(BaseModel):
+    """Harmonic thermodynamic properties per mole of atoms, on a temperature grid."""
+
+    temperatures: list[float] = Field(description="Temperatures in K.")
+    entropy: list[float] = Field(description="Entropy in J/(K mol), per mole of atoms.")
+    heat_capacity: list[float] = Field(
+        description="Heat capacity at constant volume in J/(K mol), per mole of atoms."
+    )
+    free_energy: list[float] = Field(
+        description="Helmholtz free energy in kJ/mol, per mole of atoms, including the "
+        "zero-point energy."
+    )
 
 
 class PhononDOS(BandTheoryBase):
@@ -504,6 +587,72 @@ class PhononBS(BandStructure):
         return cls(**phonopy_bandstructure, **kwargs)
 
 
+def phonopy_thermal_properties(
+    thermal_properties_file: FSPathType,
+    nsites: int,
+    phonon_stability_class: PhononStabilityClass | str | None = None,
+) -> dict[str, Any]:
+    """Thermodynamic fields of `PhononBSDOSTask` from a phonopy thermal properties file.
+
+    The file has the lists `temperatures`, `free_energy`, `entropy` and `heat_capacity`
+    (and `internal_energy` in its `thermal_properties` entries), per mole of unit cells,
+    with energies in kJ/mol and entropy and heat capacity in J/(K mol). The values are
+    divided by `nsites`, the number of sites of the unit cell. The zero-point energy is
+    the free energy at 0 K.
+
+    Args:
+        thermal_properties_file: the file, gzipped or not
+        nsites: number of sites of the unit cell the file was computed for
+        phonon_stability_class: the fields are None unless this is real_frequencies
+
+    Returns:
+        dict of `zero_point_energy`, `entropy_300K`, `heat_capacity_300K`,
+        `free_energy_300K` and `thermo_grid`; all None if the structure is not stable.
+
+    Raises:
+        ValueError: if the file lacks 0 K, 300 K, or a temperature of the grid.
+    """
+    props: dict[str, Any] = {
+        "zero_point_energy": None,
+        "entropy_300K": None,
+        "heat_capacity_300K": None,
+        "free_energy_300K": None,
+        "thermo_grid": None,
+    }
+    if phonon_stability_class is None or (
+        PhononStabilityClass(phonon_stability_class)
+        != PhononStabilityClass.REAL_FREQUENCIES
+    ):
+        return props
+
+    with zopen(Path(thermal_properties_file), "rt") as f:
+        data = yaml.safe_load(f)
+    by_temperature = {
+        float(entry["temperature"]): entry for entry in data["thermal_properties"]
+    }
+    wanted = [*THERMO_GRID_TEMPERATURES, 300.0]
+    if missing := [t for t in wanted if t not in by_temperature]:
+        raise ValueError(f"Temperatures {missing} are not in {thermal_properties_file}")
+
+    def per_atom(temperature: float, quantity: str) -> float:
+        return float(by_temperature[temperature][quantity]) / nsites
+
+    temperatures = list(THERMO_GRID_TEMPERATURES)
+    props.update(
+        zero_point_energy=per_atom(0.0, "free_energy"),
+        entropy_300K=per_atom(300.0, "entropy"),
+        heat_capacity_300K=per_atom(300.0, "heat_capacity"),
+        free_energy_300K=per_atom(300.0, "free_energy"),
+        thermo_grid=PhononThermoGrid(
+            temperatures=temperatures,
+            entropy=[per_atom(t, "entropy") for t in temperatures],
+            heat_capacity=[per_atom(t, "heat_capacity") for t in temperatures],
+            free_energy=[per_atom(t, "free_energy") for t in temperatures],
+        ),
+    )
+    return props
+
+
 class SumRuleChecks(BaseModel):
     """Container class for defining sum rule checks."""
 
@@ -636,6 +785,158 @@ class PhononBSDOSTask(StructureMetadata):
     thermal_displacement_data: ThermalDisplacementData | None = Field(
         None,
         description="Includes all data of the computation of the thermal displacements",
+    )
+
+    phonon_stability_class: PhononStabilityClass | None = Field(
+        None,
+        description="Stability class on the latimer_munro high-symmetry path. A frequency below -0.1 THz "
+        "counts as imaginary. real_frequencies means no frequency is below -0.1 THz. Otherwise the "
+        "deepest imaginary mode sets the class. It is gamma_artifact if it is a translational mode at "
+        "Gamma, or if it lies on a translational branch that stays below zero from Gamma to that mode. "
+        "It is imag_acoustic_away_from_gamma if it lies on a translational branch that reaches zero or "
+        "positive frequency between Gamma and that mode. It is imag_optical if no translational branch "
+        "reaches it. All modes within 1e-4 THz of the lowest frequency are compared. If their classes "
+        "differ, gamma_artifact comes first, then imag_acoustic_away_from_gamma, and then imag_optical.",
+    )
+
+    min_frequency: float | None = Field(
+        None,
+        description="Lowest phonon frequency on the latimer_munro high-symmetry path in THz. Imaginary "
+        "frequencies are negative.",
+    )
+
+    max_frequency: float | None = Field(
+        None,
+        description="Highest phonon frequency on the latimer_munro high-symmetry path in THz.",
+    )
+
+    debye_temperature: float | None = Field(
+        None,
+        description="Debye temperature in K from the total phonon DOS. g(f) = a f^2 is fitted to the DOS "
+        "for 0 < f <= f_max / 4, with f_max the highest frequency of the DOS. Then theta_D = (h / k_B) "
+        "(9 N / a)^(1/3), with N the number of atoms in the primitive cell. This is not the elastic "
+        "Debye temperature. None if phonon_stability_class is not real_frequencies or the fit fails.",
+    )
+
+    pheasy_fit_rmse: float | None = Field(
+        None,
+        description="Root mean square force error in eV/Angstrom of the second-order force constants Phi, "
+        "sqrt(mean((F + Phi u)^2)) over all force components. F is the DFT forces of the displaced "
+        "supercells minus the forces of the undisplaced supercell, and u is the atomic displacements.",
+    )
+
+    pheasy_fit_relative_error: float | None = Field(
+        None,
+        description="Relative force error of the second-order force constants Phi, ||F + Phi u|| / ||F||, "
+        "with F and u as in pheasy_fit_rmse.",
+    )
+
+    pheasy_fit_route: PheasyFitRoute | None = Field(
+        None,
+        description="Invariance conditions kept for the fitted second-order force constants. ASR is the "
+        "acoustic sum rule, BH the Born-Huang rotational invariance conditions, and H the Huang "
+        "equilibrium conditions. (dipole) means the condition includes the dipole-dipole term.",
+    )
+
+    has_nac: bool | None = Field(
+        None,
+        description="Whether non-analytical correction (NAC) was applied in the phonon calculation.",
+    )
+
+    no_nac_reason: NoNacReason | None = Field(
+        None,
+        description="Reason non-analytical correction was not applied, one of no_dielectric_run, "
+        "identity_dielectric_tensor, or unusable_dielectric_run. None when NAC is applied or not "
+        "recorded.",
+    )
+
+    enlarged_supercell_used: bool | None = Field(
+        None,
+        description="Whether the force constants come from an enlarged supercell, with one more cell along "
+        "each lattice direction than the supercell of an earlier phonon calculation of the same material.",
+    )
+
+    imaginary_dos_fraction: float | None = Field(
+        None,
+        description="Integral of the phonon DOS below -0.1 THz, divided by the integral over all "
+        "frequencies.",
+    )
+
+    mean_phonon_frequency: float | None = Field(
+        None,
+        description="Mean phonon frequency in THz, weighted by the phonon DOS. None if "
+        "phonon_stability_class is not real_frequencies.",
+    )
+
+    min_element_mean_phonon_frequency: float | None = Field(
+        None,
+        description="The mean phonon frequency in THz is calculated for each element from its "
+        "projected DOS, and the smallest of these values is stored. It shows how soft the vibrations "
+        "of the softest element are, which the overall mean can hide. None if "
+        "phonon_stability_class is not real_frequencies.",
+    )
+
+    lowest_optical_frequency_gamma: float | None = Field(
+        None,
+        description="Lowest optical phonon frequency in THz over the Gamma points of the "
+        "latimer_munro band structure. Imaginary frequencies are negative. None if no optical mode "
+        "at Gamma is below -0.1 THz.",
+    )
+
+    min_frequency_qpoint_type: PhononQpointType | None = Field(
+        None,
+        description="Where the lowest frequency on the latimer_munro path lies, gamma, "
+        "high_symmetry, or path. None if min_frequency is not below -0.1 THz.",
+    )
+
+    nsites_supercell: int | None = Field(
+        None, description="Number of sites in the supercell of the calculation."
+    )
+
+    is_hubbard: bool | None = Field(
+        None,
+        description="Whether the supercell calculations used DFT+U (VASP LDAU).",
+    )
+
+    is_spin_polarized: bool | None = Field(
+        None,
+        description="Whether the supercell calculations were spin polarized (VASP ISPIN = 2).",
+    )
+
+    zero_point_energy: float | None = Field(
+        None,
+        description="Zero-point energy in kJ/mol, per mole of atoms. None if "
+        "phonon_stability_class is not real_frequencies.",
+    )
+
+    entropy_300K: float | None = Field(
+        None,
+        description="Entropy at 300 K in J/(K mol), per mole of atoms. None if "
+        "phonon_stability_class is not real_frequencies.",
+    )
+
+    heat_capacity_300K: float | None = Field(
+        None,
+        description="Heat capacity at constant volume at 300 K in J/(K mol), per mole of atoms. None if "
+        "phonon_stability_class is not real_frequencies.",
+    )
+
+    free_energy_300K: float | None = Field(
+        None,
+        description="Helmholtz free energy at 300 K in kJ/mol, per mole of atoms, including the "
+        "zero-point energy. None if phonon_stability_class is not real_frequencies.",
+    )
+
+    thermo_grid: PhononThermoGrid | None = Field(
+        None,
+        description="Entropy, heat capacity, and Helmholtz free energy from 0 to 1000 K in 50 K steps, "
+        "per mole of atoms. None if phonon_stability_class is not real_frequencies.",
+    )
+
+    version: str | None = Field(
+        None,
+        description="Release version of Materials Project's Harmonic Phonon Database (e.g., 'v1.1' or "
+        "'v1.2').",
     )
 
     calc_meta: list[CalcMeta] | None = Field(
@@ -807,10 +1108,23 @@ class PhononBSDOSDoc(PhononBSDOSTask):
         epsilon_static_file: FSPathType | None = None,
         epsilon_static_and_born_file: FSPathType | None = None,
         phonopy_output_file: FSPathType | None = None,
+        incar_file: FSPathType | None = None,
+        thermal_properties_file: FSPathType | None = None,
         **kwargs,
     ) -> Self:
         """
         Create a PhononBSDOSDoc from a list of explicit Phonopy/Pheasy file paths.
+
+        The VASP flags are read from `incar_file` and the thermodynamic fields from
+        `thermal_properties_file`, unless passed in `kwargs`.
+
+        Parameters
+        -----------
+        incar_file (FSPathType or None) : VASP INCAR of the supercell calculations,
+            for `is_hubbard` (LDAU) and `is_spin_polarized` (ISPIN = 2)
+        thermal_properties_file (FSPathType or None) : phonopy thermal properties of
+            the structure, see `phonopy_thermal_properties`. Without it, the
+            thermodynamic fields are None.
         """
 
         try:
@@ -900,6 +1214,21 @@ class PhononBSDOSDoc(PhononBSDOSTask):
                 }
             )
 
+        derived: dict[str, Any] = {}
+        if incar_file:
+            incar = Incar.from_file(incar_file)
+            derived["is_hubbard"] = bool(incar.get("LDAU", False))
+            derived["is_spin_polarized"] = int(incar.get("ISPIN", 1)) == 2
+        if thermal_properties_file:
+            derived.update(
+                phonopy_thermal_properties(
+                    thermal_properties_file,
+                    len(cls_config["structure"]),
+                    kwargs.get("phonon_stability_class"),
+                )
+            )
+        cls_config.update({k: v for k, v in derived.items() if k not in kwargs})
+
         return cls.from_structure(cls_config["structure"], **cls_config, **kwargs)
 
     @classmethod
@@ -918,7 +1247,7 @@ class PhononBSDOSDoc(PhononBSDOSTask):
             using this.
         """
         phonon_path = Path(phonon_dir).resolve()
-        file_paths = {}
+        file_paths: dict[str, Any] = {}
         for k, file_name in DEFAULT_PHONON_FILES.items():
             file_path = phonon_path / kwargs.pop(f"{k}_file", file_name)
             if (file_path := Path(zpath(file_path))).exists():
@@ -1089,6 +1418,51 @@ class PhononBSDOSDoc(PhononBSDOSTask):
         if self.force_constants:
             return np.asarray(self.force_constants).sum(axis=1)
         return None
+
+
+class PhononBSRow(PhononBS):
+    """A row of the phonon band structure table: the model plus the keys it is looked up by."""
+
+    phonon_method: PhononMethod = Field(
+        description="The method used to calculate phonon properties."
+    )
+    version: str | None = Field(
+        None,
+        description="Release version of Materials Project's Harmonic Phonon Database "
+        "(e.g., 'v1.2'). None for data without a release version, such as dfpt.",
+    )
+
+
+class PhononDOSRow(PhononDOS):
+    """A row of the phonon density of states table: the model plus the keys it is looked up by."""
+
+    phonon_method: PhononMethod = Field(
+        description="The method used to calculate phonon properties."
+    )
+    version: str | None = Field(
+        None,
+        description="Release version of Materials Project's Harmonic Phonon Database "
+        "(e.g., 'v1.2'). None for data without a release version, such as dfpt.",
+    )
+
+
+class PhononForceConstantsRow(BaseModel):
+    """A row of the phonon force constants table."""
+
+    identifier: TaskIdentifierType = Field(
+        description="The identifier of the phonon analysis task."
+    )
+    phonon_method: PhononMethod = Field(
+        description="The method used to calculate phonon properties."
+    )
+    version: str | None = Field(
+        None,
+        description="Release version of Materials Project's Harmonic Phonon Database "
+        "(e.g., 'v1.2'). None for data without a release version, such as dfpt.",
+    )
+    force_constants: list[list[Matrix3D]] = Field(
+        description="Force constants between every pair of atoms in the structure"
+    )
 
 
 class PhononWarnings(DocEnum):

@@ -8,17 +8,12 @@ Author: Gertjan van den Burg
 
 """
 
+import _csv
 import csv
 import functools
 import json
 
 from typing import Any
-from typing import Dict
-from typing import Optional
-from typing import Tuple
-from typing import Union
-
-import _csv
 
 excel = csv.excel
 excel_tab = csv.excel_tab
@@ -52,9 +47,9 @@ class SimpleDialect:
 
     def __init__(
         self,
-        delimiter: Optional[str],
-        quotechar: Optional[str],
-        escapechar: Optional[str],
+        delimiter: str | None,
+        quotechar: str | None,
+        escapechar: str | None,
         strict: bool = False,
     ):
         self.delimiter = delimiter
@@ -85,7 +80,7 @@ class SimpleDialect:
 
     @classmethod
     def from_dict(
-        cls: type["SimpleDialect"], d: Dict[str, Any]
+        cls: type["SimpleDialect"], d: dict[str, Any]
     ) -> "SimpleDialect":
         dialect = cls(
             d["delimiter"], d["quotechar"], d["escapechar"], strict=d["strict"]
@@ -95,18 +90,27 @@ class SimpleDialect:
     @classmethod
     def from_csv_dialect(
         cls: type["SimpleDialect"],
-        d: Union[_csv.Dialect, csv.Dialect],
+        d: _csv.Dialect | csv.Dialect | type[csv.Dialect],
     ) -> "SimpleDialect":
-        delimiter = "" if d.delimiter is None else d.delimiter
-        quotechar = "" if d.quoting == csv.QUOTE_NONE else d.quotechar
-        escapechar = "" if d.escapechar is None else d.escapechar
-        return cls(delimiter, quotechar, escapechar, strict=d.strict)
+        d_delimiter = getattr(d, "delimiter", None)
+        d_quoting = getattr(d, "quoting", csv.QUOTE_MINIMAL)
+        d_quotechar = getattr(d, "quotechar", None)
+        d_escapechar = getattr(d, "escapechar", None)
+        d_strict = getattr(d, "strict", False)
+        delimiter = "" if d_delimiter is None else d_delimiter
+        quotechar = (
+            ""
+            if d_quoting == csv.QUOTE_NONE or d_quotechar is None
+            else d_quotechar
+        )
+        escapechar = "" if d_escapechar is None else d_escapechar
+        return cls(delimiter, quotechar, escapechar, strict=d_strict)
 
     def to_csv_dialect(self) -> csv.Dialect:
         class dialect(csv.Dialect):
             assert self.delimiter is not None
             delimiter = self.delimiter
-            quotechar = '"' if self.quotechar == "" else self.quotechar
+            quotechar = None if self.quotechar == "" else self.quotechar
             escapechar = None if self.escapechar == "" else self.escapechar
             doublequote = True
             quoting = (
@@ -119,7 +123,7 @@ class SimpleDialect:
 
         return dialect()
 
-    def to_dict(self) -> Dict[str, Union[str, bool, None]]:
+    def to_dict(self) -> dict[str, str | bool | None]:
         self.validate()
         d = dict(
             delimiter=self.delimiter,
@@ -147,7 +151,7 @@ class SimpleDialect:
 
     def __key(
         self,
-    ) -> Tuple[Optional[str], Optional[str], Optional[str], bool]:
+    ) -> tuple[str | None, str | None, str | None, bool]:
         return (self.delimiter, self.quotechar, self.escapechar, self.strict)
 
     def __hash__(self) -> int:
@@ -155,14 +159,14 @@ class SimpleDialect:
 
     def __eq__(self, other: Any) -> bool:
         if not isinstance(other, SimpleDialect):
-            return False
+            return NotImplemented
         return self.__key() == other.__key()
 
     def __lt__(self, other: Any) -> bool:
         # This provides a partial order on dialect objects with the goal of
         # speeding up the consistency measure.
         if not isinstance(other, SimpleDialect):
-            return False
+            return NotImplemented
         if self.delimiter == "," and not other.delimiter == ",":
             return True
         elif other.delimiter == "," and not self.delimiter == ",":

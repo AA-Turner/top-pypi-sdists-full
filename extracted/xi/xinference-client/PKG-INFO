@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: xinference-client
-Version: 5.1.0
+Version: 5.1.0.post1
 Summary: Client for Xinference
 Home-page: https://github.com/xorbitsai/inference-client
 Author: Qin Xuye
@@ -25,6 +25,7 @@ Requires-Dist: requests
 Requires-Dist: aiohttp
 Requires-Dist: typing-extensions
 Requires-Dist: pydantic
+Requires-Dist: openai>=1.40.0
 Provides-Extra: dev
 Requires-Dist: cython>=0.29; extra == "dev"
 Requires-Dist: pytest>=3.5.0; extra == "dev"

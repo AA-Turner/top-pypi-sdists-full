@@ -8,7 +8,8 @@ impl Terminal {
     pub(crate) fn parse_color_spec(spec: &str) -> Option<(u8, u8, u8)> {
         let spec = spec.trim();
 
-        if spec.is_empty() {
+        // Both forms are ASCII; the byte slicing below depends on it.
+        if spec.is_empty() || !spec.is_ascii() {
             return None;
         }
 
@@ -73,6 +74,7 @@ fn handle_dynamic_color(
     command: &str,
     params: &[&[u8]],
 ) {
+    let palette = theme.ansi_palette;
     let Some(slot) = dynamic_color_slot(theme, command) else {
         return;
     };
@@ -81,7 +83,11 @@ fn handle_dynamic_color(
     };
     let data = data.trim();
     if data == "?" {
-        let (r, g, b) = slot.to_rgb();
+        // A named colour means the palette entry it is painted with.
+        let (r, g, b) = match *slot {
+            Color::Named(named) => palette[named as usize].to_rgb(),
+            color => color.to_rgb(),
+        };
         let r16 = (r as u16) * 257;
         let g16 = (g as u16) * 257;
         let b16 = (b as u16) * 257;
@@ -126,7 +132,7 @@ fn handle_palette_reset(theme: &mut ColorThemeState, params: &[&[u8]]) {
 }
 
 /// OSC 4/104 (palette), OSC 10/11/12 (dynamic colors, query or set),
-/// OSC 110/111/112 (reset dynamic colors).
+/// OSC 110/111/112 (reset dynamic colors to the host's, else the built-in).
 ///
 /// Capability boundary (ARC-002): takes the color theme, the reply buffer,
 /// and the insecure-sequence policy flag rather than `&mut Terminal`.
@@ -146,13 +152,15 @@ pub(crate) fn handle_osc_color(
             handle_dynamic_color(theme, response, disable_insecure_sequences, command, params);
         }
         "110" if !disable_insecure_sequences => {
-            theme.default_fg = Color::Rgb(0xE5, 0xE5, 0xE5);
+            theme.default_fg = theme.configured_fg.unwrap_or(Color::Rgb(0xE5, 0xE5, 0xE5));
         }
         "111" if !disable_insecure_sequences => {
-            theme.default_bg = Color::Rgb(0x14, 0x19, 0x1E);
+            theme.default_bg = theme.configured_bg.unwrap_or(Color::Rgb(0x14, 0x19, 0x1E));
         }
         "112" if !disable_insecure_sequences => {
-            theme.cursor_color = Color::Rgb(0xE5, 0xE5, 0xE5);
+            theme.cursor_color = theme
+                .configured_cursor
+                .unwrap_or(Color::Rgb(0xE5, 0xE5, 0xE5));
         }
         _ => {}
     }

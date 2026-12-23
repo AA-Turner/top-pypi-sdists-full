@@ -51,12 +51,12 @@ def build_default_kind(cfg: ChatConfig) -> kinds.ChatKind:
 
         tools = [request_human_tool(Consent(cfg.handoff.consent_text, cfg.handoff.consent_version), fields=cfg.handoff.fields)]
         payload_kinds = frozenset({PART_KIND})
-        if cfg.handoff.from_account:
-            from django_cfg.apps.tools.chat.handoff import get_request_desk
-            from django_cfg.modules.django_llm.agent.chat.request import REQUEST_KIND, offer_request_tool
+    if cfg.request_desk is not None or (cfg.handoff is not None and cfg.handoff.from_account):
+        from django_cfg.apps.tools.chat.handoff import get_request_desk
+        from django_cfg.modules.django_llm.agent.chat.request import REQUEST_KIND, offer_request_tool
 
-            payload_kinds |= {REQUEST_KIND}
-            desk = get_request_desk()
+        payload_kinds |= {REQUEST_KIND}
+        desk = get_request_desk()
     return kinds.ChatKind(
         name=cfg.default_kind,
         prompt_version="cfg-chat-1",
@@ -71,7 +71,9 @@ def build_default_kind(cfg: ChatConfig) -> kinds.ChatKind:
             replay_tool_calls_of=0 if isinstance(cfg.knowledge, KnowledgeBindingConfig) else kinds.KindLimits().replay_tool_calls_of,
         ),
         history_window=cfg.history_window,
+        history_chars=cfg.history_chars,
         about_user=cfg.about_user if isinstance(cfg.about_user, bool) else tuple(cfg.about_user),
+        learn_user=cfg.learn_user,
         knowledge=_knowledge(cfg),
         attachments=cfg.attachments.policy() if cfg.attachments is not None else None,
     )

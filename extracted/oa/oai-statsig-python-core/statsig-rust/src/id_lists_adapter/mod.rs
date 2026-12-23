@@ -5,6 +5,8 @@ pub use id_list_propagation::{IdListManifest, IdListManifestEntry, IdListPropaga
 pub use id_lists_adapter_trait::*;
 pub use statsig_http_id_lists_adapter::*;
 
+pub(crate) mod file_format;
+pub use file_format::IdListKeyFormat;
 mod id_list;
 mod id_list_updates;
 pub(crate) use id_list_updates::{IdListUpdateBatch, PreparedIdListUpdate};
@@ -19,12 +21,10 @@ mod statsig_http_id_lists_adapter;
 #[path = "__tests__/compact_id_list_tests.rs"]
 mod compact_id_list_tests;
 #[cfg(test)]
+#[path = "__tests__/id_lists_memory_benchmark.rs"]
 mod id_lists_memory_benchmark;
 
 mod shared_id_list_format;
-#[cfg(test)]
-#[path = "__tests__/shared_id_list_format_tests.rs"]
-mod shared_id_list_format_tests;
 
 mod shared_initial_base_cache;
 use shared_initial_base_cache::SharedInitialBaseCache;

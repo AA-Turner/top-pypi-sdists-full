@@ -46,9 +46,9 @@ Documentation follows these guidelines:
 https://numpydoc.readthedocs.io/en/latest/format.html#docstring-standard
 """
 
-import math
-from typing import List
+__lazy_modules__ = {"math"}
 
+import math
 
 term = (" %s", " +%s", " ± %s", " (%s)", "(%s)E%+03i", True, None)
 latex = (
@@ -62,7 +62,9 @@ latex = (
 )
 
 
-def pdg_format(value, error, *errors, labels=None, format=term, leader=None, exp=None):
+def pdg_format(
+    value, error, *errors, labels=None, format=term, leader=None, exp=None
+) -> str:
     r"""
     Return formatted value with uncertainties according to PDG rules.
 
@@ -120,6 +122,8 @@ def pdg_format(value, error, *errors, labels=None, format=term, leader=None, exp
     str
         Formatted string.
     """
+    if _is_asym(value):
+        raise ValueError("value must be a number, only uncertainties can be pairs")
     fmt_ne, fmt_pe, fmt_se, fmt_lab, fmt_sc, strip, trans = format
 
     strings, nexp = _round([value, error, *errors], leader, exp)
@@ -132,9 +136,8 @@ def pdg_format(value, error, *errors, labels=None, format=term, leader=None, exp
             if c == "n":  # nan, -nan
                 x = trans[0]
             elif c == "f":  # inf, -inf
-                if x[0] == "-":
-                    x = "-" + trans[1]
-                x = trans[1]
+                # keep the sign of the value, errors are always shown positive
+                x = "-" + trans[1] if i == 0 and x[0] == "-" else trans[1]
             strings[i] = x
 
     s = strings[0]
@@ -162,18 +165,15 @@ def pdg_format(value, error, *errors, labels=None, format=term, leader=None, exp
         return fmt_sc % (s, nexp)
 
 
-def _strip(items: List[str]) -> List[str]:
+def _strip(items: list[str]) -> list[str]:
     assert all("e" not in x for x in items)
     # ignore inf and nan
     mask = tuple(i for (i, s) in enumerate(items) if "." in s)
     if mask:
-        # strip common trailing "0"s
-        first = items[mask[0]]
-        for i in range(len(first)):
-            if all(items[k][-1 - i] == "0" for k in mask):
-                i += 1
-            else:
-                break
+        # strip common trailing "0"s, always stops at the "."
+        i = 0
+        while all(items[k][-1 - i] == "0" for k in mask):
+            i += 1
         # maybe strip common trailing "." after stripping "0"s
         if i > 0 and all(items[k][-1 - i] == "." for k in mask):
             i += 1
@@ -250,15 +250,15 @@ def _round(values, leader, n_exp_extern):
             lerror = abs(values[leader])
 
     def fmt(x, n_digits):
-        return ("%%.%if" % max(n_digits, 0)) % x
+        return f"{x:.{max(n_digits, 0)}f}"
 
     n_exp = None
     if math.isfinite(lerror) and lerror > 0:
-        n_exp = int(math.floor(math.log10(lerror))) + 1
+        n_exp = math.floor(math.log10(lerror)) + 1
     if n_exp is None:
         leader = None
         if math.isfinite(values[0]) and values[0] != 0:
-            n_exp = int(math.floor(math.log10(abs(values[0]))))
+            n_exp = math.floor(math.log10(abs(values[0])))
         else:
             # n_exp cannot be determined
             return [str(x) for x in values], 0
@@ -269,26 +269,29 @@ def _round(values, leader, n_exp_extern):
         return ([fmt(v * scale, 4) for v in values], n_exp)
 
     scale = 10**-n_exp
-    digits = round(lerror * scale, 3)
-    if digits < 0.355:
+    # between 0.1 and 1; round only removes binary noise, 0.045 * 10 is 0.44999999999999996
+    digits = round(lerror * scale, 12)
+    # The rule looks at the three highest order digits of the error as they are,
+    # so the error must not be rounded to three digits first.
+    leading = math.floor(round(digits * 1e3, 6))
+    if leading < 355:
         n_digits = 2
         digits = round(digits, 2)
     else:
         n_digits = 1
-        if digits < 0.95:
+        if leading < 950:
             digits = round(digits, 1)
         else:
             digits = 1.0
 
     if n_exp_extern is None:
         if abs(n_exp) > 2:
-            n_exp_extern = int(round(n_exp / 3) * 3)
+            n_exp_extern = round(n_exp / 3) * 3
         else:
             n_exp_extern = 0
         if math.isfinite(values[0]) and values[0] != 0:
             n = math.floor(math.log10(abs(values[0])) / 3) * 3
-            if n > n_exp_extern:
-                n_exp_extern = n
+            n_exp_extern = max(n_exp_extern, n)
 
     shift = n_exp - n_exp_extern
     values = [

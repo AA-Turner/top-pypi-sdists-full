@@ -8,6 +8,7 @@ from dlt.common.typing import ParamSpec
 
 import dlt
 from dlt.common import logger
+from dlt.common.exceptions import ValueErrorWithKnownValues
 from dlt.extract import DltResource, DltSource
 from dlt.extract.decorators import (
     DltSourceFactoryWrapper,
@@ -23,6 +24,7 @@ from dlt.common.schema import TColumnSchema, TTableSchema, utils as schema_utils
 from dlthub.data_quality.checks._base import LazyCheck
 from dlthub.data_quality.checks import checks
 from dlthub.data_quality.checks.checks import requires_match
+from dlthub.data_quality.metrics._base import TRenameName, rename_arguments
 from dlthub.data_quality.typing import (
     CHECKS_HINT_KEY,
     TSourceChecksDefinitions,
@@ -171,8 +173,44 @@ def get_check_definitions_from_schema(schema: dlt.Schema) -> TSourceChecksDefini
     }
 
 
+def rename_check(
+    check: LazyCheck, rename_column: TRenameName, rename_table: TRenameName
+) -> LazyCheck:
+    """Built-in `check` with the names of columns and tables in its arguments renamed. Other
+    checks are returned as they are, with the names as written."""
+    if not _is_built_in_check(check):
+        return check
+    arguments = rename_arguments(check.arguments, rename_column, rename_table)
+    if arguments == dict(check.arguments):
+        return check
+    check_cls: Any = type(check)
+    return check_cls(**arguments)  # type: ignore[no-any-return]
+
+
+def ensure_check_columns(check: LazyCheck, schema: dlt.Schema, table_name: str) -> None:
+    """Raises if built-in `check` names a column that `table_name` of `schema` does not have.
+
+    Raises:
+        ValueErrorWithKnownValues: If a column is not in the table.
+    """
+    if not _is_built_in_check(check):
+        return
+    columns = schema.get_table_columns(table_name)
+    for key in ("column", "columns"):
+        names = check.arguments.get(key) or []
+        for name in [names] if isinstance(names, str) else names:
+            if name not in columns:
+                raise ValueErrorWithKnownValues(
+                    f"column of table `{table_name}`", name, list(columns)
+                )
+
+
+def _is_built_in_check(check: LazyCheck) -> bool:
+    return getattr(checks, check.name, None) is type(check)
+
+
 def _check_def_to_hints(check: LazyCheck) -> TCheckHint:
-    if getattr(checks, check.name, None) is not type(check):
+    if not _is_built_in_check(check):
         raise ValueError(
             f"Check `{check.name}` is not a built-in check and can't be stored with the schema."
             " Pass it to `dq.run(checks=...)` instead."

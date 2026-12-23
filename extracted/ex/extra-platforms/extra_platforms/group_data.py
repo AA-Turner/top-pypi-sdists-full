@@ -77,13 +77,18 @@ from .group import Group
 from .platform_data import (
     AIX,
     ALMALINUX,
+    ALPAQUITA,
     ALPINE,
     ALTLINUX,
     AMZN,
     ANDROID,
+    AOSC,
     ARCH,
     ARCHARM,
     ARTIX,
+    AZURELINUX,
+    BAZZITE,
+    BLUEFIN,
     BUILDROOT,
     CACHYOS,
     CENTOS,
@@ -94,19 +99,26 @@ from .platform_data import (
     CYGWIN,
     DEBIAN,
     DRAGONFLY_BSD,
+    ELEMENTARY,
+    EMSCRIPTEN,
     ENDEAVOUROS,
     EXHERBO,
     FEDORA,
     FREEBSD,
+    GARUDA,
     GENERIC_LINUX,
     GENTOO,
     GRAVITY,
     GUIX,
     HAIKU,
+    HARDENEDBSD,
     HURD,
     IBM_POWERKVM,
     ILLUMOS,
+    INSTANTOS,
+    IOS,
     KALI,
+    KDE_NEON,
     KVMIBM,
     LINUXMINT,
     MACOS,
@@ -120,14 +132,19 @@ from .platform_data import (
     NUTYX,
     OMARCHY,
     OPENBSD,
+    OPENCLOUDOS,
+    OPENEULER,
     OPENSUSE,
     OPENWRT,
     ORACLE,
     OS400,
+    PALDO,
     PARALLELS,
     PIDORA,
     PIKAOS,
+    POP_OS,
     RASPBIAN,
+    REDOX,
     RHEL,
     ROCKY,
     SCIENTIFIC,
@@ -142,12 +159,15 @@ from .platform_data import (
     UBUNTU,
     ULTRAMARINE,
     UNKNOWN_PLATFORM,
+    UOS,
     VOID,
     WEBOS,
     WINDOWS,
     WSL1,
     WSL2,
     XENSERVER,
+    ZENWALK,
+    ZORIN,
 )
 from .shell_data import (
     ASH,
@@ -415,13 +435,18 @@ ALL_PLATFORMS = Group(
     (
         AIX,
         ALMALINUX,
+        ALPAQUITA,
         ALPINE,
         ALTLINUX,
         AMZN,
         ANDROID,
+        AOSC,
         ARCH,
         ARCHARM,
         ARTIX,
+        AZURELINUX,
+        BAZZITE,
+        BLUEFIN,
         BUILDROOT,
         CACHYOS,
         CENTOS,
@@ -432,19 +457,26 @@ ALL_PLATFORMS = Group(
         CYGWIN,
         DEBIAN,
         DRAGONFLY_BSD,
+        ELEMENTARY,
+        EMSCRIPTEN,
         ENDEAVOUROS,
         EXHERBO,
         FEDORA,
         FREEBSD,
+        GARUDA,
         GENERIC_LINUX,
         GENTOO,
         GRAVITY,
         GUIX,
         HAIKU,
+        HARDENEDBSD,
         HURD,
         IBM_POWERKVM,
         ILLUMOS,
+        INSTANTOS,
+        IOS,
         KALI,
+        KDE_NEON,
         KVMIBM,
         LINUXMINT,
         MACOS,
@@ -458,14 +490,19 @@ ALL_PLATFORMS = Group(
         NUTYX,
         OMARCHY,
         OPENBSD,
+        OPENCLOUDOS,
+        OPENEULER,
         OPENSUSE,
         OPENWRT,
         ORACLE,
         OS400,
+        PALDO,
         PARALLELS,
         PIDORA,
         PIKAOS,
+        POP_OS,
         RASPBIAN,
+        REDOX,
         RHEL,
         ROCKY,
         SCIENTIFIC,
@@ -479,12 +516,15 @@ ALL_PLATFORMS = Group(
         TUXEDO,
         UBUNTU,
         ULTRAMARINE,
+        UOS,
         VOID,
         WEBOS,
         WINDOWS,
         WSL1,
         WSL2,
         XENSERVER,
+        ZENWALK,
+        ZORIN,
     ),
 )
 """All recognized platforms.
@@ -522,6 +562,12 @@ UNIX_WITHOUT_MACOS = Group(
 """All Unix platforms, without macOS.
 
 This is useful to avoid macOS-specific workarounds on Unix platforms.
+
+```{note}
+Only {data}`~extra_platforms.MACOS` is removed, as the name says.
+{data}`~extra_platforms.IOS` stays in this group, though it shares the Darwin
+base of macOS. To remove both, use {data}`~extra_platforms.UNIX_WITHOUT_DARWIN`.
+```
 """
 
 
@@ -529,7 +575,17 @@ BSD = Group(
     "bsd",
     "All BSD",
     "Ⓑ",
-    (DRAGONFLY_BSD, FREEBSD, MACOS, MIDNIGHTBSD, NETBSD, OPENBSD, SUNOS),
+    (
+        DRAGONFLY_BSD,
+        FREEBSD,
+        HARDENEDBSD,
+        IOS,
+        MACOS,
+        MIDNIGHTBSD,
+        NETBSD,
+        OPENBSD,
+        SUNOS,
+    ),
 )
 """All BSD platforms.
 
@@ -554,6 +610,56 @@ BSD_WITHOUT_MACOS = Group(
 """All BSD platforms, without macOS.
 
 This is useful to avoid macOS-specific workarounds on BSD platforms.
+
+```{note}
+Only {data}`~extra_platforms.MACOS` is removed, as the name says.
+{data}`~extra_platforms.IOS` stays in this group, though it shares the Darwin
+base of macOS. To remove both, use {data}`~extra_platforms.BSD_WITHOUT_DARWIN`.
+```
+"""
+
+
+DARWIN = Group(
+    "darwin",
+    "All Darwin",
+    "Ⓓ",
+    (IOS, MACOS),
+)
+"""All platforms built on Darwin, the BSD-based core of Apple's operating systems.
+
+```{note}
+{func}`~extra_platforms.is_darwin` does not test `sys.platform == "darwin"`.
+CPython reports `darwin` as {data}`sys.platform` on macOS only, and `ios` on iOS
+and iPadOS. Both report a `Darwin` kernel in {func}`os.uname`.
+```
+"""
+
+
+BSD_WITHOUT_DARWIN = Group(
+    "bsd_without_darwin",
+    "All BSD excluding Darwin",
+    "🅑",
+    BSD - DARWIN,
+)
+"""All BSD platforms, without the Darwin platforms of Apple.
+
+This is useful to avoid the workarounds that all Apple platforms need on BSD
+platforms. Unlike {data}`~extra_platforms.BSD_WITHOUT_MACOS`, this group also
+removes {data}`~extra_platforms.IOS`.
+"""
+
+
+UNIX_WITHOUT_DARWIN = Group(
+    "unix_without_darwin",
+    "All Unix excluding Darwin",
+    "⊠",
+    UNIX - DARWIN,
+)
+"""All Unix platforms, without the Darwin platforms of Apple.
+
+This is useful to avoid the workarounds that all Apple platforms need on Unix
+platforms. Unlike {data}`~extra_platforms.UNIX_WITHOUT_MACOS`, this group also
+removes {data}`~extra_platforms.IOS`.
 """
 
 
@@ -563,13 +669,18 @@ LINUX = Group(
     "🐧",
     (
         ALMALINUX,
+        ALPAQUITA,
         ALPINE,
         ALTLINUX,
         AMZN,
         ANDROID,
+        AOSC,
         ARCH,
         ARCHARM,
         ARTIX,
+        AZURELINUX,
+        BAZZITE,
+        BLUEFIN,
         BUILDROOT,
         CACHYOS,
         CENTOS,
@@ -578,15 +689,19 @@ LINUX = Group(
         CLOUDLINUX,
         CRUX,
         DEBIAN,
+        ELEMENTARY,
         ENDEAVOUROS,
         EXHERBO,
         FEDORA,
+        GARUDA,
         GENERIC_LINUX,
         GENTOO,
         GRAVITY,
         GUIX,
         IBM_POWERKVM,
+        INSTANTOS,
         KALI,
+        KDE_NEON,
         KVMIBM,
         LINUXMINT,
         MAGEIA,
@@ -596,12 +711,16 @@ LINUX = Group(
         NOBARA,
         NUTYX,
         OMARCHY,
+        OPENCLOUDOS,
+        OPENEULER,
         OPENSUSE,
         OPENWRT,
         ORACLE,
+        PALDO,
         PARALLELS,
         PIDORA,
         PIKAOS,
+        POP_OS,
         RASPBIAN,
         RHEL,
         ROCKY,
@@ -614,9 +733,12 @@ LINUX = Group(
         TUXEDO,
         UBUNTU,
         ULTRAMARINE,
+        UOS,
         VOID,
         WEBOS,
         XENSERVER,
+        ZENWALK,
+        ZORIN,
     ),
 )
 """All distributions based on a Linux kernel.
@@ -1002,6 +1124,9 @@ ALL_PLATFORM_GROUPS: frozenset[Group] = frozenset(
         UNIX_WITHOUT_MACOS,
         BSD,
         BSD_WITHOUT_MACOS,
+        DARWIN,
+        BSD_WITHOUT_DARWIN,
+        UNIX_WITHOUT_DARWIN,
         LINUX,
         LINUX_LAYERS,
         LINUX_LIKE,
@@ -1123,6 +1248,9 @@ NON_CANONICAL_GROUPS: frozenset[Group] = frozenset(
         UNIX,
         UNIX_WITHOUT_MACOS,
         BSD_WITHOUT_MACOS,
+        DARWIN,
+        BSD_WITHOUT_DARWIN,
+        UNIX_WITHOUT_DARWIN,
         LINUX_LIKE,
         # Shell groups.
         ALL_SHELLS,

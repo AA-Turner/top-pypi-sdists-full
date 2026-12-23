@@ -155,6 +155,25 @@ struct NamePlusLoc {
     SyntaxKind kind;
 };
 
+// Reports a parameter value assignment applied to a symbol that isn't a generic class.
+// An empty assignment, as in C#(), applied to a non-generic class is accepted by other
+// tools so it gets its own downgradable diagnostic. Returns true if the lookup can
+// continue, which is the case only for that empty class form.
+bool reportNotAGenericClass(const Scope& scope, const Symbol& symbol,
+                            const ParameterValueAssignmentSyntax& params, SourceRange range,
+                            LookupResult& result) {
+    const bool isEmptyClassParams = symbol.kind == SymbolKind::ClassType &&
+                                    params.parameters.empty();
+
+    auto& diag = result.addDiag(scope,
+                                isEmptyClassParams ? diag::EmptyClassParamAssignment
+                                                   : diag::NotAGenericClass,
+                                range);
+    diag << symbol.name;
+    diag.addNote(diag::NoteDeclarationHere, symbol.location);
+    return isEmptyClassParams;
+}
+
 const Symbol* unwrapTypeParam(const Scope& scope, const Symbol* symbol) {
     if (symbol->kind == SymbolKind::TypeParameter) {
         scope.getCompilation().noteReference(*symbol);
@@ -808,22 +827,34 @@ bool resolveColonNames(SmallVectorBase<NamePlusLoc>& nameParts, int colonParts,
                 // default specialization, so we'll just return the generic class def and let
                 // our caller do that for us.
                 //
-                // Otherwise, the unadorned generic class name here is an error if we're outside
-                // the context of the class itself. If we're within the class, it refers to the
-                // "current" specialization, not the default specialization.
+                // Otherwise, the unadorned generic class name here is not allowed if we're
+                // outside the context of the class itself. If we're within the class, it refers
+                // to the "current" specialization, not the default specialization.
                 auto [parent, _] = Lookup::getContainingClass(*context.scope);
-                if (!parent || parent->genericClass != symbol) {
-                    result.addDiag(*context.scope, diag::GenericClassScopeResolution, name.range);
-                    return false;
+                if (parent && parent->genericClass == symbol) {
+                    symbol = parent;
                 }
-                symbol = parent;
+                else {
+                    // Other tools accept this and use the default specialization,
+                    // so the diagnostic can be downgraded.
+                    auto& genericClass = symbol->as<GenericClassDefSymbol>();
+                    symbol = genericClass.getDefaultSpecialization(*context.scope);
+                    if (!symbol) {
+                        result.addDiag(*context.scope, diag::NoDefaultSpecialization, name.range)
+                            << genericClass.name;
+                        return false;
+                    }
+
+                    result.addDiag(*context.scope, diag::GenericClassScopeResolution, name.range);
+                }
             }
         }
         else if (name.paramAssignments) {
-            auto& diag = result.addDiag(*context.scope, diag::NotAGenericClass, name.range);
-            diag << symbol->name;
-            diag.addNote(diag::NoteDeclarationHere, symbol->location);
-            return false;
+            if (!reportNotAGenericClass(*context.scope, *symbol, *name.paramAssignments, name.range,
+                                        result)) {
+                return false;
+            }
+            name.paramAssignments = nullptr;
         }
 
         // If this is a type alias, check its visibility.
@@ -1061,6 +1092,33 @@ const Symbol* findThisHandle(const Scope& scope, bitmask<LookupFlags> flags, Sou
                  !flags.has(LookupFlags::StaticInitializer)) {
             return parent->as<ClassType>().thisVar;
         }
+        else {
+            // 'this' is also allowed within covergroups embedded in classes [8.11].
+            auto isCoverScope = [](const Symbol& sym) {
+                switch (sym.kind) {
+                    case SymbolKind::CovergroupBody:
+                    case SymbolKind::CovergroupType:
+                    case SymbolKind::Coverpoint:
+                    case SymbolKind::CoverCross:
+                    case SymbolKind::CoverCrossBody:
+                        return true;
+                    default:
+                        return false;
+                }
+            };
+
+            if (isCoverScope(*parent)) {
+                while (isCoverScope(*parent)) {
+                    auto parentScope = parent->getParentScope();
+                    if (!parentScope)
+                        break;
+                    parent = &parentScope->asSymbol();
+                }
+
+                if (parent->kind == SymbolKind::ClassType)
+                    return parent->as<ClassType>().thisVar;
+            }
+        }
     }
 
     result.addDiag(scope, diag::InvalidThisHandle, range);
@@ -1097,6 +1155,7 @@ bool withinCovergroup(const Symbol& symbol, const Scope& initialScope) {
             case SymbolKind::CovergroupBody:
             case SymbolKind::Coverpoint:
             case SymbolKind::CoverCross:
+            case SymbolKind::CoverCrossBody:
                 if (symbol.getParentScope() == nextScope)
                     return true;
 
@@ -1223,11 +1282,10 @@ void Lookup::name(const NameSyntax& syntax, const ASTContext& context, bitmask<L
 
     if (result.found && name.paramAssignments) {
         if (result.found->kind != SymbolKind::GenericClassDef) {
-            auto& diag = result.addDiag(scope, diag::NotAGenericClass, syntax.sourceRange());
-            diag << result.found->name;
-            diag.addNote(diag::NoteDeclarationHere, result.found->location);
-
-            result.found = nullptr;
+            if (!reportNotAGenericClass(scope, *result.found, *name.paramAssignments,
+                                        syntax.sourceRange(), result)) {
+                result.found = nullptr;
+            }
         }
         else {
             auto& classDef = result.found->as<GenericClassDefSymbol>();
@@ -1558,6 +1616,7 @@ std::pair<const ClassType*, bool> Lookup::getContainingClass(const Scope& scope)
             case SymbolKind::CovergroupType:
             case SymbolKind::Coverpoint:
             case SymbolKind::CoverCross:
+            case SymbolKind::CoverCrossBody:
                 return true;
             default:
                 return false;
@@ -1931,18 +1990,39 @@ void Lookup::unqualifiedImpl(const Scope& scope, std::string_view name, LookupLo
                     break;
                 case SymbolKind::Variable:
                 case SymbolKind::FormalArgument:
-                    // If we find a variable that's declared before use, then use that instead of
-                    // the one that's declared after use. We only need to do this if
-                    // AllowDeclaredAfter is enabled because if it's not, then we end up looking
-                    // up the chain anyway.
-                    if (flags.has(LookupFlags::AllowDeclaredAfter)) {
+                case SymbolKind::Coverpoint:
+                case SymbolKind::CoverCross:
+                    // If we find a variable (or coverpoint / cross) that's declared before use,
+                    // then use that instead of the one that's declared after use. We only need to
+                    // do this if AllowDeclaredAfter is enabled because if it's not, then we end up
+                    // looking up the chain anyway.
+                    //
+                    // Inside a package, nothing outside the package can be referenced
+                    // [26.2], so don't let the search escape it; otherwise we could
+                    // find a top-level instance or compilation unit item instead.
+                    if (flags.has(LookupFlags::AllowDeclaredAfter) &&
+                        scope.asSymbol().kind != SymbolKind::Package) {
+                        auto parentFlags = flags;
+                        if (getContainingPackage(scope.asSymbol()))
+                            parentFlags |= LookupFlags::DisallowUnitReferences;
+
                         LookupLocation parentLocation = LookupLocation::after(scope.asSymbol());
                         if (parentLocation.getScope()) {
+                            auto savedFlags = result.flags;
                             unqualifiedImpl(*parentLocation.getScope(), name, parentLocation,
-                                            sourceRange, flags, outOfBlockIndex, result,
+                                            sourceRange, parentFlags, outOfBlockIndex, result,
                                             originalScope, originalSyntax);
-                            if (result.found)
-                                return;
+                            if (result.found) {
+                                // Top-level instances live in the root scope but aren't
+                                // earlier declarations; they're only reachable by upward
+                                // name resolution, which a local declaration hides [23.8].
+                                auto parent = result.found->getParentScope();
+                                if (!parent || parent->asSymbol().kind != SymbolKind::Root)
+                                    return;
+
+                                result.found = nullptr;
+                                result.flags = savedFlags;
+                            }
                         }
                     }
                     break;
@@ -2019,6 +2099,12 @@ void Lookup::unqualifiedImpl(const Scope& scope, std::string_view name, LookupLo
                     break;
                 case SymbolKind::ModportClocking:
                     result.found = symbol->as<ModportClockingSymbol>().target;
+                    break;
+                case SymbolKind::CoverageBin:
+                    // Bins can only be named through their coverpoint, as in
+                    // binsof(cp.bin) [19.6], so they never hide other declarations
+                    // from unqualified lookups.
+                    done = false;
                     break;
                 case SymbolKind::GenerateBlock:
                 case SymbolKind::GenerateBlockArray:
@@ -2108,6 +2194,23 @@ void Lookup::unqualifiedImpl(const Scope& scope, std::string_view name, LookupLo
                     imports.emplace_back(Import{imported, import});
             }
 
+            // If an earlier reference already imported one of these, that symbol
+            // became locally visible in this scope [26.3] and takes precedence over
+            // the potentially locally visible symbols from later wildcard imports.
+            if (imports.size() > 1) {
+                if (auto it = wildcardImportData->importedSymbols.find(name);
+                    it != wildcardImportData->importedSymbols.end()) {
+                    for (auto& entry : imports) {
+                        if (entry.imported == it->second) {
+                            auto chosen = entry;
+                            imports.clear();
+                            imports.push_back(chosen);
+                            break;
+                        }
+                    }
+                }
+            }
+
             if (!imports.empty()) {
                 if (imports.size() > 1) {
                     if (sourceRange) {
@@ -2122,9 +2225,11 @@ void Lookup::unqualifiedImpl(const Scope& scope, std::string_view name, LookupLo
                     return;
                 }
 
-                if (symbol && sourceRange) {
-                    // The existing symbol might be an import for the thing we just imported
-                    // via wildcard, which is fine so don't error for that case.
+                // The existing symbol might be an import for the thing we just imported
+                // via wildcard, which is fine so don't error for that case. An unnamed
+                // generate block's implicit name can't be referenced this way, so it
+                // doesn't collide with the import either.
+                if (symbol && sourceRange && !isBadGenblkAccess(*symbol, scope, flags)) {
                     if (symbol->kind != SymbolKind::ExplicitImport ||
                         symbol->as<ExplicitImportSymbol>().importedSymbol() !=
                             imports[0].imported) {
@@ -2151,6 +2256,16 @@ void Lookup::unqualifiedImpl(const Scope& scope, std::string_view name, LookupLo
     location = LookupLocation::after(scope.asSymbol());
     if (!location.getScope())
         return;
+
+    // Coverpoint names are only visible in specific contexts, which don't include
+    // expressions inside the coverpoint such as its bins [19.5], or expressions in a
+    // cross other than the targets of binsof [19.6]. Continue from the start of the
+    // covergroup so that coverpoints don't hide outer declarations.
+    if (scope.asSymbol().kind == SymbolKind::Coverpoint ||
+        (scope.asSymbol().kind == SymbolKind::CoverCross &&
+         !flags.has(LookupFlags::AllowCoverpoints))) {
+        location = LookupLocation(location.getScope(), 0);
+    }
 
     // If this scope was an out-of-block subroutine, tell the next recursive call about it.
     // Otherwise, if our previous call was for such a situation and we didn't find the symbol

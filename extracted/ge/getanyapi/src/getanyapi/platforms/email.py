@@ -127,7 +127,7 @@ class EmailNamespace:
         Find a person's work email address from their name and company domain.
 
         Example:
-            res = client.email.find(person={"domain": "google.com", "firstName": "Damien", "surname": "Neil"})
+            res = client.email.find(person={"domain": "stripe.com", "firstName": "Patrick", "surname": "Collison"})
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email.find", dict(input), options
@@ -168,7 +168,7 @@ class AsyncEmailNamespace:
         Find a person's work email address from their name and company domain.
 
         Example:
-            res = client.email.find(person={"domain": "google.com", "firstName": "Damien", "surname": "Neil"})
+            res = client.email.find(person={"domain": "stripe.com", "firstName": "Patrick", "surname": "Collison"})
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email.find", dict(input), options

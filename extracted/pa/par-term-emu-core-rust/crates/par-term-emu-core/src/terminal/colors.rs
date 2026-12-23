@@ -61,6 +61,7 @@ impl Terminal {
     /// Set default foreground color (OSC 10)
     pub fn set_default_fg(&mut self, color: Color) {
         self.theme.default_fg = color;
+        self.theme.configured_fg = Some(color);
     }
 
     /// Get default background color (OSC 11)
@@ -71,6 +72,7 @@ impl Terminal {
     /// Set default background color (OSC 11)
     pub fn set_default_bg(&mut self, color: Color) {
         self.theme.default_bg = color;
+        self.theme.configured_bg = Some(color);
     }
 
     /// Get cursor color (OSC 12)
@@ -81,6 +83,7 @@ impl Terminal {
     /// Set cursor color (OSC 12)
     pub fn set_cursor_color(&mut self, color: Color) {
         self.theme.cursor_color = color;
+        self.theme.configured_cursor = Some(color);
     }
 
     /// Get link/hyperlink color
@@ -220,9 +223,12 @@ impl Terminal {
         Ok(())
     }
 
-    /// Set the faint/dim text alpha multiplier
+    /// Set the faint/dim text alpha multiplier, clamped to 0.0-1.0. NaN keeps
+    /// the current value.
     pub fn set_faint_text_alpha(&mut self, alpha: f32) {
-        self.theme.faint_text_alpha = alpha.clamp(0.0, 1.0);
+        if !alpha.is_nan() {
+            self.theme.faint_text_alpha = alpha.clamp(0.0, 1.0);
+        }
     }
 
     /// Get the faint/dim text alpha multiplier
@@ -667,6 +673,14 @@ mod tests {
 
         term.set_smart_cursor_color(original);
         assert_eq!(term.smart_cursor_color(), original);
+    }
+
+    #[test]
+    fn a_nan_faint_text_alpha_keeps_the_current_value() {
+        let mut term = Terminal::new(80, 24);
+        term.set_faint_text_alpha(0.3);
+        term.set_faint_text_alpha(f32::NAN);
+        assert_eq!(term.faint_text_alpha(), 0.3);
     }
 
     #[test]

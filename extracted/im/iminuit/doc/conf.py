@@ -9,7 +9,7 @@ from iminuit import __version__ as version
 # via the local pre-commit hook check-root-version, which will
 # fail if this version number does not correspond to the actual
 # version.
-root_version = "v6-37-01-8658-g56be091a18"
+root_version = "v6-42-00"
 
 
 with open("../README.rst") as f:
@@ -52,6 +52,17 @@ llms_txt_description = (
     " Minuit2 C++ minimizer, with cost functions for likelihood fits."
 )
 
+# Keep the contents of notebook cells and inline markup in the Markdown
+# export. Warn if the exporter encounters any other unsupported node.
+llms_txt_preserve_unknown_nodes = True
+llms_txt_suppress_unknown_node_warnings = [
+    "CodeAreaNode",
+    "FancyOutputNode",
+    "abbreviation",
+    "desc_optional",
+    "meta",
+]
+
 nbsphinx_kernel_name = "python3"
 nbsphinx_execute_arguments = [
     "--InlineBackend.figure_formats={'svg', 'pdf'}",
@@ -59,7 +70,7 @@ nbsphinx_execute_arguments = [
 ]
 nbsphinx_execute = "auto"
 # use FAST=1 to speed up doc build
-if bool(os.environ.get("FAST", False)):
+if os.environ.get("FAST"):
     print("Fast generation activated")
     nbsphinx_execute = "never"
 

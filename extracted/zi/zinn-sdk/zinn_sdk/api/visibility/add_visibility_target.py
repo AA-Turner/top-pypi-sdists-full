@@ -33,6 +33,11 @@ def _get_kwargs(
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
 ) -> Error | VisibilityTarget | None:
+    if response.status_code == 200:
+        response_200 = VisibilityTarget.from_dict(response.json())
+
+        return response_200
+
     if response.status_code == 201:
         response_201 = VisibilityTarget.from_dict(response.json())
 
@@ -88,6 +93,10 @@ def sync_detailed(
     `cadence_days: 0` pauses the schedule. It does **not** delete anything: history and settings survive
     and it resumes with no further action.
 
+    Posting a domain that is already watched, with a `kinds` list naming a tool the row does not have
+    yet, enrols that existing row in the new tool and answers `200` with it. It is refused with `422`
+    only when the row already has every tool asked for.
+
     Args:
         body (VisibilityTargetRequest):
 
@@ -128,6 +137,10 @@ def sync(
     `cadence_days: 0` pauses the schedule. It does **not** delete anything: history and settings survive
     and it resumes with no further action.
 
+    Posting a domain that is already watched, with a `kinds` list naming a tool the row does not have
+    yet, enrols that existing row in the new tool and answers `200` with it. It is refused with `422`
+    only when the row already has every tool asked for.
+
     Args:
         body (VisibilityTargetRequest):
 
@@ -162,6 +175,10 @@ async def asyncio_detailed(
 
     `cadence_days: 0` pauses the schedule. It does **not** delete anything: history and settings survive
     and it resumes with no further action.
+
+    Posting a domain that is already watched, with a `kinds` list naming a tool the row does not have
+    yet, enrols that existing row in the new tool and answers `200` with it. It is refused with `422`
+    only when the row already has every tool asked for.
 
     Args:
         body (VisibilityTargetRequest):
@@ -200,6 +217,10 @@ async def asyncio(
 
     `cadence_days: 0` pauses the schedule. It does **not** delete anything: history and settings survive
     and it resumes with no further action.
+
+    Posting a domain that is already watched, with a `kinds` list naming a tool the row does not have
+    yet, enrols that existing row in the new tool and answers `200` with it. It is refused with `422`
+    only when the row already has every tool asked for.
 
     Args:
         body (VisibilityTargetRequest):

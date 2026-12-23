@@ -90,6 +90,8 @@ _MODE_OWN_ARGS: dict[BrowseMode, frozenset[str]] = {
     # `query` is the route's `words` (ANY of them, in the title or reason); `since` / `until` window the
     # decision date. Not a people mode: the route has no `owner`.
     BrowseMode.DECISIONS: frozenset({"query", "since", "until", "limit"}),
+    # `status` is the plan's own state (`draft` / `approved`), the route's `state`; `project` a slug or uuid.
+    BrowseMode.PLANS: frozenset({"project", "status", "limit"}),
 }
 
 #: The modes whose `query` an older server would ignore (and answer unfiltered): refused there.

@@ -198,9 +198,9 @@ impl WindowSession {
     }
 
     /// Drain the events a size report queued, IN ORDER, discarding none
-    /// (ENH-044). Returns the shown window's first `%layout-change`
+    /// (ENH-044). Returns the shown window's last `%layout-change`
     /// triple, if any, and the "race" panes: those whose `%output`
-    /// arrived after it.
+    /// arrived after the first.
     ///
     /// Before the layout change every event goes through
     /// [`Self::handle_event`] (output feeds at the old size, which is the
@@ -223,8 +223,16 @@ impl WindowSession {
                     window_layout,
                     window_visible_layout,
                     window_raw_flags,
-                } if layout_event.is_none() && window_id == self.window => {
-                    layout_event = Some((window_layout, window_visible_layout, window_raw_flags));
+                } if window_id == self.window => {
+                    // The last one is the daemon's current geometry.
+                    let next = (window_layout, window_visible_layout, window_raw_flags);
+                    let parked = self.pending.layout.take();
+                    let replaced = layout_event
+                        .replace(next)
+                        .and_then(|(l, v, f)| layout::parse_layout_triple(&l, &v, &f).ok());
+                    for skipped in parked.into_iter().chain(replaced) {
+                        self.renderer.mark_skipped_layout(&skipped);
+                    }
                 }
                 TmuxNotification::Output { pane_id, .. }
                 | TmuxNotification::ExtendedOutput { pane_id, .. }
@@ -249,25 +257,21 @@ impl WindowSession {
     }
 
     /// Install `layout` and return the panes to replay: those new to the
-    /// renderer (no emulator state yet) and the `race` panes
-    /// ([`Self::drain_around_layout`]). A surviving pane's emulator
-    /// re-fits in `apply_layout` the way the daemon's pane did, so it
-    /// needs no replay — true while the window is displayed (streamed
-    /// `%output` and the race handling keep the emulators on the
-    /// daemon's base) once the pane's replay has put its emulator on the
-    /// pane's resize reflow mode ([`Self::replay_panes`] does; card
-    /// 01a22d75); a RE-SEED onto a window that went unwatched
-    /// cannot trust this (a rewrap emits no `%output`, card 01a1fb0094)
-    /// and replays every pane instead (see `reseed_window_inner`).
+    /// renderer (no emulator state yet), the `race` panes
+    /// ([`Self::drain_around_layout`]), and those whose emulator was
+    /// resized. A resize moves lines, and the daemon's pane may have moved
+    /// them around output this client had yet to apply, so reflowing the
+    /// emulator in place cannot be trusted to match.
     pub(super) fn install_layout(&mut self, layout: Vec<PaneRect>, race: &[u32]) -> Vec<u32> {
         let before: std::collections::HashSet<u32> =
             self.renderer.layout().iter().map(|r| r.pane).collect();
         self.renderer.apply_layout(layout);
+        let resized = self.renderer.resized_panes();
         self.renderer
             .layout()
             .iter()
             .map(|r| r.pane)
-            .filter(|p| !before.contains(p) || race.contains(p))
+            .filter(|p| !before.contains(p) || race.contains(p) || resized.contains(p))
             .collect()
     }
 
@@ -359,6 +363,13 @@ impl WindowSession {
         self.modals.copy_mode_auto_exit = chords.copy_mode_auto_exit;
         self.cursor.change_cursor_shape = chords.change_cursor_shape;
         self.set_kitty_enabled(chords.kitty_graphics);
+        if chords.pane_clipboard && !self.relay_clipboard {
+            // Writes made while the relay was off stay off the host.
+            self.renderer.forget_clipboards();
+            self.clipboard_bridge = None;
+        }
+        self.relay_clipboard = chords.pane_clipboard;
+        self.renderer.set_relay_links(chords.pane_hyperlinks);
         self.set_cell_borders(&chords.cell_borders);
         let eff = crate::mux::config::resolve(file, &crate::mux::config::Overrides::default());
         self.set_border_colors(
@@ -506,7 +517,10 @@ impl WindowSession {
     ) -> String {
         self.renderer
             .set_reserved_chrome(conn.has_command_feature("refresh-client", "chrome"));
+        // A host no wider than the side panel leaves no columns; the daemon
+        // refuses a zero size.
         let (cols, rows) = self.renderer.window_size();
+        let (cols, rows) = (cols.max(1), rows.max(1));
         super::trace_input(format_args!("size report {cols}x{rows} (pane {pane})"));
         format!(
             "refresh-client -t {pane} -C {cols}x{rows}{}{}",
@@ -1121,7 +1135,10 @@ impl WindowSession {
                         // it on the daemon's base (card 01a22d75).
                         self.renderer.set_pane_resize_reflow(id, reply.reflow);
                         let bytes = reply.body.join("\n").into_bytes();
-                        self.renderer.feed_replay(id, &bytes);
+                        let grew = self.renderer.feed_replay(id, &bytes);
+                        if grew > 0 {
+                            self.rebase_copy_state(id, grew);
+                        }
                         // The reply's export-time generation fences this
                         // pane's feed (card 01a205ba); a reply without one
                         // (a pre-fence daemon) proves no coverage, so the
@@ -1349,14 +1366,18 @@ impl WindowSession {
         // Drain the layout broadcast the report queued here directly so
         // the repaint is synchronous.
         let (layout_event, race) = self.drain_around_layout(conn);
+        let mut installed = None;
         if let Some((l, v, f)) = layout_event {
             self.zoomed = f.contains('Z');
             if let Ok(layout) = layout::parse_layout_triple(&l, &v, &f) {
                 self.daemon_layout = layout.clone();
-                let replay = self.install_layout(layout, &race);
-                self.replay_panes(conn, &replay);
+                installed = Some(self.install_layout(layout, &race));
             }
         }
+        // A chrome change re-fits the emulators ahead of the report, which
+        // may leave the layout as it was.
+        let replay = installed.unwrap_or_else(|| self.renderer.resized_panes());
+        self.replay_panes(conn, &replay);
         // Same as the seed: repaint_all hid the cursor, so force the
         // next place_cursor.
         self.cursor.invalidate();

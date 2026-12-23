@@ -10,6 +10,7 @@ All public data is vizible via the __all__ List
 """
 
 import dataclasses
+import importlib.util
 import logging
 import os
 import sys
@@ -34,6 +35,7 @@ from .exceptions import (
     WhoisInvalidDomainError,
     WhoisPrivateRegistryError,
     WhoisQuotaExceededError,
+    WhoisReservedDomainError,
 )
 from .helpers import (
     cleanupWhoisResponse,
@@ -51,6 +53,7 @@ from .lastWhois import (
 )
 from .processWhoisDomainRequest import ProcessWhoisDomainRequest
 from .procFunc import ProcFunc
+from .strings.ignoreStrings import IgnoreStrings, IgnoreStringsAdd
 from .strings.noneStrings import NoneStrings, NoneStringsAdd
 from .strings.quotaStrings import QuotaStrings, QuotaStringsAdd
 from .tldDb.tld_regexpr import ZZ
@@ -80,13 +83,8 @@ SIMPLISTIC = False
 if "SIMPLISTIC" in WD:
     SIMPLISTIC = True
 
-TLD_LIB_PRESENT: bool = False
-try:
-    import tld as lib_tld  # ruff: ignore[unused-import]
-
-    TLD_LIB_PRESENT = True
-except ImportError as e:
-    _ = e  # ignore any error
+# the tld package is only imported when withPublicSuffix is used (about 30 ms import time)
+TLD_LIB_PRESENT: bool = importlib.util.find_spec("tld") is not None
 
 
 __all__ = [
@@ -95,6 +93,8 @@ __all__ = [
     "DBMCache",
     "DummyCache",
     "FailedParsingWhoisOutputError",
+    "IgnoreStrings",
+    "IgnoreStringsAdd",
     "NoneStrings",
     "NoneStringsAdd",
     "ParameterContext",
@@ -113,6 +113,7 @@ __all__ = [
     "WhoisPrivateRegistryError",
     "WhoisQuotaExceededError",
     "WhoisRdap",
+    "WhoisReservedDomainError",
     "cleanupWhoisResponse",
     "filterTldToSupportedPattern",
     "getTestHint",
@@ -204,6 +205,18 @@ def _rdapDomain(asciiDomain: str, pc: ParameterContext) -> str:
     return asciiDomain
 
 
+def _reservedReason(asciiDomain: str) -> str | None:
+    # the RFC when the domain is (under) an IANA special-use name, e.g. foo.test or a.home.arpa
+    labels = asciiDomain.split(".")
+    if len(labels) < 2:  # ruff: ignore[magic-value-comparison]
+        return None
+    tld = filterTldToSupportedPattern(labels)
+    if tld is None:
+        return None
+    reason = get_TLD_RE().get(tld, {}).get("_reserved")
+    return str(reason) if reason else None
+
+
 def q2(
     domain: str,
     pc: ParameterContext,
@@ -216,7 +229,7 @@ def q2(
     try:
         asciiDomain = domainToAscii(domain)
     except WhoisInvalidDomainError as e:
-        if pc.simplistic is False:
+        if not pc.simplistic:
             raise
         dc = DataContext(domain=domain, hasLibTld=TLD_LIB_PRESENT)
         dc.exceptionStr = f"{e}"
@@ -234,12 +247,27 @@ def q2(
         hasLibTld=TLD_LIB_PRESENT,
     )
 
-    if pc.whoisOnly is False:
-        wr = WhoisRdap(useTruststore=pc.useTruststore)
+    # special-use names have no whois / rdap data: no network lookup
+    reason = _reservedReason(domain)
+    if reason:
+        msg = f"{domain}: special-use domain name ({reason}), no whois or rdap data"
+        if not pc.simplistic:
+            raise WhoisReservedDomainError(msg)
+        dc.exceptionStr = msg
+        dom = Domain(pc=pc, dc=dc)
+        dom.init(pc=pc, dc=dc)
+        return dom
+
+    if not pc.whoisOnly:
+        wr = WhoisRdap(useTruststore=pc.useTruststore, retryOn429=pc.rdapOnly)
         dd = wr.do_one_domain(_rdapDomain(domain, pc))
         if dd.status:
             with_rdap_whois = True
-            d: dict[str, Any] = wr.map_data_to_whoisdomain(dd.data, with_rdap_whois=with_rdap_whois)
+            d: dict[str, Any] = wr.map_data_to_whoisdomain(
+                dd.data,
+                with_rdap_whois=with_rdap_whois,
+                withRedacted=pc.withRedacted,
+            )
             d["__lookup__"] = "rdap"
 
             rr = Domain(pc=pc, dc=dc)
@@ -249,7 +277,7 @@ def q2(
             return rr  # also show the raw data from whodap
 
         log.warning(dd)  # no proper answer from rdap try whois
-        if pc.rdapOnly is True:
+        if pc.rdapOnly:
             return None
 
     initLastWhois()
@@ -327,6 +355,3 @@ def query(
 
 # Add get function to support return result in dictionary form
 get = _result2dict(query)
-
-# CLAUDE: memoryleak:
-# If you're chasing a real leak, profile it with tracemalloc;

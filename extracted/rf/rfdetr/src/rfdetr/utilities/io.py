@@ -54,10 +54,8 @@ def _safe_torch_load(path: str | Path, *, trust: bool = False) -> Any:
         The loaded checkpoint (usually a :class:`dict`).
 
     Raises:
-        RuntimeError: When all safe loading strategies fail and
-            ``trust=False``.  The error message suggests passing ``trust=True``
-            (or ``trust_checkpoint=True`` at the ``RFDETR.from_checkpoint()``
-            level) so the caller can make an informed decision.
+        RuntimeError: When restricted loading fails and trust is disabled.
+            The error identifies the public trust option for model loading.
 
     Examples:
         >>> import torch, tempfile, os
@@ -105,6 +103,6 @@ def _safe_torch_load(path: str | Path, *, trust: bool = False) -> Any:
         f"Failed to safely load checkpoint {str(path)!r}. "
         "The file likely contains custom Python objects that cannot be "
         "deserialized with weights_only=True. "
-        "If you fully trust this checkpoint source, pass trust=True to "
-        "_safe_torch_load() or trust_checkpoint=True to RFDETR.from_checkpoint()."
+        "When loading model weights from a checkpoint you fully trust, pass trust_checkpoint=True to the constructor "
+        "(for example, RFDETRNano(trust_checkpoint=True)) or to RFDETR.from_checkpoint()."
     )

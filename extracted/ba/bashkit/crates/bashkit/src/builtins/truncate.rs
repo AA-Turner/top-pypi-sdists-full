@@ -36,17 +36,14 @@ impl Builtin for Truncate {
 
         let matches = match truncate_cmd().try_get_matches_from(argv) {
             Ok(m) => m,
-            Err(e) => {
-                let kind = e.kind();
-                let rendered = e.render().to_string();
-                if matches!(
-                    kind,
-                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-                ) {
-                    return Ok(ExecResult::ok(rendered));
-                }
-                return Ok(ExecResult::err(rendered, 2));
+            Err(e) if e.kind() == clap::error::ErrorKind::MissingRequiredArgument => {
+                // GNU's wording for a missing --size/--reference.
+                return Ok(ExecResult::err(
+                    "truncate: you must specify either '--size' or '--reference'\nTry 'truncate --help' for more information.\n".to_string(),
+                    1,
+                ));
             }
+            Err(e) => return Ok(super::coreutils_usage_error("truncate", e, 1)),
         };
 
         if matches.get_flag("io-blocks") {
@@ -97,6 +94,7 @@ impl Builtin for Truncate {
             .map(|vs| vs.map(|v| v.to_string_lossy().into_owned()).collect())
             .unwrap_or_default();
 
+        let mut errors = super::OperandErrors::default();
         for file in &files {
             let path = resolve_path(ctx.cwd, file);
             let exists = ctx.fs.exists(&path).await.unwrap_or(false);
@@ -109,7 +107,7 @@ impl Builtin for Truncate {
                 match ctx.fs.read_file(&path).await {
                     Ok(b) => b,
                     Err(e) => {
-                        return Ok(ExecResult::err(
+                        errors.add(ExecResult::err(
                             format!(
                                 "truncate: cannot open '{}' for reading: {}\n",
                                 file,
@@ -117,6 +115,7 @@ impl Builtin for Truncate {
                             ),
                             1,
                         ));
+                        continue;
                     }
                 }
             } else {
@@ -125,17 +124,21 @@ impl Builtin for Truncate {
 
             let new_len = match target_spec.resolve(current.len() as u64) {
                 Ok(n) => n,
-                Err(e) => return Ok(ExecResult::err(format!("truncate: {e}\n"), 1)),
+                Err(e) => {
+                    errors.add(ExecResult::err(format!("truncate: {e}\n"), 1));
+                    continue;
+                }
             };
 
             let vfs_limit = target_size_limit(&ctx);
             if new_len > vfs_limit {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     format!(
                         "truncate: target size {new_len} exceeds VFS limit ({vfs_limit} bytes)\n"
                     ),
                     1,
                 ));
+                continue;
             }
 
             let mut next = current;
@@ -144,10 +147,11 @@ impl Builtin for Truncate {
             let new_len_usize = match usize::try_from(new_len) {
                 Ok(n) => n,
                 Err(_) => {
-                    return Ok(ExecResult::err(
+                    errors.add(ExecResult::err(
                         format!("truncate: target size {new_len} exceeds addressable memory\n"),
                         1,
                     ));
+                    continue;
                 }
             };
             if next.len() > new_len_usize {
@@ -157,14 +161,15 @@ impl Builtin for Truncate {
             }
 
             if let Err(e) = ctx.fs.write_file(&path, &next).await {
-                return Ok(ExecResult::err(
+                errors.add(ExecResult::err(
                     format!("truncate: cannot write '{}': {}\n", file, error_message(&e)),
                     1,
                 ));
+                continue;
             }
         }
 
-        Ok(ExecResult::ok(String::new()))
+        Ok(errors.finish(ExecResult::ok(String::new())))
     }
 }
 

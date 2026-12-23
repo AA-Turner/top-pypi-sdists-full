@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -20,7 +20,9 @@ T = TypeVar("T", bound="LeadsSearchResult")
 class LeadsSearchResult:
     """
     Attributes:
-        count (int):
+        count (int | None): How many leads match; null while it is still being counted (a warming cube or a slow source-
+            family count): `count_pending` is then true and the client asks again shortly.
+        count_pending (bool): True when `count` is null because the count is still running in the background.
         page (int):
         page_size (int):
         sort (str):
@@ -35,7 +37,8 @@ class LeadsSearchResult:
         livefind_max_quantity (int): The most leads one Live Find order may ask for.
     """
 
-    count: int
+    count: int | None
+    count_pending: bool
     page: int
     page_size: int
     sort: str
@@ -48,7 +51,10 @@ class LeadsSearchResult:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        count: int | None
         count = self.count
+
+        count_pending = self.count_pending
 
         page = self.page
 
@@ -79,6 +85,7 @@ class LeadsSearchResult:
         field_dict.update(
             {
                 "count": count,
+                "count_pending": count_pending,
                 "page": page,
                 "page_size": page_size,
                 "sort": sort,
@@ -99,7 +106,15 @@ class LeadsSearchResult:
         from ..models.leads_search_sample import LeadsSearchSample  # noqa: PLC0415
 
         d = dict(src_dict)
-        count = d.pop("count")
+
+        def _parse_count(data: object) -> int | None:
+            if data is None:
+                return data
+            return cast(int | None, data)
+
+        count = _parse_count(d.pop("count"))
+
+        count_pending = d.pop("count_pending")
 
         page = d.pop("page")
 
@@ -131,6 +146,7 @@ class LeadsSearchResult:
 
         leads_search_result = cls(
             count=count,
+            count_pending=count_pending,
             page=page,
             page_size=page_size,
             sort=sort,

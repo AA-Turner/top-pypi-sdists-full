@@ -295,7 +295,7 @@ class GoogleFlightsNamespace:
         total for all passengers; dates with no fare are left out.
 
         Example:
-            res = client.google_flights.calendar(departureDateFrom="2027-01-21", departureDateTo="2027-02-19", destination="LHR", origin="JFK")
+            res = client.google_flights.calendar(departureDateFrom="2027-01-22", departureDateTo="2027-02-20", destination="LHR", origin="JFK")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.calendar", dict(input), options
@@ -321,7 +321,7 @@ class GoogleFlightsNamespace:
         are not included.
 
         Example:
-            res = client.google_flights.search(departureDate="2027-01-21", destination="LHR", origin="JFK")
+            res = client.google_flights.search(departureDate="2027-01-22", destination="LHR", origin="JFK")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.search", dict(input), options
@@ -351,7 +351,7 @@ class AsyncGoogleFlightsNamespace:
         total for all passengers; dates with no fare are left out.
 
         Example:
-            res = client.google_flights.calendar(departureDateFrom="2027-01-21", departureDateTo="2027-02-19", destination="LHR", origin="JFK")
+            res = client.google_flights.calendar(departureDateFrom="2027-01-22", departureDateTo="2027-02-20", destination="LHR", origin="JFK")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.calendar", dict(input), options
@@ -377,7 +377,7 @@ class AsyncGoogleFlightsNamespace:
         are not included.
 
         Example:
-            res = client.google_flights.search(departureDate="2027-01-21", destination="LHR", origin="JFK")
+            res = client.google_flights.search(departureDate="2027-01-22", destination="LHR", origin="JFK")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "google_flights.search", dict(input), options

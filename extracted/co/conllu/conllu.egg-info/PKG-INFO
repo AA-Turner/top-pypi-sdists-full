@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: conllu
-Version: 6.1.1
+Version: 6.2.0
 Summary: CoNLL-U Parser parses a CoNLL-U formatted string into a nested python dictionary
 Author-email: Emil Stenström <emil@emilstenstrom.se>
 License: The MIT License (MIT)

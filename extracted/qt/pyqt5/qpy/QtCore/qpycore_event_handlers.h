@@ -1,6 +1,6 @@
 // This is the definition of the API of the event handlers.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -35,9 +35,6 @@ class PyQtMonitor : public QObject
 public:
     void monitor(QObject *cppInst);
     void ignore(sipSimpleWrapper *pyObj);
-
-    static PyQtMonitor *instance;
-    static bool enabled;
 
 private Q_SLOTS:
     void on_destroyed(QObject *);

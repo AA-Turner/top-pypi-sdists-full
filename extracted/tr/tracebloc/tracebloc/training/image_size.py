@@ -65,6 +65,21 @@ def _resolution_hw(image_attributes: Any) -> Optional[Tuple[int, int]]:
         return None
 
 
+def input_size(category: Any, data_shape: Any) -> list[int] | None:
+    """The size every image is resized to, ``[height, width]``, or ``None``.
+
+    ``None`` for a non-image category (its ``data_shape`` is a sequence length)
+    or a ``data_shape`` the engine would not read. Never raises.
+    """
+    if category not in _IMAGE_CATEGORIES:
+        return None
+    try:
+        target = _target_hw(data_shape)
+    except OverflowError:  # int() of an infinite float
+        return None
+    return None if target is None else list(target)
+
+
 def image_size_warning(
     category: Any, data_shape: Any, image_attributes: Any, model_name: Any = ""
 ) -> Optional[str]:

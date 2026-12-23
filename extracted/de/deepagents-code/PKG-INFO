@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: deepagents-code
-Version: 0.2.29
+Version: 0.2.30
 Summary: Terminal coding agent built on the Deep Agents SDK - works with any model, with persistent memory, customizable skills, subagents, and approval controls.
 Project-URL: Homepage, https://www.langchain.com/dcode
 Project-URL: Documentation, https://docs.langchain.com/oss/deepagents/code/overview
@@ -28,7 +28,7 @@ Requires-Python: <3.15,>=3.14
 Requires-Dist: aiosqlite>=0.22.1
 Requires-Dist: anyio>=4.14.2
 Requires-Dist: deepagents-acp<1.0.0,>=0.1.1
-Requires-Dist: deepagents==0.7.54
+Requires-Dist: deepagents==0.7.56
 Requires-Dist: fastmcp>=4.0.0b4
 Requires-Dist: filelock<4.4,>=4.3.0
 Requires-Dist: genai-prices<0.4.0,>=0.3.0
@@ -43,7 +43,7 @@ Requires-Dist: langchain<2.0.0,>=1.7.1
 Requires-Dist: langgraph-checkpoint-sqlite<4.0.0,>=3.2.0
 Requires-Dist: langgraph-cli[inmem]<1.0.0,>=0.5.2
 Requires-Dist: langgraph-sdk<1.0.0,>=0.4.17
-Requires-Dist: langsmith>=0.18.0
+Requires-Dist: langsmith>=0.18.2
 Requires-Dist: markdownify>=1.2.3
 Requires-Dist: mcp>=2.0.0
 Requires-Dist: packaging>=26.2

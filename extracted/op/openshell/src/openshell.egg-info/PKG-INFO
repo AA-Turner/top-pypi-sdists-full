@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: openshell
-Version: 0.1.13
+Version: 0.1.14
 Summary: Python SDK for OpenShell sandbox management and command execution.
 Author: NVIDIA Inc.
 License-Expression: Apache-2.0
@@ -153,7 +153,7 @@ with SandboxClient.from_active_cluster(client_credentials=auth) as client:
     print(client.health().version)
 ```
 
-Configure the issuer, client ID, and audience for your identity provider. Non-loopback gateway connections using client credentials require TLS. See [gateway authentication](https://docs.nvidia.com/openshell/latest/how-it-works/gateways/authentication) for setup.
+Configure the issuer, client ID, and audience for your identity provider. Non-loopback gateway connections using bearer authentication require TLS. To send an explicit bearer token or the cached OIDC token to a remote gateway without TLS, pass `allow_plaintext_bearer=True`; client credentials always require TLS. See [gateway authentication](https://docs.nvidia.com/openshell/latest/how-it-works/gateways/authentication) for setup.
 
 ## Documentation
 

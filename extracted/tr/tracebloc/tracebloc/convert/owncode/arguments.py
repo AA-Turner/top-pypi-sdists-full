@@ -20,6 +20,8 @@ from typing import Any, Callable, Iterable, Mapping, cast
 
 from tracebloc.convert.interfaces import Provenance, SourcedValue, ValueSource
 from tracebloc.convert.owncode.source_tree import SourceTree, dotted
+from tracebloc.convert.owncode.recording import reads_recording
+from tracebloc.convert.owncode.stored import stored_parameters, targets_of
 
 #: Constructor parameters that set the number of classes.
 CLASS_COUNT_PARAMETERS = (
@@ -243,3 +245,191 @@ def _side(value: Any) -> int | None:
     if isinstance(value, (list, tuple)) and value:
         value = max(cast("list[Any] | tuple[Any, ...]", value))
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _final_linear_out(value: ast.expr) -> ast.expr | None:
+    """The ``out_features`` of the ``Linear`` that ``value`` ends in: the call
+    itself, or the last argument of a ``Sequential``. Any other call (a block
+    with an inner ``Linear``, a factory) ends in no ``Linear`` the code can see."""
+    if not isinstance(value, ast.Call):
+        return None
+    parts = dotted(value.func)
+    if parts and parts[-1] == "Sequential":
+        return _final_linear_out(value.args[-1]) if value.args else None
+    if not parts or parts[-1] != "Linear":
+        return None
+    keywords = {k.arg: k.value for k in value.keywords if k.arg}
+    out = keywords.get("out_features")
+    if out is None and len(value.args) > 1:
+        out = value.args[1]
+    return out
+
+
+def head_layers(
+    init: ast.FunctionDef | None, methods: Mapping[str, ast.FunctionDef] | None = None
+) -> dict[str, str]:
+    """``self.<layer>`` to the constructor parameter that sets the
+    ``out_features`` of the ``Linear`` it ends in, for each layer ``__init__``
+    builds so, directly or through ``self.<attr>`` it stores the parameter in
+    (:func:`stored_parameters`). The last top-level binding decides, and so does
+    every branch binding after it, since either can be the one that ran: a layer
+    they size with different parameters, or one that builds no ``Linear``, is no head."""
+    if init is None:
+        return {}
+    names = {p.name for p in parameters(init)}
+    stored = stored_parameters(init, names, methods or {})
+    top = {id(n) for n in init.body}
+    bound: dict[str, list[str | None]] = {}
+    binding = (ast.Assign, ast.AnnAssign, ast.AugAssign)
+    nodes = sorted(
+        (
+            n
+            for n in ast.walk(init)
+            if isinstance(n, binding) and not (isinstance(n, ast.AnnAssign) and n.value is None)
+        ),
+        key=lambda n: (n.lineno, n.col_offset),
+    )
+    for node in nodes:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        else:
+            targets, value = [node.target], getattr(node, "value", None)
+        out = _final_linear_out(value) if value is not None else None
+        sizing = out.id if isinstance(out, ast.Name) and out.id in names else None
+        if sizing is None and out is not None:
+            parts = dotted(out)
+            own = parts and len(parts) == 2 and parts[0] == "self"
+            entry = stored.get(parts[1]) if own else None  # type: ignore[index]
+            if entry is not None and entry[1] < (node.lineno, node.col_offset):
+                sizing = entry[0]  # the store ran before this layer was built
+        for target in targets:
+            single = not isinstance(target, (ast.Tuple, ast.List, ast.Starred))
+            for leaf in _leaves(target):
+                parts = dotted(leaf)
+                if not (parts and len(parts) == 2 and parts[0] == "self"):
+                    continue
+                layer = sizing if single else None
+                if id(node) in top:
+                    bound[parts[1]] = [layer]
+                else:
+                    bound.setdefault(parts[1], []).append(layer)
+    return {
+        layer: sizes[0]
+        for layer, sizes in bound.items()
+        if sizes[0] is not None and all(s == sizes[0] for s in sizes)
+    }
+
+
+def _leaves(target: ast.expr) -> list[ast.expr]:
+    """The names and attributes a target binds, unpacking tuples, lists and stars."""
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return [leaf for item in target.elts for leaf in _leaves(item)]
+    if isinstance(target, ast.Starred):
+        return _leaves(target.value)
+    return [target]
+
+
+def class_count_parameter(
+    init: ast.FunctionDef | None,
+    returned: tuple[str, ...],
+    methods: Mapping[str, ast.FunctionDef] | None = None,
+) -> tuple[str | None, str | None]:
+    """The constructor parameter that sets the class count, whatever it is
+    called, and the layer it sizes when that layer is known.
+
+    A conventional name (:data:`CLASS_COUNT_PARAMETERS`) first; otherwise the
+    parameter that sizes the one layer ``forward`` returns. A ``Linear`` that
+    ``forward`` does not return is never taken for the head.
+    """
+    names = [p.name for p in parameters(init)]
+    heads = head_layers(init, methods)
+    named = next((p for p in CLASS_COUNT_PARAMETERS if p in names), None)
+    if named is not None:
+        sized = [k for k, v in heads.items() if v == named]
+        # With a known return, a layer it does not return is no head.
+        picked = [k for k in sized if k in returned] or ([] if returned else sized)
+        return named, picked[0] if picked else None
+    if len(returned) == 1 and returned[0] in heads:
+        sizing = heads[returned[0]]
+        if _sizes_only(init, sizing, returned[0], methods or {}):
+            return sizing, returned[0]
+    return None, None
+
+
+#: Calls that only report a value: reading the count there shares no width.
+_REPORTING = {"print", "warn", "debug", "info", "warning", "error", "exception", "critical", "log"}
+
+
+def _reads(node: ast.AST, name: str) -> bool:
+    return any(isinstance(n, ast.Name) and n.id == name for n in ast.walk(node))
+
+
+def _sizes_only(
+    init: ast.FunctionDef | None,
+    name: str,
+    layer: str,
+    methods: Mapping[str, ast.FunctionDef],
+) -> bool:
+    """Whether ``name`` sets only ``layer``'s width: nothing else in ``__init__``
+    is built from it, so it is no width shared with other layers. A guard, an
+    assertion or a log reads it and shares nothing; ``self.n = name`` only records
+    it, unless ``__init__`` or a method it calls reads it back (see
+    :func:`~tracebloc.convert.owncode.recording.reads_recording`)."""
+    if init is None:
+        return False
+    reporting: set[int] = set()
+    for node in ast.walk(init):
+        if isinstance(node, (ast.Assert, ast.Raise)) or (
+            isinstance(node, ast.Call) and (dotted(node.func) or [""])[-1] in _REPORTING
+        ):
+            reporting.update(id(n) for n in ast.walk(node))
+    recorded: set[tuple[str, ...]] = set()
+    assigned: set[int] = set()
+    for node in ast.walk(init):
+        if isinstance(node, ast.AugAssign) and (
+            _reads(node.value, name) or _reads(node.target, name)
+        ):
+            return False  # ``other += name`` or ``name += 1``: shared or changed
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        assigned.update(id(n) for n in ast.walk(value))
+        uses = [n for n in ast.walk(value) if isinstance(n, ast.Name) and n.id == name]
+        if not uses:
+            continue
+        parts = [dotted(t) for t in targets]
+        if isinstance(value, ast.Name) and all(
+            p and len(p) > 1 and p[0] == "self" for p in parts
+        ):
+            recorded.update(tuple(p) for p in parts if p)
+            continue  # ``self.n = name`` records it; ``cfg.n = name`` may share it
+        if len(uses) == 1 and all(p == ["self", layer] for p in parts):
+            continue  # the head, built the same way on any branch
+        return False
+    for node in ast.walk(init):
+        if id(node) in reporting:
+            continue
+        # a call outside an assignment (``self.blocks.append(nn.Linear(n, 4))``)
+        if isinstance(node, ast.Call) and id(node) not in assigned and _reads(node, name):
+            return False
+    heads = [
+        (n.value, out)
+        for n in ast.walk(init)
+        if isinstance(n, (ast.Assign, ast.AnnAssign))
+        and n.value is not None
+        and all(dotted(t) == ["self", layer] for t in targets_of(n))
+        and (out := _final_linear_out(n.value)) is not None
+        and tuple(dotted(out) or ()) in recorded
+    ]
+    if any(_reads(value, name) for value, _ in heads):
+        return False  # the output is the stored count: a direct read is another width
+    head_reads = {
+        id(n)
+        for _, out in heads
+        if isinstance(out, ast.Attribute) and len(dotted(out) or ()) == 2
+        for n in (out, out.value)
+    }
+    return not recorded or not reads_recording(init, recorded, methods, head_reads)

@@ -31,6 +31,7 @@ from cayu.cli._task_retry_checks import task_retry_policy_diagnostics
 from cayu.cli.scaffold_convention import local_database_path
 from cayu.cli.scaffold_plan import (
     REMEMBERED_APPROVALS,
+    REMOVED_PRESET_STEP,
     UNKNOWN_NAME_CODES,
     ApplicationPlan,
     ScaffoldPlanError,
@@ -175,6 +176,10 @@ def filter_findings(
     return _filter(diagnostics, tags=tags, deploy_only=deploy_only)
 
 
+# The recorded preset is not one this Cayu has. It fails `cayu check`, but the
+# application is read, described and checked as it is.
+UNKNOWN_PRESET_CODE = "SCAFFOLD_PRESET_UNKNOWN"
+
 # Findings that mean importing the application could run unproven code: an
 # import-safety failure, or a contract so invalid that the import-safety proof
 # never ran. Every other source finding still lets `cayu check` load the app.
@@ -298,7 +303,12 @@ def check_declared_scaffold(
     diagnostics.extend(durable_findings)
     if declared:
         diagnostics.extend(_check_registration_provenance(manifest))
-        diagnostics.extend(check_scaffold_capabilities(root, manifest))
+        diagnostics.extend(
+            item
+            for item in check_scaffold_capabilities(root, manifest)
+            # The source findings already hold it.
+            if item.code != UNKNOWN_PRESET_CODE
+        )
     return _filter(tuple(diagnostics), tags=tags, deploy_only=deploy_only)
 
 
@@ -376,40 +386,6 @@ def check_scaffold_capabilities(
         "runtime.event_sinks",
         any(sink != "OpenTelemetryEventSink" for sink in manifest.runtime.event_sinks),
     )
-    # Approval coverage can belong to an independently generated external-tool
-    # slice. It does not prove that the starter's approvals capability was
-    # restored; preserve that supported extension boundary.
-    if plan.preset == "agent" and "knowledge" in selected:
-        starter_name = _starter_agent_name(root)
-        starter = next((agent for agent in manifest.agents if agent.name == starter_name), None)
-        proposal = (
-            next((tool for tool in starter.tools if tool.name == "remember_knowledge"), None)
-            if starter is not None
-            else None
-        )
-        expected_coverage = "approval_required" if "approvals" in selected else "denied"
-        observed_coverage = proposal.policy_coverage if proposal is not None else "unknown"
-        # An opaque policy's unknown coverage is already reported by `cayu check`
-        # (EXTERNAL_TOOL_COVERAGE_UNKNOWN); it says nothing about drift.
-        opaque = proposal is not None and observed_coverage == "unknown"
-        # A runtime-only knowledge capability may register no proposal tool.
-        absent = proposal is None and "knowledge" in runtime_only
-        if observed_coverage != expected_coverage and not opaque and not absent:
-            diagnostics.append(
-                _diagnostic(
-                    code="SCAFFOLD_CAPABILITY_DRIFT",
-                    path="agents.starter.tools.remember_knowledge.policy_coverage",
-                    message="Declared approvals capability disagrees with the starter proposal policy.",
-                    hint="Update the starter policy and normalized scaffold plan together.",
-                    parameters={
-                        "capability": "approvals",
-                        "expected": expected_coverage,
-                        "observed": observed_coverage,
-                        "coverage": observed_coverage,
-                    },
-                    severity=DiagnosticSeverity.ERROR,
-                )
-            )
     families = {
         "knowledge": {"list_knowledge", "search_knowledge", "read_knowledge", "remember_knowledge"},
         "artifacts": {"list_artifacts"},
@@ -465,31 +441,6 @@ def _runtime_only_capabilities(
     return frozenset(cast("list[str]", declared))
 
 
-def _starter_agent_name(root: Path) -> str | None:
-    """Read the maintained starter declaration without importing or executing it."""
-    try:
-        tree = ast.parse((root / "agents/agent.py").read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, SyntaxError, RecursionError):
-        return None
-    declarations = []
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            targets = node.targets
-        elif isinstance(node, ast.AnnAssign):
-            targets = [node.target]
-        else:
-            continue
-        if any(isinstance(target, ast.Name) and target.id == "AGENT" for target in targets):
-            declarations.append(node.value)
-    if len(declarations) != 1 or not isinstance(declarations[0], ast.Call):
-        return None
-    for keyword in declarations[0].keywords:
-        if keyword.arg == "name" and isinstance(keyword.value, ast.Constant):
-            value = keyword.value.value
-            return value if type(value) is str else None
-    return None
-
-
 def _source_diagnostics(
     root: Path,
     entry_targets: tuple[str, ...] = (),
@@ -538,8 +489,19 @@ def _source_diagnostics(
     try:
         plan = _normalized_declared_plan(contract)
     except ScaffoldPlanError as exc:
-        diagnostics.append(_invalid_scaffold_contract(exc, root, document))
-        return tuple(diagnostics), None
+        finding = _invalid_scaffold_contract(exc, root, document)
+        diagnostics.append(finding)
+        if finding.code != UNKNOWN_PRESET_CODE:
+            return tuple(diagnostics), None
+        # A preset only decides what `cayu new` wrote. Without it there is no plan to
+        # compare the source with, but every check that needs none still runs, the
+        # import-safety proof included.
+        inertness = _check_import_inertness(root, entry_targets)
+        if "app.py" not in _too_deep_paths(inertness):
+            diagnostics.extend(_check_composition_root(root))
+        diagnostics.extend(_check_test_tool_layout(document))
+        diagnostics.extend(inertness)
+        return tuple(diagnostics), True
 
     # `--without` leaves out the files only a turned-off default capability uses.
     removed = removed_capability_files(plan)
@@ -604,6 +566,7 @@ def _invalid_scaffold_contract(
             parameters={"reason": exc.code, **newer.parameters()},
             severity=DiagnosticSeverity.ERROR,
         )
+    code = "SCAFFOLD_CONTRACT_INVALID"
     message = f"The declared scaffold plan is invalid ({exc.code})."
     hint = (
         "Restore generated capabilities from `cayu new --dry-run --json`; "
@@ -614,13 +577,18 @@ def _invalid_scaffold_contract(
     if exc.code in UNKNOWN_NAME_CODES:
         message = (
             f"The declared scaffold plan names something cayu {installed_release()} doesn't "
-            f"know ({exc.code}): a newer Cayu may have written it, or it is misspelled."
+            f"know ({exc.code}): a newer Cayu may have written it, an older one may have had "
+            f"it, or it is misspelled: {exc}."
         )
+        if exc.code == "unknown_preset":
+            code = UNKNOWN_PRESET_CODE
+            message += " The checks that compare the project with its preset did not run."
+            hint = REMOVED_PRESET_STEP
         update = project_update_hint(root, document)
         if update is not None:
             hint = f"If a newer Cayu wrote it: {update} Otherwise: {hint}"
     return _diagnostic(
-        code="SCAFFOLD_CONTRACT_INVALID",
+        code=code,
         path="pyproject.toml:[tool.cayu.scaffold]",
         message=message,
         hint=hint,
@@ -765,7 +733,7 @@ def _check_selected_plan_source(
             "build_coding_app" if _source_contains_name(app_path, "build_coding_app") else None
         )
         drift("preset", "build_coding_app", observed_factory, "app.py")
-    elif plan.preset in ("agent", "long-running", "b2b"):
+    elif plan.preset in ("agent", "b2b"):
         observed_factory = (
             "register_agents" if _source_contains_name(app_path, "register_agents") else None
         )

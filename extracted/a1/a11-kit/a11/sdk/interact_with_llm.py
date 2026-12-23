@@ -50,7 +50,7 @@ from a11.sdk.interact_with_llm_schema import INTERACT_WITH_LLM_SCHEMA
 from a11.sdk.llm import LlmHeaders
 from a11.sdk.llm_context.runtime import llm_context_handler
 from a11.sdk.usage import usage_observer
-from a11.status import Status, StatusCode
+from a11.status import Status, StatusCode, StatusException
 
 Handler = Callable[[a11.Action], Awaitable[None]]
 
@@ -65,6 +65,11 @@ class _Provider:
 
 
 _PROVIDERS: dict[str, _Provider] = {
+    "antigravity": _Provider(
+        module="a11.sdk.antigravity.interact_with_antigravity",
+        handler="interact_with_antigravity",
+        extra="antigravity",
+    ),
     "claude": _Provider(
         module="a11.sdk.anthropic.interact_with_claude",
         handler="interact_with_claude",
@@ -258,6 +263,15 @@ async def _run_backend(
         token = usage_observer.set(event_observer)
         try:
             await handler(child)
+        except Exception:
+            # put() admits a value and returns its separate store-confirmation
+            # future. Preserve already admitted canonical tool results before
+            # the Action's error status aborts its writers.
+            try:
+                await child["new_interactions"].wait_for_buffer_to_drain()
+            except Exception:
+                pass  # The provider's original status remains the cause.
+            raise
         finally:
             usage_observer.reset(token)
 
@@ -283,7 +297,12 @@ async def _run_backend(
         for result in results:
             if isinstance(result, BaseException):
                 raise result
-    except BaseException:
+    except BaseException as error:
+        if isinstance(error, StatusException):
+            try:
+                await action["new_interactions"].wait_for_buffer_to_drain()
+            except Exception:
+                pass
         backend.cancel()
         for task in tasks:
             task.cancel()

@@ -61,11 +61,13 @@ use crate::specs_adapter::remote_config_value_hydrator::{
     RemoteConfigValueHydrator, StoreHydrationOptions,
 };
 use crate::specs_response::parse_options::{SpecsResponseParseOptions, with_parse_options};
-use crate::specs_response::proto_compression::{ProtoCompression, is_compressed_protobuf_response};
+use crate::specs_response::proto_compression::{
+    ProtoCompression, ProtobufBody, is_protobuf_response, prepare_data_store_bytes,
+};
 use crate::specs_response::proto_specs::{
-    ProtobufStoreParseBase, ProtobufUpdate, SpecsFieldChecksums, VerifiedRemoteConfigValues,
-    deserialize_protobuf_for_store_with_options, prepare_protobuf_store_update,
-    repair_pending_blob_configs,
+    ProtobufMapChanges, ProtobufMapReuse, ProtobufStoreParseBase, ProtobufUpdate,
+    SpecsFieldChecksums, VerifiedRemoteConfigValues, deserialize_protobuf_for_store_with_options,
+    prepare_protobuf_store_update, repair_pending_blob_configs,
 };
 use crate::specs_response::spec_types::UnavailableValues;
 use crate::specs_response::spec_types::{
@@ -101,6 +103,7 @@ pub struct SpecStoreData {
     pub time_received_at: Option<u64>,
     pub snapshot: Arc<SpecsResponseFull>,
     default_environment: OnceLock<Arc<HashMap<String, DynamicValue>>>,
+    stop_after_rule_failure: OnceLock<bool>,
     pub id_lists: Arc<HashMap<String, IdList>>,
     pub(crate) has_id_list_conditions: bool,
     pub(crate) may_have_time_dependent_evaluations: bool,
@@ -136,6 +139,7 @@ impl Default for SpecStoreData {
             compiled: None,
             snapshot: Arc::new(SpecsResponseFull::default()),
             default_environment: OnceLock::new(),
+            stop_after_rule_failure: OnceLock::new(),
             time_received_at: None,
             source: SpecsSource::Uninitialized,
             source_api: None,
@@ -159,6 +163,19 @@ impl Default for SpecStoreData {
 }
 
 impl SpecStoreData {
+    // Resolve the control only for opted-in clients and keep it pinned to the
+    // same specs as the rules, including across concurrent refreshes.
+    pub(crate) fn stop_after_rule_failure_enabled(&self) -> bool {
+        *self.stop_after_rule_failure.get_or_init(|| {
+            self.snapshot
+                .sdk_configs
+                .as_ref()
+                .and_then(|configs| configs.get("stop_after_rule_failure"))
+                .and_then(|value| value.json_value.as_f64())
+                == Some(1.0)
+        })
+    }
+
     pub(crate) fn default_environment(&self) -> Option<&HashMap<String, DynamicValue>> {
         self.snapshot.default_environment.as_deref().map(|tier| {
             self.default_environment
@@ -568,6 +585,7 @@ impl ConfigResponseType {
 
 const CONFIG_PROTO_UPDATE_COUNT_METRIC: &str = "config_proto_update.count";
 const CONFIG_PROTO_UPDATE_LATENCY_METRIC: &str = "config_proto_update.latency";
+const CONFIG_PROTO_MAP_SEED_COUNT_METRIC: &str = "config_proto_map_seed.count";
 const CONFIG_PROTO_UPDATE_OUTCOME_TAG: &str = "outcome";
 const CONFIG_PROTO_UPDATE_CURSOR_ONLY: &str = "cursor_only";
 const CONFIG_PROTO_UPDATE_DUPLICATE: &str = "duplicate";
@@ -584,6 +602,7 @@ pub struct SpecStore {
     output_policy: crate::output_policy::OutputPolicy,
     data: ArcSwap<SpecStoreData>,
     update_lock: Mutex<()>,
+    protobuf_map_reuse: Option<ProtobufMapReuse>,
     id_list_propagation: Mutex<HashMap<String, IdListPropagationState>>,
     id_list_mutation: Mutex<()>,
     #[cfg(test)]
@@ -669,6 +688,12 @@ impl SpecStore {
                 ..SpecStoreData::default()
             }),
             update_lock: Mutex::new(()),
+            protobuf_map_reuse: (cfg!(feature = "experimental_compact_conditions")
+                && matches!(
+                    std::env::var("STATSIG_ENABLE_PROTOBUF_MAP_REUSE").as_deref(),
+                    Ok("true" | "1")
+                ))
+            .then(ProtobufMapReuse::default),
             id_list_propagation: Mutex::new(HashMap::new()),
             id_list_mutation: Mutex::new(()),
             #[cfg(test)]
@@ -1173,6 +1198,7 @@ impl SpecStore {
             &specs_update,
             SpecsFormat::Json,
             &hydration.hydrator,
+            None,
         )?;
 
         self.finish_set_values(
@@ -1232,6 +1258,14 @@ impl SpecStore {
         });
         let mut base = parse_base.protobuf_parse_base(self.enable_dcs_deltas);
         base.partial_delta = partial.as_ref();
+        // Repair and lazy reconciliation can replace configs outside the wire edits.
+        // Only use a predecessor when the entire transition can be replayed.
+        if parse_base.blob_repair.is_none() && self.lazy_config_resolver.is_none() {
+            base.map_reuse = self
+                .protobuf_map_reuse
+                .as_ref()
+                .map(|reuse| (reuse, &parse_base.snapshot));
+        }
         let options = self.hydration_options(&specs_update, hydration, &parse_base);
         let hydrated = match prepare_protobuf_store_update(
             &self.ops_stats,
@@ -1333,6 +1367,7 @@ impl SpecStore {
             &specs_update,
             SpecsFormat::Protobuf,
             &hydration.hydrator,
+            hydrated.map_changes,
         )?;
 
         self.finish_set_values(
@@ -1350,12 +1385,13 @@ impl SpecStore {
         specs_update: &SpecsUpdate,
         response_format: SpecsFormat,
         hydrator: &RemoteConfigValueHydrator,
+        map_changes: Option<ProtobufMapChanges>,
     ) -> Result<LockedSetValuesResult, StatsigErr> {
         let (operation, format_label, metric_format) = match response_format {
             SpecsFormat::Json => ("set_values_with_json_hydration", "JSON", "json"),
             SpecsFormat::Protobuf => ("set_values_with_protobuf_hydration", "protobuf", "protobuf"),
         };
-        let result = {
+        let (result, reused_seed) = {
             let Some(_update_guard) = self.try_lock_for_update(operation) else {
                 return Err(StatsigErr::LockFailure(format!(
                     "Failed to acquire spec store update lock for hydrated {format_label} set_values"
@@ -1366,8 +1402,25 @@ impl SpecStore {
                     "Spec store base changed while hydrated {format_label} update was parsing"
                 )));
             }
-            self.apply_prep_result(prep_result, specs_update)
+            let result = self.apply_prep_result(prep_result, specs_update);
+            let reused_seed = match (&self.protobuf_map_reuse, map_changes, &result) {
+                (
+                    Some(reuse),
+                    Some(changes),
+                    Ok(LockedSetValuesResult::Applied(_, applied, ..)),
+                ) if applied.blob_repair.is_none() => {
+                    let reused_seed = changes.reused_seed;
+                    reuse.publish(&parse_base.snapshot, &applied.notification.values, changes);
+                    Some(reused_seed)
+                }
+                _ => None,
+            };
+            (result, reused_seed)
         };
+        if let Some(reused) = reused_seed {
+            let outcome = if reused { "reused" } else { "copied" };
+            self.ops_stats_log_proto_count(CONFIG_PROTO_MAP_SEED_COUNT_METRIC, outcome);
+        }
         // Scoped sources can supply their own hydration observer.
         if let Ok(LockedSetValuesResult::Applied(_, applied, ..)) = &result {
             if let Some(repair) = &applied.blob_repair {
@@ -1632,6 +1685,9 @@ impl SpecStore {
         {
             let plan = crate::evaluation::compiled::ResolvedSpecCache::for_snapshot(&data.snapshot);
             Arc::make_mut(&mut data).compiled = Some(plan);
+        }
+        if let Some(reuse) = &self.protobuf_map_reuse {
+            reuse.discard_stale(&data.snapshot);
         }
         if self.should_report_blob_snapshot_backing() {
             self.data.store(Arc::clone(&data));
@@ -1920,6 +1976,7 @@ impl SpecStore {
             compiled: None,
             snapshot: values,
             default_environment: OnceLock::new(),
+            stop_after_rule_failure: OnceLock::new(),
             id_lists: data.id_lists.clone(),
             has_id_list_conditions,
             may_have_time_dependent_evaluations,
@@ -1995,8 +2052,8 @@ impl SpecStore {
             self.emit_pending_events();
         }
 
-        // Data store writes preserve the actual full-response compression in
-        // codec-specific keys. Delta responses are never persisted.
+        // Store complete snapshots only. Reuse the original codec when the datastore supports it;
+        // an HTTP-decoded protobuf has no compressed bytes to preserve.
         if apply_result.blob_repair.is_some() {
             // Propagation measures complete publications. This snapshot still serves older
             // values for pending configs and must not be persisted at its wire cursor.
@@ -2005,13 +2062,11 @@ impl SpecStore {
         if let Some(data) = response_data.filter(|_| allow_data_store_write) {
             // A failed capability check before hydration skips sidecar capture.
             // Do not let a later successful check persist the original protobuf.
-            let proto_compression = ProtoCompression::from_response(&data);
             self.try_update_data_store(
                 &notification.source,
                 data,
                 apply_result.time_received_at,
                 notification.values.checksum.clone(),
-                proto_compression,
             );
         }
 
@@ -2085,7 +2140,7 @@ impl SpecStore {
     }
 
     fn get_spec_response_format(&self, update: &SpecsUpdate) -> SpecsFormat {
-        if is_compressed_protobuf_response(&update.data) {
+        if is_protobuf_response(&update.data) {
             SpecsFormat::Protobuf
         } else {
             SpecsFormat::Json
@@ -2110,10 +2165,9 @@ impl SpecStore {
     fn try_update_data_store(
         &self,
         source: &SpecsSource,
-        mut data: ResponseData,
+        data: ResponseData,
         now: u64,
         checksum: Option<String>,
-        proto_compression: Option<ProtoCompression>,
     ) {
         let Some(data_store) = self.writable_data_store_for_update(source, &data) else {
             return;
@@ -2135,28 +2189,24 @@ impl SpecStore {
             pending_publication,
         };
 
-        let data_store_key = match proto_compression {
+        let stored_codec = ProtobufBody::from_response(&data).map(ProtobufBody::storage_codec);
+        let data_store_key = match stored_codec {
             Some(ProtoCompression::Brotli) => self.data_store_keys.statsig_br.clone(),
             Some(ProtoCompression::Zstd) => self.data_store_keys.statsig_zstd.clone(),
             None => self.data_store_keys.plain_text.clone(),
         };
-        let is_protobuf = proto_compression.is_some();
+        let is_protobuf = stored_codec.is_some();
 
         let spawn_result = self.statsig_runtime.spawn(
             "spec_store_update_data_store",
             move |shutdown_notify| async move {
-                let data_bytes = match data.take_data_store_protobuf_bytes() {
-                    Some(bytes) if is_protobuf => bytes,
-                    _ => match data.read_to_bytes() {
-                        Ok(bytes) => bytes,
-                        Err(e) => {
-                            log_e!(TAG, "Failed to read data as bytes: {}", e);
-                            return;
-                        }
-                    },
+                let data_bytes = match prepare_data_store_bytes(data).await {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        log_e!(TAG, "Failed to prepare data store snapshot: {}", error);
+                        return;
+                    }
                 };
-
-                drop(data);
 
                 // Retry the prepared snapshot directly: unchanged responses can be skipped
                 // before this path, and later responses need no additional cache payload.
@@ -2516,13 +2566,17 @@ impl SpecStore {
     }
 
     fn ops_stats_log_proto_update(&self, outcome: &str) {
+        self.ops_stats_log_proto_count(CONFIG_PROTO_UPDATE_COUNT_METRIC, outcome);
+    }
+
+    fn ops_stats_log_proto_count(&self, metric: &str, outcome: &str) {
         if !self.internal_observability_enabled {
             return;
         }
 
         self.ops_stats.log(ObservabilityEvent::new_event(
             MetricType::Increment,
-            CONFIG_PROTO_UPDATE_COUNT_METRIC.to_string(),
+            metric.to_string(),
             1.0,
             Some(HashMap::from([(
                 CONFIG_PROTO_UPDATE_OUTCOME_TAG.to_string(),

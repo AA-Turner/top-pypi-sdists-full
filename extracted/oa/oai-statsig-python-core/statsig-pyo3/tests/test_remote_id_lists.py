@@ -17,6 +17,7 @@ from statsig_python_core import (
     Statsig,
     StatsigOptions,
     StatsigUser,
+    StatsigUserContext,
 )
 from werkzeug import Response
 
@@ -30,10 +31,12 @@ def _membership_sdk(
     id_type="userID",
     lookup=lambda body: body["id"] == "local-member",
     reply_revision=None,
+    file_id="initial",
     flag="remote_id_lists",
     broken_local=False,
     lazy=None,
     lazy_dc=None,
+    selected=None,
 ):
     specs = id_list_specs(names) if specs is None else specs
     for condition in specs["condition_map"].values():
@@ -47,6 +50,10 @@ def _membership_sdk(
         "creationTime": 1,
         "lookupMode": "remote",
     }
+    if file_id is None:
+        del row["fileID"]
+    else:
+        row["fileID"] = file_id
     manifest = {name: {"name": name, **row} for name in names}
     if broken_local:
         manifest["other"] = {
@@ -70,7 +77,7 @@ def _membership_sdk(
         b"statsig-id-list-v1"
         + row["creationTime"].to_bytes(8, "big")
         + row["size"].to_bytes(8, "big")
-        + row["fileID"].encode()
+        + row.get("fileID", "").encode()
     )
     revision = (
         reply_revision or base64.b64encode(hashlib.sha256(cursor).digest()).decode()
@@ -97,6 +104,7 @@ def _membership_sdk(
             log_event_url=httpserver.url_for("/v1/log_event"),
             experimental_flags={flag} if flag else None,
             lazy_load_id_lists=lazy,
+            id_lists_to_load_on_init=selected,
             enable_lazy_load_dc_to_lazy_load=lazy_dc,
             state_read_primary_attempts=1,
             fallback_to_statsig_api=False,
@@ -148,7 +156,9 @@ def test_async_reads_reuse_original_users_membership_cache(httpserver):
         assert len(calls) == 1
 
 
-def test_remote_membership_answer_survives_lazy_delegate_hydration(httpserver):
+@pytest.mark.parametrize("route", ["async", "sync", "context"])
+@pytest.mark.parametrize("revision_kind", ["matching", "mismatched", "missing_file_id"])
+def test_remote_membership_answer_survives_lazy_delegate_hydration(httpserver, route, revision_kind):
     specs = id_list_specs(("members",))
     specs["dynamic_configs"]["membership"]["rules"][0]["configDelegate"] = "cold_delegate"
     body = b'{"member":true,"source":"delegate"}'
@@ -165,13 +175,31 @@ def test_remote_membership_answer_survives_lazy_delegate_hydration(httpserver):
     replies = iter([True])
     with _membership_sdk(
         httpserver, specs=specs, lazy_dc=True,
-        reply_revision=base64.b64encode(bytes(32)).decode(),
+        file_id=None if revision_kind == "missing_file_id" else "initial",
+        reply_revision=base64.b64encode(bytes(32)).decode() if revision_kind == "mismatched" else None,
         lookup=lambda _: next(replies, Response("unavailable", status=503)),
     ) as (sdk, calls):
-        result = asyncio.run(sdk.get_dynamic_config_async(StatsigUser("member"), "membership"))
+        user = StatsigUser("member")
+        context = StatsigUserContext()
+
+        def read():
+            if route == "context":
+                return sdk.get_dynamic_config_with_context(context, "membership", "member")
+            if route == "sync":
+                return sdk.get_dynamic_config(user, "membership")
+            return asyncio.run(sdk.get_dynamic_config_async(user, "membership"))
+
+        result = read()
         assert result.value == {"member": True, "source": "delegate"}
         assert "PartialEvaluation" not in result.details.reason
         assert len(calls) == 1
+        # Unversioned/mismatched answers survive hydration only within this
+        # getter. A later getter must make a fresh request and observe the 503.
+        if revision_kind != "matching":
+            later = read()
+            assert later.value == {"member": False}
+            assert "PartialEvaluation" in later.details.reason
+            assert len(calls) == 2
 
 
 def test_async_membership_budget_starts_after_lazy_blob_downloads(httpserver):
@@ -370,7 +398,8 @@ def test_list_timeout_survives_default_hydration(remote, cold_default, blob_dela
 
         def list_reply(request):
             calls.append(request.path)
-            sleep(0.16 if remote else 0.05)
+            # Exceed the 100 ms remote or 120 ms local wait budget.
+            sleep(0.16 if remote else 0.20)
             completed.set()
             if remote:
                 return Response(json.dumps({"is_member": True, "revision": revision}), mimetype="application/json")
@@ -403,3 +432,11 @@ def test_list_timeout_survives_default_hydration(remote, cold_default, blob_dela
             assert len(calls) == 1
         finally:
             assert sdk.shutdown().wait(10)
+
+
+def test_eager_selection_does_not_download_remote_list(httpserver):
+    with _membership_sdk(httpserver, lazy=True, selected=["members"], lookup=lambda _: True) as (sdk, calls):
+        assert not any(r.path == "/file" for r, _ in httpserver.log)
+        assert sdk.check_gate(StatsigUser("remote-only"), "membership")
+        assert len(calls) == 1
+        assert not any(r.path == "/file" for r, _ in httpserver.log)

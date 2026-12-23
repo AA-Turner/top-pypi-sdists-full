@@ -1,6 +1,6 @@
 // This is the definition of the QPyQmlValidatorProxy class.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -24,12 +24,10 @@
 
 #include <Python.h>
 
-#include <QList>
 #include <QPointer>
 #include <QQmlParserStatus>
 #include <QQmlProperty>
 #include <QQmlPropertyValueSource>
-#include <QSet>
 #include <QValidator>
 
 
@@ -58,9 +56,6 @@ public:
 
     void pySetTarget(const QQmlProperty &target);
 
-    // The set of proxies in existence.
-    static QSet<QObject *> proxies;
-
     // The real object.
     QPointer<QValidator> proxied;
 
@@ -72,9 +67,6 @@ protected:
     void connectNotify(const QMetaMethod &signal);
 
 private:
-    // These can by cast to sipWrapperType.
-    static QList<PyTypeObject *> pyqt_types;
-
     // The wrapped proxied object.
     PyObject *py_proxied;
 

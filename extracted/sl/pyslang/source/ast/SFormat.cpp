@@ -282,6 +282,11 @@ static void formatRaw2(std::string& result, const ConstantValue& value) {
         return;
     }
 
+    // A union whose active member isn't the first can hold a value with no raw
+    // representation (like a real); there's nothing meaningful to emit for it.
+    if (!value.isInteger())
+        return;
+
     SVInt sv = value.integer();
     sv.flattenUnknowns();
 
@@ -311,6 +316,11 @@ static void formatRaw4(std::string& result, const ConstantValue& value) {
         formatRaw4(result, value.unionVal()->value);
         return;
     }
+
+    // A union whose active member isn't the first can hold a value with no raw
+    // representation (like a real); there's nothing meaningful to emit for it.
+    if (!value.isInteger())
+        return;
 
     const SVInt& sv = value.integer();
     uint32_t words = sv.getNumWords();
@@ -386,7 +396,11 @@ struct TypeVisitor {
                 return;
             }
         }
-        buffer.append(arg.toString());
+
+        if (arg.isInteger())
+            appendInt(arg.integer());
+        else
+            buffer.append(arg.toString());
     }
 
     void visit(const PackedStructType& type, const ConstantValue& arg) {
@@ -551,8 +565,20 @@ struct TypeVisitor {
     void visit(const T&, const ConstantValue& arg) {
         if (isStringLiteral)
             buffer.append(arg.convertToStr().toString());
+        else if (arg.isInteger())
+            appendInt(arg.integer());
         else
             buffer.append(arg.toString());
+    }
+
+    // Integral values print the way they would unformatted [21.2.1.6], i.e. in
+    // decimal without a size or base prefix. Other tools don't pad them.
+    void appendInt(const SVInt& value) {
+        std::string str;
+        FormatOptions options;
+        options.width = 0;
+        formatInt(str, value, LiteralBase::Decimal, options);
+        buffer.append(str);
     }
 
     template<typename T>

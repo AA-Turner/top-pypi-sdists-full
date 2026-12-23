@@ -23,8 +23,9 @@ def test_phonon_search():
             },
             custom_field_tests={
                 "material_ids": "mp-149",
-                "identifiers": "mp-149",
-                "phonon_method": "dfpt",
+                "identifiers": "aaahikjt",
+                "phonon_method": "pheasy",
+                "version": "v1.1",
             },
             sub_doc_fields=[],
         )
@@ -51,7 +52,7 @@ def test_get_bandstructure_from_material_id(use_document_model):
 
 @requires_api_key
 @pytest.mark.parametrize("use_document_model", [True, False])
-def test_phonon_method_is_chosen_from_the_data(use_document_model):
+def test_phonon_method_defaults_to_pheasy(use_document_model):
     """Most materials only have pheasy data, a few only dfpt, a few both."""
     rester = PhononRester(use_document_model=use_document_model)
     expected = PhononBS if use_document_model else dict
@@ -60,8 +61,13 @@ def test_phonon_method_is_chosen_from_the_data(use_document_model):
     assert isinstance(
         rester.get_bandstructure_from_material_id("mp-aaahikjt"), expected
     )
-    # dfpt only
-    assert isinstance(rester.get_bandstructure_from_material_id("mp-2172"), expected)
+    # dfpt only: needs the method
+    with pytest.raises(MPRestError, match='phonon_method="dfpt"'):
+        rester.get_bandstructure_from_material_id("mp-2172")
+    assert isinstance(
+        rester.get_bandstructure_from_material_id("mp-2172", phonon_method="dfpt"),
+        expected,
+    )
     # both: either can be asked for
     assert isinstance(rester.get_bandstructure_from_material_id("mp-149"), expected)
     assert isinstance(
@@ -69,7 +75,7 @@ def test_phonon_method_is_chosen_from_the_data(use_document_model):
         expected,
     )
 
-    # a method that was asked for is never replaced by another
+    # a method without data for the material
     with pytest.raises(
         MPRestError, match=r"No dfpt phonon data for mp-aaahikjt \(available: pheasy\)"
     ):
@@ -89,7 +95,9 @@ def test_phonon_bandstructure_path_types():
 
     # dfpt only has one
     with pytest.raises(MPRestError, match="only available with path_type"):
-        rester.get_bandstructure_from_material_id("mp-2172", path_type="hinuma")
+        rester.get_bandstructure_from_material_id(
+            "mp-2172", phonon_method="dfpt", path_type="hinuma"
+        )
 
 
 @requires_api_key
@@ -100,10 +108,16 @@ def test_get_dos_from_material_id(use_document_model):
     dos = rester.get_dos_from_material_id(material_id="mp-149", phonon_method="dfpt")
     assert isinstance(dos, PhononDOS if use_document_model else dict)
 
-    # the method defaults to what the material has
-    for material_id in ("mp-aaahikjt", "mp-2172", "mp-149"):
+    # the method defaults to pheasy
+    for material_id in ("mp-aaahikjt", "mp-149"):
         dos = rester.get_dos_from_material_id(material_id=material_id)
         assert isinstance(dos, PhononDOS if use_document_model else dict)
+
+    # dfpt only: needs the method
+    with pytest.raises(MPRestError, match='phonon_method="dfpt"'):
+        rester.get_dos_from_material_id(material_id="mp-2172")
+    dos = rester.get_dos_from_material_id(material_id="mp-2172", phonon_method="dfpt")
+    assert isinstance(dos, PhononDOS if use_document_model else dict)
 
     with pytest.raises(
         MPRestError,
@@ -147,15 +161,14 @@ def test_phonon_thermo(use_document_model):
     with pytest.raises(MPRestError, match="No phonon data found for material ID mp-0"):
         rester.compute_thermo_quantities(material_id="mp-0", phonon_method="dfpt")
 
-    # Default set in the method
-    num_vals = 100
+    # 0 to 1000 K in 10 K steps
+    num_vals = 101
 
-    # with and without choosing the method (pheasy-only, dfpt-only, both)
     for kwargs in (
         {"material_id": "mp-149", "phonon_method": "dfpt"},
         {"material_id": "mp-149"},
         {"material_id": "mp-aaahikjt"},
-        {"material_id": "mp-2172"},
+        {"material_id": "mp-2172", "phonon_method": "dfpt"},
     ):
         thermo_props = rester.compute_thermo_quantities(**kwargs)
         assert all(

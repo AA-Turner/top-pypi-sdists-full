@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-
 # Licensed under the Apache License, Version 2.0 (the "License"); you may
 # not use this file except in compliance with the License. You may obtain
 # a copy of the License at
@@ -12,13 +10,23 @@
 # License for the specific language governing permissions and limitations
 # under the License.
 
+import importlib.metadata
 import logging
+import warnings
 
-import pbr.version
 
+def __getattr__(name: str) -> str:
+    if name == '__version__':
+        warnings.warn(
+            "Accessing reno.__version__ is deprecated and will be "
+            "removed in a future release. Use importlib.metadata instead: "
+            "importlib.metadata.version('reno')",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return importlib.metadata.version('reno')
+    raise AttributeError(f"module 'reno' has no attribute {name!r}")
 
-__version__ = pbr.version.VersionInfo(
-    'reno').version_string()
 
 # Configure a null logger so that if reno is used as a library by an
 # application that does not configure logging there are no warnings.

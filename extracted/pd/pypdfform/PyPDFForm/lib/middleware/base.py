@@ -1,6 +1,4 @@
 # -*- coding: utf-8 -*-
-# pyright: reportArgumentType=error, reportIndexIssue=error, reportOperatorIssue=error
-# pyright: reportGeneralTypeIssues=error, reportAttributeAccessIssue=error
 """
 Module containing base classes for middleware.
 
@@ -179,7 +177,8 @@ class PreparedValue(Generic[_Value]):
 
 
 # Keep the existing widget methods available through PdfWrapper.widgets.
-class Widget(Generic[_Value]):  # pylint: disable=too-many-public-methods
+# pylint: disable-next=too-many-instance-attributes,too-many-public-methods
+class Widget(Generic[_Value]):
     """
     Base class for form widget.
 
@@ -274,6 +273,8 @@ class Widget(Generic[_Value]):  # pylint: disable=too-many-public-methods
             value (_Value | None): The initial value of the widget. Defaults to None.
         """
         super().__init__()
+        # Keep the hook map name used by existing widgets and their subclasses.
+        # pylint: disable-next=invalid-name
         self.SET_ATTR_TRIGGER_HOOK_MAP: dict[str, PropertyHook] = {
             "x": "update_field_x",
             "y": "update_field_y",

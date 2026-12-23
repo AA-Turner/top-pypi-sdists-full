@@ -395,6 +395,7 @@ def _git_gone(argv: list, w: list, flags: list) -> bool:
     return ((sub == ['reset'] and '--hard' in flags) or (sub == ['clean'] and any(re.fullmatch(r'-[a-zA-Z]*f[a-zA-Z]*|--force', f) for f in flags)
                                                        and not any(re.fullmatch(r'-[a-zA-Z]*n[a-zA-Z]*|--dry-run', f) for f in flags))
             or (sub == ['branch'] and ('-D' in flags or ({'-d', '--delete'} & set(flags) and {'-f', '--force'} & set(flags))))
+            or (w[:2] == ['worktree', 'remove'] and any(re.fullmatch(r'-f+|--force', f) for f in flags))
             or (sub == ['checkout'] and ({'-f', '--force'} & set(flags) or bool(set(path) & _WHOLE)))
             or (sub == ['restore'] and bool(set(path) & _WHOLE) and not ({'--staged', '-S'} & set(flags) and not {'--worktree', '-W'} & set(flags)))
             or (sub == ['stash'] and w[1:2] in (['drop'], ['clear'])) or (sub == ['update-ref'] and bool({'-d', '--delete'} & set(flags)))
@@ -898,6 +899,7 @@ def check(store, tid: int, sid: str, cmd: str, shell: str = 'Bash', cwd: str = '
     if cmd and (hold or sandbox.on()) and (no := as_him(store, tid, cmd, cwd, argv=argv)[1]): return _deny(gate.wall(no, CLEAN))
     what, why = ('; '.join(dict.fromkeys(a[k] for a in todo)) for k in ('what', 'why'))
     if hold: what, why = what or 'Run this command as you', why or 'it needs your own sign-in, which the wall the agent runs in does not hold'
+    ks = gate.keys(todo, cwd, cmd)
     folders = [a['folder'] for a in reads or [] if a.get('folder')]
     writable = [a['folder'] for a in reads or [] if a.get('folder') and a.get('tool') == 'write']
     # ...ONE CARD FOR ONE CALL, EVEN WHEN TWO GATES HEAR IT AT ONCE (recorded on the real CLI, 2026-11-16: the hook and the ACP gate held the
@@ -906,6 +908,12 @@ def check(store, tid: int, sid: str, cmd: str, shell: str = 'Bash', cwd: str = '
     offer_plan = systemaccess.plan(store, tid, dict(command=cmd, shell=shell, cwd=cwd, argv=argv, reads=folders),
                                    create=True, extra=todo, known=None if steps is None else [*(reads or []), *steps]) if cmd and not folders else None
     existing = systemaccess.active(store, tid, offer_plan)
+    # ...WHAT RUNS AS HIM IS REMEMBERED TOO, so a try again is not a second ask (yolo.approved_before): never a secret, and never a line his yes to a
+    # whole system covers - that yes is taken back in one press, and none may outlive it
+    from . import floor
+    if hold and cmd and (ks or not todo) and not offer_plan and not floor.secret(cmd, cwd, shell):
+        ks += (mine := gate.as_him_keys(cmd, cwd))
+        if mine[0] in (yes := pp._yes(store, tid)) and mine[1] not in yes: why = 'you approved this command earlier on this task, but a script it runs has changed since'
     origin_call = call_id or systemaccess.CALL.get()
     with _FILING:
         # ...THE SAME CALL MADE AGAIN WAITS ON ITS STANDING CARD (a retry after a restart found its token dead and was answered at once, and his
@@ -927,7 +935,7 @@ def check(store, tid: int, sid: str, cmd: str, shell: str = 'Bash', cwd: str = '
                                          'what': '; '.join(dict.fromkeys(gate.words(a, cwd) for a in todo)) or what, 'why': why,
                                          # ...or the checkout a `git -C` runs in (walk 38: a force-push card read "In TQ-0001", its scratch folder)
                                          'where': next((a.get('where') or folder(cwd, a['to']) for a in todo if a.get('where') or str(a.get('to') or '').startswith('@')), ''),
-                                         'keys': gate.keys(todo, cwd, cmd), 'kinds': sorted({str(a.get('kind')) for a in todo}),
+                                         'keys': ks, 'kinds': sorted({str(a.get('kind')) for a in todo}),
                                          **({'argv': [str(x) for x in argv]} if argv else {}),
                                          **({'reads': folders, 'write_folders': writable} if folders else {}),
                                          **({'about': ' '.join(str(about).split())[:300]} if str(about or '').strip() else {})}, 'agent', refused=(miss := [])) or {}).get('reviewId')
@@ -1527,6 +1535,12 @@ def listens(store, m: dict, url: str) -> None:
         if isinstance(d, dict) and isinstance(d.get('result'), dict): store.review_result(rv['ReviewId'], json.dumps({**d, 'result': {**d['result'], 'url': url}}))
 
 
+def _blocked_steps(st, said):
+    if st.get('stopped'): return 'not run - you stopped a step before it'
+    if st.get('exit') is None: return 'not run - the outcome of an earlier step is unknown'
+    if st['exit'] != 0 or _FAILED_LINE.search(said): return NOT_RUN
+
+
 def ran_out(store, m: dict, st: dict) -> None:
     """A command his press started that ran on (serve.watch) has ended: its card settled and its agent told what came of it once - its exit code
     and what it printed (serve.printed) - the call that waits at the card hears it as its answer; else one wake, a failure by the press's one road
@@ -1542,15 +1556,14 @@ def ran_out(store, m: dict, st: dict) -> None:
     came = lambda: came_of(p.get('cwd'), rc, said, serve.OUT, left, log)
     ran = f"Not run by you - on his press Taskuary ran `{cmd[:300]}` as him, in {p.get('cwd') or 'its folder'}. "
     nxt = m.get('next') or {}
-    if nxt.get('rids') and rc == 0 and not st.get('stopped') and not _FAILED_LINE.search(said):
+    reason = _blocked_steps(st, said)
+    if nxt.get('rids') and not reason:
         from .verdicts import decide
         pre = list(nxt.get('told') or []); tok = _batch.set(pre)
         try: _ended(store, tid, p, rc, said, None, presswait.live(p.get('wait')), on=(left, log))
         finally: _batch.reset(tok)
         approve_steps(store, nxt['rids'], decide, nxt.get('actor') or 'owner', before=pre); return
     # Settle the remaining steps even when the agent already heard about the server. Stop uses the single-step reply below.
-    reason = ('not run - you stopped a step before it' if st.get('stopped') else
-              'not run - the outcome of an earlier step is unknown' if rc is None else NOT_RUN)
     for r in nxt.get('rids') or []:
         store.decide_review(r, 'superseded', None, 'taskuary', reason)
     if m.get('heard') and (st.get('stopped') or rc is None): return store.audit('task', tid, 'run_ended', 'owner', 'human', {'run': rid, 'command': cmd[:300]})
@@ -1805,7 +1818,7 @@ def approve_steps(store, rids: list, decide, actor: str = 'owner', verb: str = '
         raise ValueError('only held shell steps are approved together')
     if len({r.get('TaskId') for r in rvs}) != 1: raise ValueError('held steps of one task only')
     if always and len(rvs) != 1: raise ValueError('Save one permission at a time')
-    tid, told, done, failed, refused, busy, on = rvs[0]['TaskId'], list(before or []), [], None, '', '', ''
+    tid, told, done, failure, refused, busy, on = rvs[0]['TaskId'], list(before or []), [], None, '', '', ''
     tok = _batch.set(told)
     try:
         for i, rv in enumerate(rvs):
@@ -1815,31 +1828,45 @@ def approve_steps(store, rids: list, decide, actor: str = 'owner', verb: str = '
             # step that ran and failed (its act's own error) is a failure; a refusal stops the card, leaves every step as it stands, tells nobody
             # ...and one its agent's turn is working beside (mid_turn, said by the decide door) waits, lit, for the press it asks for
             if not out.get('ok') and not out.get('act_failed'): refused, busy = out.get('send_error') or 'it was answered already', out.get('busy') or ''; break
-            if not out.get('ok'): failed = {'review': rv['ReviewId'], 'step': i + 1, 'error': out.get('send_error') or 'it did not run'}; break
+            if not out.get('ok'): failure = {'review': rv['ReviewId'], 'step': i + 1, 'error': out.get('send_error') or 'it did not run'}; break
             done.append({'review': rv['ReviewId'], 'result': out.get('result')})
             # ...A STEP THAT RUNS ON CARRIES THE REST (the owner's one press approved them all): its end runs them, in order, or stops them
-            if (k := (out.get('result') or {}).get('run')) and not out['result'].get('url') and serve.state(k)['running']: on = k; break
+            if (k := (out.get('result') or {}).get('run')) and not out['result'].get('url'):
+                on, end = k, serve.state(k)
+                break
     finally: _batch.reset(tok)
-    left = [r['ReviewId'] for r in rvs[len(done) + (1 if failed else 0):]]
-    if on and serve.then(on, {'rids': left, 'actor': actor, 'told': told, 'steps': [json.loads(r.get('DraftText') or '{}').get('command') or '' for r in rvs[len(done):]]}):
+    left = [r['ReviewId'] for r in rvs[len(done) + (1 if failure else 0):]]
+    if on and end['running'] and serve.then(on, {'rids': left, 'actor': actor, 'told': told, 'steps': [json.loads(r.get('DraftText') or '{}').get('command') or '' for r in rvs[len(done):]]}):
         return {'ok': True, 'done': done, 'failed': None, 'left': left, 'running': on}
-    if on and left: return approve_steps(store, left, decide, actor, before=told)          # ...it ended in between: the rest go now
+    if on:
+        # The watcher owns the first receipt and notification even if it beat attachment.
+        if end['running']: end = serve.state(on)
+        said = serve.printed(end)[0]
+        if reason := _blocked_steps(end, said):
+            for r in left: store.decide_review(r, 'superseded', None, 'taskuary', reason)
+            error = 'Stopped' if end.get('stopped') else 'Outcome unknown' if end.get('exit') is None else failed(said, end['exit'])
+            failure = {'review': done[-1]['review'], 'step': len(done), 'error': error}
+            return {'ok': False, 'done': done[:-1], 'failed': failure, 'left': left}
+        if not left: return {'ok': True, 'done': done, 'failed': None, 'left': []}
+        rest = approve_steps(store, left, decide, actor, before=told)
+        if rest.get('failed'): rest['failed']['step'] += len(done)
+        return {**rest, 'done': done + rest['done']}
     if refused and not done: return {'ok': False, **({'busy': busy} if busy else {'already': True}), 'send_error': refused, 'done': [], 'failed': None, 'left': left}
     ran = '; '.join(told) or 'nothing ran'
     if verb != 'approve':
         if told: _no(store, tid, f"The owner dismissed {plural(len(told), 'held step')}: {ran} - NOT done. {OWNER_NO}")     # ...a call that waited heard it
-    elif failed:
+    elif failure:
         # ...A STEP THAT FAILED IS OVER, AND THE AGENT'S (the owner, 2026-11-10: "no idea what this is. it's broken"): the card read "1 of 2 ran -
         # the rest wait" with Approve still lit under the failure, and the agent - told they still waited - worked the failure while the owner's
         # next press ran the same step into it again. The card is now its record: the failed step and those after it settled, never pressable;
         # the agent is started on what failed, and what it holds next is a new card in its new turn
-        for r in [failed['review'], *left]: store.decide_review(r, 'superseded', None, 'taskuary', FAILED if r == failed['review'] else NOT_RUN)
-        _tell(store, tid, f"The owner approved {len(rvs)} held steps together. Taskuary ran {len(done)} of them ({ran}); step {failed['step']} "
-                          f"failed: {failed['error'][:300]}" + (f"\n\nWhat it printed:\n{raw}\n\n" if (raw := _printed(store, tid)) else '. ') + "Nothing on that card waits on the owner now - the steps after it were not run; "
+        for r in [failure['review'], *left]: store.decide_review(r, 'superseded', None, 'taskuary', FAILED if r == failure['review'] else NOT_RUN)
+        _tell(store, tid, f"The owner approved {len(rvs)} held steps together. Taskuary ran {len(done)} of them ({ran}); step {failure['step']} "
+                          f"failed: {failure['error'][:300]}" + (f"\n\nWhat it printed:\n{raw}\n\n" if (raw := _printed(store, tid)) else '. ') + "Nothing on that card waits on the owner now - the steps after it were not run; "
                           "a step run again is held as a new card for their press.",
               wake=True)
     elif told: _tell(store, tid, f"The owner approved {plural(len(told), 'held step')} together and Taskuary ran them in order: {ran}.", wake=True)
-    return {'ok': not (failed or refused), 'done': done, 'failed': failed, 'left': left, **({'send_error': refused} if refused else {})}
+    return {'ok': not (failure or refused), 'done': done, 'failed': failure, 'left': left, **({'send_error': refused} if refused else {})}
 
 
 def failed_as(store, rv: dict) -> str:

@@ -16,24 +16,37 @@ from numpy_groupies.npg_purepy.ops import (
 )
 
 
-def answer_groups(
+def apply_to_groups(
     pos: Sequence[int],
     idx: Sequence[Any],
     vals: Sequence[Any],
     op: Any,
-    size: int,
+    n_groups: int,
     fill_value: Any,
     kwargs: dict[str, Any],
     k: int,
     largest: bool,
+    n_rows: int | None = None,
 ) -> list[Any]:
-    """The answer of every group, the operation of the group applied to it."""
+    """The answer of every group, the operation of the group applied to it.
+
+    ``pos`` are the positions of the rows in the input, which holds ``n_rows``
+    of them - more than the rows given, where the rows of a skipped negative
+    label were left out: an answer per row takes the fill value for them.
+    """
+    n_rows = len(pos) if n_rows is None else n_rows
     if op is _sort:
-        return cast("list[Any]", _sort(idx, vals, reverse=kwargs.get("reverse", False)))
+        ordered = cast("list[Any]", _sort(idx, vals, reverse=kwargs.get("reverse", False)))
+        if n_rows == len(pos):
+            return ordered
+        sort_ret = [fill_value] * n_rows
+        for p, value in zip(pos, ordered):
+            sort_ret[p] = value
+        return sort_ret
     if op in _ONE_PER_ITEM:
         # the running values answer one value per input item, in the order of
         # the input - the places of a group hold its running values
-        ret = [fill_value] * len(pos)
+        ret = [fill_value] * n_rows
         running_data = sorted(zip(pos, idx, vals), key=operator.itemgetter(1))
         for _ix, entries_of_group in itertools.groupby(running_data, key=operator.itemgetter(1)):
             group_entries: list[tuple[Any, Any, Any]] = list(entries_of_group)  # the groupby iterator is spent
@@ -43,14 +56,14 @@ def answer_groups(
         return ret
     if op is _topk:
         # k values per group, a list per group - there are no arrays here
-        topk_ret: list[Any] = [[fill_value] * k for _ in range(size)]
+        topk_ret: list[Any] = [[fill_value] * k for _ in range(n_groups)]
         topk_data = sorted(zip(idx, vals), key=operator.itemgetter(0))
         for ix, group in itertools.groupby(topk_data, key=operator.itemgetter(0)):
             topk_ret[ix] = _topk([val for _, val in group], k, largest, fill_value)
         return topk_ret
 
     # sort data and evaluate function on groups
-    ret = [fill_value] * size
+    ret = [fill_value] * n_groups
     if op not in _TAKES_INDEX_FIRST:
         data = sorted(zip(idx, vals), key=operator.itemgetter(0))
         for ix, values_of_group in itertools.groupby(data, key=operator.itemgetter(0)):

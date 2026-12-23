@@ -32,7 +32,7 @@ from a11.sdk.interact_with_llm import (
     interact_with_llm,
 )
 from a11.sdk.llm import Interaction, LlmHeaders
-from a11.status import StatusCode, StatusException
+from a11.status import Status, StatusCode, StatusException
 
 
 def _user_message() -> a11.Chunk:
@@ -65,6 +65,41 @@ async def _run(headers: dict[str, str], read: str = "new_interactions"):
     async for value in action[read]:
         collected.append(value)
     return collected
+
+
+@pytest.mark.asyncio
+async def test_handler_error_preserves_last_admitted_canonical_interaction(
+    monkeypatch,
+):
+    async def fail_after_output(action):
+        await action["new_interactions"].put(
+            Interaction(
+                id="retained-prefix",
+                model="fake",
+                content=[a11.to_chunk("Tool result")],
+            )
+        )
+        raise Status(
+            code=StatusCode.RESOURCE_EXHAUSTED, message="Tool limit"
+        ).to_exception()
+
+    monkeypatch.setattr(illm, "_load_handler", lambda _: fail_after_output)
+    action = a11.Action(INTERACT_WITH_LLM_SCHEMA).bind_handler(
+        interact_with_llm
+    )
+    action.set_header(LlmHeaders.PROVIDER.value, b"gpt")
+    action.run()
+    await action["interactions"].finalize(_user_message())
+    await action["config"].finalize()
+    await action["tools"].finalize()
+    received = []
+    with pytest.raises(StatusException) as failed:
+        async for interaction in action["new_interactions"]:
+            received.append(interaction)
+    assert failed.value.status.code == StatusCode.RESOURCE_EXHAUSTED
+    assert [item.id for item in received] == ["retained-prefix"]
+    with pytest.raises(StatusException):
+        await action.wait()
 
 
 @pytest.mark.asyncio
@@ -191,6 +226,39 @@ def test_claude_code_install_hint():
     assert (
         illm.install_hint("claude_code") == "pip install 'a11-kit[claude-code]'"
     )
+
+
+def test_antigravity_install_hint():
+    assert (
+        illm.install_hint("antigravity") == "pip install 'a11-kit[antigravity]'"
+    )
+
+
+@pytest.mark.asyncio
+async def test_antigravity_provider_routing(monkeypatch):
+    seen = {}
+
+    async def fake_handler(action):
+        seen["ran"] = True
+        await action["new_interactions"].put(Interaction(model="fake"))
+        for name in ("event_stream", "text_output", "thoughts"):
+            await action[name].finalize()
+        await action["new_interactions"].finalize()
+
+    module = types.ModuleType("a11.sdk._fake_antigravity")
+    module.fake_handler = fake_handler
+    monkeypatch.setitem(sys.modules, "a11.sdk._fake_antigravity", module)
+    monkeypatch.setitem(
+        illm._PROVIDERS,
+        "antigravity",
+        illm._Provider(
+            "a11.sdk._fake_antigravity", "fake_handler", "antigravity"
+        ),
+    )
+
+    out = await _run({LlmHeaders.PROVIDER.value: "antigravity"})
+    assert seen.get("ran") is True
+    assert len(out) == 1
 
 
 @pytest.mark.asyncio

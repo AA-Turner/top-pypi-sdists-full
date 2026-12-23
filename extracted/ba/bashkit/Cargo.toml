@@ -7,7 +7,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.24.0"
+version = "0.25.0"
 edition = "2024"
 license = "MIT"
 authors = ["Mykhailo Chalyi <mike@chaliy.name>", "Everruns"]
@@ -23,7 +23,7 @@ categories = ["command-line-utilities", "parser-implementations"]
 # interpreter only; Cranelift is added as a build-dependency by the artifact
 # crate. THREAT[TM-PY-CPY-013]: use the patched 48 line without raising
 # the Rust 1.96 consumer floor (Wasmtime 50 requires Rust 1.97).
-wasmtime = { version = "=48.0.11", default-features = false, features = ["runtime", "std", "pulley", "async"] }
+wasmtime = { version = "=48.0.12", default-features = false, features = ["runtime", "std", "pulley", "async"] }
 # Async runtime
 # Base features are WASM-compatible; crates needing more (rt-multi-thread, fs, net, process)
 # add them in their own Cargo.toml or via [target.'cfg(...)'.dependencies].
@@ -144,7 +144,7 @@ tracing = "0.1"
 tower = { version = "0.5", features = ["util"] }
 
 # SSH client (for ssh/scp/sftp builtins)
-russh = "0.65"
+russh = "0.66"
 # Embedded SQLite engine (Turso, pure Rust). Upstream is BETA — gated behind
 # the `sqlite` feature and disabled by default; see knowledge/runtimes/sqlite-builtin.md.
 # Stable requirement on purpose. A prerelease requirement (it was "0.8.0-pre.1"

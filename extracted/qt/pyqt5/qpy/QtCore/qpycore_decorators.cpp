@@ -1,6 +1,6 @@
 // This is the implementation of the pyqtSlot decorator.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -25,7 +25,6 @@
 #include "qpycore_api.h"
 #include "qpycore_chimera.h"
 #include "qpycore_misc.h"
-#include "qpycore_objectified_strings.h"
 
 
 // Forward declarations.
@@ -40,21 +39,19 @@ PyObject *qpycore_pyqtslot(PyObject *args, PyObject *kwds)
     int revision = 0;
     static const char *kwlist[] = {"name", "result", "revision", 0};
 
-    static PyObject *no_args = 0;
-
+    PyObject *no_args = PyTuple_New(0);
     if (!no_args)
-    {
-        no_args = PyTuple_New(0);
-
-        if (!no_args)
-            return 0;
-    }
-
-    if (!PyArg_ParseTupleAndKeywords(no_args, kwds, "|sOi:pyqtSlot",
-            const_cast<char **>(kwlist), &name_str, &res_obj, &revision))
         return 0;
 
-    Chimera::Signature *parsed_sig = Chimera::parse(args, name_str,
+    int rc = PyArg_ParseTupleAndKeywords(no_args, kwds, "|sOi:pyqtSlot",
+            const_cast<char **>(kwlist), &name_str, &res_obj, &revision);
+
+    Py_DECREF(no_args);
+
+    if (!rc)
+        return 0;
+
+    ChimeraSignature *parsed_sig = Chimera::parse(args, name_str,
             "a pyqtSlot argument");
 
     if (!parsed_sig)
@@ -78,7 +75,7 @@ PyObject *qpycore_pyqtslot(PyObject *args, PyObject *kwds)
     }
 
     // Wrap the parsed signature in a Python object.
-    PyObject *sig_obj = Chimera::Signature::toPyObject(parsed_sig);
+    PyObject *sig_obj = ChimeraSignature::toPyObject(parsed_sig);
 
     if (!sig_obj)
         return 0;
@@ -86,11 +83,7 @@ PyObject *qpycore_pyqtslot(PyObject *args, PyObject *kwds)
     // Create the decorator function itself.  We stash the arguments in "self".
     // This may be an abuse, but it seems to be Ok.
     static PyMethodDef deco_method = {
-#if PY_VERSION_HEX >= 0x02050000
         "_deco", decorator, METH_O, 0
-#else
-        const_cast<char *>("_deco"), decorator, METH_O, 0
-#endif
     };
 
     PyObject *obj = PyCFunction_New(&deco_method, sig_obj);
@@ -104,14 +97,20 @@ PyObject *qpycore_pyqtslot(PyObject *args, PyObject *kwds)
 // attribute.
 static PyObject *decorator(PyObject *self, PyObject *f)
 {
-    Chimera::Signature *parsed_sig = Chimera::Signature::fromPyObject(self);
+    ChimeraSignature *parsed_sig = ChimeraSignature::fromPyObject(self);
     const QByteArray &sig = parsed_sig->signature;
 
     // Use the function name if there isn't already one.
     if (sig.startsWith('('))
     {
         // Get the function's name.
-        PyObject *nobj = PyObject_GetAttr(f, qpycore_dunder_name);
+        PyObject *dunder_name = PyUnicode_InternFromString("__name__");
+        if (!dunder_name)
+            return 0;
+
+        PyObject *nobj = PyObject_GetAttr(f, dunder_name);
+
+        Py_DECREF(dunder_name);
 
         if (!nobj)
             return 0;
@@ -129,7 +128,12 @@ static PyObject *decorator(PyObject *self, PyObject *f)
     }
 
     // See if the function has already been decorated.
-    PyObject *decorations = PyObject_GetAttr(f, qpycore_dunder_pyqtsignature);
+    PyObject *dunder_pyqtsignature = PyUnicode_InternFromString(
+            "__pyqtSignature__");
+    if (!dunder_pyqtsignature)
+        return 0;
+
+    PyObject *decorations = PyObject_GetAttr(f, dunder_pyqtsignature);
     int rc;
 
     if (decorations)
@@ -151,10 +155,11 @@ static PyObject *decorator(PyObject *self, PyObject *f)
         PyList_SetItem(decorations, 0, self);
 
         // Save the new decoration.
-        rc = PyObject_SetAttr(f, qpycore_dunder_pyqtsignature, decorations);
+        rc = PyObject_SetAttr(f, dunder_pyqtsignature, decorations);
     }
 
     Py_DECREF(decorations);
+    Py_DECREF(dunder_pyqtsignature);
 
     if (rc < 0)
         return 0;

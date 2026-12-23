@@ -2686,10 +2686,12 @@ class InvoiceNumberingSeriesItem(TypedDict):
     """La serie ("" es sin serie)."""
     type: Literal["income", "credit_note", "payment", "payroll"] | None
     """El tipo de CFDI para el que es; null: cualquiera."""
-    next_folio: int
-    """El folio que tomará el siguiente CFDI de la serie."""
+    random_folios: bool
+    """true: cada CFDI toma un folio al azar de 7 dígitos, que no dice cuántos emite; false: consecutivos."""
+    next_folio: int | None
+    """El folio que tomará el siguiente CFDI de la serie; null con random_folios, porque se asigna al timbrar."""
     highest_issued: int | None
-    """El folio más alto ya emitido en la serie, o null."""
+    """El folio más alto ya emitido en la serie, sin contar los tomados al azar, o null."""
 
 
 class InvoiceNumbering(TypedDict):
@@ -4552,7 +4554,7 @@ class InvoicePayment(TypedDict):
 
 class InvoiceCancellation(TypedDict):
     status: str | None
-    """`pending`: el SAT tiene la solicitud (la termina en minutos, o espera la respuesta del receptor). `accepted`: cancelada. `rejected`: el receptor la rechazó. `lapsed`: el SAT nunca la registró; puede pedirse otra vez. `scheduled`: el SAT aún no la acepta (no registra el CFDI que la sustituye, o rechazó la firma un momento) y Fiscalisto la vuelve a pedir sola. `failed`: Fiscalisto dejó de intentarlo; pídala de nuevo con POST /v1/invoices/{id}/cancel."""
+    """`pending`: el SAT tiene la solicitud (la termina en minutos, o espera la respuesta del receptor). `accepted`: cancelada. `rejected`: el receptor la rechazó. `lapsed`: el SAT nunca la registró; puede pedirse otra vez. `scheduled`: el SAT aún no la acepta (no registra el CFDI que la sustituye, o rechazó la firma un momento) y Fiscalisto la vuelve a pedir sola. `confirming`: Fiscalisto la mandó y el SAT aún no confirma que la tiene; Fiscalisto le pregunta solo, no la pida de nuevo. `failed`: Fiscalisto dejó de intentarlo; pídala de nuevo con POST /v1/invoices/{id}/cancel."""
     motive: str | None
     """Motivo de cancelación (c_MotivoCancelacion): 01 con errores con relación (lleva substitution), 02 con errores sin relación (por omisión), 03 no se llevó a cabo, 04 solo en una factura global, cuando una venta incluida se facturó a nombre del cliente."""
     substitution: str | None
@@ -4629,7 +4631,7 @@ class InvoiceDraft(TypedDict):
 
 class InvoiceSubstitutesCancellation(TypedDict):
     status: str | None
-    """`pending`: el SAT tiene la solicitud (la termina en minutos, o espera la respuesta del receptor). `accepted`: cancelada. `rejected`: el receptor la rechazó. `lapsed`: el SAT nunca la registró; puede pedirse otra vez. `scheduled`: el SAT aún no la acepta (no registra el CFDI que la sustituye, o rechazó la firma un momento) y Fiscalisto la vuelve a pedir sola. `failed`: Fiscalisto dejó de intentarlo; pídala de nuevo con POST /v1/invoices/{id}/cancel."""
+    """`pending`: el SAT tiene la solicitud (la termina en minutos, o espera la respuesta del receptor). `accepted`: cancelada. `rejected`: el receptor la rechazó. `lapsed`: el SAT nunca la registró; puede pedirse otra vez. `scheduled`: el SAT aún no la acepta (no registra el CFDI que la sustituye, o rechazó la firma un momento) y Fiscalisto la vuelve a pedir sola. `confirming`: Fiscalisto la mandó y el SAT aún no confirma que la tiene; Fiscalisto le pregunta solo, no la pida de nuevo. `failed`: Fiscalisto dejó de intentarlo; pídala de nuevo con POST /v1/invoices/{id}/cancel."""
     motive: str | None
     """Motivo de cancelación (c_MotivoCancelacion): 01 con errores con relación (lleva substitution), 02 con errores sin relación (por omisión), 03 no se llevó a cabo, 04 solo en una factura global, cuando una venta incluida se facturó a nombre del cliente."""
     substitution: str | None
@@ -4651,7 +4653,7 @@ class InvoiceSubstitutes(TypedDict):
     cancel_error: NotRequired[str]
     """Por qué no se pudo cancelar la sustituida (cancélela con POST /v1/invoices/{id}/cancel)."""
     cancellation: InvoiceSubstitutesCancellation | None
-    """La cancelación de la anterior, igual que su `cancellation` en GET /v1/invoices/{id}: `accepted` si ya quedó cancelada, `pending` si el SAT la está terminando (o espera al receptor), `scheduled` si Fiscalisto la vuelve a pedir sola, `failed` si hay que pedirla de nuevo. El webhook de la anterior dice cuando cambia."""
+    """La cancelación de la anterior, igual que su `cancellation` en GET /v1/invoices/{id}: `accepted` si ya quedó cancelada, `pending` si el SAT la está terminando (o espera al receptor), `scheduled` si Fiscalisto la vuelve a pedir sola, `confirming` si se mandó y el SAT aún no confirma que la tiene, `failed` si hay que pedirla de nuevo. El webhook de la anterior dice cuando cambia."""
 
 
 class InvoiceAdvanceApplicationApplied(TypedDict):
@@ -4801,7 +4803,7 @@ class RetentionTaxesItem(TypedDict):
 
 class RetentionCancellation(TypedDict):
     status: str
-    """pending (el SAT la tiene: la termina en minutos o espera la respuesta del cliente), accepted (cancelada), rejected (el cliente la rechazó), lapsed (venció; puede pedirla otra vez), scheduled (Fiscalisto la vuelve a pedir sola) o failed (Fiscalisto dejó de intentarlo; pídala de nuevo)."""
+    """pending (el SAT la tiene: la termina en minutos o espera la respuesta del cliente), accepted (cancelada), rejected (el cliente la rechazó), lapsed (venció; puede pedirla otra vez), scheduled (Fiscalisto la vuelve a pedir sola), confirming (se mandó y el SAT aún no confirma que la tiene) o failed (Fiscalisto dejó de intentarlo; pídala de nuevo)."""
     motive: str | None
     """Motivo de cancelación (c_MotivoCancelacion): 01 con errores con relación (lleva substitution), 02 con errores sin relación (por omisión), 03 no se llevó a cabo, 04 solo en una factura global, cuando una venta incluida se facturó a nombre del cliente."""
     canceled_at: str | None
@@ -8688,7 +8690,7 @@ class CustomerDataRequestSubmission(TypedDict):
 
 
 class CustomerDataRequest(TypedDict):
-    """Una liga para que un cliente dé sus datos fiscales."""
+    """Un enlace para que un cliente dé sus datos fiscales."""
     id: str
     """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
     livemode: bool
@@ -8698,15 +8700,15 @@ class CustomerDataRequest(TypedDict):
     issuer: str
     """El emisor que le va a facturar."""
     status: Literal["open", "completed", "expired", "canceled"]
-    """open (la liga espera), completed (el cliente mandó sus datos), expired (venció) o canceled."""
+    """open (el enlace espera), completed (el cliente mandó sus datos), expired (venció) o canceled."""
     url: str | None
-    """La liga para su cliente, en fiscalisto.com. null cuando ya no está abierta."""
+    """El enlace para su cliente, en fiscalisto.com. null cuando ya no está abierto."""
     reference: str | None
     """Su id para este cliente o pedido."""
     description: str | None
     """Lo que el cliente ve arriba del formulario."""
     expires_at: str | None
-    """Cuándo deja de servir la liga."""
+    """Cuándo deja de servir el enlace."""
     metadata: dict[str, str]
     """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
     created_at: str | None
@@ -8724,7 +8726,7 @@ class TestDataReset(TypedDict):
     issuers: int
     """Cuántos emisores de pruebas se vaciaron (archivados incluidos)."""
     deleted_rows: int
-    """Cuántos registros se borraron: facturas, clientes, productos, lotes, ligas, descargas…"""
+    """Cuántos registros se borraron: facturas, clientes, productos, lotes, enlaces, descargas…"""
     deleted_events: int
     """Cuántos eventos de pruebas se borraron (con sus entregas)."""
     customers_created: int
@@ -8782,7 +8784,7 @@ class PartnerSummaryBalances(TypedDict):
 class PartnerSummaryClients(TypedDict):
     """Cuántos clientes tiene, por estado."""
     pending_first_payment: int
-    """Llegaron con su liga o código y aún no hacen su primer pago."""
+    """Llegaron con su enlace o código y aún no hacen su primer pago."""
     locked: int
     """Ya pagaron: generan comisión durante su ventana."""
     disqualified: int
@@ -8816,7 +8818,7 @@ class PartnerSummary(TypedDict):
 
 
 class PartnerClient(TypedDict):
-    """Un cliente que llegó con su liga o su código: solo su alias, nunca su nombre, RFC ni correo."""
+    """Un cliente que llegó con su enlace o su código: solo su alias, nunca su nombre, RFC ni correo."""
     id: str
     """El id de la atribución (pat_…): identifica al cliente en esta API sin revelar quién es."""
     object: Literal["partner_client"]
@@ -8826,11 +8828,11 @@ class PartnerClient(TypedDict):
     status: Literal["pending_first_payment", "locked", "disqualified"]
     """pending_first_payment (aún no paga), locked (pagó y genera comisión) o disqualified (descalificado)."""
     source: Literal["link", "code_signup", "code_checkout", "manual_operator"]
-    """Cómo llegó: link (su liga), code_signup (su código al registrarse), code_checkout (su código al pagar) o manual_operator (lo asignó Fiscalisto)."""
+    """Cómo llegó: link (su enlace), code_signup (su código al registrarse), code_checkout (su código al pagar) o manual_operator (lo asignó Fiscalisto)."""
     rate_bps: int
     """El porcentaje de comisión de este cliente, fijado en su primer pago, en puntos base (2500 = 25 %)."""
     attributed_at: str
-    """Cuándo llegó con su liga o su código, ISO 8601."""
+    """Cuándo llegó con su enlace o su código, ISO 8601."""
     first_paid_at: str | None
     """Cuándo hizo su primer pago, o null si aún no paga."""
     window_ends_at: str | None
@@ -12428,7 +12430,7 @@ class Ticket(TypedDict):
     status: Literal["pending", "invoiced", "global", "canceled"]
     """pending (se puede facturar), invoiced (su comprador lo facturó: la factura en invoice), global (entró en la factura global del periodo) o canceled."""
     url: str | None
-    """La página del portal con el código (c) y el total (t) del ticket: el portal lo encuentra solo y el comprador solo da sus datos. Quien tenga la liga puede facturar el ticket: désela solo al comprador (como el ticket impreso). Puede incrustarla con fiscalisto.js. null si ya no está pendiente."""
+    """La página del portal con el código (c) y el total (t) del ticket: el portal lo encuentra solo y el comprador solo da sus datos. Quien tenga el enlace puede facturar el ticket: déselo solo al comprador (como el ticket impreso). Puede incrustarlo con fiscalisto.js. null si ya no está pendiente."""
     total: float
     """Lo que se cobró, impuestos incluidos y sin propina."""
     currency: str
@@ -17563,7 +17565,7 @@ class QuoteItemsItem(TypedDict):
 
 
 class Quote(TypedDict):
-    """Una cotización: su cliente la ve en una liga, la acepta, pide cambios o la rechaza, y se factura."""
+    """Una cotización: su cliente la ve en un enlace, la acepta, pide cambios o la rechaza, y se factura."""
     id: str
     """Identificador del objeto, con su prefijo (iss_, inv_, ret_, cus_, prd_, emp_, bat_, brn_, whs_, stm_, adj_, evt_, whe_)."""
     livemode: bool
@@ -17577,9 +17579,9 @@ class Quote(TypedDict):
     version: int
     """Cambiar una ya enviada hace una versión nueva con el mismo número; el id contesta siempre la última."""
     status: Literal["draft", "sent", "viewed", "accepted", "rejected", "withdrawn", "expired", "invoiced"]
-    """draft, sent, viewed (el cliente abrió la liga), accepted, rejected, withdrawn (usted la retiró), expired (pasó valid_until) o invoiced."""
+    """draft, sent, viewed (el cliente abrió el enlace), accepted, rejected, withdrawn (usted la retiró), expired (pasó valid_until) o invoiced."""
     url: str | None
-    """La liga donde el cliente la ve, descarga su PDF, la acepta, pide cambios o la rechaza; null mientras sea borrador."""
+    """El enlace donde el cliente la ve, descarga su PDF, la acepta, pide cambios o la rechaza; null mientras sea borrador."""
     customer: QuoteCustomer
     """A quién va: tax_id null si aún no tiene sus datos fiscales; catalog_id es su cliente (cus_…) en su catálogo, o null."""
     currency: str
@@ -17605,11 +17607,11 @@ class Quote(TypedDict):
     sent_at: str | None
     """Cuándo se envió."""
     viewed_at: str | None
-    """Cuándo el cliente abrió la liga por primera vez."""
+    """Cuándo el cliente abrió el enlace por primera vez."""
     decided_at: str | None
     """Cuándo se aceptó, se rechazó o se retiró."""
     decided_by: Literal["customer", "user"] | None
-    """customer (en su liga) o user (usted: POST /v1/quotes/{id}/accept, /reject o /withdraw, o desde la app)."""
+    """customer (en su enlace) o user (usted: POST /v1/quotes/{id}/accept, /reject o /withdraw, o desde la app)."""
     invoice: str | None
     """La factura (inv_…) que se timbró de ella, o null."""
     metadata: dict[str, str]
@@ -17685,7 +17687,7 @@ class SalesOrder(TypedDict):
     stage: str | None
     """La etapa del negocio en que va («Por empacar», «En ruta»…), o null. Se elige en la app."""
     url: str | None
-    """La liga donde su cliente ve el pedido, lo confirma, firma cada entrega y abre sus facturas. null mientras sea borrador o no se haya mandado."""
+    """El enlace donde su cliente ve el pedido, lo confirma, firma cada entrega y abre sus facturas. null mientras sea borrador o no se haya mandado."""
     customer: SalesOrderCustomer
     """El cliente: su RFC, nombre, correo y su id en su catálogo."""
     customer_po: str | None
@@ -17723,11 +17725,11 @@ class SalesOrder(TypedDict):
     invoices: list[SalesOrderInvoicesItem]
     """Sus facturas timbradas (inv_…), con lo que falta por pagar de cada una (balance)."""
     customer_confirmed_at: str | None
-    """Cuándo su cliente lo confirmó en su liga, o null."""
+    """Cuándo su cliente lo confirmó en su enlace, o null."""
     sent_at: str | None
     """Cuándo se mandó, o null."""
     viewed_at: str | None
-    """Cuándo su cliente abrió la liga por primera vez, o null."""
+    """Cuándo su cliente abrió el enlace por primera vez, o null."""
     confirmed_at: str | None
     """Cuándo se confirmó, o null."""
     delivered_at: str | None
@@ -18019,7 +18021,7 @@ class PayoutTransfer(TypedDict):
     tracking_key: str | None
     """La clave de rastreo SPEI, o null antes de salir."""
     cep_url: str | None
-    """La liga al CEP de Banxico, o null mientras no llega."""
+    """El enlace al CEP de Banxico, o null mientras no llega."""
     failure_reason: str | None
     """Por qué no salió o por qué la devolvieron, o null."""
     invoices: list[PayoutTransferInvoicesItem]
@@ -18292,7 +18294,7 @@ class SalesOrderDelivery(TypedDict):
     note: str | None
     """Una nota, o null."""
     received_by: str | None
-    """Quién recibió (lo firmó en la liga o lo anotó usted), o null."""
+    """Quién recibió (lo firmó en el enlace o lo anotó usted), o null."""
     received_at: str | None
     """Cuándo se recibió, o null."""
     items: list[SalesOrderDeliveryItemsItem]
@@ -18677,7 +18679,7 @@ class BankImport(TypedDict):
 
 
 class PurchaseReceiptStore(TypedDict):
-    """La tienda: name, tax_id (su RFC), email, portal_url (su portal o la liga del QR) y on_fiscalisto (factura con Fiscalisto: method fiscalisto la timbra al momento)."""
+    """La tienda: name, tax_id (su RFC), email, portal_url (su portal o el enlace del QR) y on_fiscalisto (factura con Fiscalisto: method fiscalisto la timbra al momento)."""
     name: str | None
     """Nombre."""
     tax_id: str | None
@@ -18685,7 +18687,7 @@ class PurchaseReceiptStore(TypedDict):
     email: str | None
     """Correo a donde se envía (varios separados por comas). Solo se usa si se pide enviarlo."""
     portal_url: str | None
-    """Su portal de facturación o la liga del QR, o null."""
+    """Su portal de facturación o el enlace del QR, o null."""
     on_fiscalisto: bool
     """true si factura con Fiscalisto: method fiscalisto timbra la factura al momento."""
 
@@ -18721,7 +18723,7 @@ class PurchaseReceipt(TypedDict):
     status: Literal["pending", "requested", "invoiced", "non_deductible"]
     """pending (por pedir), requested (pedida a la tienda), invoiced (ya tiene factura) o non_deductible (no hubo factura)."""
     store: PurchaseReceiptStore
-    """La tienda: name, tax_id (su RFC), email, portal_url (su portal o la liga del QR) y on_fiscalisto (factura con Fiscalisto: method fiscalisto la timbra al momento)."""
+    """La tienda: name, tax_id (su RFC), email, portal_url (su portal o el enlace del QR) y on_fiscalisto (factura con Fiscalisto: method fiscalisto la timbra al momento)."""
     date: str | None
     """El día de la compra (AAAA-MM-DD), o null."""
     total: float | None
@@ -18757,7 +18759,7 @@ class PurchaseReceipt(TypedDict):
 
 
 class IssuerOnboardingLink(TypedDict):
-    """Una liga para que el dueño de un emisor suba su CSD y firme con su e.firma (y, con keep_efirma, la guarde para consultar el SAT)."""
+    """Un enlace para que el dueño de un emisor suba su CSD y firme con su e.firma (y, con keep_efirma, la guarde para consultar el SAT)."""
     object: Literal["issuer_onboarding_link"]
     """Qué tipo de objeto es («invoice», «customer»…)."""
     livemode: bool
@@ -18773,7 +18775,7 @@ class IssuerOnboardingLink(TypedDict):
     efirma_only: bool
     """La página pide solo la e.firma, sin el CSD (para consultar el SAT)."""
     expires_at: str | None
-    """Cuándo deja de servir la liga. Pida otra cuando quiera."""
+    """Cuándo deja de servir el enlace. Pida otro cuando quiera."""
     created_at: str | None
     """Cuándo se creó."""
 
@@ -20713,9 +20715,9 @@ class PosClosedShift(TypedDict):
     branch_name: str | None
     """Nombre de la sucursal al cerrar."""
     opened_by_cashier_id: str | None
-    """Cajero con PIN que abrió el turno."""
+    """Cajero con NIP que abrió el turno."""
     closed_by_cashier_id: str | None
-    """Cajero con PIN que cerró el turno."""
+    """Cajero con NIP que cerró el turno."""
     closed_by_user_id: str | None
     """Usuario que cerró el turno."""
     payment_totals: list[PosClosedShiftPaymentTotalsItem]
@@ -21007,7 +21009,7 @@ class PosSale(TypedDict):
     change: float
     """El cambio."""
     self_invoice_url: str | None
-    """La liga para que el cliente facture el ticket en el portal de autofactura, o null si el emisor no lo tiene."""
+    """El enlace para que el cliente facture el ticket en el portal de autofactura, o null si el emisor no lo tiene."""
     receipt_emailed_to: str | None
     """A quién se mandó el ticket por correo (receipt_email), o null."""
     receipt_email_error: str | None
@@ -24251,7 +24253,7 @@ class CreateIssuerOnboardingLinkParams(TypedDict):
     return_url: NotRequired[str]
     """A dónde regresa el botón al terminar, por ejemplo la página de su plataforma donde su cliente sigue. Sin ella, la página solo dice que ya terminó."""
     expires_in_hours: NotRequired[int]
-    """Horas que la liga sirve, de 1 a 168 (7 días). Por omisión 24."""
+    """Horas que el enlace sirve, de 1 a 168 (7 días). Por omisión 24."""
     keep_efirma: NotRequired[bool]
     """true para que la página también guarde (cifrada) la e.firma de su cliente, con su autorización, y pueda pedir al SAT sus facturas (POST /v1/sat_downloads), sus declaraciones (/v1/sat_declarations), su opinión de cumplimiento, constancia y buzón tributario. Sin esto la e.firma solo firma el contrato con el PAC y no se guarda."""
     efirma_only: NotRequired[bool]
@@ -25908,7 +25910,7 @@ class CreatePurchaseReceiptParams(TypedDict):
     file_type: Literal["image/jpeg", "image/png", "image/webp", "application/pdf"]
     """image/jpeg, image/png, image/webp o application/pdf."""
     qr_text: NotRequired[str]
-    """Lo que dice el código QR del ticket, si ya lo leyó (suele ser la liga del portal)."""
+    """Lo que dice el código QR del ticket, si ya lo leyó (suele ser el enlace del portal)."""
     store_name: NotRequired[str | None]
     """El nombre de la tienda."""
     store_tax_id: NotRequired[str | None]
@@ -25924,7 +25926,7 @@ class CreatePurchaseReceiptParams(TypedDict):
     fields: NotRequired[list[CreatePurchaseReceiptParamsFieldsItem]]
     """Otros datos que pide el portal de la tienda (Web ID, sucursal, caja…), hasta 8."""
     portal_url: NotRequired[str | None]
-    """La dirección del portal de facturación de la tienda (o la liga de autofactura de su QR)."""
+    """La dirección del portal de facturación de la tienda (o el enlace de autofactura de su QR)."""
     store_email: NotRequired[str | None]
     """El correo de facturación de la tienda."""
     use: NotRequired[str | None]
@@ -25975,7 +25977,7 @@ class UpdatePurchaseReceiptParams(TypedDict):
     fields: NotRequired[list[UpdatePurchaseReceiptParamsFieldsItem]]
     """Otros datos que pide el portal de la tienda (Web ID, sucursal, caja…), hasta 8."""
     portal_url: NotRequired[str | None]
-    """La dirección del portal de facturación de la tienda (o la liga de autofactura de su QR)."""
+    """La dirección del portal de facturación de la tienda (o el enlace de autofactura de su QR)."""
     store_email: NotRequired[str | None]
     """El correo de facturación de la tienda."""
     use: NotRequired[str | None]
@@ -30915,7 +30917,7 @@ class CreateCustomerDataRequestParams(TypedDict):
     description: NotRequired[str]
     """Una línea que el cliente ve arriba del formulario: para qué son sus datos."""
     expires_in_days: NotRequired[int]
-    """Días que la liga sirve, de 1 a 60. Por omisión 60."""
+    """Días que el enlace sirve, de 1 a 60. Por omisión 60."""
     metadata: NotRequired[dict[str, str]]
     """Sus propios datos: hasta 50 llaves de 40 caracteres con valores de texto de hasta 500. No van al CFDI; vuelven en el objeto y en los webhooks."""
 
@@ -32948,6 +32950,8 @@ class UpdateInvoiceNumberingParams(TypedDict):
     """La serie (letras y números, como la pide el SAT); "" es sin serie."""
     next_folio: NotRequired[int]
     """El siguiente folio de la serie: mayor que el último emitido en ella. Si la serie es nueva, empieza ahí."""
+    random_folios: NotRequired[bool]
+    """true: cada CFDI de la serie toma un folio al azar de 7 dígitos (4829103), que no dice cuántos emite; no se combina con next_folio. false: consecutivos, desde donde iba la serie. Omitido, no cambia."""
     type: NotRequired[Literal["income", "credit_note", "payment", "payroll"] | None]
     """El tipo de CFDI para el que es la serie (income, credit_note, payment, payroll); null: cualquiera. Omitido, no cambia."""
     default_for: NotRequired[Literal["income", "credit_note", "payment", "payroll"]]
@@ -33856,7 +33860,7 @@ class CreatePosSaleParams(TypedDict):
     loyalty_redeem_points: NotRequired[int]
     """Puntos a canjear como descuento."""
     receipt_email: NotRequired[str]
-    """Manda el ticket a este correo con su liga para facturarlo. En pruebas solo a las personas de su cuenta."""
+    """Manda el ticket a este correo con su enlace para facturarlo. En pruebas solo a las personas de su cuenta."""
 
 
 class CreatePosReturnParamsItemsItem(TypedDict):
@@ -36299,7 +36303,7 @@ class UpdateQuoteParams(TypedDict):
 
 class SendQuoteParams(TypedDict):
     send_email: NotRequired[bool]
-    """Mandarla por correo, con su PDF y la liga (por omisión true). Con false solo se marca enviada y contesta url, para que usted la mande."""
+    """Mandarla por correo, con su PDF y el enlace (por omisión true). Con false solo se marca enviada y contesta url, para que usted la mande."""
     to: NotRequired[str]
     """A quién (hasta 5 correos). Por omisión, el correo del cliente."""
     message: NotRequired[str]

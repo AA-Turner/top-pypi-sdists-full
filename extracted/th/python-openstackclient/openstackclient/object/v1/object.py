@@ -20,6 +20,7 @@ import logging
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from openstack.object_store.v1 import obj as _obj
 from osc_lib.cli import format_columns
 from osc_lib.cli import parseractions
 from osc_lib import exceptions
@@ -28,9 +29,47 @@ from osc_lib import utils
 from openstackclient import command
 from openstackclient.common import pagination
 from openstackclient.i18n import _
+from openstackclient.object import common
 
 
 LOG = logging.getLogger(__name__)
+
+
+def _format_object(
+    obj: _obj.Object,
+    account_id: str,
+) -> tuple[
+    tuple[str, ...], tuple[str | int | format_columns.DictColumn | None, ...]
+]:
+    column_map = {
+        'container': 'container',
+        'content_type': 'content-type',
+        'id': 'object',
+    }
+    for attr, header in (
+        ('content_length', 'content-length'),
+        ('last_modified_at', 'last-modified'),
+        ('etag', 'etag'),
+        ('manifest', 'x-object-manifest'),
+    ):
+        if getattr(obj, attr) is not None:
+            column_map[attr] = header
+    if obj.metadata:
+        column_map['metadata'] = 'properties'
+    column_headers, columns = zip(
+        *sorted((header, attr) for attr, header in column_map.items())
+    )
+    return (
+        ('account', *column_headers),
+        (
+            account_id,
+            *utils.get_item_properties(
+                obj,
+                columns,
+                formatters={'metadata': format_columns.DictColumn},
+            ),
+        ),
+    )
 
 
 class CreateObject(command.Lister):
@@ -69,6 +108,7 @@ class CreateObject(command.Lister):
                     'using --name is not permitted'
                 )
                 raise exceptions.CommandError(msg)
+        client = self.app.client_manager.sdk_connection.object_store
         results = []
         for obj in parsed_args.objects:
             if len(obj) > 1024:
@@ -79,22 +119,22 @@ class CreateObject(command.Lister):
                     ),
                     len(obj),
                 )
-            data = self.app.client_manager.object_store.object_create(
-                container=parsed_args.container,
-                object=obj,
-                name=parsed_args.name,
-            )
+            with open(obj, 'rb') as stream:
+                data = client.create_object(
+                    parsed_args.container,
+                    parsed_args.name or obj,
+                    data=stream,
+                    generate_checksums=False,
+                )
+            # The data upload path always returns the created object.
+            assert data is not None
             results.append(data)
 
         columns = ("object", "container", "etag")
         return (
             columns,
             (
-                utils.get_dict_properties(
-                    s,
-                    columns,
-                    formatters={},
-                )
+                utils.get_item_properties(s, ('name', 'container', 'etag'))
                 for s in results
             ),
         )
@@ -119,11 +159,15 @@ class DeleteObject(command.Command):
         return parser
 
     def take_action(self, parsed_args: argparse.Namespace) -> None:
+        client = self.app.client_manager.sdk_connection.object_store
         for obj in parsed_args.objects:
-            self.app.client_manager.object_store.object_delete(
+            # Delete only the named object, not any SLO segments it references.
+            resource = _obj.Object(
+                id=obj,
                 container=parsed_args.container,
-                object=obj,
+                is_static_large_object=False,
             )
+            client.delete_object(resource, ignore_missing=False)
 
 
 class ListObject(command.Lister):
@@ -186,20 +230,26 @@ class ListObject(command.Lister):
             kwargs['end_marker'] = parsed_args.end_marker
         if parsed_args.limit:
             kwargs['limit'] = parsed_args.limit
-        if parsed_args.all:
-            kwargs['full_listing'] = True
+        kwargs['paginated'] = parsed_args.all
 
-        data = self.app.client_manager.object_store.object_list(
+        data = self.app.client_manager.sdk_connection.object_store.objects(
             container=parsed_args.container, **kwargs
         )
 
         return (
             columns,
             (
-                utils.get_dict_properties(
+                utils.get_item_properties(
                     s,
-                    columns,
-                    formatters={},
+                    (
+                        'name',
+                        'content_length',
+                        'etag',
+                        'content_type',
+                        'last_modified_at',
+                    )
+                    if parsed_args.long
+                    else ('name',),
                 )
                 for s in data
             ),
@@ -232,10 +282,16 @@ class SaveObject(command.Command):
         return parser
 
     def take_action(self, parsed_args: argparse.Namespace) -> None:
-        self.app.client_manager.object_store.object_save(
-            container=parsed_args.container,
-            object=parsed_args.object,
-            file=parsed_args.file,
+        common.save_object(
+            self.app.client_manager.sdk_connection.object_store,
+            parsed_args.container,
+            parsed_args.object,
+            parsed_args.file,
+            stdout=(
+                self.app.stdout.buffer
+                if (parsed_args.file or parsed_args.object) == '-'
+                else None
+            ),
         )
 
 
@@ -267,11 +323,31 @@ class SetObject(command.Command):
         return parser
 
     def take_action(self, parsed_args: argparse.Namespace) -> None:
-        self.app.client_manager.object_store.object_set(
-            parsed_args.container,
-            parsed_args.object,
-            properties=parsed_args.property,
-        )
+        client = self.app.client_manager.sdk_connection.object_store
+        properties = {}
+        for key, value in parsed_args.property.items():
+            if not utils.is_ascii(key) or not utils.is_ascii(value):
+                LOG.error('Cannot set property %s to non-ascii value', key)
+                continue
+            properties['X-Object-Meta-' + key.lower()] = value
+        if properties:
+            obj = client.get_object_metadata(
+                parsed_args.object, container=parsed_args.container
+            )
+            # Qualify existing custom metadata too, so the SDK does not
+            # interpret names such as content_type as system metadata.
+            obj.metadata = {
+                'X-Object-Meta-' + key: value
+                for key, value in obj.metadata.items()
+            }
+            # FIXME(stephenfin): The SDK filters out empty updates before
+            # merging metadata. It shouldn't do so. Workaround this by removing
+            # those keys from the cached metadata so the replacement POST still
+            # deletes them, including when all keys are removed.
+            for key, value in properties.items():
+                if not value:
+                    obj.metadata.pop(key, None)
+            client.set_object_metadata(obj, **properties)
 
 
 class ShowObject(command.ShowOne):
@@ -294,15 +370,11 @@ class ShowObject(command.ShowOne):
     def take_action(
         self, parsed_args: argparse.Namespace
     ) -> tuple[Sequence[str], Iterable[Any]]:
-        data = self.app.client_manager.object_store.object_show(
-            container=parsed_args.container,
-            object=parsed_args.object,
+        client = self.app.client_manager.sdk_connection.object_store
+        obj = client.get_object_metadata(
+            parsed_args.object, container=parsed_args.container
         )
-        if 'properties' in data:
-            data['properties'] = format_columns.DictColumn(data['properties'])
-
-        col_headers, col_data = zip(*sorted(data.items()))
-        return col_headers, col_data
+        return _format_object(obj, common.get_account_id(client))
 
 
 class UnsetObject(command.Command):
@@ -334,8 +406,21 @@ class UnsetObject(command.Command):
         return parser
 
     def take_action(self, parsed_args: argparse.Namespace) -> None:
-        self.app.client_manager.object_store.object_unset(
-            parsed_args.container,
-            parsed_args.object,
-            properties=parsed_args.property,
+        client = self.app.client_manager.sdk_connection.object_store
+        obj = client.get_object_metadata(
+            parsed_args.object, container=parsed_args.container
+        )
+        if not obj.metadata:
+            return
+        # Keep custom properties separate from system metadata when the SDK
+        # builds the replacement metadata sent in the POST request.
+        obj.metadata = {
+            'X-Object-Meta-' + key: value
+            for key, value in obj.metadata.items()
+        }
+        client.delete_object_metadata(
+            obj,
+            keys=[
+                'X-Object-Meta-' + key.lower() for key in parsed_args.property
+            ],
         )

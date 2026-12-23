@@ -221,6 +221,8 @@ void Preprocessor::applyResetPragma(const PragmaDirectiveSyntax& pragma) {
 
                 if (name == "protect")
                     resetProtectState();
+                else if (name == "diagnostic")
+                    resetDiagnosticState(simple.value.location());
 
                 continue;
             }
@@ -234,6 +236,12 @@ void Preprocessor::applyResetPragma(const PragmaDirectiveSyntax& pragma) {
 void Preprocessor::applyResetAllPragma(const PragmaDirectiveSyntax& pragma) {
     ensurePragmaArgs(pragma, 0);
     resetProtectState();
+    resetDiagnosticState(pragma.directive.location());
+}
+
+void Preprocessor::resetDiagnosticState(SourceLocation location) {
+    // Reset and resetall return the diagnostic pragma state to its default [22.11.1].
+    sourceManager.addDiagnosticDirective(location, "__reset__", DiagnosticSeverity::Ignored);
 }
 
 void Preprocessor::applyOncePragma(const PragmaDirectiveSyntax& pragma) {
@@ -496,10 +504,27 @@ void Preprocessor::handleProtectBlock(Token keyword, const PragmaExpressionSynta
     handleEncryptedRegion(keyword, args, skippedTokens, false);
 }
 
+void Preprocessor::handleProtectDigestBlock(Token keyword, const PragmaExpressionSyntax* args,
+                                            SmallVectorBase<Token>& skippedTokens) {
+    // Outside of a decryption envelope, a digest_block is a request for the
+    // encrypting tool to generate a digest, not the start of encoded data [34.5.22.2].
+    if (!protectDecryptDepth) {
+        ensureNoPragmaArgs(keyword, args);
+        return;
+    }
+
+    handleEncryptedRegion(keyword, args, skippedTokens, false);
+}
+
 void Preprocessor::handleEncryptedRegion(Token keyword, const PragmaExpressionSyntax* args,
                                          SmallVectorBase<Token>& skippedTokens, bool isSingleLine) {
     ensureNoPragmaArgs(keyword, args);
     skipMacroTokensBeforeProtectRegion(keyword, skippedTokens);
+
+    // Protected regions can cross file boundaries [34.4]. If an included file
+    // ends right after this pragma, the data is in the file that included it.
+    while (lexerStack.size() > 1 && lexerStack.back()->onlyWhitespaceRemains())
+        popSource();
 
     Token token = lexerStack.back()->lexEncodedText(protectEncoding, protectBytes, isSingleLine,
                                                     /* legacyProtectedMode */ false);

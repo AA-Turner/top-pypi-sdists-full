@@ -3,18 +3,59 @@
 
 from contextlib import contextmanager
 from io import BytesIO
-from typing import Generator
+from typing import Generator, Mapping, NamedTuple, Optional
 from uuid import uuid4
 
-from reportlab.pdfbase.pdfmetrics import _fonts, getFont, stringWidth
+from reportlab.pdfbase.pdfmetrics import (
+    _fonts,  # pyright: ignore[reportAttributeAccessIssue]  # Private registry omitted by the stubs.
+    getFont,
+    getTypeFace,
+    standardFonts,
+    stringWidth,
+)
 from reportlab.pdfbase.ttfonts import TTFError, TTFont
 
 from .cache import cached
+
+# the PostScript names of the standard 14 fonts
+STANDARD_FONTS = frozenset(standardFonts)
+
+
+class GlyphMetrics(NamedTuple):
+    """
+    The metrics of a standard 14 font, in thousandths of its size.
+
+    Attributes:
+        widths (Mapping[str, float]): The width of each glyph, by its name.
+        ascent (float): How far its glyphs reach above the baseline.
+        descent (float): How far they reach below it, as a negative number.
+    """
+
+    widths: Mapping[str, float]
+    ascent: float
+    descent: float
 
 
 def check_font_name(name: str) -> None:
     """Raise KeyError if ReportLab cannot resolve a drawing font."""
     getFont(name)
+
+
+def get_standard_metrics(font: str) -> Optional[GlyphMetrics]:
+    """
+    Gets the metrics ReportLab has for a standard 14 font.
+
+    Args:
+        font (str): The font's PostScript name, such as `Helvetica`.
+
+    Returns:
+        Optional[GlyphMetrics]: Its metrics, or None when it isn't one of the
+            standard 14 fonts.
+    """
+    if font not in STANDARD_FONTS:
+        return None
+    face = getTypeFace(font)
+    return GlyphMetrics(face.glyphWidths, face.ascent, face.descent)
 
 
 @contextmanager
@@ -36,7 +77,8 @@ def temporary_font_registration(
     operation; this context manager does not synchronize the global registry.
 
     Args:
-        fonts (list[tuple[str, bytes]]): A list of tuples, each containing a font name and its TTF stream.
+        fonts (list[tuple[str, bytes]]): A list of tuples, each containing a font name and its
+            TTF stream.
 
     Yields:
         dict: A mapping of the original font names to the temporary unique names used by ReportLab.

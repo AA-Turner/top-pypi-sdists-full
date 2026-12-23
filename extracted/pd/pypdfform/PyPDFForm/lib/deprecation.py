@@ -9,7 +9,7 @@ or were removed after deprecation.
 """
 
 from functools import wraps
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 from warnings import warn
 
 from .constants import (
@@ -23,7 +23,7 @@ from .constants import (
 from .errors import InvalidInputTypeError
 
 
-def deprecation_notice(to_replace: str, param: str = "") -> callable:
+def deprecation_notice(to_replace: str, param: str = "") -> Callable:
     """
     Issues a DeprecationWarning when a deprecated method is called. Can also be called
     directly within a method to emit deprecation warnings conditionally.
@@ -53,7 +53,8 @@ def deprecation_notice(to_replace: str, param: str = "") -> callable:
 
             def my_method(self, use_legacy=False):
                 if use_legacy:
-                    deprecation_notice(to_replace="", param="use_legacy").emit_notice(self, "my_method")
+                    notice = deprecation_notice(to_replace="", param="use_legacy")
+                    notice.emit_notice(self, "my_method")
                     # legacy logic here
     """
 
@@ -69,7 +70,7 @@ def deprecation_notice(to_replace: str, param: str = "") -> callable:
             notice = f"{notice} {DEPRECATION_REPLACE_NOTICE.format(replacement)}"
         warn(notice, DeprecationWarning, stacklevel=stacklevel)
 
-    def decorator(func: callable) -> callable:
+    def decorator(func: Callable) -> Callable:
         @wraps(func)
         def wrapper(*args, **kwargs):
             _emit(args[0].__class__.__name__, func.__name__, stacklevel=3)

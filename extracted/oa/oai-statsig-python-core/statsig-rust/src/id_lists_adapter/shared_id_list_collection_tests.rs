@@ -1,5 +1,6 @@
 //! Exact byte comparison against the frozen 62ed7d8f encoder.
 //! The reference retains the original iterator and all output operations.
+use super::tests::write_list;
 use super::*;
 use crate::id_lists_adapter::id_list_ids::CompactionPolicy;
 use std::collections::BTreeSet;

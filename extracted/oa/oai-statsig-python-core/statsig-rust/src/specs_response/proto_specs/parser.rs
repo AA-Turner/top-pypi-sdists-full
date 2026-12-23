@@ -1,4 +1,4 @@
-use std::{collections::HashMap, io::Read};
+use std::{collections::HashMap, io::Read, sync::Arc};
 
 use bytes::Bytes;
 use prost::Message;
@@ -22,9 +22,9 @@ use crate::{
 };
 
 use super::{
-    ProtobufUpdate, SpecsFieldChecksums, TAG, decode_deletions_update, deletions_are_empty,
-    log_parse_result, make_proto_parse_error, map_decode_err, map_serde_json_err,
-    map_unknown_enum_value, validate_envelope_data,
+    ProtobufMapChanges, ProtobufMapReuse, ProtobufUpdate, SpecsFieldChecksums, TAG,
+    decode_deletions_update, deletions_are_empty, log_parse_result, make_proto_parse_error,
+    map_decode_err, map_serde_json_err, map_unknown_enum_value, validate_envelope_data,
 };
 
 // Smaller maps rarely justify advertising a digest on every poll.
@@ -36,6 +36,8 @@ pub(super) struct ProtobufParser<'a> {
     pub(super) ops_stats: &'a OpsStatsForInstance,
     pub(super) current_specs: &'a SpecsResponseFull,
     pub(super) pending_producer_configs: Option<&'a HashMap<InternedString, SpecPointer>>,
+    pub(super) map_reuse: Option<(&'a ProtobufMapReuse, &'a Arc<SpecsResponseFull>)>,
+    pub(super) map_changes: Option<ProtobufMapChanges>,
     current_field_checksums: &'a SpecsFieldChecksums,
     previous_spec_decode_stats: SpecDecodeStats,
     pub(super) next_specs: &'a mut SpecsResponseFull,
@@ -86,6 +88,8 @@ impl<'a> ProtobufParser<'a> {
             ops_stats,
             current_specs,
             pending_producer_configs: None,
+            map_reuse: None,
+            map_changes: None,
             current_field_checksums,
             previous_spec_decode_stats,
             next_specs,
@@ -101,8 +105,21 @@ impl<'a> ProtobufParser<'a> {
 
     fn copy_previous_values(&mut self) {
         seed_spec_decode_stats(self.previous_spec_decode_stats);
-        self.next_specs
-            .copy_previous_values_from(self.current_specs);
+        let retired = self.map_reuse.and_then(|(reuse, snapshot)| {
+            let retired = reuse.take_for(snapshot);
+            self.map_changes = Some(ProtobufMapChanges::new(retired.is_some()));
+            retired
+        });
+        if let Some(retired) = retired {
+            self.next_specs.dynamic_configs = retired.dynamic_configs;
+            self.next_specs.feature_gates = retired.feature_gates;
+            self.next_specs.layer_configs = retired.layer_configs;
+            self.next_specs.condition_map = retired.condition_map;
+            self.next_specs.param_stores = retired.param_stores;
+        } else {
+            self.next_specs
+                .copy_previous_values_from(self.current_specs);
+        }
         if let Some(pending) = self.pending_producer_configs {
             self.next_specs.restore_producer_configs(pending);
         }
@@ -136,7 +153,10 @@ impl<'a> ProtobufParser<'a> {
         reader: &mut ProtoStreamReader<'_, R>,
     ) -> Result<Bytes, StatsigErr> {
         let frame = reader.read_next_delimited_proto().map_err(|e| {
-            if matches!(e, StatsigErr::SerializationError(_)) {
+            if matches!(
+                e,
+                StatsigErr::SerializationError(_) | StatsigErr::ChecksumFailure(_)
+            ) {
                 return e;
             }
             let sample = reader.sample_current_buf();
@@ -315,6 +335,9 @@ impl<'a> ProtobufParser<'a> {
         if !is_full {
             self.materialize_delta();
         }
+        if let Some(changes) = &mut self.map_changes {
+            changes.record_deletions(&deletions);
+        }
         let deleted_dynamic_configs =
             collect_dynamic_config_names.then(|| deletions.dynamic_configs.clone());
         self.next_specs
@@ -379,7 +402,7 @@ impl<'a> ProtobufParser<'a> {
         Ok(())
     }
 
-    pub(super) fn finish(mut self, done_checksum: &str) -> Result<ProtobufUpdate, StatsigErr> {
+    pub(super) fn finish(&mut self, done_checksum: &str) -> Result<ProtobufUpdate, StatsigErr> {
         if self.options.is_strict_full() {
             self.validate_control_checksum(done_checksum)?;
         }

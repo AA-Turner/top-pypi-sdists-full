@@ -28,6 +28,7 @@ use crate::specs_response::specs_hash_map::{
 use crate::specs_response::statsig_config_specs::{self as pb, return_value};
 use crate::{DynamicReturnable, StatsigErr};
 
+use super::download::VerifiedBody;
 use super::errors::{HydrationFailureReason, HydrationTimeoutStep, hydration_error};
 use super::metadata::{
     ReferenceTotals, RemoteConfigValueMetadata, RemoteConfigValueMetadataWire,
@@ -54,7 +55,7 @@ impl ProtobufResponseMode {
     }
 }
 
-type RemoteValueDownload<'a> = BoxFuture<'a, (String, Result<Arc<Vec<u8>>, StatsigErr>)>;
+type RemoteValueDownload<'a> = BoxFuture<'a, (String, Result<VerifiedBody, StatsigErr>)>;
 
 impl RemoteConfigValueMetadata {
     fn matches_proto(&self, wire: &pb::RemoteConfigValueMetadata) -> bool {
@@ -135,7 +136,11 @@ pub(crate) struct ProtobufHydrationSession<'a> {
     // Keep verified bodies only until this update finishes. This preserves
     // same-response SHA deduplication without retaining worker-private blobs
     // for the lifetime of the adapter.
-    verified_bodies: HashMap<String, Arc<Vec<u8>>>,
+    verified_bodies: HashMap<String, VerifiedBody>,
+    // A datastore sidecar can need the exact original bytes for a later
+    // occurrence, even after the decoded value is available.
+    pub(crate) discard_parsed_bodies: bool,
+    discarded_body: bool,
     // Previous snapshots share parsed values; their original bodies are not
     // retained. Registration validates each incoming reference before reuse.
     previous_values: PreviousValues<'a>,
@@ -242,6 +247,8 @@ pub(super) fn begin_session<'a>(
         result: HydrationResult::new_with_trigger(hydrator, sync_trigger),
         references: HashMap::new(),
         verified_bodies: HashMap::new(),
+        discard_parsed_bodies: false,
+        discarded_body: false,
         previous_values: PreviousValues::Owned(HashMap::new()),
         published_values: None,
         pending_proofs: super::PendingBlobProofs::default(),
@@ -740,21 +747,11 @@ impl<'a> ProtobufHydrationSession<'a> {
     /// Atomically accept reused values only when every SHA was registered and
     /// every byte sequence matches its declared length and SHA-256 digest.
     pub(crate) fn seed_verified_values(&mut self, values: HashMap<String, Arc<Vec<u8>>>) -> bool {
-        if values.is_empty()
-            || values.iter().any(|(sha256, value)| {
-                self.failed_values.contains_key(sha256)
-                    || self.references.get(sha256).is_none_or(|reference| {
-                        super::download::verify_body(
-                            value.as_slice(),
-                            &reference.metadata,
-                            reference.metadata.content_type.as_str(),
-                        )
-                        .is_err()
-                    })
-            })
-        {
+        let Some(values) =
+            VerifiedBody::verify_seeds(values, &self.references, &self.failed_values)
+        else {
             return false;
-        }
+        };
 
         if !self.try_reserve_response_budget().unwrap_or(false) {
             return false;
@@ -817,7 +814,8 @@ impl<'a> ProtobufHydrationSession<'a> {
     async fn reserve_response_budget(&mut self) -> Result<(), StatsigErr> {
         // Reused parsed values hold no bodies. Downloaded and seeded bodies
         // still require byte admission, even when every value is ready.
-        if (self.pending_values == 0 && self.verified_bodies.is_empty())
+        // Preserve admission and expansion timing after freeing a body.
+        if (self.pending_values == 0 && self.verified_bodies.is_empty() && !self.discarded_body)
             || self.try_reserve_response_budget()?
         {
             return Ok(());
@@ -1013,7 +1011,7 @@ impl<'a> ProtobufHydrationSession<'a> {
     fn complete_download(
         &mut self,
         sha256: String,
-        value: Result<Arc<Vec<u8>>, StatsigErr>,
+        value: Result<VerifiedBody, StatsigErr>,
     ) -> Result<(), StatsigErr> {
         match value {
             Ok(value) => {
@@ -1152,6 +1150,11 @@ impl<'a> ProtobufHydrationSession<'a> {
             Ok(value) => {
                 let value = Arc::new(value);
                 self.parsed_values.insert(sha.clone(), Arc::clone(&value));
+                if self.discard_parsed_bodies {
+                    // Future references use the same verified parsed value.
+                    self.verified_bodies.remove(sha);
+                    self.discarded_body = true;
+                }
                 Ok(Some(value))
             }
             Err(error)
@@ -1201,7 +1204,7 @@ impl<'a> ProtobufHydrationSession<'a> {
                 continue;
             }
             if let Some(body) = self.verified_bodies.get(sha256) {
-                values.insert(sha256.to_string(), Arc::clone(body));
+                values.insert(sha256.to_string(), Arc::clone(body.bytes()));
                 continue;
             }
             let value = self.parsed_values.get(sha256).ok_or_else(|| {

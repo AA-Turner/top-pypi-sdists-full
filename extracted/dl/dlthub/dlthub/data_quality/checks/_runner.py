@@ -6,24 +6,30 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, overload
 from typing_extensions import Self
 
 import dlt
-from dlt.common.destination import AnyDestination
+from dlt.common.destination import AnyDestination, DestinationCapabilitiesContext
 from dlt.common.exceptions import ValueErrorWithKnownValues
 from dlt.common.pipeline import LoadInfo
 from dlt.common.warnings import deprecated
 from dlt.extract import DltResource
 from sqlglot import exp as sge
 
+from dlthub.common.naming import find_storage_name
 from dlthub.common.warnings import Dlt133DeprecationWarning
 from dlthub.common.license.decorators import require_license
 from dlthub.data_quality import _engine
 from dlthub.data_quality._pipeline import run_dq_source
 from dlthub.data_quality._runner import (
+    find_table,
+    get_storage_dataset_name,
+    reflect_tables,
+    rename_definitions,
     compute_table_quality,
     data_quality_resources,
     data_quality_source,
 )
 from dlthub.data_quality.storage import dq_schema
 from dlthub.data_quality.checks._base import LazyCheck, bind_checks, ensure_unique_names
+from dlthub.data_quality.checks._definitions import ensure_check_columns, rename_check
 from dlthub.data_quality.typing import TMetricsResult, TSourceChecksDefinitions
 
 
@@ -35,6 +41,8 @@ class CheckSuite:
     def __init__(self, dataset: dlt.Dataset, *, checks: dict[str, Sequence[LazyCheck]]) -> None:
         self.dataset = dataset
         self._checks: dict[str, list[LazyCheck]] = {}
+        self._reflected_datasets: Dict[str, dlt.Dataset] = {}
+        """Datasets of tables that dlt did not load, by the name the destination stores"""
         for table_name, table_checks in checks.items():
             self.add_checks(table_name=table_name, checks=table_checks)
 
@@ -44,21 +52,39 @@ class CheckSuite:
         return self._checks
 
     def add_checks(self, table_name: str, checks: Sequence[LazyCheck]) -> Self:
-        """Add a check for a specific table to the CheckSuite."""
-        table_name = self.dataset.schema.naming.normalize_tables_path(table_name)
-        if table_name not in self.dataset.tables:
-            raise ValueErrorWithKnownValues("table_name", table_name, self.dataset.tables)
+        """Add checks for a specific table to the CheckSuite. A table that no schema of the
+        dataset has is read from the destination, like in `dq.run`."""
+        caps = self.dataset.destination.capabilities()
+        storage_caps: Optional[DestinationCapabilitiesContext] = None
+        normalized_name = self.dataset.schema.naming.normalize_tables_path(table_name)
+        if normalized_name in self.dataset.tables:
+            table_name = normalized_name
+            schema = self.dataset.find_table_schema(table_name)
+        else:
+            reflected = reflect_tables(self.dataset, self.dataset.schemas, [table_name], caps)
+            stored_name = find_table(reflected, table_name, caps) if reflected else None
+            if reflected is None or stored_name is None:
+                raise ValueErrorWithKnownValues("table_name", table_name, self.dataset.tables)
+            table_name, schema, storage_caps = stored_name, reflected, caps
+            self._reflected_datasets[table_name] = dlt.dataset(
+                self.dataset.destination,
+                get_storage_dataset_name(self.dataset, caps),
+                schema=reflected,
+            )
 
+        checks = rename_definitions(schema, {table_name: checks}, rename_check, storage_caps)[
+            table_name
+        ]
         ensure_unique_names([*self.checks.get(table_name, []), *checks], table_name)
         # checks may run on other tables of the schema of the table, a check bound from several
         # declarations runs once
-        schema = self.dataset.find_table_schema(table_name)
         for bound_table_name, bound_checks in bind_checks(schema, {table_name: checks}).items():
             table_checks = {
                 check.qualified_name: check for check in self.checks.get(bound_table_name, [])
             }
             for check in bound_checks:
-                table_checks.setdefault(check.qualified_name, check)
+                ensure_check_columns(check, schema, bound_table_name)
+                table_checks[check.qualified_name] = check
             self._checks[bound_table_name] = list(table_checks.values())
         return self
 
@@ -71,14 +97,21 @@ class CheckSuite:
         return self._records(table_name, check, succeeded=False)
 
     def _records(self, table_name: str, check_name: str, *, succeeded: bool) -> dlt.Relation:
-        table_name = self.dataset.schema.naming.normalize_tables_path(table_name)
+        dataset = self.dataset
+        stored_name = find_storage_name(
+            table_name, list(self._reflected_datasets), self.dataset.destination.capabilities()
+        )
+        if stored_name:
+            table_name, dataset = stored_name, self._reflected_datasets[stored_name]
+        else:
+            table_name = self.dataset.schema.naming.normalize_tables_path(table_name)
         table_checks = self._checks.get(table_name, [])
         check = next((c for c in table_checks if c.qualified_name == check_name), None)
         if check is None:
             raise ValueErrorWithKnownValues(
                 "check", check_name, [c.qualified_name for c in table_checks]
             )
-        relation = self.dataset.table(table_name)
+        relation = dataset.table(table_name)
         ctx = _engine.MeasureContext(relation)
         success_flag = _engine.build_success_flag(check.predicate(ctx))
         rows = _engine.build_row_level_query(relation, [(_SUCCESS_FLAG_COL, success_flag)])
@@ -92,7 +125,7 @@ class CheckSuite:
                 )
             )
         )
-        return self.dataset.query(query)
+        return dataset.query(query)
 
 
 # type overloads for run_checks to preserve signatures for type checkers

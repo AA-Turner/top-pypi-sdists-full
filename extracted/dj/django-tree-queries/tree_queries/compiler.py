@@ -1,6 +1,15 @@
-from django.core.exceptions import FieldDoesNotExist, FieldError
+from django.core.exceptions import EmptyResultSet, FieldDoesNotExist, FieldError
 from django.db import connections
-from django.db.models import Field, IntegerField, QuerySet, Value, Window
+from django.db.models import (
+    CharField,
+    F,
+    Field,
+    IntegerField,
+    QuerySet,
+    TextField,
+    Value,
+    Window,
+)
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import RowNumber
 from django.db.models.lookups import Lookup
@@ -29,6 +38,12 @@ class TreeArrayField(Field):
         self.source_field = source_field
         super().__init__(*args, **kwargs)
 
+    def _contains_text(self):
+        field = self.source_field
+        while field is not None and field.remote_field:
+            field = field.target_field
+        return isinstance(field, (CharField, TextField))
+
     def from_db_value(self, value, expression, connection):
         if value is None:
             # A nullable source column can make the whole value NULL (#126).
@@ -39,6 +54,13 @@ class TreeArrayField(Field):
             # on the ASCII unit separator (chr(31)).
             # NOTE: The representation of array is NOT part of the API.
             value = value.split(SEPARATOR)[1:-1]
+            if self.source_field is None:
+                # NULL sibling ordering values are blank on sqlite3.
+                value = [v if v.strip() else None for v in value]
+
+        if self._contains_text():
+            # Do not convert e.g. "007" to 7.
+            return value
 
         try:
             # None stays None; otherwise all values convertible to int or don't bother.
@@ -136,6 +158,11 @@ class TreeColumn(RawSQL):
 
     def __init__(self, name, output_field):
         super().__init__(f"__tree.{name}", (), output_field=output_field)
+        self.name = name
+
+    def as_sql(self, compiler, connection):
+        # The name may be a reserved word or contain uppercase letters.
+        return f"(__tree.{connection.ops.quote_name(self.name)})", []
 
 
 def _find_tree_model(cls):
@@ -246,7 +273,12 @@ class TreeQuery(Query):
 
         # *args and **kwargs pass on elide_empty, which Django 4.0 and better
         # sometimes pass positionally (see SQLCompiler.get_combinator_sql()).
-        return TreeCompiler(self, connection, using, *args, **kwargs)
+
+        # Compile a clone: TreeCompiler.as_sql() joins the CTE and selects the
+        # tree columns, which must not leak into the queryset's own query.
+        # Otherwise querysets cannot be reused after they have been evaluated,
+        # e.g. in a pk__in subquery.
+        return TreeCompiler(self.clone(), connection, using, *args, **kwargs)
 
     def get_sibling_order(self):
         return self.sibling_order
@@ -261,9 +293,9 @@ class TreeQuery(Query):
 class TreeCompiler(SQLCompiler):
     CTE_POSTGRESQL = """
     WITH RECURSIVE __rank_table(
+        {pk},
+        {parent},
         {tree_fields_columns}
-        "{pk}",
-        "{parent}",
         "rank_order"
     ) AS (
         {rank_table}
@@ -278,11 +310,11 @@ class TreeCompiler(SQLCompiler):
         SELECT
             {tree_fields_initial}
             0,
-            array[T.{pk}],
+            array[T.{pk}]{pk_cast},
             array[T.rank_order],
-            T."{pk}"
+            T.{pk}
         FROM __rank_table T
-        WHERE T."{parent}" IS NULL
+        WHERE T.{parent} IS NULL
 
         UNION ALL
 
@@ -291,17 +323,17 @@ class TreeCompiler(SQLCompiler):
             __tree.tree_depth + 1,
             __tree.tree_path || T.{pk},
             __tree.tree_ordering || T.rank_order,
-            T."{pk}"
+            T.{pk}
         FROM __rank_table T
-        JOIN __tree ON T."{parent}" = __tree.tree_pk
+        JOIN __tree ON T.{parent} = __tree.tree_pk
     )
     """
 
     CTE_MYSQL = """
     WITH RECURSIVE __rank_table(
-        {tree_fields_columns}
         {pk},
         {parent},
+        {tree_fields_columns}
         rank_order
     ) AS (
         {rank_table}
@@ -329,19 +361,19 @@ class TreeCompiler(SQLCompiler):
         SELECT
             {tree_fields_recursive}
             __tree.tree_depth + 1,
-            CONCAT(__tree.tree_path, T2.{pk}, "{sep}"),
-            CONCAT(__tree.tree_ordering, LPAD(CONCAT(T2.rank_order, "{sep}"), 20, "0")),
-            T2.{pk}
-        FROM __tree, __rank_table T2
-        WHERE __tree.tree_pk = T2.{parent}
+            CONCAT(__tree.tree_path, T.{pk}, "{sep}"),
+            CONCAT(__tree.tree_ordering, LPAD(CONCAT(T.rank_order, "{sep}"), 20, "0")),
+            T.{pk}
+        FROM __tree, __rank_table T
+        WHERE __tree.tree_pk = T.{parent}
     )
     """
 
     CTE_SQLITE = """
     WITH RECURSIVE __rank_table(
-        {tree_fields_columns}
         {pk},
         {parent},
+        {tree_fields_columns}
         rank_order
     ) AS (
         {rank_table}
@@ -358,9 +390,9 @@ class TreeCompiler(SQLCompiler):
             0,
             printf("{sep}%%s{sep}", {pk}),
             printf("{sep}%%020s{sep}", T.rank_order),
-            T."{pk}" tree_pk
+            T.{pk} tree_pk
         FROM __rank_table T
-        WHERE T."{parent}" IS NULL
+        WHERE T.{parent} IS NULL
 
         UNION ALL
 
@@ -369,9 +401,9 @@ class TreeCompiler(SQLCompiler):
             __tree.tree_depth + 1,
             __tree.tree_path || printf("%%s{sep}", T.{pk}),
             __tree.tree_ordering || printf("%%020s{sep}", T.rank_order),
-            T."{pk}"
+            T.{pk}
         FROM __rank_table T
-        JOIN __tree ON T."{parent}" = __tree.tree_pk
+        JOIN __tree ON T.{parent} = __tree.tree_pk
     )
     """
 
@@ -385,21 +417,21 @@ class TreeCompiler(SQLCompiler):
     ) AS (
         SELECT
             {tree_fields_initial}0,
-            array[T.{pk}],
-            array[T."{order_field}"],
+            array[T.{pk}]{pk_cast},
+            array[T.{order_field}],
             T.{pk}
         FROM {db_table} T
-        WHERE T."{parent}" IS NULL
+        WHERE T.{parent} IS NULL
 
         UNION ALL
 
         SELECT
             {tree_fields_recursive}__tree.tree_depth + 1,
             __tree.tree_path || T.{pk},
-            __tree.tree_ordering || T."{order_field}",
+            __tree.tree_ordering || T.{order_field},
             T.{pk}
         FROM {db_table} T
-        JOIN __tree ON T."{parent}" = __tree.tree_pk
+        JOIN __tree ON T.{parent} = __tree.tree_pk
     )
     """
 
@@ -413,20 +445,20 @@ class TreeCompiler(SQLCompiler):
         SELECT
             {tree_fields_initial}0,
             CAST(CONCAT("{sep}", T.{pk}, "{sep}") AS char(1000)),
-            CAST(CONCAT("{sep}", LPAD(CONCAT(IFNULL(T.`{order_field}`, ""), "{sep}"), 20, "0")) AS char(1000)),
+            CAST(CONCAT("{sep}", LPAD(CONCAT(IFNULL(T.{order_field}, ""), "{sep}"), 20, "0")) AS char(1000)),
             T.{pk}
         FROM {db_table} T
-        WHERE T.`{parent}` IS NULL
+        WHERE T.{parent} IS NULL
 
         UNION ALL
 
         SELECT
             {tree_fields_recursive}__tree.tree_depth + 1,
             CONCAT(__tree.tree_path, T.{pk}, "{sep}"),
-            CONCAT(__tree.tree_ordering, LPAD(CONCAT(IFNULL(T.`{order_field}`, ""), "{sep}"), 20, "0")),
+            CONCAT(__tree.tree_ordering, LPAD(CONCAT(IFNULL(T.{order_field}, ""), "{sep}"), 20, "0")),
             T.{pk}
         FROM {db_table} T, __tree
-        WHERE __tree.tree_pk = T.`{parent}`
+        WHERE __tree.tree_pk = T.{parent}
     )
     """
 
@@ -439,23 +471,27 @@ class TreeCompiler(SQLCompiler):
     ) AS (
         SELECT
             {tree_fields_initial}0,
-            "{sep}" || T."{pk}" || "{sep}",
-            "{sep}" || printf("%%020s", T."{order_field}") || "{sep}",
-            T."{pk}"
+            "{sep}" || T.{pk} || "{sep}",
+            "{sep}" || printf("%%020s", T.{order_field}) || "{sep}",
+            T.{pk}
         FROM {db_table} T
-        WHERE T."{parent}" IS NULL
+        WHERE T.{parent} IS NULL
 
         UNION ALL
 
         SELECT
             {tree_fields_recursive}__tree.tree_depth + 1,
-            __tree.tree_path || T."{pk}" || "{sep}",
-            __tree.tree_ordering || printf("%%020s", T."{order_field}") || "{sep}",
-            T."{pk}"
+            __tree.tree_path || T.{pk} || "{sep}",
+            __tree.tree_ordering || printf("%%020s", T.{order_field}) || "{sep}",
+            T.{pk}
         FROM {db_table} T
-        JOIN __tree ON T."{parent}" = __tree.tree_pk
+        JOIN __tree ON T.{parent} = __tree.tree_pk
     )
     """
+
+    def _get_order_field(self, name):
+        opts = _find_tree_model(self.query.model)._meta
+        return opts.pk if name == "pk" else opts.get_field(name)
 
     def _can_skip_rank_table(self):
         """
@@ -496,10 +532,8 @@ class TreeCompiler(SQLCompiler):
 
         # Check for descending order or complex expressions
         if (
-            isinstance(order_field, str)
-            and order_field.startswith("-")
-            or not isinstance(order_field, str)
-        ):
+            isinstance(order_field, str) and order_field.startswith("-")
+        ) or not isinstance(order_field, str):
             return False
 
         # Check for related field lookups (contains __)
@@ -509,7 +543,7 @@ class TreeCompiler(SQLCompiler):
         # Check if the ordering field is numeric/integer
         # For string fields, the optimization might not preserve correct order
         # because we bypass the ROW_NUMBER() ranking that the complex CTE uses
-        field = _find_tree_model(self.query.model)._meta.get_field(order_field)
+        field = self._get_order_field(order_field)
         if not hasattr(field, "get_internal_type"):
             return False
         field_type = field.get_internal_type()
@@ -544,9 +578,14 @@ class TreeCompiler(SQLCompiler):
             # Values allows us to both limit and specify the order of
             # the columns selected so that they match the CTE
             .values(
-                *self.query.get_tree_fields().values(),
                 "pk",
                 "parent",
+                # Use our own names: the same field may be used several times,
+                # and it may also be the parent field.
+                **{
+                    f"tree_field_{idx}": F(column)
+                    for idx, column in enumerate(self.query.get_tree_fields().values())
+                },
                 rank_order=Window(
                     expression=RowNumber(),
                     order_by=order_fields,
@@ -559,6 +598,16 @@ class TreeCompiler(SQLCompiler):
         return rank_table_sql, rank_table_params
 
     def as_sql(self, *args, **kwargs):
+        try:
+            return self._as_sql(*args, **kwargs)
+        except EmptyResultSet:
+            # tree_filter() doesn't match anything. Django doesn't execute the
+            # query then but still expects the compiler to be set up.
+            if self.select is None:
+                self.setup_query()
+            raise
+
+    def _as_sql(self, *args, **kwargs):
         # Try detecting if we're used in a EXISTS(1 as "a") subquery like
         # Django's sql.Query.exists() generates. If we detect such a query
         # we're skipping the tree generation since it's not necessary in the
@@ -600,15 +649,25 @@ class TreeCompiler(SQLCompiler):
         )
         opts = _find_tree_model(self.query.model)._meta
 
-        params = {
-            "parent": "parent_id",  # XXX Hardcoded.
-            "pk": opts.pk.attname,
-            "db_table": opts.db_table,
-            "sep": SEPARATOR,
-        }
+        qn = self.connection.ops.quote_name
 
         # Check if we can use the optimized path without rank table
         use_rank_table = not self._can_skip_rank_table()
+
+        # The rank table exposes its columns using the fields' attribute names,
+        # the simple CTE references the DB columns directly on the base table.
+        parent = opts.get_field("parent")
+        params = {
+            "parent": qn(parent.attname if use_rank_table else parent.column),
+            "pk": qn(opts.pk.attname if use_rank_table else opts.pk.column),
+            "db_table": qn(opts.db_table),
+            "sep": SEPARATOR,
+            # PostgreSQL drops the length when appending to varchar(n)[], but the
+            # types in both parts of the recursive CTE have to be the same.
+            "pk_cast": "::varchar[]"
+            if (opts.pk.db_type(self.connection) or "").startswith("varchar")
+            else "",
+        }
 
         if use_rank_table:
             # Get the rank_table SQL and params
@@ -624,7 +683,7 @@ class TreeCompiler(SQLCompiler):
             # The simple CTE references the column directly on the base
             # table, so we need the actual DB column name, not the field's
             # (possibly different) attribute name.
-            params["order_field"] = opts.get_field(order_field).column
+            params["order_field"] = qn(self._get_order_field(order_field).column)
             rank_table_params = []
 
         # Set database-specific CTE template and column reference format
@@ -649,53 +708,25 @@ class TreeCompiler(SQLCompiler):
             cte_recursive = 'CONCAT(__tree.{name}, IFNULL({column}, ""), "{sep}"), '
 
         tree_fields = self.query.get_tree_fields()
-        qn = self.connection.ops.quote_name
 
-        # Generate tree field parameters using unified templates
-        # Set column reference format based on CTE type
+        # The rank table has its own names for the tree fields' source columns,
+        # the simple CTE references the DB columns directly on the base table.
         if use_rank_table:
-            # Complex CTE uses rank table references
-            column_ref_format = "{column}"
-            params.update({
-                "tree_fields_columns": "".join(
-                    f"{qn(column)}, " for column in tree_fields.values()
-                ),
-            })
+            columns = [f"tree_field_{idx}" for idx in range(len(tree_fields))]
+            params["tree_fields_columns"] = "".join(f"{qn(c)}, " for c in columns)
         else:
-            # Simple CTE uses direct table references
-            column_ref_format = "T.{column}"
+            columns = [opts.get_field(field).column for field in tree_fields.values()]
 
-        # The simple CTE references columns directly on the base table, so it
-        # needs the actual DB column names, not the fields' (possibly
-        # different) attribute names. The rank table already exposes its
-        # columns using the tree_fields attribute names (see
-        # tree_fields_columns above), so no translation is needed there.
-        def _resolved_column(column):
-            return column if use_rank_table else opts.get_field(column).column
+        def _format_tree_fields(template):
+            return "".join(
+                template.format(column=f"T.{qn(column)}", name=qn(name), sep=SEPARATOR)
+                for name, column in zip(tree_fields, columns, strict=True)
+            )
 
-        # Generate unified tree field parameters
         params.update({
             "tree_fields_names": "".join(f"{qn(name)}, " for name in tree_fields),
-            "tree_fields_initial": "".join(
-                cte_initial.format(
-                    column=column_ref_format.format(
-                        column=qn(_resolved_column(column))
-                    ),
-                    name=qn(name),
-                    sep=SEPARATOR,
-                )
-                for name, column in tree_fields.items()
-            ),
-            "tree_fields_recursive": "".join(
-                cte_recursive.format(
-                    column=column_ref_format.format(
-                        column=qn(_resolved_column(column))
-                    ),
-                    name=qn(name),
-                    sep=SEPARATOR,
-                )
-                for name, column in tree_fields.items()
-            ),
+            "tree_fields_initial": _format_tree_fields(cte_initial),
+            "tree_fields_recursive": _format_tree_fields(cte_recursive),
         })
 
         if "__tree" not in self.query.alias_map:  # pragma: no branch - unlikely
@@ -717,8 +748,12 @@ class TreeCompiler(SQLCompiler):
 
         sql_0, sql_1 = super().as_sql(*args, **kwargs)
         explain = ""
-        if sql_0.startswith("EXPLAIN "):
-            explain, sql_0 = sql_0.split(" ", 1)
+        if info := self.query.explain_info:
+            # The prefix may contain options, e.g. "EXPLAIN (ANALYZE true)"
+            explain = self.connection.ops.explain_query_prefix(
+                info.format, **info.options
+            )
+            sql_0 = sql_0.removeprefix(explain)
 
         # Pass any additional rank table sql paramaters so that the db backend can handle them.
         # This only works because we know that the CTE is at the start of the query.

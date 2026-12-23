@@ -28,6 +28,7 @@ from pypdf.generic import (
     DictionaryObject,
     IndirectObject,
     NameObject,
+    StreamObject,
     TextStringObject,
 )
 
@@ -53,13 +54,14 @@ from .errors import (
 )
 from .field_graph import FieldGraph
 from .field_tree import keep_action_targets
-from .middleware import WIDGET_TYPES
+from .middleware import WidgetType
 from .middleware.checkbox import Checkbox
 from .middleware.dropdown import Dropdown
 from .middleware.radio import Radio
 from .middleware.text import Text
 from .patterns import (
     check_field_flag,
+    decode_text_stream,
     get_checkbox_value,
     get_dropdown_choices,
     get_dropdown_value,
@@ -78,7 +80,14 @@ from .patterns import (
     record_pdf_value,
     update_annotation_name,
 )
-from .pypdf_adapter import edit_pdf, read_pdf, reading_pdf, write_pdf
+from .pypdf_adapter import (
+    edit_pdf,
+    get_dictionary,
+    get_entry,
+    read_pdf,
+    reading_pdf,
+    write_pdf,
+)
 
 
 def get_title(pdf: bytes) -> str | None:
@@ -115,24 +124,25 @@ def get_on_open_javascript(pdf: bytes) -> str | None:
     """
     Retrieves the JavaScript configured to run when a PDF is opened.
 
-    Only a document-catalog `/OpenAction` whose action type is JavaScript is
-    returned.
+    Reads the script from a text string or text stream in a JavaScript
+    `/OpenAction`, resolving indirect references.
 
     Args:
         pdf (bytes): The PDF stream to inspect for a document-open action.
 
     Returns:
-        str | None: The JavaScript source, or None when the stream is empty or
-            does not contain a JavaScript document-open action.
+        str | None: The script, or None if absent or unreadable.
     """
-    result = None
-    if pdf:
-        reader = read_pdf(pdf)
-        root_object = reader.root_object
-        if OpenAction in root_object and root_object[OpenAction].get(S) == JavaScript:
-            result = root_object[OpenAction].get(JS)
+    if not pdf:
+        return None
+    action = get_dictionary(read_pdf(pdf).root_object, OpenAction)
+    if action is None or get_entry(action, S) != JavaScript:
+        return None
 
-    return result
+    script = get_entry(action, JS)
+    if isinstance(script, StreamObject):
+        script = decode_text_stream(script)
+    return script if isinstance(script, TextStringObject) else None
 
 
 def set_metadata(pdf: bytes, metadata: dict) -> bytes:
@@ -200,7 +210,7 @@ def set_on_open_javascript(pdf: bytes, script: str) -> bytes:
 def build_widgets(
     pdf_stream: bytes | PdfWriter,
     use_full_widget_name: bool,
-) -> Dict[str | None, WIDGET_TYPES]:
+) -> Dict[str | None, WidgetType]:
     """
     Builds an independent dictionary of widgets from a PDF stream.
 
@@ -214,7 +224,7 @@ def build_widgets(
             (including parent names) as the widget key.
 
     Returns:
-        Dict[str | None, WIDGET_TYPES]: A dictionary of widgets, where keys are widget
+        Dict[str | None, WidgetType]: A dictionary of widgets, where keys are widget
             keys and values are widget objects.
     """
     if isinstance(pdf_stream, PdfWriter):
@@ -227,7 +237,7 @@ def build_widgets(
     return deepcopy(widgets)
 
 
-_WidgetCache = Tuple[Dict[str | None, WIDGET_TYPES], Dict[str | None, Dict[type, None]]]
+_WidgetCache = Tuple[Dict[str | None, WidgetType], Dict[str | None, Dict[type, None]]]
 
 
 @cached
@@ -356,13 +366,13 @@ def get_keyed_widgets(
 
 
 def _process_widget(
-    widget: dict,
+    widget: DictionaryObject,
     key: str | None,
     page_number: int,
     radios: Dict[str | None, Radio],
     acroform: Optional[DictionaryObject],
     index: int,
-) -> WIDGET_TYPES | None:
+) -> WidgetType | None:
     """
     Reads a supported widget or returns None for an unsupported type.
 
@@ -373,7 +383,7 @@ def _process_widget(
     earlier one with its key, so the key gives access to the last one.
 
     Args:
-        widget (dict): The widget dictionary from the PDF.
+        widget (DictionaryObject): The widget dictionary from the PDF.
         key (str | None): The widget's key, computed from the PDF's own annotation,
             as `get_widget_key` requires.
         page_number (int): The 1-indexed page number the widget appears on.
@@ -384,7 +394,7 @@ def _process_widget(
         index (int): The index of the widget among the widgets on its page.
 
     Returns:
-        WIDGET_TYPES | None: The widget, the shared group from `radios` for
+        WidgetType | None: The widget, the shared group from `radios` for
             a radio option, or None for an unsupported type.
     """
     _widget = construct_widget(widget, key)
@@ -399,7 +409,7 @@ def _process_widget(
         if isinstance(_widget, Text):
             _populate_text_properties(widget, _widget)
 
-        if type(_widget) is Checkbox:
+        if isinstance(_widget, Checkbox) and not isinstance(_widget, Radio):
             _widget.read_value(get_checkbox_value(widget))
 
         if isinstance(_widget, Dropdown):
@@ -415,7 +425,7 @@ def _process_widget(
 
 
 def _populate_common_properties(
-    widget: dict, page_number: int, _widget: WIDGET_TYPES
+    widget: DictionaryObject, page_number: int, _widget: WidgetType
 ) -> None:
     """
     Populates common properties for a widget.
@@ -424,9 +434,9 @@ def _populate_common_properties(
     state does not queue update hooks on the middleware object.
 
     Args:
-        widget (dict): The widget dictionary from the PDF.
+        widget (DictionaryObject): The widget dictionary from the PDF.
         page_number (int): The 1-indexed page number the widget appears on.
-        _widget (WIDGET_TYPES): The widget object to populate.
+        _widget (WidgetType): The widget object to populate.
     """
     # widget property extractions don't trigger hooks in this function
     _widget.__dict__["page_number"] = page_number
@@ -444,7 +454,9 @@ def _populate_common_properties(
 
 
 def _populate_style_properties(
-    widget: dict, _widget: Text | Dropdown, acroform: Optional[DictionaryObject]
+    widget: DictionaryObject,
+    _widget: Text | Dropdown,
+    acroform: Optional[DictionaryObject],
 ) -> None:
     """
     Populates the font, font size, and font color of a text field or dropdown.
@@ -454,7 +466,7 @@ def _populate_style_properties(
     existing PDF state does not trigger write hooks.
 
     Args:
-        widget (dict): The widget dictionary from the PDF.
+        widget (DictionaryObject): The widget dictionary from the PDF.
         _widget (Text | Dropdown): The widget object to populate.
         acroform (Optional[DictionaryObject]): The AcroForm dictionary.
     """
@@ -464,7 +476,7 @@ def _populate_style_properties(
     _widget.__dict__["font_color"] = style.font_color
 
 
-def _populate_text_properties(widget: dict, _widget: Text) -> None:
+def _populate_text_properties(widget: DictionaryObject, _widget: Text) -> None:
     """
     Populates properties specific to text widgets.
 
@@ -473,7 +485,7 @@ def _populate_text_properties(widget: dict, _widget: Text) -> None:
     does not trigger write hooks.
 
     Args:
-        widget (dict): The widget dictionary from the PDF.
+        widget (DictionaryObject): The widget dictionary from the PDF.
         _widget (Text): The text widget object to populate.
     """
     _widget.__dict__["comb"] = check_field_flag(widget, COMB)
@@ -483,7 +495,7 @@ def _populate_text_properties(widget: dict, _widget: Text) -> None:
     get_text_value(widget, _widget)
 
 
-def _populate_dropdown_properties(widget: dict, _widget: Dropdown) -> None:
+def _populate_dropdown_properties(widget: DictionaryObject, _widget: Dropdown) -> None:
     """
     Populates properties specific to dropdown widgets.
 
@@ -491,7 +503,7 @@ def _populate_dropdown_properties(widget: dict, _widget: Dropdown) -> None:
     the value can be normalized to an option index without queuing update hooks.
 
     Args:
-        widget (dict): The widget dictionary from the PDF.
+        widget (DictionaryObject): The widget dictionary from the PDF.
         _widget (Dropdown): The dropdown widget object to populate.
     """
     # actually used for filling value
@@ -501,7 +513,10 @@ def _populate_dropdown_properties(widget: dict, _widget: Dropdown) -> None:
 
 
 def _handle_radio_widget(
-    widget: dict, key: str | None, _widget: Radio, radios: Dict[str | None, Radio]
+    widget: DictionaryObject,
+    key: str | None,
+    _widget: Radio,
+    radios: Dict[str | None, Radio],
 ) -> None:
     """
     Handles the logic for radio widgets, including aggregating multiple options.
@@ -516,7 +531,7 @@ def _handle_radio_widget(
     key, such as a checkbox with the same short name, stay in one group.
 
     Args:
-        widget (dict): The widget dictionary from the PDF.
+        widget (DictionaryObject): The widget dictionary from the PDF.
         key (str | None): The widget key.
         _widget (Radio): The radio widget object.
         radios (Dict[str | None, Radio]): The radio groups being built, by key.
@@ -575,7 +590,7 @@ def get_widgets_by_page(pdf: bytes) -> Dict[int, List[dict]]:
     return result
 
 
-def construct_widget(widget: dict, key: str | None) -> WIDGET_TYPES | None:
+def construct_widget(widget: DictionaryObject, key: str | None) -> WidgetType | None:
     """
     Constructs a widget object based on the widget dictionary and key.
 
@@ -584,11 +599,11 @@ def construct_widget(widget: dict, key: str | None) -> WIDGET_TYPES | None:
     key as its name.
 
     Args:
-        widget (dict): The widget dictionary to construct the object from.
+        widget (DictionaryObject): The widget dictionary to construct the object from.
         key (str | None): The key of the widget.
 
     Returns:
-        WIDGET_TYPES | None: The constructed widget object, or None
+        WidgetType | None: The constructed widget object, or None
             if the widget type is not recognized.
     """
     _type = get_widget_type(widget)
@@ -666,7 +681,10 @@ def create_annotations(
         bytes: The updated PDF stream with the added annotations.
     """
     writer = edit_pdf(template)
-    page_references = [page.indirect_reference for page in writer.pages]
+    # Pages in the cloned writer already have indirect references.
+    page_references = [
+        cast("IndirectObject", page.indirect_reference) for page in writer.pages
+    ]
     annotations_by_page = {
         page_num: [
             _get_annotation_properties(annotation, page_references)
@@ -684,7 +702,9 @@ def create_annotations(
 
         page_annotations = ArrayObject(annotations_by_page[page_num])
         if Annots in page:
-            page[NameObject(Annots)] += page_annotations
+            existing = cast("ArrayObject", page[Annots])
+            existing += page_annotations
+            page[NameObject(Annots)] = existing
         else:
             page[NameObject(Annots)] = page_annotations
 
@@ -778,7 +798,7 @@ class _Rename(NamedTuple):
 
 def update_widget_keys(
     template: bytes,
-    widgets: Dict[str | None, WIDGET_TYPES],
+    widgets: Dict[str | None, WidgetType],
     updates: List[KeyUpdate],
 ) -> Tuple[bytes, List[Tuple[str, str, type]]]:
     """
@@ -793,7 +813,7 @@ def update_widget_keys(
 
     Args:
         template (bytes): The PDF template to update.
-        widgets (Dict[str | None, WIDGET_TYPES]): A dictionary of widgets in the template.
+        widgets (Dict[str | None, WidgetType]): A dictionary of widgets in the template.
         updates (List[KeyUpdate]): The queued renames, in the order they
             were queued.
 
@@ -817,7 +837,7 @@ def update_widget_keys(
 
 def _apply_widget_key_updates(
     writer: PdfWriter,
-    widgets: Dict[str | None, WIDGET_TYPES],
+    widgets: Dict[str | None, WidgetType],
     updates: List[KeyUpdate],
 ) -> List[Tuple[str, str, type]]:
     """
@@ -847,7 +867,7 @@ def _apply_widget_key_updates(
 
     Args:
         writer (PdfWriter): The PDF writer object.
-        widgets (Dict[str | None, WIDGET_TYPES]): A dictionary of widgets in the template.
+        widgets (Dict[str | None, WidgetType]): A dictionary of widgets in the template.
         updates (List[KeyUpdate]): The queued renames, in the order they
             were queued.
 
@@ -871,36 +891,7 @@ def _apply_widget_key_updates(
             else update.widget_index
         )
         lookup.setdefault(update.old_key, {})[index] = position
-    trackers = {}
-    renames = []
-
-    for page in writer.pages:
-        for annot in page.get(Annots, []):
-            annot = cast(DictionaryObject, annot.get_object())
-            key = get_widget_key(annot, False)
-            if key not in lookup:
-                continue
-
-            # a note with the same /T is no widget, so it isn't an occurrence
-            kind = get_widget_type(annot)
-            if kind is None:
-                continue
-
-            widget = widgets.get(key)
-            if widget is not None:
-                trackers[key] = trackers.get(key, -1) + 1
-                index = trackers[key]
-                if isinstance(widget, Radio):
-                    # only the group's options, not a field of another type
-                    if kind is not type(widget):
-                        continue
-                    index = None
-                elif index not in lookup[key]:
-                    continue
-
-                position = lookup[key][index]
-                renames.append(_Rename(annot, position, updates[position], index, kind))
-
+    renames = _find_renames(writer, widgets, updates, lookup)
     _check_one_key_per_field(renames)
 
     # written once every key is read, since widgets can share the field whose
@@ -910,6 +901,83 @@ def _apply_widget_key_updates(
 
     kinds = {rename.position: rename.kind for rename in renames}
     return [(updates[i].old_key, updates[i].new_key, kinds[i]) for i in sorted(kinds)]
+
+
+def _find_renames(
+    writer: PdfWriter,
+    widgets: Dict[str | None, WidgetType],
+    updates: List[KeyUpdate],
+    lookup: Dict[str, Dict[Optional[int], int]],
+) -> List[_Rename]:
+    """
+    Matches the widgets of a PDF with queued renames, in page order.
+
+    Args:
+        writer (PdfWriter): The PDF writer object.
+        widgets (Dict[str | None, WidgetType]): A dictionary of widgets in the template.
+        updates (List[KeyUpdate]): The queued renames, in the order they
+            were queued.
+        lookup (Dict[str, Dict[Optional[int], int]]): The position of the
+            last rename queued for each old key and occurrence index, with
+            None for a radio group.
+
+    Returns:
+        List[_Rename]: The widgets that renames match, as
+            `_apply_widget_key_updates` describes.
+    """
+    trackers = {}
+    renames = []
+    for page in writer.pages:
+        for annot in page.get(Annots, []):
+            annot = cast("DictionaryObject", annot.get_object())
+            key = get_widget_key(annot, False)
+            if key not in lookup:
+                continue
+
+            # a note with the same /T is no widget, so it isn't an occurrence
+            kind = get_widget_type(annot)
+            widget = widgets.get(key)
+            if kind is None or widget is None:
+                continue
+
+            trackers[key] = trackers.get(key, -1) + 1
+            rename = _match_rename(kind, widget, trackers[key], lookup[key])
+            if rename is not None:
+                position, index = rename
+                renames.append(_Rename(annot, position, updates[position], index, kind))
+    return renames
+
+
+def _match_rename(
+    kind: type,
+    widget: WidgetType,
+    index: int,
+    positions: Dict[Optional[int], int],
+) -> Optional[Tuple[int, Optional[int]]]:
+    """
+    Matches a widget with the rename queued for its key and occurrence index.
+
+    Args:
+        kind (type): The middleware type of the widget annotation.
+        widget (WidgetType): The widget its key gives access to.
+        index (int): The annotation's occurrence index among the widgets
+            with its key.
+        positions (Dict[Optional[int], int]): The position of the last rename
+            queued for its key, by occurrence index, with None for a radio
+            group.
+
+    Returns:
+        Optional[Tuple[int, Optional[int]]]: The rename's position and the
+            index it was queued for, or None when no rename matches.
+    """
+    if isinstance(widget, Radio):
+        # only the group's options, not a field of another type
+        if kind is not Radio:
+            return None
+        return positions[None], None
+    if index not in positions:
+        return None
+    return positions[index], index
 
 
 def _check_one_key_per_field(renames: List[_Rename]) -> None:

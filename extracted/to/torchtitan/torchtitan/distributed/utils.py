@@ -6,11 +6,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 import os
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -40,6 +41,26 @@ if TYPE_CHECKING:
 def get_local_tensor(tensor: torch.Tensor) -> torch.Tensor:
     """Return a DTensor's local shard without adding an autograd operation."""
     return tensor._local_tensor if isinstance(tensor, DTensor) else tensor
+
+
+def as_dtensor_like(param: torch.Tensor, local: torch.Tensor) -> torch.Tensor:
+    """Wrap ``local`` as a DTensor with ``param``'s mesh, placements, and shape.
+
+    Returns ``local`` unchanged if ``param`` is not a DTensor. ``local`` must be
+    on ``param``'s device; ``DTensor.from_local`` copies it there otherwise.
+    ``run_check=False`` skips the cross-rank check of ``Replicate()`` placements,
+    so ``local`` must already match on every replica.
+    """
+    if not isinstance(param, DTensor):
+        return local
+    return DTensor.from_local(
+        local,
+        param.device_mesh,
+        param.placements,
+        run_check=False,
+        shape=param.shape,
+        stride=param.stride(),
+    )
 
 
 def _dist_reduce(
@@ -97,6 +118,33 @@ def dist_sum(
 ) -> float:
     return _dist_reduce(
         x, reduceOp=c10d.ReduceOp.SUM.name, mesh=mesh, extra_pg=extra_pg
+    )
+
+
+def dist_mean_tensor(x: torch.Tensor, mesh: DeviceMesh) -> torch.Tensor:
+    """Average a scalar over the mesh and keep the result on its device.
+
+    Divides by the number of values the all-reduce summed, not by the mesh size.
+    A fake process group's all-reduce changes nothing, so this returns the local
+    value.
+    """
+    total, count = _dist_reduce_tensor(
+        torch.stack((x, torch.ones_like(x))),
+        reduceOp=c10d.ReduceOp.SUM.name,
+        mesh=mesh,
+        extra_pg=None,
+    )
+    return total / count
+
+
+def dist_max_tensor(
+    x: torch.Tensor,
+    mesh: DeviceMesh | None = None,
+    extra_pg: dist.ProcessGroup | None = None,
+) -> torch.Tensor:
+    """Max a tensor across process groups and keep the result on its device."""
+    return _dist_reduce_tensor(
+        x, reduceOp=c10d.ReduceOp.MAX.name, mesh=mesh, extra_pg=extra_pg
     )
 
 
@@ -169,15 +217,6 @@ def set_determinism(
             # no options) so the regional-inductor scoop configs are preserved.
             FlexInnerAttention.inductor_configs["max_autotune"] = False
             FlexInnerAttention.inductor_configs["coordinate_descent_tuning"] = False
-            # Same fullgraph and recompile_limit as the default compile; only autotuning differs.
-            # pyrefly: ignore [no-matching-overload]
-            FlexInnerAttention._compiled_flex_attn = torch.compile(
-                flex_attention,
-                fullgraph=True,
-                options=FlexInnerAttention.inductor_configs,
-                recompile_limit=16,
-            )
-
     if debug_config.detect_anomaly:
         logger.warning(
             "Anomaly detection enabled. This incurs significant overhead "
@@ -254,6 +293,36 @@ def set_determinism(
         torch.distributed.tensor._random.manual_seed(
             seed, parallelism_context.world_mesh
         )
+
+
+@contextlib.contextmanager
+def dtensor_rng_tracker_off(mesh: DeviceMesh) -> Iterator[None]:
+    """Run DTensor random ops on CPU-offloaded shards on the CPU generator.
+
+    Under FSDP CPU offload the parameters are DTensors on an accelerator mesh
+    whose local shards live on CPU. DTensor runs random ops on them inside its
+    RNG tracker's ``fork_rng``, which restores the CPU generator after each op,
+    so every draw repeats the previous one and rejection loops such as
+    ``trunc_normal_`` with +-3 std bounds never return. With the tracker off,
+    the ops advance the CPU generator, which ``set_determinism`` seeds per FSDP
+    shard because CPU offload requires ``dp_shard`` in
+    ``debug.distinct_seed_mesh_axes``.
+    """
+    # TODO: drop once DTensor's RNG supports CPU local shards:
+    # https://github.com/pytorch/pytorch/pull/196072
+    dtensor_random = torch.distributed.tensor._random
+    saved = dtensor_random._rng_tracker
+    # DTensor creates an enabled tracker on the first random op if none exists.
+    # The tracker only reads the mesh's device type.
+    tracker = saved or dtensor_random.OffsetBasedRNGTracker(mesh, run_state_sync=False)
+    enabled = tracker.distribute_region_enabled
+    dtensor_random._rng_tracker = tracker
+    tracker.distribute_region_enabled = False
+    try:
+        yield
+    finally:
+        tracker.distribute_region_enabled = enabled
+        dtensor_random._rng_tracker = saved
 
 
 def init_fake_mode(
@@ -391,7 +460,7 @@ def configure_nccl_for_ulysses(
     if device_type != "cuda" or comm_backend in {"fake", "real_pp_fake_spmd"}:
         return
 
-    from torchtitan.models.common.attention.cp_attention import UlyssesInnerAttention
+    from torchtitan.models.common.attention.cp_attention import Ulysses
 
     # TODO: Remove this workaround once supported PyTorch builds ship
     # NCCL >= 2.32.3.
@@ -400,7 +469,7 @@ def configure_nccl_for_ulysses(
 
     # We could only reproduce this issue with Ulysses. Always turning on
     # this flag may have performance regressions.
-    if not any(model.traverse(UlyssesInnerAttention.Config)):
+    if not any(model.traverse(Ulysses.Config)):
         return
 
     _warn_overwrite_env("NCCL_GRAPH_REGISTER", "0")
@@ -427,11 +496,15 @@ def init_distributed(
     # Directed physical PP edges need independent, preinitialized communicator
     # FIFOs so eager execution and CUDA graph replay use deterministic ordering.
     # Older PyTorch versions do not expose this option.
+    # XCCL cannot split process groups for directed PP edges.
+    # TODO: upstream issue https://github.com/pytorch/pytorch/issues/186548 and
+    # https://github.com/intel/torch-xpu-ops/issues/5742
+    # Remove this gate once per-edge P2P supports XCCL.
+    backend = torch.distributed.Backend.default_device_backend_map.get(device_type)
+    use_per_edge_p2p = pipeline_parallel_degree > 1 and backend != "xccl"
     if hasattr(dist_config, "pipeline_per_edge_p2p"):
-        setattr(  # noqa: B010
-            dist_config, "pipeline_per_edge_p2p", pipeline_parallel_degree > 1
-        )
-    elif pipeline_parallel_degree > 1:
+        setattr(dist_config, "pipeline_per_edge_p2p", use_per_edge_p2p)  # noqa: B010
+    elif use_per_edge_p2p:
         raise RuntimeError(
             "Pipeline parallelism requires a PyTorch version that provides "
             "torch.distributed.distributed_c10d._config.pipeline_per_edge_p2p."

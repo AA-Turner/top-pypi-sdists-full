@@ -545,7 +545,7 @@ class _NeverBuilt(BaseModel):
     placeholder serializer and raises.
     """
 
-    later: "_DefinedAfterwards"
+    later: "_NeverDefined"  # noqa: F821
 
 
 class _DefinedAfterwards(BaseModel):

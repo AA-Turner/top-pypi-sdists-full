@@ -108,6 +108,146 @@ endmodule
     CHECK(diags[1].code == diag::InvalidBlockEventTarget);
 }
 
+TEST_CASE("Covergroup block events on methods through class handles") {
+    auto tree = SyntaxTree::fromText(R"(
+class B;
+    task bt; endtask
+endclass
+
+class K extends B;
+    task t; endtask
+    function void f; endfunction
+    int v;
+endclass
+
+class K3;
+    K k;
+    covergroup cg @@(end k.t);
+    endgroup
+    function new; cg = new; endfunction
+endclass
+
+module m;
+    K k;
+    covergroup cg1 @@(begin k.f or end k.bt);
+    endgroup
+    covergroup cg2 @@(begin k.v);
+    endgroup
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::InvalidBlockEventTarget);
+    CHECK(diags[1].code == diag::UnexpectedSelection);
+}
+
+TEST_CASE("Coverpoint names are not visible in bin expressions") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic [3:0] addr;
+    logic en;
+    localparam int lim = 3;
+    covergroup cg(bit [3:0] lo);
+        coverpoint en;
+        coverpoint addr {
+            bins b1 = {[0:7]} iff (addr != 0);
+            bins b2 = {[0:3]} iff (en);
+            bins b3 = {[lo:7]};
+        }
+        lim: coverpoint addr;
+        c2: coverpoint addr { bins b = {[0:lim]}; bins w[] = {[0:3]} with (item > 1); }
+        x: cross c2, en { bins bb = binsof(c2.b); }
+    endgroup
+    cg cg_inst = new(4'd1);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Coverpoint bin values are statically cast to enum types") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef enum {RED, GREEN, BLUE} color_t;
+    typedef enum {X1, X2} other_t;
+    color_t c;
+    covergroup cg;
+        color_t c1: coverpoint c {
+            bins b1 = {1};
+            bins b2 = {RED, 2};
+            bins b3 = {X2};
+            bins b4 = {[GREEN:$]};
+            bins t1 = (RED => 1 => [0:2]);
+        }
+    endgroup
+    cg cg_inst = new;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Coverpoint names are not visible in cross bin expressions") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    int i, j;
+    covergroup cg1;
+        coverpoint i { bins lo = {[0:3]}; }
+        coverpoint j;
+        crs: cross i, j {
+            bins b = binsof(i) iff (i > 0);
+            bins x = binsof(i.lo) intersect {[j:5]};
+            bins y = binsof(i) with (i + j < 3);
+        }
+    endgroup
+    covergroup cg2 with function sample(int v, bit b);
+        cr: cross v, b { bins w = binsof(v) iff (b); }
+    endgroup
+    cg1 c1 = new;
+    cg2 c2 = new;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Bin names are not visible in bin expressions") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    typedef enum bit [1:0] {ResetSt, IdleSt, RunSt} st_e;
+    st_e s, t;
+    logic clk;
+    covergroup cg @(posedge clk);
+        cp: coverpoint s {
+            bins IdleSt = {IdleSt};
+            bins again = {IdleSt};
+            bins arcs[] = (IdleSt => RunSt);
+        }
+        cq: coverpoint t;
+        cx: cross cp, cq {
+            bins RunSt = binsof(cp.IdleSt) intersect {RunSt};
+            bins other = binsof(cq) intersect {RunSt};
+        }
+    endgroup
+    cg c = new;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
 TEST_CASE("Cover points") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1029,4 +1169,85 @@ endmodule
     REQUIRE(diags.size() == 2);
     CHECK(diags[0].code == diag::CoverCrossItems);
     CHECK(diags[1].code == diag::InvalidBinsTarget);
+}
+
+TEST_CASE("this handle in covergroups embedded in classes") {
+    auto tree = SyntaxTree::fromText(R"(
+class T1;
+    int b, c;
+    bit en;
+    covergroup cg;
+        cp: coverpoint this.b iff (this.en) {
+            bins lo = {[0:this.c]};
+        }
+        cq: coverpoint this.c;
+        cx: cross cp, cq iff (this.en);
+    endgroup
+    function new();
+        cg = new;
+    endfunction
+endclass
+
+module top;
+    int x;
+    covergroup g;
+        coverpoint this.x;
+    endgroup
+    T1 t = new;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::InvalidThisHandle);
+}
+
+TEST_CASE("Coverage set expression with bad coverpoint type doesn't cascade errors") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+    typedef bit [3:0] q_t[$];
+    function automatic q_t masks(int n);
+        for (int i = 0; i < n; i++) masks.push_back(1 << i);
+    endfunction
+    covergroup cg(int n) with function sample();
+        cp: coverpoint nosuch { bins single[] = masks(n); }
+    endgroup
+    cg c = new(3);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::UndeclaredIdentifier);
+}
+
+TEST_CASE("Cross bins can reference protected / local class members") {
+    auto tree = SyntaxTree::fromText(R"(
+class coverage;
+    protected int expected_size = 64;
+    local int ls = 3;
+    int size;
+    bit valid;
+
+    covergroup cg(int lim);
+        size_cp: coverpoint size;
+        valid_cp: coverpoint valid;
+        size_cross: cross size_cp, valid_cp {
+            illegal_bins a = !binsof(size_cp) intersect {expected_size, ls, lim};
+            bins b = binsof(size_cp) with (size_cp > expected_size);
+            bins c = size_cross with (size_cp > ls);
+        }
+    endgroup
+endclass
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
 }

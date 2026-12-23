@@ -9,9 +9,12 @@ use super::{
 };
 use crate::id_list_snapshot;
 use crate::id_lists_adapter::{
-    IdListEncoding, IdListManifest,
+    IdListEncoding, IdListManifest, IdListManifestEntry, IdListMetadata,
+    file_format::KeyEncoding,
     id_list_load_timing::{self, Phase},
-    id_list_propagation::downloaded_range,
+    id_list_propagation::{ListFiles, downloaded_range},
+    id_list_updates::id_list_range_start,
+    membership_client::membership_url,
 };
 use crate::networking::HttpMethod;
 use crate::networking::ReadKind;
@@ -25,8 +28,9 @@ use crate::observability::observability_client_adapter::{MetricType, Observabili
 use crate::observability::ops_stats::OpsStatsForInstance;
 use crate::sdk_diagnostics::marker::{ActionType, KeyType, Marker, StepType};
 use crate::{StatsigErr, StatsigOptions};
+use std::sync::atomic::Ordering;
 use std::{collections::HashMap, io::Read, ops::Range, sync::Arc};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const DEFAULT_RETRY_POLICY: RetryPolicy = RetryPolicy {
     attempts: 2,
@@ -36,6 +40,10 @@ const DEFAULT_RETRY_POLICY: RetryPolicy = RetryPolicy {
 // Canonical records need ten bytes including LF, even with one-byte responses.
 const MAX_ID_LIST_RECORD_CONTINUATIONS: usize = 64;
 const MAX_UNFINISHED_ID_LIST_RECORD_BYTES: usize = 64 * 1024;
+
+struct EncodedFiles {
+    proxy: Option<url::Url>,
+}
 
 pub(super) struct IdListHttpTransport {
     pub(super) network: Arc<NetworkClient>,
@@ -48,6 +56,7 @@ pub(super) struct IdListHttpTransport {
     pub(super) snapshot_enabled: bool,
     pub(super) fallback_url: Option<String>,
     fallback_to_statsig_api: bool,
+    encoded_files: Option<Box<EncodedFiles>>,
 }
 
 impl IdListHttpTransport {
@@ -88,6 +97,10 @@ impl IdListHttpTransport {
             id_lists_manifest_url,
             download_id_list_file_api,
             snapshot_enabled,
+            encoded_files: options.variable_width_id_lists().then(|| {
+                let proxy = membership_url(sdk_key, options.id_lists_url.as_deref());
+                Box::new(EncodedFiles { proxy })
+            }),
             fallback_url,
             fallback_to_statsig_api: options.fallback_to_statsig_api == Some(true),
         }
@@ -233,6 +246,7 @@ impl IdListHttpTransport {
             self.network.log_fallback("id_list_file", true);
         }
         let download_url = job.url(is_fallback);
+        let encoding = job.metadata.key_encoding();
         // Only carry a fragment when this attempt has yet to receive a whole record.
         // A retry, fallback, or new manifest starts from the listener's committed cursor.
         let mut pending = PartialIdListRecord::default();
@@ -275,27 +289,75 @@ impl IdListHttpTransport {
                 return Ok(DownloadedIdList::Snapshot(list));
             }
             self.add_process_start_marker(KeyType::GetIDList, None, Some(download_url));
-            let started = id_list_load_timing::start_phase();
-            let chunk = normalize_id_list_download(
-                response,
-                download_url,
-                job.range_start,
-                job.metadata.size,
-                job.can_download_snapshots,
-                pending,
-            );
-            id_list_load_timing::end_phase(Phase::Decode, started);
-            self.add_process_end_marker(KeyType::GetIDList, chunk.is_ok(), Some(download_url));
-            match chunk? {
-                RawIdListChunk::Complete(changeset, range) => {
-                    return Ok(DownloadedIdList::Raw { changeset, range });
+            let chunk = id_list_load_timing::measure(Phase::Decode, || {
+                normalize_id_list_download(
+                    response,
+                    download_url,
+                    job.range_start,
+                    job.metadata.size,
+                    encoding,
+                    job.can_download_snapshots,
+                    pending,
+                )
+            });
+            let mark = |ok| self.add_process_end_marker(KeyType::GetIDList, ok, Some(download_url));
+            let result = match chunk {
+                Ok(RawIdListChunk::Incomplete(record)) => {
+                    // Keep the next request cancellable. Worker admission
+                    // commits a lazy load to finishing after its caller leaves.
+                    mark(true);
+                    pending = record;
+                    continue;
                 }
-                RawIdListChunk::Incomplete(record) => pending = record,
-            }
+                Ok(RawIdListChunk::Complete(changeset, range)) => {
+                    let finish = move || {
+                        encoding
+                            .validate(range.start, &changeset)
+                            .map_err(|_| invalid_encoded_file())?;
+                        Ok(DownloadedIdList::Raw { changeset, range })
+                    };
+                    if encoding == KeyEncoding::Legacy {
+                        finish()
+                    } else {
+                        self.decode_on_worker(download_permit, build, finish)
+                            .await
+                            .flatten()
+                    }
+                }
+                Err(err) => Err(err),
+            };
+            mark(result.is_ok());
+            return result;
         }
         Err(StatsigErr::CustomError(
             "Too many partial responses for one ID-list record".into(),
         ))
+    }
+
+    // The worker holds both permits even if the caller is cancelled.
+    pub(super) async fn decode_on_worker<T: Send + 'static>(
+        &self,
+        download_permit: OwnedSemaphorePermit,
+        build: Option<&PrivateBuildAttempt>,
+        decode: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, StatsigErr> {
+        let build_permit = match build {
+            Some(build) => Some(build.admit_worker().await),
+            None => None,
+        };
+        let stopped = Arc::clone(self.network.shutdown_flag());
+        tokio::task::spawn_blocking(id_list_load_timing::with_current_timings(
+            Phase::BuildWorkerWait,
+            move || {
+                let _permits = (download_permit, build_permit);
+                if stopped.load(Ordering::SeqCst) {
+                    return Err(publication_stopped());
+                }
+                Ok(id_list_load_timing::measure(Phase::Decode, decode))
+            },
+        ))
+        .await
+        .map_err(|e| StatsigErr::ThreadFailure(e.to_string()))?
     }
 
     pub(super) fn file_can_fallback(&self, job: &IdListDownloadJob) -> bool {
@@ -363,6 +425,40 @@ impl IdListHttpTransport {
         }
     }
 
+    /// Check before comparing cursors. A Remote row can become Local while
+    /// still advertising the same legacy version.
+    pub(super) fn selected_file<'a>(
+        &self,
+        entry: &'a IdListManifestEntry,
+    ) -> Result<&'a IdListMetadata, StatsigErr> {
+        let metadata = &entry.metadata;
+        let selected = self.encoded_files.is_some() && !entry.is_remote();
+        match (selected, metadata.is_encoded_file()) {
+            (false, false) => Ok(metadata),
+            (true, true) if !metadata.url.is_empty() => Ok(metadata),
+            _ => Err(StatsigErr::InvalidOperation(
+                "no selected ID-list file".into(),
+            )),
+        }
+    }
+
+    pub(super) fn plan_download(
+        &self,
+        entry: &IdListManifestEntry,
+        installed: Option<&IdListMetadata>,
+    ) -> Result<Option<(String, u64)>, StatsigErr> {
+        let file = self.selected_file(entry)?;
+        let Some(start) = id_list_range_start(installed, file) else {
+            return Ok(None);
+        };
+        let url = if file.is_encoded_file() {
+            file.url.clone()
+        } else {
+            self.get_override_id_list_download_url(&file.url)?
+        };
+        Ok(Some((url, start)))
+    }
+
     pub(super) fn get_override_id_list_download_url(
         &self,
         list_url: &str,
@@ -392,7 +488,14 @@ impl IdListHttpTransport {
             }
         };
 
-        data.deserialize_into::<IdListManifest>()
+        let Some(encoded) = &self.encoded_files else {
+            return data.deserialize_into();
+        };
+        let files: HashMap<String, ListFiles> = data.deserialize_into()?;
+        Ok(files
+            .into_iter()
+            .map(|(name, files)| (name, files.select(encoded.proxy.as_ref())))
+            .collect())
     }
 
     pub(super) fn add_process_start_marker(
@@ -440,11 +543,16 @@ struct PartialIdListRecord {
     etag: Option<String>,
 }
 
+fn invalid_encoded_file() -> StatsigErr {
+    StatsigErr::InvalidOperation("invalid encoded ID-list file".into())
+}
+
 fn normalize_id_list_download(
     response: Response,
     download_url: &str,
     committed_start: u64,
     manifest_size: u64,
+    encoding: KeyEncoding,
     check_snapshot_body: bool,
     mut pending: PartialIdListRecord,
 ) -> Result<RawIdListChunk, StatsigErr> {
@@ -465,20 +573,26 @@ fn normalize_id_list_download(
     let mut body = response
         .data
         .ok_or_else(|| request_failed("Missing ID list body"))?;
-    let mut bytes = if body
+    let gzip = body
         .get_header_ignore_ascii_case("content-encoding")
-        .is_some_and(|encoding| encoding.trim().eq_ignore_ascii_case("gzip"))
-    {
-        // A server that ignores Accept-Encoding: identity can gzip raw records too.
-        body.rewind()?;
-        let mut bytes = Vec::new();
-        flate2::read::MultiGzDecoder::new(body.get_stream_mut())
-            .read_to_end(&mut bytes)
-            .map_err(|err| request_failed(&err.to_string()))?;
-        bytes
-    } else {
-        body.read_to_bytes()?
+        .is_some_and(|encoding| encoding.trim().eq_ignore_ascii_case("gzip"));
+    // A custom reader's error can include the record it failed to read.
+    let message = |err: std::io::Error| match encoding {
+        KeyEncoding::Legacy => err.to_string(),
+        _ => "Failed to read encoded ID-list body".into(),
     };
+    let read_error = |err| StatsigErr::SerializationError(message(err));
+    let stream = body.get_stream_mut();
+    stream.rewind().map_err(read_error)?;
+    let mut bytes = Vec::new();
+    if gzip {
+        // A server that ignores Accept-Encoding: identity can gzip raw records too.
+        flate2::read::MultiGzDecoder::new(stream)
+            .read_to_end(&mut bytes)
+            .map_err(|err| request_failed(&message(err)))?;
+    } else {
+        stream.read_to_end(&mut bytes).map_err(read_error)?;
+    }
     // A proxy can strip the snapshot headers even when the body is valid UTF-8.
     let reject_snapshot = |prefix: &[u8], total| {
         if id_list_snapshot::matches_v1_prefix(prefix, total) {
@@ -492,7 +606,19 @@ fn normalize_id_list_download(
         reject_snapshot(&bytes, bytes.len() as u64)?;
     }
     let content_range = body.get_header_ignore_ascii_case("content-range");
-    if status == Some(200) && content_range.is_none() {
+    let whole = status == Some(200) && content_range.is_none();
+    let received = bytes.len();
+    let requested_start = committed_start + pending.bytes.len() as u64;
+    let versioned = matches!(encoding, KeyEncoding::Versioned(_));
+    if versioned {
+        // Only the manifest's committed prefix belongs to this refresh.
+        let start = if whole { 0 } else { requested_start };
+        let remaining = manifest_size
+            .checked_sub(start)
+            .ok_or_else(invalid_encoded_file)?;
+        bytes.truncate(usize::try_from(remaining).unwrap_or(usize::MAX));
+    }
+    if whole {
         let mut text = decode(bytes)?;
         let end = text.len() as u64;
         // SFP may have useful bytes without having reached the manifest size yet.
@@ -506,6 +632,11 @@ fn normalize_id_list_download(
             return Err(invalid("ID-list download offset splits a UTF-8 character"));
         }
         if start != 0 {
+            if let KeyEncoding::Versioned(format) = encoding {
+                format
+                    .strip_header(text.as_bytes())
+                    .ok_or_else(invalid_encoded_file)?;
+            }
             text = text.split_off(start);
         }
         return Ok(RawIdListChunk::Complete(text, committed_start..end));
@@ -516,9 +647,9 @@ fn normalize_id_list_download(
         ));
     }
     let (range, total) = content_range
-        .and_then(|header| downloaded_range(header, bytes.len()))
+        .and_then(|header| downloaded_range(header, received))
         .ok_or_else(|| invalid("ID-list download returned an invalid Content-Range"))?;
-    if range.start != committed_start + pending.bytes.len() as u64 || range.is_empty() {
+    if range.start != requested_start || range.is_empty() {
         return Err(invalid(
             "ID-list download returned an unexpected or empty byte range",
         ));
@@ -552,7 +683,7 @@ fn normalize_id_list_download(
 
     // A record without LF is complete only at the representation's EOF. Return
     // complete lines now and ask for any trailing fragment again next refresh.
-    let complete_len = if range.end == total {
+    let complete_len = if range.end == total || (versioned && range.end >= manifest_size) {
         Some(bytes.len())
     } else {
         memchr::memrchr(b'\n', &bytes)

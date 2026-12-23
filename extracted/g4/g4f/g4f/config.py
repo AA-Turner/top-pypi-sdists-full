@@ -87,6 +87,20 @@ def is_internal_trusted(headers: Optional[Mapping[str, str]]) -> bool:
     return bool(value) and secrets.compare_digest(str(value), INTERNAL_TRUST_TOKEN)
 
 
+# The authorization middleware strips the Authorization header after
+# validating G4F_API_KEY, so downstream handlers cannot re-check the key.
+# It stamps this header with a per-process random token instead; any
+# incoming value is removed first, so outside requests cannot forge it.
+AUTHENTICATED_HEADER = "x-g4f-authenticated"
+AUTHENTICATED_TOKEN = secrets.token_urlsafe(32)
+
+
+def is_authenticated(headers: Optional[Mapping[str, str]]) -> bool:
+    """True when the authorization middleware validated the API key."""
+    value = headers.get(AUTHENTICATED_HEADER) if headers is not None else None
+    return bool(value) and secrets.compare_digest(str(value), AUTHENTICATED_TOKEN)
+
+
 class AppConfig:
     ignored_providers: Optional[list[str]] = None
     g4f_api_key: Optional[str] = None
@@ -104,7 +118,8 @@ class AppConfig:
     disable_custom_api_key: bool = False
     g4f_space_api_key: Optional[str] = None
     # MCP server safe mode for the /mcp route: True forces it on, False
-    # disables it, None auto-detects (off only inside a sandbox/container).
+    # disables it, None keeps the default (on; G4F_MCP_SAFE_MODE=0 opts
+    # out). Container detection never disables it.
     mcp_safe_mode: Optional[bool] = None
 
     @classmethod
@@ -116,10 +131,19 @@ class AppConfig:
     @classmethod
     def load_from_env(cls) -> None:
         cls.g4f_api_key = os.environ.get("G4F_API_KEY", cls.g4f_api_key)
-        cls.timeout = int(os.environ.get("G4F_TIMEOUT", cls.timeout))
-        cls.stream_timeout = int(
-            os.environ.get("G4F_STREAM_TIMEOUT", cls.stream_timeout)
-        )
+        # Empty values in example.env mean "use the default"; invalid or
+        # negative timeouts keep the current value instead of crashing.
+        for name, attr in (("G4F_TIMEOUT", "timeout"),
+                           ("G4F_STREAM_TIMEOUT", "stream_timeout")):
+            raw = os.environ.get(name)
+            if raw is None or not raw.strip():
+                continue
+            try:
+                value = int(raw)
+            except ValueError:
+                continue
+            if value >= 0:
+                setattr(cls, attr, value)
         cls.proxy = os.environ.get("G4F_PROXY", cls.proxy)
         cls.ca_bundle = os.environ.get("G4F_CA_BUNDLE", cls.ca_bundle)
         cls.model = os.environ.get("G4F_MODEL", cls.model)

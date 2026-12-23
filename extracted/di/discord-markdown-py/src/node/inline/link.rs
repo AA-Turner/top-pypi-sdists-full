@@ -215,9 +215,25 @@ pub const SCHEMALESS_DOMAINS: [SchemalessDomain; 4] = [
 	},
 ];
 
-/// A plain link with no special significance.
-///
-/// See [`Link`] for other variants.
+/// How a link was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+	feature = "serde",
+	derive(serde::Serialize, serde::Deserialize),
+	serde(rename_all = "snake_case")
+)]
+pub enum LinkKind {
+	/// A bare URL.
+	Detected,
+	/// `<url>`.
+	Auto,
+	/// `<+phone>` or `<email>`.
+	Contact,
+	/// `[text](url)`, optionally with a title.
+	Masked,
+}
+
+/// A link to a URL.
 #[derive_where(Debug, Clone, PartialEq, Eq; N)]
 #[cfg_attr(
 	feature = "serde",
@@ -228,6 +244,11 @@ pub const SCHEMALESS_DOMAINS: [SchemalessDomain; 4] = [
 	))
 )]
 pub struct Link<S: Span, N> {
+	/// How the link was written.
+	pub kind: LinkKind,
+	/// Whether the URL was wrapped in `<>`, as in `<url>`, `<email>`, `<+phone>` or
+	/// `[text](<url>)`. Discord does not unfurl or embed a link written this way.
+	pub bracketed: bool,
 	/// The text of the link. Never contains emoji or link elements.
 	pub text: Option<Sequence<S, N>>,
 	pub url: Url, // TODO: serialize this as struct
@@ -1145,6 +1166,71 @@ mod test {
 		}
 	}
 
+	/// A link records the syntax it was written with, and serializes it as `kind`, and whether its
+	/// URL was in angle brackets, as `bracketed`.
+	#[test]
+	fn links_record_their_kind() {
+		use super::LinkKind;
+		use crate::{
+			Options,
+			node::{Block, Inline},
+			parse,
+		};
+
+		for (s, kind, name, bracketed) in [
+			("https://discord.com", LinkKind::Detected, "detected", false),
+			("discord.gg/abc", LinkKind::Detected, "detected", false),
+			("<https://discord.com>", LinkKind::Auto, "auto", true),
+			("<discord.gg/abc>", LinkKind::Auto, "auto", true),
+			("<tim@apple.com>", LinkKind::Contact, "contact", true),
+			("<+1 800 588 2300>", LinkKind::Contact, "contact", true),
+			(
+				"[text](https://discord.com)",
+				LinkKind::Masked,
+				"masked",
+				false,
+			),
+			(
+				"[text](https://discord.com \"title\")",
+				LinkKind::Masked,
+				"masked",
+				false,
+			),
+			(
+				"[text](<https://discord.com>)",
+				LinkKind::Masked,
+				"masked",
+				true,
+			),
+			("[text](<discord.gg/abc>)", LinkKind::Masked, "masked", true),
+			(
+				"[text](<https://discord.com> \"title\")",
+				LinkKind::Masked,
+				"masked",
+				true,
+			),
+		] {
+			let blocks = parse::<()>(s, Options::default()).expect("unable to parse");
+			let [block] = blocks.as_slice() else {
+				panic!("{s:?} is {blocks:?}");
+			};
+			let Block::Paragraph(content) = &block.value else {
+				panic!("{s:?} is {blocks:?}");
+			};
+			let [link] = content.as_slice() else {
+				panic!("{s:?} is {blocks:?}");
+			};
+			let Inline::Link(link) = &link.value else {
+				panic!("{s:?} is {blocks:?}");
+			};
+			assert_eq!(link.kind, kind, "{s:?}");
+			assert_eq!(link.bracketed, bracketed, "{s:?}");
+			let json = serde_json::to_value(link).unwrap();
+			assert_eq!(json["kind"], name, "{s:?}");
+			assert_eq!(json["bracketed"], bracketed, "{s:?}");
+		}
+	}
+
 	#[test]
 	fn app_paths_are_sorted() {
 		assert!(super::APP_PATHS.is_sorted());
@@ -1169,6 +1255,8 @@ mod test {
 			"https://example.com/a_b_",
 		] {
 			let expected = Inline::Link(Link {
+				kind: super::LinkKind::Detected,
+				bracketed: false,
 				url: s.parse().unwrap(),
 				text: None,
 				title: None,
@@ -1187,6 +1275,7 @@ mod test {
 		assert_eq!(
 			inline_content("discord.com/channels/1/2_"),
 			spanned_vec![link!(
+				kind = Detected,
 				"https://discord.com/channels/1/2_",
 				[text!("discord.com/channels/1/2_")]
 			)]

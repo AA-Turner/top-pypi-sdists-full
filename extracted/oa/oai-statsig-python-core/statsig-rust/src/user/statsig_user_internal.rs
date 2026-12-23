@@ -38,6 +38,7 @@ pub struct StatsigUserInternal<'statsig, 'user> {
     pub(crate) user_ref: InternalUserRef<'user>,
     pub statsig_instance: Option<&'statsig Statsig>,
     pub(crate) membership_deadline: Option<std::time::Instant>,
+    pub(crate) dynamic_config_deadline: Option<std::time::Instant>,
     evaluation_snapshot: Option<&'statsig SpecsResponseFull>,
 }
 
@@ -58,6 +59,7 @@ impl<'statsig, 'user> StatsigUserInternal<'statsig, 'user> {
             user_ref: InternalUserRef::Public(user),
             statsig_instance,
             membership_deadline: None,
+            dynamic_config_deadline: None,
             evaluation_snapshot: None,
         }
     }
@@ -72,6 +74,7 @@ impl<'statsig, 'user> StatsigUserInternal<'statsig, 'user> {
             user_ref: InternalUserRef::Fast(user),
             statsig_instance,
             membership_deadline: None,
+            dynamic_config_deadline: None,
             evaluation_snapshot: None,
         }
     }
@@ -84,8 +87,20 @@ impl<'statsig, 'user> StatsigUserInternal<'statsig, 'user> {
             user_ref: InternalUserRef::Prepared(user),
             statsig_instance,
             membership_deadline: None,
+            dynamic_config_deadline: None,
             evaluation_snapshot: None,
         }
+    }
+
+    /// All cold dynamic configs in a bulk call share one synchronous wait deadline.
+    #[doc(hidden)]
+    pub fn with_bulk_evaluation_deadlines(mut self, statsig: &Statsig) -> Self {
+        self = self.with_membership_deadline(statsig);
+        if statsig.options.lazy_dynamic_configs_enabled() {
+            self.dynamic_config_deadline =
+                Some(std::time::Instant::now() + crate::statsig::LAZY_DYNAMIC_CONFIG_SYNC_TIMEOUT);
+        }
+        self
     }
 
     pub fn get_unit_id(&self, id_type: &DynamicString) -> Option<UserValueRef<'_>> {

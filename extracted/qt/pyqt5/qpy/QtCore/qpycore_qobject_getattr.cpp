@@ -1,6 +1,6 @@
 // This implements the helper for QObject.__getattr__().
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -29,6 +29,9 @@
 #include "qpycore_pyqtboundsignal.h"
 #include "qpycore_pyqtmethodproxy.h"
 #include "qpycore_pyqtsignal.h"
+#include "qpycore_state.h"
+
+#include "sipAPIQtCore.h"
 
 
 // See if we can find an attribute in the Qt meta-type system.  This is
@@ -78,19 +81,14 @@ PyObject *qpycore_qobject_getattr(const QObject *qobj, PyObject *py_qobj,
             // (because we don't use the type dictionary to do so) because they
             // own the parsed signature which may be needed by a PyQtSlotProxy
             // at some point.
-            typedef QHash<QByteArray, PyObject *> SignalHash;
-
-            static SignalHash *sig_hash = 0;
-
-            // For crappy compilers.
-            if (!sig_hash)
-                sig_hash = new SignalHash;
+            QtCoreState::SignalHash *sig_hash = &get_qtcore_state()->signal_hash;
 
             PyObject *sig_obj;
 
             QByteArray sig_str = method.methodSignature();
 
-            SignalHash::const_iterator it = sig_hash->find(sig_str);
+            QtCoreState::SignalHash::const_iterator it = sig_hash->find(
+                    sig_str);
 
             if (it == sig_hash->end())
             {

@@ -33,7 +33,7 @@ use crate::{
     },
     specs_response::{
         parse_options::{SpecsResponseParseOptions, with_parse_options},
-        proto_compression::is_compressed_protobuf_response,
+        proto_compression::is_protobuf_response,
         proto_specs::{
             ProtobufStoreParseBase, ProtobufUpdate, SpecsFieldChecksums,
             VerifiedRemoteConfigValues, prepare_protobuf_store_update,
@@ -236,7 +236,7 @@ async fn hydrate_and_resolve_mmap_response(
             .ok()
     });
     hydration_options.published_values = published_values.as_ref();
-    let (specs, verified) = if is_compressed_protobuf_response(&data) {
+    let (specs, verified) = if is_protobuf_response(&data) {
         hydrate_protobuf_mmap_response(&adapter, &mut data, hydration_options).await?
     } else {
         let hydrated = adapter

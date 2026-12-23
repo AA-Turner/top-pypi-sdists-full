@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: dynamic_network_architectures
-Version: 0.4.4
+Version: 0.4.5
 Summary: none
 Author-email: Fabian Isensee <f.isensee@dkfz.de>
 License:                                  Apache License
@@ -209,6 +209,6 @@ Requires-Python: >=3.8
 License-File: LICENSE
 Requires-Dist: torch>=1.6.0a
 Requires-Dist: numpy
-Requires-Dist: timm<1.0.23
+Requires-Dist: timm
 Requires-Dist: einops
 Dynamic: license-file

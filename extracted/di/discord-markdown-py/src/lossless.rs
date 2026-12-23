@@ -15,6 +15,7 @@ use std::{
 
 use url::Url;
 
+pub use crate::node::inline::link::LinkKind;
 use crate::{
 	node::{
 		Id,
@@ -165,6 +166,8 @@ pub enum NodeKind<'data> {
 	/// A link. Its text, if it has any, is its child nodes.
 	Link {
 		kind: LinkKind,
+		/// Whether the URL was wrapped in `<>`. Discord does not unfurl or embed such a link.
+		bracketed: bool,
 		url: Url,
 		title: Option<String>,
 	},
@@ -182,24 +185,6 @@ pub enum QuoteKind {
 	Line,
 	/// `>>> `, quoting everything after it.
 	Rest,
-}
-
-/// How a link was written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-	feature = "serde",
-	derive(serde::Serialize),
-	serde(rename_all = "snake_case")
-)]
-pub enum LinkKind {
-	/// A bare URL.
-	Detected,
-	/// `<url>`.
-	Auto,
-	/// `<+phone>` or `<email>`.
-	Contact,
-	/// `[text](url)`, optionally with a title.
-	Masked,
 }
 
 /// A piece of the source, verbatim.
@@ -407,6 +392,7 @@ mod test {
 		"1. a\n2. b\n   continued\n10. c",
 		"*1. foo\n2. bar*",
 		"||\n- a\n- b\n||",
+		"||\n- [**label**](https://example.com) ~~after~~\n||",
 		"foo ||\n- a\n- b||",
 		"- content ||\n# test||",
 		"||\n# test\nstuff goes here\n```js\nconst a = '2'\n```\n||",
@@ -616,6 +602,7 @@ mod test {
 			masked.kind,
 			NodeKind::Link {
 				kind: LinkKind::Masked,
+				bracketed: true,
 				..
 			}
 		));
@@ -638,6 +625,7 @@ mod test {
 			child(paragraph, 2).kind,
 			NodeKind::Link {
 				kind: LinkKind::Auto,
+				bracketed: true,
 				..
 			}
 		));
@@ -654,6 +642,7 @@ mod test {
 			&masked.kind,
 			NodeKind::Link {
 				kind: LinkKind::Masked,
+				bracketed: false,
 				title: Some(title),
 				..
 			} if title == "it's \"x\""

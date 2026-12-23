@@ -41,6 +41,8 @@ __all__ = (
     "StreamNotExistsWaiterName",
     "StreamOrderingType",
     "StreamStatusType",
+    "VersionActionType",
+    "VersionStatusType",
     "WaiterName",
 )
 
@@ -90,6 +92,8 @@ StreamFormatType = Literal["JSON"]
 StreamNotExistsWaiterName = Literal["stream_not_exists"]
 StreamOrderingType = Literal["UNORDERED"]
 StreamStatusType = Literal["ACTIVE", "CREATING", "DELETED", "DELETING", "FAILED", "IMPAIRED"]
+VersionActionType = Literal["ALLOW", "CANCEL", "DECOMMISSION", "DEFAULT", "DRAIN"]
+VersionStatusType = Literal["COMPLETE", "FAILED", "IN_PROGRESS", "PENDING_MULTI_REGION_SYNC"]
 AuroraDSQLServiceName = Literal["dsql"]
 ServiceName = Literal[
     "abuse-signal",

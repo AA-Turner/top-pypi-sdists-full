@@ -108,16 +108,15 @@ def _provider_with_one_metric(exporter: _DelayedMetricExporter) -> MeterProvider
 
 class TestRuntimeMetricsOnShutdown:
     def test_a_slow_exporter_does_not_hold_up_the_shutdown(self) -> None:
+        before = set(threading.enumerate())
         exporter = _DelayedMetricExporter(blocked=True)
         provider = _provider_with_one_metric(exporter)
-        before = set(threading.enumerate())
 
         started = time.monotonic()
         worker._flush_runtime_metrics(provider, shared=False, deadline=started + 0.2)
         elapsed = time.monotonic() - started
         exporter.release.set()
-        for thread in set(threading.enumerate()) - before:
-            thread.join(5)
+        _join_new_thread("OtelPeriodicExportingMetricReader", before)
 
         assert elapsed < 1.0
         assert exporter.exports == 1

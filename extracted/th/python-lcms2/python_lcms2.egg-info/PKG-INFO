@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: python-lcms2
-Version: 0.10.1
+Version: 0.10.2
 Summary: Color management for NumPy: LittleCMS2 bindings, color spaces, ICC profile authoring and colormaps
 Author-email: Josue N Rivera <josuevaldez1.com@gmail.com>
 License-Expression: MIT

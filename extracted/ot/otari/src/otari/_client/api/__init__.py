@@ -6,6 +6,7 @@ from otari._client.api.agent_recommenders_api import AgentRecommendersApi
 from otari._client.api.agent_telemetry_api import AgentTelemetryApi
 from otari._client.api.aliases_api import AliasesApi
 from otari._client.api.audio_api import AudioApi
+from otari._client.api.audit_api import AuditApi
 from otari._client.api.auth_api import AuthApi
 from otari._client.api.batches_api import BatchesApi
 from otari._client.api.bootstrap_api import BootstrapApi
@@ -42,6 +43,7 @@ from otari._client.api.organization_guardrail_definitions_api import Organizatio
 from otari._client.api.organization_guardrails_api import OrganizationGuardrailsApi
 from otari._client.api.organization_keys_api import OrganizationKeysApi
 from otari._client.api.organization_pricing_api import OrganizationPricingApi
+from otari._client.api.organization_provider_filters_api import OrganizationProviderFiltersApi
 from otari._client.api.organization_sso_api import OrganizationSsoApi
 from otari._client.api.organization_traces_api import OrganizationTracesApi
 from otari._client.api.organization_usage_api import OrganizationUsageApi

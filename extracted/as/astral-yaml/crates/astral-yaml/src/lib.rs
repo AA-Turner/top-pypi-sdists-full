@@ -19,7 +19,7 @@
 //! };
 //! assert_eq!(scalar.value, "042");
 //! assert_eq!(scalar.resolved_type, ScalarType::String);
-//! assert_eq!(scalar.span.slice(source), Some("'042'"));
+//! assert_eq!(root.scalar_span().unwrap().slice(source), Some("'042'"));
 //! let range = stream.source_map().range(root.span).expect("source range");
 //! assert_eq!(range.text(), "!!str '042'");
 //! assert_eq!(
@@ -58,3 +58,9 @@ pub use parser::{ParseOptions, parse, parse_with_options};
 pub use source::{Encoding, Source};
 pub use source_map::{SourceMap, SourceRange};
 pub use warnings::{Warning, WarningKind};
+
+/// Syntax shared with the Serde adapter.
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::model::{Syntax, SyntaxNode};
+}

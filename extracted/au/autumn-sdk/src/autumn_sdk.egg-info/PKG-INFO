@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: autumn-sdk
-Version: 1.3.184
+Version: 1.3.196
 Summary: Python SDK for the Autumn billing API
 Author: Autumn
 License: Apache-2.0
@@ -283,6 +283,9 @@ Use this endpoint to cancel or uncancel several plans atomically in one call —
 Use this endpoint to show customers the credits and next-cycle changes of canceling multiple plans before confirming.
 * [open_customer_portal](docs/sdks/billing/README.md#open_customer_portal) - Create a billing portal session for a customer to manage their subscription.
 * [setup_payment](docs/sdks/billing/README.md#setup_payment) - Create a payment setup session for a customer to add or update their payment method.
+* [restore](docs/sdks/billing/README.md#restore) - Restores a customer's Stripe subscriptions and schedules to match the plans Autumn has on record. Use it after moving a customer to a different Stripe account, or to repair Stripe after a manual change. Restore never charges the customer or cancels a subscription.
+
+Use this endpoint to rehearse or run a Stripe account migration, or to bring a customer's Stripe state back in line with Autumn. Restore one customer at a time, and use a test org first when rehearsing a migration.
 * [transfer](docs/sdks/billing/README.md#transfer) - Moves one of a customer's plans between entities, or between an entity and the customer. Set swap to exchange it with the destination's plan in the same group. Nothing is charged or refunded.
 * [verify](docs/sdks/billing/README.md#verify) - Checks a customer's Stripe subscriptions against Autumn's record of their plans and reports any drift. Read-only: it never changes Autumn or Stripe.
 
@@ -567,10 +570,10 @@ with Autumn(
 
 
 **Inherit from [`AutumnError`](./src/autumn_sdk/errors/autumnerror.py)**:
-* [`InvalidRequestError`](./src/autumn_sdk/errors/invalidrequesterror.py): The request isn't an RFC 8693 token exchange. Status code `400`. Applicable to 1 of 126 methods.*
-* [`InvalidGrantError`](./src/autumn_sdk/errors/invalidgranterror.py): The subject token is invalid, expired, or matches no trust rule. Status code `401`. Applicable to 1 of 126 methods.*
-* [`RateLimitExceededError`](./src/autumn_sdk/errors/ratelimitexceedederror.py): Too many exchanges from this client or organization. Status code `429`. Applicable to 1 of 126 methods.*
-* [`InternalError`](./src/autumn_sdk/errors/internalerror.py): Autumn couldn't issue a token. Status code `500`. Applicable to 1 of 126 methods.*
+* [`InvalidRequestError`](./src/autumn_sdk/errors/invalidrequesterror.py): The request isn't an RFC 8693 token exchange. Status code `400`. Applicable to 1 of 127 methods.*
+* [`InvalidGrantError`](./src/autumn_sdk/errors/invalidgranterror.py): The subject token is invalid, expired, or matches no trust rule. Status code `401`. Applicable to 1 of 127 methods.*
+* [`RateLimitExceededError`](./src/autumn_sdk/errors/ratelimitexceedederror.py): Too many exchanges from this client or organization. Status code `429`. Applicable to 1 of 127 methods.*
+* [`InternalError`](./src/autumn_sdk/errors/internalerror.py): Autumn couldn't issue a token. Status code `500`. Applicable to 1 of 127 methods.*
 * [`ResponseValidationError`](./src/autumn_sdk/errors/responsevalidationerror.py): Type mismatch between the response data and the expected Pydantic model. Provides access to the Pydantic validation error via the `cause` attribute.
 
 </details>

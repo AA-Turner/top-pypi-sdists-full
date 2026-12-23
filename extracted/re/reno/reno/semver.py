@@ -10,17 +10,19 @@
 # License for the specific language governing permissions and limitations
 # under the License.
 
+import argparse
 import logging
 
 from packaging import version
 
+from reno import config as reno_config
 from reno import loader
 
 LOG = logging.getLogger(__name__)
 
 
-def compute_next_version(conf):
-    "Compute the next semantic version based on the available release notes."
+def compute_next_version(conf: reno_config.Config) -> str | None:
+    """Compute next semantic version based on the available release notes."""
     LOG.debug('starting semver-next')
     with loader.Loader(conf, ignore_cache=True) as ldr:
         LOG.debug('known versions: %s', ldr.versions)
@@ -46,7 +48,7 @@ def compute_next_version(conf):
         # there is nothing to do to update the version.
         if not to_include:
             LOG.debug('found no staged notes and no post-release commits')
-            return ldr.versions[0]
+            return ldr.versions[0] if ldr.versions else None
 
         LOG.debug('including notes from %s', to_include)
 
@@ -72,21 +74,30 @@ def compute_next_version(conf):
 
                 for section in conf.semver_major:
                     if notes.get(section, []):
-                        LOG.debug('found breaking change in %r section of %s',
-                                  section, filename)
-                        return '{}.0.0'.format(base_version.major + 1)
+                        LOG.debug(
+                            'found breaking change in %r section of %s',
+                            section,
+                            filename,
+                        )
+                        return f'{base_version.major + 1}.0.0'
 
                 for section in conf.semver_minor:
                     if notes.get(section, []):
-                        LOG.debug('found feature in %r section of %s',
-                                  section, filename)
+                        LOG.debug(
+                            'found feature in %r section of %s',
+                            section,
+                            filename,
+                        )
                         inc_minor = True
                         break
 
                 for section in conf.semver_patch:
                     if notes.get(section, []):
-                        LOG.debug('found bugfix in %r section of %s',
-                                  section, filename)
+                        LOG.debug(
+                            'found bugfix in %r section of %s',
+                            section,
+                            filename,
+                        )
                         inc_patch = True
                         break
 
@@ -101,10 +112,13 @@ def compute_next_version(conf):
         minor += 1
         patch = 0
 
-    return '{}.{}.{}'.format(major, minor, patch)
+    return f'{major}.{minor}.{patch}'
 
 
-def semver_next_cmd(args, conf):
-    "Calculate next semantic version number"
-    print(compute_next_version(conf))
+def semver_next_cmd(args: argparse.Namespace, conf: reno_config.Config) -> int:
+    """Calculate next semantic version number"""
+    next_version = compute_next_version(conf)
+    if next_version is None:
+        return 1
+    print(next_version)
     return 0

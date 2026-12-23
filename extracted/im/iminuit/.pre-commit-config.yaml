@@ -11,6 +11,10 @@
 #     pre-commit autoupdate
 #
 # See https://github.com/pre-commit/pre-commit
+ci:
+  autoupdate_commit_msg: "chore: update pre-commit hooks"
+  autofix_commit_msg: "style: pre-commit fixes"
+  autoupdate_schedule: monthly
 
 repos:
   # Standard hooks
@@ -31,15 +35,23 @@ repos:
 
   # Ruff linter and formatter
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: "v0.16.7"
+    rev: "v0.17.6"
     hooks:
       - id: ruff-check
         args: [--fix, --show-fixes]
       - id: ruff-format
 
+  # Lazy import declarations
+  - repo: https://github.com/henryiii/flake8-lazy
+    rev: v1.0.0
+    hooks:
+      - id: flake8-lazy
+        args: [--apply=set, --prefer-absolute]
+        files: "^src/"
+
   # C++ formatting
   - repo: https://github.com/pre-commit/mirrors-clang-format
-    rev: v23.1.1
+    rev: v23.1.5
     hooks:
       - id: clang-format
         files: "src"
@@ -55,34 +67,53 @@ repos:
 
   # Python type checking
   - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: "v2.3.1"
+    rev: "v2.4.1"
     hooks:
       - id: mypy
-        files: "src"
+        files: "^(src/|tests/test_typing.py)"
+        additional_dependencies: [numpy]
+
+  # Modern type checkers; settings are in pyproject.toml
+  - repo: local
+    hooks:
+      - id: ty
+        name: ty
+        entry: ty check
+        language: python
+        additional_dependencies: [ty==1.5.0, numpy, pytest]
+        files: "^(src/|tests/test_typing.py|pyproject.toml)"
+        pass_filenames: false
+      - id: pyrefly
+        name: pyrefly
+        entry: pyrefly check
+        language: python
+        additional_dependencies: [pyrefly==1.5.3, numpy, pytest]
+        files: "^(src/|tests/test_typing.py|pyproject.toml)"
+        pass_filenames: false
 
   # Clear Jupyter notebook output and remove empty cells
   # Override this by adding "keep_output": true to "metadata" block
   - repo: https://github.com/kynan/nbstripout
-    rev: 0.9.1
+    rev: 0.9.2
     hooks:
       - id: nbstripout
         args: [--drop-empty-cells]
 
   # Improve formatting in Notebooks
   - repo: https://github.com/nbQA-dev/nbQA
-    rev: 1.9.1
+    rev: 1.10.0
     hooks:
       - id: nbqa
         args: ["blacken-docs", "--nbqa-md"]
         additional_dependencies: ["blacken-docs"]
 
   - repo: https://github.com/python-jsonschema/check-jsonschema
-    rev: 0.38.0
+    rev: 0.40.0
     hooks:
       - id: check-github-workflows
 
   - repo: https://github.com/henryiii/validate-pyproject-schema-store
-    rev: 2026.09.11
+    rev: 2026.12.06
     hooks:
       - id: validate-pyproject
 

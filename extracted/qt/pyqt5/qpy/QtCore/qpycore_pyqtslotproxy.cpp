@@ -1,6 +1,6 @@
 // This contains the implementation of the PyQtSlotProxy class.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -30,6 +30,7 @@
 #include "qpycore_qmetaobjectbuilder.h"
 #include "qpycore_pyqtslot.h"
 #include "qpycore_pyqtslotproxy.h"
+#include "qpycore_state.h"
 
 #include "sipAPIQtCore.h"
 
@@ -44,7 +45,8 @@
                                     // should not be checked.
 
 
-// The last QObject sender.
+// The last QObject sender.  Note that the sender could have been created in a
+// different interpreter.
 QObject *PyQtSlotProxy::last_sender = 0;
 
 
@@ -52,9 +54,9 @@ QObject *PyQtSlotProxy::last_sender = 0;
 // is no transmitter and this is not a single shot slot.  There will be no
 // meta-object if there was a problem creating the proxy.  This is called
 // without the GIL.
-PyQtSlotProxy::PyQtSlotProxy(PyObject *slot, QObject *q_tx,
-        const Chimera::Signature *slot_signature, bool single_shot)
-    : QObject(), proxy_flags(single_shot ? PROXY_SINGLE_SHOT : 0),
+PyQtSlotProxy::PyQtSlotProxy(QtCoreState *state, PyObject *slot, QObject *q_tx,
+        const ChimeraSignature *slot_signature, bool single_shot)
+    : QObject(), ms(state), proxy_flags(single_shot ? PROXY_SINGLE_SHOT : 0),
         signature(slot_signature->signature), transmitter(q_tx)
 {
     SIP_BLOCK_THREADS
@@ -82,9 +84,9 @@ PyQtSlotProxy::PyQtSlotProxy(PyObject *slot, QObject *q_tx,
     if (transmitter)
     {
         // Add this one to the global hash.
-        mutex->lock();
-        proxy_slots.insert(transmitter, this);
-        mutex->unlock();
+        ms->proxy_slots_mutex->lock();
+        ms->proxy_slots.insert(transmitter, this);
+        ms->proxy_slots_mutex->unlock();
 
         connect(transmitter, SIGNAL(destroyed(QObject *)), SLOT(disable()),
                 Qt::QueuedConnection);
@@ -99,20 +101,20 @@ PyQtSlotProxy::~PyQtSlotProxy()
 
     if (transmitter)
     {
-        mutex->lock();
+        ms->proxy_slots_mutex->lock();
 
-        ProxyHash::iterator it(proxy_slots.find(transmitter));
-        ProxyHash::iterator end(proxy_slots.end());
+        ProxyHash::iterator it(ms->proxy_slots.find(transmitter));
+        ProxyHash::iterator end(ms->proxy_slots.end());
 
         while (it != end && it.key() == transmitter)
         {
             if (it.value() == this)
-                it = proxy_slots.erase(it);
+                it = ms->proxy_slots.erase(it);
             else
                 ++it;
         }
 
-        mutex->unlock();
+        ms->proxy_slots_mutex->unlock();
     }
 
     // Qt can still be tidying up after Python has gone so make sure that it
@@ -131,10 +133,9 @@ PyQtSlotProxy::~PyQtSlotProxy()
 }
 
 
-// The static members of PyQtSlotProxy.
+// This is the encoded slot name of the universal slot.  It is const across all
+// threads and interpreters.
 const QByteArray PyQtSlotProxy::proxy_slot_signature(SLOT(unislot()));
-QMutex *PyQtSlotProxy::mutex;
-PyQtSlotProxy::ProxyHash PyQtSlotProxy::proxy_slots;
 
 
 const QMetaObject *PyQtSlotProxy::metaObject() const
@@ -255,12 +256,13 @@ void PyQtSlotProxy::disable()
 PyQtSlotProxy *PyQtSlotProxy::findSlotProxy(const QObject *transmitter,
         const QByteArray &signal_signature, PyObject *slot)
 {
+    QtCoreState *ms = get_qtcore_state();
     PyQtSlotProxy *proxy = 0;
 
-    mutex->lock();
+    ms->proxy_slots_mutex->lock();
 
-    ProxyHash::const_iterator it(proxy_slots.find(transmitter));
-    ProxyHash::const_iterator end(proxy_slots.end());
+    ProxyHash::const_iterator it(ms->proxy_slots.find(transmitter));
+    ProxyHash::const_iterator end(ms->proxy_slots.end());
 
     while (it != end && it.key() == transmitter)
     {
@@ -275,7 +277,7 @@ PyQtSlotProxy *PyQtSlotProxy::findSlotProxy(const QObject *transmitter,
         ++it;
     }
 
-    mutex->unlock();
+    ms->proxy_slots_mutex->unlock();
 
     return proxy;
 }
@@ -284,10 +286,11 @@ PyQtSlotProxy *PyQtSlotProxy::findSlotProxy(const QObject *transmitter,
 // Delete any slot proxy for a particular connection.
 void PyQtSlotProxy::deleteSlotProxy(const QMetaObject::Connection *connection)
 {
-    mutex->lock();
+    QtCoreState *ms = get_qtcore_state();
+    ms->proxy_slots_mutex->lock();
 
-    ProxyHash::iterator it(proxy_slots.begin());
-    ProxyHash::iterator end(proxy_slots.end());
+    ProxyHash::iterator it(ms->proxy_slots.begin());
+    ProxyHash::iterator end(ms->proxy_slots.end());
 
     while (it != end)
     {
@@ -295,7 +298,7 @@ void PyQtSlotProxy::deleteSlotProxy(const QMetaObject::Connection *connection)
 
         if (sp->connection == *connection)
         {
-            proxy_slots.erase(it);
+            ms->proxy_slots.erase(it);
             sp->disable();
 
             break;
@@ -304,7 +307,7 @@ void PyQtSlotProxy::deleteSlotProxy(const QMetaObject::Connection *connection)
         ++it;
     }
 
-    mutex->unlock();
+    ms->proxy_slots_mutex->unlock();
 }
 
 
@@ -313,10 +316,11 @@ void PyQtSlotProxy::deleteSlotProxy(const QMetaObject::Connection *connection)
 void PyQtSlotProxy::deleteSlotProxies(const QObject *transmitter,
         const QByteArray &signal_signature)
 {
-    mutex->lock();
+    QtCoreState *ms = get_qtcore_state();
+    ms->proxy_slots_mutex->lock();
 
-    ProxyHash::iterator it(proxy_slots.find(transmitter));
-    ProxyHash::iterator end(proxy_slots.end());
+    ProxyHash::iterator it(ms->proxy_slots.find(transmitter));
+    ProxyHash::iterator end(ms->proxy_slots.end());
 
     while (it != end && it.key() == transmitter)
     {
@@ -324,7 +328,7 @@ void PyQtSlotProxy::deleteSlotProxies(const QObject *transmitter,
 
         if (signal_signature.isEmpty() || signal_signature == sp->signature)
         {
-            it = proxy_slots.erase(it);
+            it = ms->proxy_slots.erase(it);
             sp->disable();
         }
         else
@@ -333,7 +337,7 @@ void PyQtSlotProxy::deleteSlotProxies(const QObject *transmitter,
         }
     }
 
-    mutex->unlock();
+    ms->proxy_slots_mutex->unlock();
 }
 
 
@@ -341,8 +345,10 @@ void PyQtSlotProxy::deleteSlotProxies(const QObject *transmitter,
 // called with the GIL.
 int PyQtSlotProxy::clearSlotProxies(const QObject *transmitter)
 {
-    ProxyHash::iterator it(proxy_slots.find(transmitter));
-    ProxyHash::iterator end(proxy_slots.end());
+    QtCoreState *ms = get_qtcore_state();
+
+    ProxyHash::iterator it(ms->proxy_slots.find(transmitter));
+    ProxyHash::iterator end(ms->proxy_slots.end());
 
     while (it != end && it.key() == transmitter)
     {
@@ -355,7 +361,7 @@ int PyQtSlotProxy::clearSlotProxies(const QObject *transmitter)
 }
 
 
-// A thing wrapper available to the generated code.
+// A thin wrapper available to the generated code.
 int qpycore_clearSlotProxies(const QObject *transmitter)
 {
     return PyQtSlotProxy::clearSlotProxies(transmitter);
@@ -367,10 +373,11 @@ int qpycore_clearSlotProxies(const QObject *transmitter)
 int PyQtSlotProxy::visitSlotProxies(const QObject *transmitter,
         visitproc visit, void *arg)
 {
+    QtCoreState *ms = get_qtcore_state();
     int vret = 0;
 
-    ProxyHash::iterator it(proxy_slots.find(transmitter));
-    ProxyHash::iterator end(proxy_slots.end());
+    ProxyHash::iterator it(ms->proxy_slots.find(transmitter));
+    ProxyHash::iterator end(ms->proxy_slots.end());
 
     while (it != end && it.key() == transmitter)
     {
@@ -384,7 +391,7 @@ int PyQtSlotProxy::visitSlotProxies(const QObject *transmitter,
 }
 
 
-// A thing wrapper available to the generated code.
+// A thin wrapper available to the generated code.
 int qpycore_visitSlotProxies(const QObject *transmitter, visitproc visit,
         void *arg)
 {

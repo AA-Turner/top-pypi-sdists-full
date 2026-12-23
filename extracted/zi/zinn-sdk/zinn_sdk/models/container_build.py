@@ -34,8 +34,9 @@ class ContainerBuild:
         finished_at (datetime.datetime | None):
         failure_code (ContainerBuildFailureCode | Unset): A failed build's cause in a form the dashboard explains in the
             customer's language: `web_page` (the link fetched a web page, not a repository), `no_dockerfile` (no Dockerfile
-            at the given path), `not_in_context` (a COPY/ADD source is not in the repository). Empty when the cause is not
-            one of these.
+            at the given path), `not_in_context` (a COPY/ADD source is not in the repository), `syntax_frontend` (the
+            Dockerfile's `# syntax=` frontend failed to start in our builder: our fault, fixed, build again). Empty when the
+            cause is not one of these.
         failure_file (str | Unset): The Dockerfile path or COPY/ADD source the failure names, or empty.
         log_tail (str | Unset): The last lines of the build log; only on `getContainerBuild`.
     """

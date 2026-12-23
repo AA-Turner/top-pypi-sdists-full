@@ -1,6 +1,10 @@
 //! Listeners: the HTTP/HTTPS app and the WebSocket-only accept loops.
 
 use super::*;
+use std::future::IntoFuture;
+
+/// How long a shut down HTTP(S) listener waits for open requests to finish.
+const HTTP_SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
 
 /// Serve on the pre-bound bootstrap listener when given (ST-023), otherwise
 /// bind `addr`. A std listener must be moved into non-blocking mode before
@@ -73,7 +77,7 @@ impl StreamingServer {
             .route("/sessions", get(sessions_handler))
             .route("/stats", get(stats_ws_handler));
 
-        // Apply auth middleware to API routes only if configured
+        // Apply auth middleware to API routes if configured
         let auth_config = ApiAuthConfig {
             api_key: self.config.api_key.clone(),
             http_basic_auth: self.config.http_basic_auth.clone(),
@@ -81,12 +85,43 @@ impl StreamingServer {
             allow_legacy_password_hashes: self.config.allow_legacy_password_hashes,
         };
         let auth_throttle = Arc::clone(&self.auth_throttle);
+        // A browser never prompts for a password on a WebSocket 401, so
+        // with Basic Auth the page itself has to issue the challenge.
+        let page_auth = auth_config
+            .http_basic_auth
+            .is_some()
+            .then(|| (auth_config.clone(), Arc::clone(&auth_throttle)));
+        let tls = self.config.tls.is_some();
         let api_routes = if auth_config.is_configured() {
-            api_routes.layer(axum::middleware::from_fn(move |req, next| {
-                let auth_config = auth_config.clone();
-                let auth_throttle = Arc::clone(&auth_throttle);
-                api_auth_middleware(req, next, auth_config, auth_throttle)
-            }))
+            let cookie_server = Arc::clone(self);
+            api_routes.layer(axum::middleware::from_fn(
+                move |req: axum::http::Request<axum::body::Body>, next: axum::middleware::Next| {
+                    let auth_config = auth_config.clone();
+                    let auth_throttle = Arc::clone(&auth_throttle);
+                    let server = Arc::clone(&cookie_server);
+                    async move {
+                        // RC-031: the page's cookie opens the WebSocket
+                        // upgrade and no other route.
+                        if auth_config.http_basic_auth.is_some()
+                            && req.uri().path() == "/ws"
+                            && server.page_sessions.admits_upgrade(
+                                req.headers(),
+                                req.uri(),
+                                tls,
+                                server.config.allowed_origins.as_deref(),
+                            )
+                        {
+                            let peer = req
+                                .extensions()
+                                .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                                .map(|info| info.0.ip());
+                            auth_throttle.lock().record_success(peer);
+                            return next.run(req).await;
+                        }
+                        api_auth_middleware(req, next, auth_config, auth_throttle).await
+                    }
+                },
+            ))
         } else {
             api_routes
         };
@@ -114,6 +149,56 @@ impl StreamingServer {
                 StaticHostGuard::from_bind_addr(&self.addr),
                 static_host_guard_middleware,
             ));
+        let cookie_server = Arc::clone(self);
+        let static_routes = match page_auth {
+            Some((auth_config, auth_throttle)) => {
+                static_routes.layer(axum::middleware::from_fn(
+                    move |mut req: axum::http::Request<axum::body::Body>,
+                          next: axum::middleware::Next| {
+                        let auth_config = auth_config.clone();
+                        let auth_throttle = Arc::clone(&auth_throttle);
+                        let server = Arc::clone(&cookie_server);
+                        async move {
+                            // Documents only: assets need no prompt, and
+                            // browsers fetch some of them without credentials.
+                            let path = req.uri().path();
+                            let resolved = resolve_web_file(&server.config.web_root, path);
+                            let document = is_document(path, &resolved);
+                            req.extensions_mut().insert(resolved);
+                            if document {
+                                let authority = super::page_session::request_authority(
+                                    req.headers(),
+                                    req.uri(),
+                                )
+                                .map(str::to_owned);
+                                let mut response =
+                                    api_auth_middleware(req, next, auth_config, auth_throttle)
+                                        .await;
+                                let served = response.status().is_success()
+                                    || response.status() == axum::http::StatusCode::NOT_MODIFIED;
+                                let passed = response
+                                    .extensions()
+                                    .get::<super::page_session::BasicAuthPassed>()
+                                    .is_some();
+                                if let Some(cookie) = authority
+                                    .filter(|_| served && passed)
+                                    .and_then(|a| server.page_sessions.set_cookie(&a, tls))
+                                    .and_then(|c| axum::http::HeaderValue::from_str(&c).ok())
+                                {
+                                    response
+                                        .headers_mut()
+                                        .append(axum::http::header::SET_COOKIE, cookie);
+                                }
+                                response
+                            } else {
+                                next.run(req).await
+                            }
+                        }
+                    },
+                ))
+            }
+            None => static_routes,
+        };
         api_routes
             .merge(static_routes)
             .with_state(self.clone())
@@ -139,12 +224,24 @@ impl StreamingServer {
 
         let listener = tokio_listener(pre_bound, &self.addr).await?;
 
-        axum::serve(
+        // Graceful shutdown closes the listener at once and ends keep-alive
+        // on open connections; the grace bounds a connection that never
+        // finishes its request.
+        let signal = Arc::clone(&self);
+        let serve = axum::serve(
             listener,
             app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
         )
-        .await
-        .map_err(|e| StreamingError::ServerError(format!("Server error: {}", e)))?;
+        .with_graceful_shutdown(async move { signal.shutdown_requested().await })
+        .into_future();
+        tokio::select! {
+            result = serve => result
+                .map_err(|e| StreamingError::ServerError(format!("Server error: {}", e)))?,
+            _ = async {
+                self.shutdown_requested().await;
+                tokio::time::sleep(HTTP_SHUTDOWN_GRACE).await;
+            } => {}
+        }
 
         Ok(())
     }
@@ -184,29 +281,54 @@ impl StreamingServer {
 
         // Start HTTPS server: on the bootstrap-bound listener (ST-023) when
         // handed one, otherwise bind `addr` as before.
-        match pre_bound {
-            Some(std_listener) => {
-                let server =
-                    axum_server::from_tcp_rustls(std_listener, rustls_config).map_err(|e| {
-                        StreamingError::ServerError(format!("Failed to bind TLS listener: {}", e))
+        let handle = axum_server::Handle::new();
+        let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        let signal = Arc::clone(&self);
+        let stop = handle.clone();
+        let stopper = async move {
+            signal.shutdown_requested().await;
+            stop.graceful_shutdown(Some(HTTP_SHUTDOWN_GRACE));
+            std::future::pending::<()>().await
+        };
+        let serve = async move {
+            let result = match pre_bound {
+                Some(std_listener) => {
+                    std_listener.set_nonblocking(true).map_err(|e| {
+                        StreamingError::ServerError(format!(
+                            "Failed to set the pre-bound listener handoff: {}",
+                            e
+                        ))
                     })?;
-                server
-                    .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                    .await
-                    .map_err(|e| StreamingError::ServerError(format!("Server error: {}", e)))?;
-            }
-            None => {
-                let addr: std::net::SocketAddr = self.addr.parse().map_err(|e| {
-                    StreamingError::ServerError(format!("Invalid address '{}': {}", self.addr, e))
-                })?;
-                axum_server::bind_rustls(addr, rustls_config)
-                    .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                    .await
-                    .map_err(|e| StreamingError::ServerError(format!("Server error: {}", e)))?;
-            }
+                    axum_server::from_tcp_rustls(std_listener, rustls_config)
+                        .map_err(|e| {
+                            StreamingError::ServerError(format!(
+                                "Failed to bind TLS listener: {}",
+                                e
+                            ))
+                        })?
+                        .handle(handle)
+                        .serve(service)
+                        .await
+                }
+                None => {
+                    let addr: std::net::SocketAddr = self.addr.parse().map_err(|e| {
+                        StreamingError::ServerError(format!(
+                            "Invalid address '{}': {}",
+                            self.addr, e
+                        ))
+                    })?;
+                    axum_server::bind_rustls(addr, rustls_config)
+                        .handle(handle)
+                        .serve(service)
+                        .await
+                }
+            };
+            result.map_err(|e| StreamingError::ServerError(format!("Server error: {}", e)))
+        };
+        tokio::select! {
+            result = serve => result,
+            _ = stopper => Ok(()),
         }
-
-        Ok(())
     }
 
     /// Start WebSocket-only server (original implementation)
@@ -279,13 +401,7 @@ impl StreamingServer {
     {
         let upgrade = Arc::new(upgrade);
         loop {
-            let (stream, addr) = match listener.accept().await {
-                Ok(accepted) => accepted,
-                Err(e) => {
-                    crate::debug_error!("STREAMING", "Failed to accept connection: {}", e);
-                    continue;
-                }
-            };
+            let (stream, addr) = next_accepted(|| listener.accept()).await;
             if !self.can_accept_client() {
                 log::warn!(
                     "[STREAMING] Max clients reached ({}), rejecting {} connection from {}",
@@ -311,7 +427,22 @@ impl StreamingServer {
         }
     }
 
-    /// One accepted TCP connection, from slot reservation to session end:
+    /// Register a pending handshake, dropping the oldest one at the bound.
+    /// The receiver resolves when this handshake is the one dropped.
+    pub(super) fn admit_handshake(&self) -> tokio::sync::oneshot::Receiver<()> {
+        let bound = self.config.max_clients.max(1);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let mut pending = self.pending_handshakes.lock();
+        // A finished handshake dropped its receiver.
+        pending.retain(|waiting| !waiting.is_closed());
+        while pending.len() >= bound {
+            pending.pop_front();
+        }
+        pending.push_back(tx);
+        rx
+    }
+
+    /// One accepted TCP connection, from handshake to session end:
     /// the transport handshake and the WebSocket handshake (with
     /// header-callback auth), each under `WS_HANDSHAKE_TIMEOUT`, then the
     /// session.
@@ -326,46 +457,44 @@ impl StreamingServer {
         Fut: std::future::Future<Output = std::io::Result<S>>,
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
     {
-        // Reserve a global client slot for the whole handshake so
-        // unauthenticated pre-upgrade connections cannot occupy tasks
-        // indefinitely, uncapped by max_clients (SEC-004). The guard
-        // releases on drop: handshake failure, timeout, or session end.
-        if !self.try_add_client() {
-            log::warn!(
-                "[STREAMING] Max clients reached ({}), rejecting {} connection from {}",
-                self.config.max_clients,
-                label,
-                addr
-            );
-            let mut stream = stream;
-            write_http_refusal(&mut stream, 503, "Service Unavailable", "server full").await;
-            return;
-        }
-        let global_guard = GlobalClientGuard { server: self };
-
-        let stream = match tokio::time::timeout(WS_HANDSHAKE_TIMEOUT, upgrade(stream)).await {
-            Ok(Ok(stream)) => stream,
-            Ok(Err(e)) => {
-                // IMP-004: a transport handshake that fails (a port probe
-                // that never speaks TLS, a scan) is routine, not an
-                // operator-actionable error.
-                log::debug!(
-                    "[STREAMING] {} transport handshake failed from {}: {}",
-                    label,
-                    addr,
-                    e
-                );
-                return;
-            }
-            Err(_) => {
+        // Unauthenticated connections are bounded separately from viewer
+        // slots (SEC-004): they must not lock viewers out, so at the bound
+        // the oldest handshake is dropped, and the viewer slot is reserved
+        // only once the handshake (and its auth) succeeded.
+        let evicted = self.admit_handshake();
+        let mut stream = tokio::select! {
+            _ = evicted => {
                 log::warn!(
-                    "[STREAMING] {} transport handshake timed out from {} after {}s",
+                    "[STREAMING] too many pending {} handshakes, dropped the oldest from {}",
                     label,
-                    addr,
-                    WS_HANDSHAKE_TIMEOUT.as_secs()
+                    addr
                 );
                 return;
             }
+            upgraded = tokio::time::timeout(WS_HANDSHAKE_TIMEOUT, upgrade(stream)) => match upgraded {
+                Ok(Ok(stream)) => stream,
+                Ok(Err(e)) => {
+                    // IMP-004: a transport handshake that fails (a port probe
+                    // that never speaks TLS, a scan) is routine, not an
+                    // operator-actionable error.
+                    log::debug!(
+                        "[STREAMING] {} transport handshake failed from {}: {}",
+                        label,
+                        addr,
+                        e
+                    );
+                    return;
+                }
+                Err(_) => {
+                    log::warn!(
+                        "[STREAMING] {} transport handshake timed out from {} after {}s",
+                        label,
+                        addr,
+                        WS_HANDSHAKE_TIMEOUT.as_secs()
+                    );
+                    return;
+                }
+            },
         };
 
         // Accept WebSocket with header callback to capture URI query and validate auth
@@ -378,17 +507,48 @@ impl StreamingServer {
             Arc::clone(&self.auth_throttle),
             Some(addr),
         );
+        let evicted = self.admit_handshake();
         // The tungstenite `Callback` trait fixes `ErrorResponse` as
         // `HttpResponse<Option<String>>` — we cannot box or shrink it
         // without violating the external API contract.
-        let ws_stream = match tokio::time::timeout(
-            WS_HANDSHAKE_TIMEOUT,
-            accept_hdr_async_with_config(stream, header_callback, ws_accept_config()),
-        )
-        .await
-        {
+        let handshake = tokio::select! {
+            _ = evicted => return,
+            handshake = tokio::time::timeout(
+                WS_HANDSHAKE_TIMEOUT,
+                // Borrowed, so a refusal can still be written afterwards.
+                accept_hdr_async_with_config(&mut stream, header_callback, ws_accept_config()),
+            ) => handshake.map(|result| result.map_err(Box::new)),
+        };
+        let ws_stream = match handshake {
             Ok(Ok(ws_stream)) => ws_stream,
             Ok(Err(e)) => {
+                // tungstenite refuses these before the header callback runs
+                // and sends nothing (ST-016).
+                use tokio_tungstenite::tungstenite::error::{Error, ProtocolError};
+                match *e {
+                    Error::Protocol(ProtocolError::MissingSecWebSocketVersionHeader) => {
+                        write_http_refusal(
+                            &mut stream,
+                            426,
+                            "Upgrade Required\r\nSec-WebSocket-Version: 13",
+                            "Unsupported Sec-WebSocket-Version",
+                        )
+                        .await;
+                    }
+                    Error::Protocol(
+                        ProtocolError::MissingSecWebSocketKey
+                        | ProtocolError::InvalidSecWebSocketKey,
+                    ) => {
+                        write_http_refusal(
+                            &mut stream,
+                            400,
+                            "Bad Request",
+                            "Sec-WebSocket-Key must base64-decode to 16 bytes",
+                        )
+                        .await;
+                    }
+                    _ => {}
+                }
                 // IMP-004: a handshake that never started (a bare TCP
                 // readiness probe or port scan) is routine traffic, not an
                 // operator-actionable error; anything else is a client
@@ -417,6 +577,24 @@ impl StreamingServer {
             }
         };
 
+        if !self.try_add_client() {
+            log::warn!(
+                "[STREAMING] Max clients reached ({}), rejecting {} connection from {}",
+                self.config.max_clients,
+                label,
+                addr
+            );
+            let mut ws_stream = ws_stream;
+            let _ = ws_stream
+                .close(Some(tokio_tungstenite::tungstenite::protocol::CloseFrame {
+                    code: 1013.into(),
+                    reason: "server full".into(),
+                }))
+                .await;
+            return;
+        }
+        let global_guard = GlobalClientGuard { server: self };
+
         let query_str = uri_query.lock().take();
         let params = ConnectionParams::from_uri_query(query_str.as_deref());
         if let Err(e) = self
@@ -435,5 +613,92 @@ impl StreamingServer {
                 e
             );
         }
+    }
+}
+
+/// Longest wait between accept attempts while the listener keeps failing.
+const MAX_ACCEPT_BACKOFF: Duration = Duration::from_secs(1);
+
+/// The next connection. An error about one peer is retried at once; any
+/// other (no free descriptor or memory) lasts, so it waits longer each time,
+/// which also bounds the log.
+async fn next_accepted<T, Fut>(mut accept: impl FnMut() -> Fut) -> T
+where
+    Fut: std::future::Future<Output = std::io::Result<T>>,
+{
+    use std::io::ErrorKind;
+    let mut backoff = Duration::from_millis(100);
+    loop {
+        match accept().await {
+            Ok(accepted) => return accepted,
+            Err(e) => {
+                crate::debug_error!("STREAMING", "Failed to accept connection: {}", e);
+                if !matches!(
+                    e.kind(),
+                    ErrorKind::ConnectionAborted
+                        | ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionRefused
+                        | ErrorKind::Interrupted
+                ) {
+                    tokio::time::sleep(backoff).await;
+                    backoff = (backoff * 2).min(MAX_ACCEPT_BACKOFF);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod accept_tests {
+    use super::next_accepted;
+    use std::io::{Error, ErrorKind};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    /// Calls made in `within` when every accept fails with `error`.
+    async fn calls(error: fn() -> Error, within: Duration) -> usize {
+        let calls = AtomicUsize::new(0);
+        let accept = || {
+            let n = calls.fetch_add(1, Ordering::Relaxed);
+            assert!(n < 1000, "spinning");
+            async {
+                // Lets the deadline run even if the loop never waits.
+                tokio::task::yield_now().await;
+                Err::<(), _>(error())
+            }
+        };
+        // The deadline drops the loop mid-wait, as shutdown does.
+        assert!(tokio::time::timeout(within, next_accepted(accept))
+            .await
+            .is_err());
+        calls.load(Ordering::Relaxed)
+    }
+
+    /// sa-05: EMFILE stays until a descriptor closes, so retrying at once
+    /// spins a core and floods the log.
+    #[tokio::test(start_paused = true)]
+    async fn a_lasting_accept_error_backs_off() {
+        let out_of_files = || Error::from_raw_os_error(24);
+        let started = std::time::Instant::now();
+        let made = calls(out_of_files, Duration::from_secs(10)).await;
+        assert!((10..=20).contains(&made), "{made} accept calls in 10 s");
+        assert!(started.elapsed() < Duration::from_secs(5), "virtual time");
+    }
+
+    #[tokio::test]
+    async fn a_dropped_peer_is_retried_at_once() {
+        let calls = AtomicUsize::new(0);
+        let accepted = next_accepted(|| {
+            let n = calls.fetch_add(1, Ordering::Relaxed);
+            async move {
+                if n < 3 {
+                    Err(Error::from(ErrorKind::ConnectionAborted))
+                } else {
+                    Ok(n)
+                }
+            }
+        });
+        let accepted = tokio::time::timeout(Duration::from_millis(40), accepted).await;
+        assert_eq!(accepted.ok(), Some(3));
     }
 }

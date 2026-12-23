@@ -279,7 +279,7 @@ def run_deployment(
     trace_id = _settled_trace_id(settled)
     result = settled["result"]
     if settled["status"] == "failed":
-        _raise_stored_failure(settled_id, result, trace_id)
+        _raise_stored_failure(settled_id, result, trace_id, settled.get("error_code"))
     if not isinstance(result, dict) or "output" not in result:
         raise _with_run_id(RuntimeError("Deployment run result has no program output"), settled_id)
     output = result["output"]
@@ -289,11 +289,10 @@ def run_deployment(
     return prediction
 
 
-def _raise_stored_failure(run_id: str, result: object, trace_id: str | None) -> None:
+def _raise_stored_failure(run_id: str, result: object, trace_id: str | None, error_code: str | None) -> None:
     if not isinstance(result, dict):
         raise _with_run_id(RuntimeError("Deployment run failure has no retained error"), run_id)
-    error = result.get("error")
-    if isinstance(error, dict) and error.get("type") in {"cancelled", "canceled", "RunCancelled"}:
+    if error_code == "cancelled":
         raise RunCancelled(run_id, result, trace_id=trace_id)
     provider_failure = _retryable_provider_failure(result)
     if provider_failure is not None:

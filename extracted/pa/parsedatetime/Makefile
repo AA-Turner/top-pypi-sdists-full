@@ -8,12 +8,15 @@ help:
 	@echo "  build       generate source and wheel dist files"
 	@echo "  upload      generate source and wheel dist files and upload them"
 
-dev:
-	pipenv install --dev --python 3.7
-
 info:
 	@pipenv --version
 	@pipenv run python --version
+
+env: info
+	pipenv install --dev --python 3.15
+
+dev: info
+	pipenv install --dev
 
 clean:
 	rm -fr build
@@ -25,25 +28,25 @@ clean:
 docs:
 	pipenv run epydoc --html --config epydoc.conf
 
-lint:
-	pipenv run flake8 parsedatetime > violations.flake8.txt
+lint: clean
+	pipenv run flake8 parsedatetime  > violations.txt
+	pipenv run mypy parsedatetime   >> violations.txt
 
-test:
-	pipenv run python setup.py test
-
-tox: clean
-	pipenv run tox
+test: clean
+	pipenv run pytest
 
 coverage: clean
-	@pipenv run coverage run --source=parsedatetime setup.py test
+	@pipenv run coverage run --source=parsedatetime -m pytest
 	@pipenv run coverage html
 	@pipenv run coverage report
 
-build: clean
-	pipenv run python setup.py check
-	pipenv run python setup.py sdist bdist_wheel
+check: clean lint
+	pipenv run check-manifest
+
+build: check
+	pipenv run python -m build
+	pipenv run twine check dist/*
 
 # requires PyPI Twine - brew install pypi-twine
 upload: build
 	twine upload dist/*
-

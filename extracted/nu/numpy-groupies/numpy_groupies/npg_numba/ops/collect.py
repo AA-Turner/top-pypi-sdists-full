@@ -1,29 +1,22 @@
-"""Collecting the values of every group - the ``array`` function.
+"""The ``array`` function: one array of the values per group, returned as a
+reflected list (numba has no object arrays); ``blocks_to_object_array``
+assembles it into the object array of the numpy implementation."""
 
-One sequence of values per group, returned as a reflected list of arrays (numba
-has no object arrays); the python-level ``aggregate()`` assembles that list into
-an object array, so it matches the numpy implementation's result exactly.
-"""
-
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.npg_numba.grouped.place import place_values
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.npg_numba.kernel.build import build_custom_kernel
-from numpy_groupies.npg_numba.kernel.checks import resolve_max_groups
+from numpy_groupies.npg_numba.kernel.checks import read_itemsize, resolve_max_groups
 from numpy_groupies.npg_numba.kernel.rules import rule_object
-from numpy_groupies.npg_numba.steps import group_count, group_place, group_starts
 from numpy_groupies.npg_numpy import aggregate as aggregate_np
 from numpy_groupies.npg_numpy.ops.collect import blocks_to_object_array
-from numpy_groupies.typing import AFillValue, AResult, AValue, RavelOrder
 
-# the dtypes the compiled driver can place: the other operations let numba
-# refuse a dtype it cannot take (a clean NumbaNotImplementedError), while this
-# one hands the values to the numpy implementation - the driver would refuse a
-# float128 mid-frontend, with its own source in the traceback.  No float16:
-# numba has none, and this operation hands the values out unchanged.
+# the dtypes the compiled driver places; others go to the numpy implementation
+# (float16: numba has none, float128: the driver would refuse mid-frontend)
 _PLACEABLE = frozenset(
     map(
         np.dtype,
@@ -40,66 +33,31 @@ _PLACEABLE = frozenset(
 )
 
 
-def _placeable(dtype: np.dtype | None) -> bool:
-    """Whether the compiled driver can place this dtype.
-
-    No float16 - the numpy implementation copies those values around unchanged.
-    """
+def _is_placeable(dtype: np.dtype | None) -> bool:
+    """Whether the compiled driver places this dtype."""
     return dtype in _PLACEABLE
 
 
 def _array_driver_factory(nans: bool) -> Callable[..., list[npt.NDArray[np.generic]]]:
-    """The compiled driver of the collecting function.
-
-    A group's values are placed in a contiguous block, in input order, so the
-    sequence of a group is a slice of one array; handed out as a list of arrays
-    - the reflected list numba holds where it cannot hold an object array.  An
-    absent group holds an empty array: a custom fill value is applied by the
-    post hook, which knows the groups that received no value.
-    """
-    # every operation builds its own copies of the shared helpers - one compiled
-    # specialization must not reach into another (see kernel.build.build_kernel)
-    _count = njit_stable(group_count)
-    _starts = njit_stable(group_starts)
-    _place = njit_stable(group_place)
+    """The driver of ``array``: the values placed group by group, each
+    sequence a slice of one array, as a list of arrays.  An absent group holds
+    an empty array (the post hook applies the fill)."""
 
     def driver(
         group_idx: npt.NDArray[np.integer],
         a: npt.NDArray[np.number],
-        size_arg: int,
+        n_groups_requested: int,
         out_dtype: np.dtype,
         aux_dtype: np.dtype,
         fill_value: float,
+        skip_negative_idx: bool,
     ) -> list[npt.NDArray[np.generic]]:
-        # the fill value and the dtypes are of no use - the sequences carry the
-        # dtype of the values
-        size = resolve_max_groups(group_idx, size_arg)
-        counts = _count(group_idx, size)
-        starts = _starts(counts)
-        values = np.empty(group_idx.shape[0], a.dtype)
-        _place(group_idx, a, starts.copy(), values)
+        n_groups = resolve_max_groups(group_idx, n_groups_requested, read_itemsize(out_dtype))
+        counts, starts, values = place_values(group_idx, a, n_groups, skip_negative_idx)
         return [values[s : s + c] for s, c in zip(starts, counts)]
 
-    # the name carries the variant: numba mangles the symbol from module,
-    # qualname and signature, so the plain and nan variants of one operation
-    # must not share it (see kernel.build.build_kernel)
-    return njit_stable(driver, name=f"{'nan' if nans else ''}array_driver")
-
-
-def _collect_with_numpy(
-    group_idx: npt.NDArray[np.integer],
-    a: AValue,
-    func: str,
-    size: int | Sequence[int] | None,
-    fill_value: AFillValue,
-    order: RavelOrder,
-    dtype: npt.DTypeLike | None,
-    axis: int | None,
-) -> AResult:
-    """The values of a dtype numba has none for - a float16, an object, a
-    float128 - collected by the numpy implementation: the one call of this
-    backend that another one answers."""
-    return aggregate_np(group_idx, a, "array", size=size, fill_value=fill_value, order=order, dtype=dtype, axis=axis)
+    # (array has no nan variant)
+    return njit_stable(driver, name="array_driver")
 
 
 array_k = build_custom_kernel(
@@ -108,21 +66,17 @@ array_k = build_custom_kernel(
     rule=rule_object,
     fill_default=0,
     nans=False,
-    fallback=_collect_with_numpy,
-    # the placeable dtypes, and the assembly of the result into the caller's
-    # object array
-    placeable=_placeable,
+    # the dtypes the driver does not place (float16, float128, objects, strings, dates and durations)
+    fallback=aggregate_np,
+    placeable=_is_placeable,
     post=blocks_to_object_array,
     assembles=True,
-    # an absent group holds an empty sequence - the kernel says so instead of
-    # ignoring the fill argument
+    # an absent group holds an empty sequence: a fill is refused, not ignored
     reject_fill=True,
     doc="The values of every group, one sequence per group",
 )
 
 
-# the kernels of the module by the name of their function: the table the
-# backend is put together from
 KERNELS = {
     "array": array_k,
 }

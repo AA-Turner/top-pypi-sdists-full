@@ -8,9 +8,9 @@
 #include <random>
 #include <utility>
 
-#include "pjs/score/incremental_calculator.hpp"
-#include "pjs/search/moves/moves.hpp"
-#include "pjs/score/score_calculator.hpp"
+#include "pjs/constraints.hpp"
+#include "pjs/move/custom/moves.hpp"
+#include "pjs/score/calculation/score_calculator.hpp"
 #include "optimaru/solver.hpp"
 #include "optimaru/settings.hpp"
 #include "optimaru/utils/random.hpp"
@@ -39,8 +39,8 @@ Score levelScoreOf(const optimaru::DecomposedObjective<ProjectJobSchedule>& calc
 
 // The use case's own moves (in Python: config.custom_moves), each an entry of the
 // step's move table beside the small moves and the built-in strategies
-// (core/optimaru/search/move_table.hpp). To add a move:
-// write it in search/moves/ and register it here, behind a switch of the Config.
+// (core/optimaru/move/move_table.hpp). To add a move:
+// write it in move/custom/ and register it here, behind a switch of the Config.
 void registerMoves(optimaru::Solver<ProjectJobSchedule>& engine, const Solver::Config& config) {
     if (config.serial_schedule_moves) {
         engine.add_move_operator(std::make_unique<SerialScheduleMove>());
@@ -149,10 +149,10 @@ void Solver::solve(ProjectJobSchedule& schedule) {
         return;
     }
 
-    ProjectJobSchedulingIncrementalScoreCalculator calculator;
-    // The final score below is the monolithic recompute, whose integral
-    // levels the fold decodes exactly (see domain.hpp), so each new best is
-    // reported decoded from the engine score.
+    DecomposedCalculator calculator;
+    addDefaultConstraints(calculator);
+    // The default weights are whole numbers, so the fold decodes exactly (see
+    // domain.hpp) and each new best is reported from the engine score.
     runEngine(config_, schedule, calculator, fromEngineScore);
 
     // The authoritative final score (and derived dates): a full recompute on

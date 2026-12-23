@@ -3,20 +3,20 @@
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::{Bound, PyAny, PyAnyMethods, PyResult, Python};
 use pyo3::types::{PyDict, PyDictMethods};
-use sqlbuild_load::loads::main::loader_source::loader_source;
 use sqlbuild_load::loads::main::run_project_text::run_project_text;
 use sqlbuild_load::loads::models::LoadTarget;
 use sqlbuild_python_base::records::main::fields::field::field as native_field;
 
+use crate::compile_driver::_helpers::auto_widen::{loader_run_source, project_auto_widen};
 use crate::compile_driver::_helpers::load_projects::{
-    WAREHOUSE_SESSION, load_connections, stage_connection,
+    LOAD_METHOD_KEY, WAREHOUSE_SESSION, load_connections, stage_connection,
 };
 use crate::compile_driver::_helpers::loaders::loader_declaration;
 use crate::compile_driver::constants::{LOADER_SCHEMA, LOADER_TARGET};
 use crate::compile_driver::main::project_load_warehouse::project_load_warehouse;
 use crate::compile_driver::models::ProjectConfiguration;
 
-/// `{loader: (project text, Python source JSON)}` for each `@loader`, into `target` (its name and default schema) through the warehouse session `connection_config` opens, or `loader_connection_config` when set.
+/// `{loader: (project text, Python source JSON)}` for each `@loader`, its source widening by default when the project's `auto_widen` is set, into `target` (its name and default schema) through the warehouse session `connection_config` opens, or `loader_connection_config` when set.
 pub fn planned_loader_projects<'py>(
     discovered: &Bound<'py, PyAny>,
     project: &Bound<'py, PyAny>,
@@ -42,26 +42,29 @@ pub fn planned_loader_projects<'py>(
     };
     let source_files: Bound<'py, PyAny> = native_field(discovered, "source_files")?;
     let warehouse = project_load_warehouse(&config)?.map_err(PyValueError::new_err)?;
-    let stage: Option<String> = stage_connection((connection_config, loader_connection_config))?;
+    let stages: [Option<String>; 1] = [stage_connection(
+        (connection_config, loader_connection_config),
+        LOAD_METHOD_KEY,
+    )?];
     let sqlbuild_target: Option<&str> = target;
     let target = LoadTarget {
         name: target.unwrap_or(LOADER_TARGET).to_owned(),
         session: WAREHOUSE_SESSION.to_owned(),
         loader_schema: Some(schema.unwrap_or(LOADER_SCHEMA).to_owned()),
     };
+    let widen: bool = project_auto_widen(project)?;
     for loader in loaders.try_iter()? {
         let (declaration, _) = loader_declaration(&loader?, &source_files)?;
         let connections = load_connections(
             &config,
             effective_vars.cast()?,
-            (declaration.connection.as_deref(), stage.as_deref()),
+            (declaration.connection.as_deref(), &stages),
             sqlbuild_target,
         )?;
         let text: String =
             run_project_text(None, connections, &target).map_err(PyValueError::new_err)?;
-        let source = loader_source(&declaration, warehouse)
-            .map_err(|problem| PyValueError::new_err(problem.message))?;
-        projects.set_item(&declaration.name, (text, source.to_string()))?;
+        let source: String = loader_run_source(&declaration, (warehouse, widen))?;
+        projects.set_item(&declaration.name, (text, source))?;
     }
     Ok(projects)
 }

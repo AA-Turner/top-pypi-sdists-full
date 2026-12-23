@@ -2,6 +2,7 @@
 // `_bspline_kernels.py` / `bspline.py` as written; the kernels are the
 // extension's own (`mw::bspline::*`, the default host).
 #include "_bspline_fill_core.h"
+#include "_py_text.h"
 #include "_bspline_crossing_core.h"
 
 #include "_bspline_core.h"
@@ -3231,31 +3232,46 @@ bool exact_kernel_auto(const Geometry &g, const std::vector<double> &radius_per_
             const size_t s = static_cast<size_t>(g.seg_offsets[w] + q);
             double d[3];
             for (int c = 0; c < 3; c++) d[c] = g.seg_r[3 * s + c] - g.seg_l[3 * s + c];
-            if (nnorm3(d) < 3.0 * radius_per_wire[w]) return true;
+            if (nnorm3(d) < EXACT_KERNEL_AUTO_H_OVER_A * radius_per_wire[w]) return true;
         }
     }
     return false;
 }
 
 double gap_excess(double h_over_a) {
-    static const double t[8][2] = {{0.78125, 185.4}, {1.5625, 20.92}, {3.125, 4.96}, {6.25, 1.62},
-                                   {12.5, 0.754},    {25.0, 0.377},   {50.0, 0.231}, {100.0, 0.151}};
+    const auto &t = GAP_EXCESS_REDUCED;
+    constexpr int n = static_cast<int>(sizeof(GAP_EXCESS_REDUCED) / sizeof(GAP_EXCESS_REDUCED[0]));
     const double x = h_over_a;
     int i = 0;
-    while (i < 8 - 2 && x > t[i + 1][0]) i++;
+    while (i < n - 2 && x > t[i + 1][0]) i++;
     const double x0 = t[i][0], y0 = t[i][1], x1 = t[i + 1][0], y1 = t[i + 1][1];
     const double slope = std::log(y1 / y0) / std::log(x1 / x0);
     return y0 * std::exp(slope * std::log(x / x0));
 }
 
-double gap_error_estimate(double k_abs, double a, double h) { return 10.0 * k_abs * a * gap_excess(h / a); }
+double gap_error_estimate(double k_abs, double a, double h) {
+    return GAP_ESTIMATE_Z_OVER_ETA * k_abs * a * gap_excess(h / a);
+}
+
+bool exact_kernel_gap_engages(double estimate) { return estimate > EXACT_KERNEL_AUTO_GAP_ERROR; }
 
 double exact_kernel_gap_estimate(const Geometry &g, const std::vector<double> &radius_per_wire,
                                  const std::vector<std::pair<int64_t, bool>> &node_gaps,
                                  const std::vector<std::vector<std::pair<int64_t, bool>>> &junctions,
                                  const std::vector<uint8_t> *below_wire, const std::vector<uint8_t> *skip,
-                                 bool extended_kernel, double k, double k_below_abs) {
+                                 bool extended_kernel, double k, double k_below_abs, const WireSites *breaks) {
     double est = 0.0;
+    // one segment `s` of wire `w`, as `BSplineSolver._exact_kernel_gap_estimate`
+    // asks each
+    auto ask = [&](size_t w, size_t s) {
+        if (skip != nullptr && w < skip->size() && (*skip)[w]) return;
+        const bool below = below_wire != nullptr && (*below_wire)[w];
+        if (!below && extended_kernel) return;
+        double d[3];
+        for (int c = 0; c < 3; c++) d[c] = g.seg_r[3 * s + c] - g.seg_l[3 * s + c];
+        const double k_abs = below ? k_below_abs : std::fabs(k);
+        est = std::max(est, gap_error_estimate(k_abs, radius_per_wire[w], nnorm3(d)));
+    };
     for (const auto &gap : node_gaps) {
         std::vector<std::pair<int64_t, bool>> group{gap};
         for (const auto &j : junctions) {
@@ -3268,17 +3284,18 @@ double exact_kernel_gap_estimate(const Geometry &g, const std::vector<double> &r
         }
         for (const auto &m : group) {
             const size_t w = static_cast<size_t>(m.first);
-            if (skip != nullptr && w < skip->size() && (*skip)[w]) continue;
-            const bool below = below_wire != nullptr && (*below_wire)[w];
-            if (!below && extended_kernel) continue;
-            const size_t s = static_cast<size_t>(m.second ? g.seg_offsets[w]
-                                                          : g.seg_offsets[w] + g.per_wire[w].n_total - 1);
-            double d[3];
-            for (int c = 0; c < 3; c++) d[c] = g.seg_r[3 * s + c] - g.seg_l[3 * s + c];
-            const double k_abs = below ? k_below_abs : std::fabs(k);
-            est = std::max(est, gap_error_estimate(k_abs, radius_per_wire[w], nnorm3(d)));
+            ask(w, static_cast<size_t>(m.second ? g.seg_offsets[w] : g.seg_offsets[w] + g.per_wire[w].n_total - 1));
         }
     }
+    // momwire#2407: each break knot kk's segments kk - 1 and kk
+    if (breaks != nullptr)
+        for (const auto &wb : *breaks) {
+            const size_t w = static_cast<size_t>(wb.first);
+            for (int64_t kk : wb.second) {
+                ask(w, static_cast<size_t>(g.seg_offsets[w] + kk - 1));
+                ask(w, static_cast<size_t>(g.seg_offsets[w] + kk));
+            }
+        }
     return est;
 }
 
@@ -5421,9 +5438,8 @@ static void plan_extents(const std::vector<double> &plan_b, const std::vector<do
 [[gnu::noinline, gnu::cold, noreturn]] static void refuse_below_grazing(double th_min, const std::vector<double> &d_b) {
     double dmin = d_b.empty() ? 0.0 : d_b[0];
     for (double v : d_b) dmin = (v != v || dmin != dmin) ? std::numeric_limits<double>::quiet_NaN() : std::min(dmin, v);
-    char th_s[64], depth_s[64];
-    std::snprintf(th_s, sizeof th_s, "%.4g", th_min * (180.0 / PI_));
-    std::snprintf(depth_s, sizeof depth_s, "%.4g", dmin + dmin);
+    const std::string th_s = ::mw::pytext::py_format_g(th_min * (180.0 / PI_), 4);
+    const std::string depth_s = ::mw::pytext::py_format_g(dmin + dmin, 4);
     throw FrontValueError(
         std::string("this deck's buried wires reach a below/below pair elevation of theta = ") + th_s +
         " deg among the pairs inside the cap, below the 0.0166667 deg grazing floor the "

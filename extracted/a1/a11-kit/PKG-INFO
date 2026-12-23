@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: a11-kit
-Version: 0.10.1
+Version: 0.11.0
 Summary: A streaming action runtime for AI agents, model serving, and multimodal APIs
 Keywords: agents,generative-ai,llm,model-serving,streaming
 Author-Email: Curiosity Stack <hello@curiositystack.dev>
@@ -26,12 +26,14 @@ Requires-Dist: prompt-toolkit>=3.0.0
 Requires-Dist: pydantic>=2.13.4
 Requires-Dist: rich>=13.0.0
 Requires-Dist: uvicorn>=0.52.1
+Provides-Extra: antigravity
+Requires-Dist: google-antigravity>=0.1.24; extra == "antigravity"
 Provides-Extra: claude
 Requires-Dist: anthropic>=0.120.0; extra == "claude"
 Provides-Extra: claude-code
 Requires-Dist: claude-agent-sdk>=0.2.140; extra == "claude-code"
 Provides-Extra: gemini
-Requires-Dist: google-genai>=1.55.0; extra == "gemini"
+Requires-Dist: google-genai>=3.12.0; extra == "gemini"
 Provides-Extra: openai
 Requires-Dist: openai>=2.0.0; extra == "openai"
 Provides-Extra: s2
@@ -54,7 +56,8 @@ Requires-Dist: mcp>=2.1.1; extra == "mcp"
 Provides-Extra: llm
 Requires-Dist: anthropic>=0.120.0; extra == "llm"
 Requires-Dist: claude-agent-sdk>=0.2.140; extra == "llm"
-Requires-Dist: google-genai>=1.55.0; extra == "llm"
+Requires-Dist: google-antigravity>=0.1.24; extra == "llm"
+Requires-Dist: google-genai>=3.12.0; extra == "llm"
 Requires-Dist: mcp>=2.1.1; extra == "llm"
 Requires-Dist: ollama>=0.6.0; extra == "llm"
 Requires-Dist: openai>=2.0.0; extra == "llm"

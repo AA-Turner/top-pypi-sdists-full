@@ -16,12 +16,14 @@ pub mod budget;
 mod frames;
 pub mod iterm;
 pub mod kitty;
+mod ledger;
 pub mod placeholder;
 pub mod serialization;
 pub mod snapshot;
 
 pub(crate) use frames::FrameEdit;
 
+use ledger::{PixelLedger, Tracked};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -46,6 +48,9 @@ pub use snapshot::GraphicsStoreSnapshot;
 /// single crafted image cannot force an unbounded decode allocation.
 /// cap: Width or height accepted for a graphic decoded from a protocol payload.
 pub const MAX_IMAGE_DIMENSION: usize = 16384;
+
+/// cap: Line feeds one image placement may move the cursor (RC-001).
+pub(crate) const MAX_PLACEMENT_LINE_FEEDS: usize = 1024;
 
 /// Maximum allowed total pixel count (width * height) for a decoded image.
 ///
@@ -494,8 +499,8 @@ pub fn cell_size_for(
     cell_height: u32,
 ) -> (usize, usize) {
     (
-        width.div_ceil(cell_width as usize),
-        height.div_ceil(cell_height as usize),
+        width.div_ceil(cell_width.max(1) as usize),
+        height.div_ceil(cell_height.max(1) as usize),
     )
 }
 
@@ -579,10 +584,23 @@ impl TerminalGraphic {
     /// only one of `c=`/`r=` is specified, the omitted axis is computed from
     /// the source aspect ratio per the Kitty graphics protocol so the image
     /// is displayed without distortion.
+    ///
+    /// Each axis is at most [`MAX_IMAGE_DIMENSION`] cells: `c=`/`r=` come from
+    /// program output, and callers loop over and add to the result.
     pub fn cell_span(&self, fallback_cell_width: u32, fallback_cell_height: u32) -> (usize, usize) {
+        let (cols, rows) = self.unclamped_cell_span(fallback_cell_width, fallback_cell_height);
+        (cols.min(MAX_IMAGE_DIMENSION), rows.min(MAX_IMAGE_DIMENSION))
+    }
+
+    fn unclamped_cell_span(
+        &self,
+        fallback_cell_width: u32,
+        fallback_cell_height: u32,
+    ) -> (usize, usize) {
         let (cell_w, cell_h) = self
             .cell_dimensions
-            .unwrap_or((fallback_cell_width.max(1), fallback_cell_height.max(1)));
+            .unwrap_or((fallback_cell_width, fallback_cell_height));
+        let (cell_w, cell_h) = (cell_w.max(1), cell_h.max(1));
         let cols = self.placement.columns.filter(|&c| c > 0);
         let rows = self.placement.rows.filter(|&r| r > 0);
 
@@ -694,24 +712,30 @@ pub fn next_graphic_id() -> u64 {
     GRAPHIC_ID_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Kitty image id to width, height and pixels.
+type SharedImages = HashMap<u32, (usize, usize, Arc<Vec<u8>>)>;
+
 /// Centralized graphics storage supporting image reuse
 #[derive(Debug, Default)]
 pub struct GraphicsStore {
     /// Kitty shared images: image_id -> (width, height, pixel_data)
-    shared_images: HashMap<u32, (usize, usize, Arc<Vec<u8>>)>,
+    shared_images: Tracked<SharedImages>,
 
     /// All active placements (visible area)
-    placements: Vec<TerminalGraphic>,
+    placements: Tracked<Vec<TerminalGraphic>>,
 
     /// Virtual placements - prototypes for Unicode placeholder images
     /// Key is (image_id, placement_id)
     virtual_placements: HashMap<(u32, u32), TerminalGraphic>,
 
     /// Animations indexed by image ID
-    animations: HashMap<u32, Animation>,
+    animations: Tracked<HashMap<u32, Animation>>,
 
     /// Graphics in scrollback (keyed by scrollback row)
-    scrollback: Vec<TerminalGraphic>,
+    scrollback: Tracked<Vec<TerminalGraphic>>,
+
+    /// Distinct buffers of the four containers above
+    ledger: PixelLedger,
 
     /// Current scrollback row counter (incremented when lines scroll off)
     scrollback_position: usize,
@@ -805,7 +829,8 @@ impl GraphicsStore {
     /// the release direction saturates.
     fn sync_shared_budget(&mut self) {
         if let Some(budget) = self.shared_budget.clone() {
-            let after = self.retained_bytes();
+            self.settle_ledger();
+            let after = self.ledger.total();
             let current = budget.graphics_bytes();
             if after > current {
                 budget.try_reserve(BudgetStore::Graphics, after - current);
@@ -813,6 +838,46 @@ impl GraphicsStore {
                 budget.release(BudgetStore::Graphics, current - after);
             }
         }
+    }
+
+    /// Rebuild the running totals if a container changed without telling
+    /// them.
+    fn settle_ledger(&mut self) {
+        if !(self.placements.stale
+            || self.scrollback.stale
+            || self.shared_images.stale
+            || self.animations.stale)
+        {
+            return;
+        }
+        self.ledger.clear();
+        for g in self.placements.iter().chain(self.scrollback.iter()) {
+            self.ledger.place(&g.pixels);
+        }
+        for (_, _, pixels) in self.shared_images.values() {
+            self.ledger.keep(pixels);
+        }
+        for anim in self.animations.values() {
+            for frame in anim.frames.values() {
+                self.ledger.keep(&frame.pixels);
+            }
+        }
+        self.placements.stale = false;
+        self.scrollback.stale = false;
+        self.shared_images.stale = false;
+        self.animations.stale = false;
+    }
+
+    fn remove_oldest_placement(&mut self) {
+        self.settle_ledger();
+        let removed = self.placements.recorded().remove(0);
+        self.ledger.unplace(&removed.pixels);
+    }
+
+    fn remove_oldest_scrollback(&mut self) {
+        self.settle_ledger();
+        let removed = self.scrollback.recorded().remove(0);
+        self.ledger.unplace(&removed.pixels);
     }
 
     /// Add a graphic placement.
@@ -827,11 +892,14 @@ impl GraphicsStore {
             (graphic.kitty_image_id, graphic.kitty_placement_id)
         {
             if image_id != 0 && placement_id != 0 {
-                if let Some(existing) = self.placements.iter_mut().find(|existing| {
+                if let Some(index) = self.placements.iter().position(|existing| {
                     existing.kitty_image_id == Some(image_id)
                         && existing.kitty_placement_id == Some(placement_id)
                 }) {
-                    *existing = graphic;
+                    self.settle_ledger();
+                    self.ledger.place(&graphic.pixels);
+                    let old = std::mem::replace(&mut self.placements.recorded()[index], graphic);
+                    self.ledger.unplace(&old.pixels);
                     self.sync_shared_budget();
                     return;
                 }
@@ -841,10 +909,12 @@ impl GraphicsStore {
         // Herdr replay dedup is handled by the retransmit-delete in
         // store_kitty_image (spec-mandated); no position-based heuristic here.
         if self.placements.len() >= self.limits.max_graphics_count {
-            self.placements.remove(0);
+            self.remove_oldest_placement();
             self.dropped_count += 1;
         }
-        self.placements.push(graphic);
+        self.settle_ledger();
+        self.ledger.place(&graphic.pixels);
+        self.placements.recorded().push(graphic);
         self.enforce_placement_budget();
         self.sync_shared_budget();
     }
@@ -866,11 +936,12 @@ impl GraphicsStore {
     /// so the store's worst case is twice `max_total_memory`.
     fn enforce_placement_budget(&mut self) {
         let budget = self.limits.max_total_memory;
-        while self.placement_retained_bytes() > budget {
+        self.settle_ledger();
+        while self.ledger.placed() > budget {
             if !self.scrollback.is_empty() {
-                self.scrollback.remove(0);
+                self.remove_oldest_scrollback();
             } else if self.placements.len() > 1 {
-                self.placements.remove(0);
+                self.remove_oldest_placement();
             } else {
                 break;
             }
@@ -881,9 +952,9 @@ impl GraphicsStore {
         if let Some(aggregate) = self.shared_budget.clone() {
             while !aggregate.admits(0) && self.placements.len() + self.scrollback.len() > 0 {
                 if !self.scrollback.is_empty() {
-                    self.scrollback.remove(0);
+                    self.remove_oldest_scrollback();
                 } else if !self.placements.is_empty() {
-                    self.placements.remove(0);
+                    self.remove_oldest_placement();
                 }
                 self.dropped_count += 1;
                 self.sync_shared_budget();
@@ -943,7 +1014,7 @@ impl GraphicsStore {
         mut primary_row: impl FnMut(isize) -> isize,
         mut alternate_row: impl FnMut(isize) -> isize,
     ) {
-        for graphic in &mut self.placements {
+        for graphic in self.placements.recorded() {
             let top = graphic.position.1 as isize - graphic.scroll_offset_rows as isize;
             let moved = match graphic.placement.buffer {
                 PlacementBuffer::Primary => primary_row(top),
@@ -1001,7 +1072,7 @@ impl GraphicsStore {
         self.limits.max_graphics_count = max;
         // Enforce new limit
         while self.placements.len() > max {
-            self.placements.remove(0);
+            self.remove_oldest_placement();
         }
     }
 
@@ -1042,14 +1113,27 @@ impl GraphicsStore {
         // Kitty spec (lines 547-550): retransmitting an existing image ID
         // deletes the old image and all its placements before storing new data.
         if self.shared_images.contains_key(&image_id) {
-            self.placements
-                .retain(|g| g.kitty_image_id != Some(image_id));
+            self.settle_ledger();
+            let ledger = &mut self.ledger;
+            let mut kept = |g: &TerminalGraphic| {
+                let kept = g.kitty_image_id != Some(image_id);
+                if !kept {
+                    ledger.unplace(&g.pixels);
+                }
+                kept
+            };
+            self.placements.recorded().retain(&mut kept);
+            self.scrollback.recorded().retain(&mut kept);
             self.virtual_placements
                 .retain(|(img_id, _), _| *img_id != image_id);
-            self.scrollback
-                .retain(|g| g.kitty_image_id != Some(image_id));
-            self.animations.remove(&image_id);
-            self.shared_images.remove(&image_id);
+            if let Some(anim) = self.animations.recorded().remove(&image_id) {
+                for frame in anim.frames.values() {
+                    self.ledger.release(&frame.pixels);
+                }
+            }
+            if let Some((_, _, pixels)) = self.shared_images.recorded().remove(&image_id) {
+                self.ledger.release(&pixels);
+            }
             self.resync_kitty_entry(image_id);
         }
         let already_retained = self.animations.get(&image_id).is_some_and(|anim| {
@@ -1069,7 +1153,15 @@ impl GraphicsStore {
             );
             return;
         }
-        self.shared_images.insert(image_id, (width, height, pixels));
+        self.settle_ledger();
+        self.ledger.keep(&pixels);
+        let old = self
+            .shared_images
+            .recorded()
+            .insert(image_id, (width, height, pixels));
+        if let Some((_, _, old)) = old {
+            self.ledger.release(&old);
+        }
         self.resync_kitty_entry(image_id);
         self.sync_shared_budget();
     }
@@ -1132,8 +1224,13 @@ impl GraphicsStore {
     /// Drop a kitty image ID's shared image and animation. Placements keep
     /// their own `Arc` and stay visible until they are replaced or deleted.
     fn evict_kitty_id(&mut self, image_id: u32) {
-        self.shared_images.remove(&image_id);
-        self.animations.remove(&image_id);
+        self.settle_ledger();
+        if let Some((_, _, pixels)) = self.shared_images.recorded().remove(&image_id) {
+            self.ledger.release(&pixels);
+        }
+        if self.animations.contains_key(&image_id) {
+            self.animations.remove(&image_id);
+        }
         self.resync_kitty_entry(image_id);
         self.dropped_count += 1;
         debug_log!(
@@ -1395,7 +1492,7 @@ impl GraphicsStore {
     /// in all placements associated with animated images.
     pub fn update_animations(&mut self) -> Vec<u32> {
         let mut changed = Vec::new();
-        for (image_id, anim) in &mut self.animations {
+        for (image_id, anim) in self.animations.iter_mut() {
             if anim.update() {
                 changed.push(*image_id);
 
@@ -1405,7 +1502,7 @@ impl GraphicsStore {
                     let frame_pixels = current_frame.pixels.clone();
 
                     // Update all placements that reference this image
-                    for placement in &mut self.placements {
+                    for placement in self.placements.iter_mut() {
                         if placement.kitty_image_id == Some(*image_id) {
                             placement.pixels = frame_pixels.clone();
                             placement.width = current_frame.width;
@@ -1461,9 +1558,38 @@ impl GraphicsStore {
         bottom: usize,
         grid_scrollback_len: usize,
     ) {
+        self.scroll_up_placements(lines, top, bottom, grid_scrollback_len, None);
+    }
+
+    /// One screen's placements follow a line leaving the top of that screen,
+    /// as a resize takes it. `grid_scrollback_len` is the primary scrollback's
+    /// length before the line entered it; an alternate image that leaves is
+    /// dropped.
+    pub(crate) fn scroll_buffer_up(
+        &mut self,
+        buffer: PlacementBuffer,
+        bottom: usize,
+        grid_scrollback_len: usize,
+    ) {
+        self.scroll_up_placements(1, 0, bottom, grid_scrollback_len, Some(buffer));
+    }
+
+    fn scroll_up_placements(
+        &mut self,
+        lines: usize,
+        top: usize,
+        bottom: usize,
+        grid_scrollback_len: usize,
+        only: Option<PlacementBuffer>,
+    ) {
         let mut to_scrollback = Vec::new();
 
-        self.placements.retain_mut(|g| {
+        self.settle_ledger();
+        let ledger = &mut self.ledger;
+        self.placements.recorded().retain_mut(|g| {
+            if only.is_some_and(|buffer| g.placement.buffer != buffer) {
+                return true;
+            }
             let graphic_row = g.position.1;
             let graphic_height_in_rows = g.height_in_rows(1, 2);
             let graphic_bottom = graphic_row + graphic_height_in_rows;
@@ -1483,7 +1609,11 @@ impl GraphicsStore {
                     let mut scrollback_graphic = g.clone();
                     scrollback_graphic.scrollback_row = Some(grid_scrollback_len);
 
-                    to_scrollback.push(scrollback_graphic);
+                    if only != Some(PlacementBuffer::Alternate) {
+                        to_scrollback.push(scrollback_graphic);
+                    }
+                    // Counted again as it enters the scrollback below.
+                    ledger.unplace(&g.pixels);
                     return false;
                 }
             }
@@ -1493,15 +1623,17 @@ impl GraphicsStore {
         // Add to scrollback (with limit)
         for g in to_scrollback {
             if self.scrollback.len() >= self.limits.max_scrollback_graphics {
-                self.scrollback.remove(0);
+                self.remove_oldest_scrollback();
             }
-            self.scrollback.push(g);
+            self.settle_ledger();
+            self.ledger.place(&g.pixels);
+            self.scrollback.recorded().push(g);
         }
     }
 
     /// Adjust graphics positions when scrolling down
     pub fn adjust_for_scroll_down(&mut self, lines: usize, top: usize, bottom: usize) {
-        for g in &mut self.placements {
+        for g in self.placements.recorded() {
             let graphic_row = g.position.1;
             let graphic_height_in_rows = g.height_in_rows(1, 2);
             let graphic_bottom = graphic_row + graphic_height_in_rows;
@@ -2307,5 +2439,113 @@ mod tests {
         let (cols, rows) = graphic.cell_span(10, 20);
         assert_eq!(cols, 2);
         assert_eq!(rows, 1);
+    }
+}
+
+#[cfg(test)]
+mod ledger_tests {
+    use super::*;
+
+    fn placement(image: u32, placement: u32, pixels: Arc<Vec<u8>>) -> TerminalGraphic {
+        let mut graphic = TerminalGraphic::new(
+            next_graphic_id(),
+            GraphicProtocol::Kitty,
+            (0, (image % 7) as usize),
+            1,
+            1,
+            (*pixels).clone(),
+        );
+        graphic.pixels = pixels;
+        graphic.kitty_image_id = Some(image);
+        graphic.kitty_placement_id = Some(placement);
+        graphic
+    }
+
+    /// The running totals must be what a recount of everything gives, and
+    /// the limits must hold.
+    #[test]
+    fn running_totals_match_a_recount_through_random_changes() {
+        let mut store = GraphicsStore::with_limits(GraphicsLimits {
+            max_total_memory: 160,
+            max_graphics_count: 8,
+            max_scrollback_graphics: 5,
+            ..GraphicsLimits::default()
+        });
+        // Another store holds part of the shared total, so it binds too.
+        let budget = Arc::new(OutputMemoryBudget::new(400));
+        assert!(budget.try_reserve(BudgetStore::Multipart, 100));
+        store.set_shared_budget(budget.clone());
+        let mut seed = 0x2545_f491_u64;
+        let mut next = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        let (mut evicted_by_adds, mut evicted_by_images, mut frames) = (0, 0, 0);
+        let mut animated = 0;
+        for step in 0..20_000 {
+            let image = 1 + next(20) as u32;
+            let size = 4 * (1 + next(12)) as usize;
+            let dropped = store.dropped_count;
+            let op = next(14);
+            match op {
+                12 | 13 => {
+                    // Half of the frames share their image's buffer.
+                    let pixels = store
+                        .get_kitty_image(image)
+                        .filter(|_| op == 12)
+                        .map_or_else(|| Arc::new(vec![2; size]), |(_, _, p)| p);
+                    let mut frame = AnimationFrame::new(1 + next(4) as u32, Vec::new(), 1, 1);
+                    frame.pixels = pixels;
+                    store.add_animation_frame(image, frame);
+                    frames += 1;
+                }
+                0 | 1 => store.store_kitty_image(image, 1, 1, vec![0; size]),
+                2..=4 => {
+                    let pixels = store
+                        .get_kitty_image(image)
+                        .map_or_else(|| Arc::new(vec![1; size]), |(_, _, p)| p);
+                    store.add_graphic(placement(image, next(3) as u32, pixels));
+                }
+                5 => store.delete_kitty_graphics(Some(image), None),
+                6 => store.remove_kitty_image(image),
+                7 => {
+                    store.adjust_for_scroll_up_with_scrollback(1 + next(4) as usize, 0, 23, step);
+                }
+                8 => {
+                    store.free_kitty_data([image]);
+                }
+                9 => store.set_max_graphics(3 + next(6) as usize),
+                10 => store.clear_scrollback_graphics(),
+                _ => {
+                    if next(8) == 0 {
+                        store.clear();
+                    } else {
+                        store.remove_animation(image);
+                    }
+                }
+            }
+            match op {
+                2..=4 => evicted_by_adds += store.dropped_count - dropped,
+                0 | 1 | 12 | 13 => evicted_by_images += store.dropped_count - dropped,
+                _ => {}
+            }
+            animated += usize::from(!store.animations.is_empty());
+            store.settle_ledger();
+            assert_eq!(store.ledger.total(), store.retained_bytes(), "step {step}");
+            assert_eq!(
+                store.ledger.placed(),
+                store.placement_retained_bytes(),
+                "step {step}"
+            );
+            assert!(store.placements.len() <= 8, "step {step}");
+        }
+        assert!(evicted_by_adds > 100, "{evicted_by_adds}");
+        assert!(evicted_by_images > 100, "{evicted_by_images}");
+        assert!(frames > 100 && animated > 100, "{frames} {animated}");
+        store.clear();
+        store.clear_scrollback_graphics();
+        assert_eq!(budget.graphics_bytes(), store.retained_bytes());
     }
 }

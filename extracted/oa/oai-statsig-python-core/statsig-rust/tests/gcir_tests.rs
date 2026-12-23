@@ -94,6 +94,7 @@ async fn setup(hash_algorithm: HashAlgorithm) -> Value {
             remove_experiments_in_layers: Some(false),
             experiments_in_layers_allowlist: None,
             omit_gate_versions_from_checksum: false,
+            target_app_version: None,
         },
     );
     let json = serde_json::to_string(&response).unwrap();
@@ -134,6 +135,7 @@ async fn setup_with_specs_data_and_user(
             remove_experiments_in_layers: Some(false),
             experiments_in_layers_allowlist: None,
             omit_gate_versions_from_checksum: false,
+            target_app_version: None,
         },
     );
     let json = serde_json::to_string(&response).unwrap();

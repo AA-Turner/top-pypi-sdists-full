@@ -37,10 +37,10 @@ fn test_manifest(size: u64) -> crate::id_lists_adapter::IdListManifest {
     })).unwrap()
 }
 
-fn revision(client: &RemoteIdListResolver, name: &str) -> Option<Arc<MembershipRevision>> {
+fn list_identity(client: &RemoteIdListResolver, name: &str) -> Option<Arc<RemoteListIdentity>> {
     match client.revisions.get(name)? {
-        ObservedList::Remote(revision) => revision,
-        ObservedList::Local => None,
+        ObservedList::Remote(identity) => Some(identity),
+        _ => None,
     }
 }
 
@@ -50,7 +50,7 @@ fn lookup_user(
     name: &str,
     id: &str,
 ) -> Option<bool> {
-    let observed = revision(session.client, name);
+    let observed = list_identity(session.client, name);
     session.lookup(user, name, "userID", id, observed.as_ref())
 }
 
@@ -60,7 +60,7 @@ fn user_entry(
     name: &str,
     id: &str,
 ) -> CachedLookup {
-    cache.entry_for(revision(client, name).as_ref(), name, "userID", id)
+    cache.entry_for(list_identity(client, name).as_ref(), name, "userID", id)
 }
 
 fn pending_entry(
@@ -76,7 +76,7 @@ fn pending_entry(
 }
 
 fn finish_matching(entry: &MembershipCacheEntry, member: bool) {
-    let revision = *entry.observed_revision.as_deref().unwrap();
+    let revision = entry.observed_list.as_ref().unwrap().revision.unwrap();
     entry.finish(Some(MembershipAnswer {
         is_member: member,
         revision: Some(revision),
@@ -565,7 +565,10 @@ fn cached_answers_require_matching_revisions_and_identities() {
     let client = test_resolver();
     let cache = RemoteIdListCache::new(&client);
     pending_entry(&client, &cache, "qa", "id").finish(None);
-    for revision in [None, Some(*revision(&client, "remote").unwrap())] {
+    for revision in [
+        None,
+        Some(list_identity(&client, "remote").unwrap().revision.unwrap()),
+    ] {
         let entry = pending_entry(&client, &cache, "qa", "id");
         entry.finish(Some(MembershipAnswer {
             is_member: true,
@@ -574,7 +577,7 @@ fn cached_answers_require_matching_revisions_and_identities() {
     }
     let matching = pending_entry(&client, &cache, "qa", "id");
     finish_matching(&matching, true);
-    let observed = revision(&client, "qa");
+    let observed = list_identity(&client, "qa");
     let workspace = || cache.entry_for(observed.as_ref(), "qa", "workspaceID", "workspace");
     let CachedLookup::Pending { entry, start: true } = workspace() else {
         panic!("expected a separate lookup for workspaceID");
@@ -586,6 +589,96 @@ fn cached_answers_require_matching_revisions_and_identities() {
         CachedLookup::Ready(true)
     ));
     pending_entry(&client, &cache, "qa", "changed-id");
+}
+
+#[test]
+fn unversioned_membership_survives_hydration_but_not_the_next_getter() {
+    for answer in [Some(true), Some(false), None] {
+        for change in [
+            "unchanged",
+            "other",
+            "url_renewal",
+            "creation_time",
+            "size",
+            "versioned",
+            "removed",
+            "local",
+            "recreated",
+            "local_then_remote",
+            "expired",
+        ] {
+            let client = test_resolver();
+            let mut manifest = test_manifest(10);
+            manifest.get_mut("qa").unwrap().metadata.file_id = None;
+            client.observe_manifest_poll(Some(&manifest), None);
+            let user = StatsigUser::with_user_id("id");
+            let internal = StatsigUserInternal::new(&user, None);
+            let mut session = client.session(None);
+            let cache = Arc::clone(session.cache_for(&internal));
+            let entry = pending_entry(&client, &cache, "qa", "id");
+            entry.finish(answer.map(|is_member| MembershipAnswer {
+                is_member,
+                revision: None,
+            }));
+            session.unconfirmed.push((entry, answer));
+            let retained = session.into_answers();
+            match change {
+                "other" => {
+                    manifest.remove("remote");
+                }
+                "url_renewal" => {
+                    manifest.get_mut("qa").unwrap().metadata.url += "?se=2&sig=renewed";
+                }
+                "creation_time" => manifest.get_mut("qa").unwrap().metadata.creation_time += 1,
+                "size" => manifest.get_mut("qa").unwrap().metadata.size += 1,
+                "versioned" => {
+                    manifest = test_manifest(20);
+                }
+                "recreated" => client.observe_manifest_poll(Some(&Default::default()), None),
+                "local_then_remote" => {
+                    let mut local = manifest.clone();
+                    local.insert(
+                        "qa".into(),
+                        serde_json::from_value(serde_json::json!({
+                            "name":"qa", "url":"http://127.0.0.1/qa", "creationTime":1,
+                            "size":10, "lookupMode":"local"
+                        }))
+                        .unwrap(),
+                    );
+                    client.observe_manifest_poll(Some(&local), None);
+                }
+                "expired" => client.revisions.expire(),
+                "removed" => {
+                    manifest.remove("qa");
+                }
+                "local" => {
+                    manifest.insert(
+                        "qa".into(),
+                        serde_json::from_value(serde_json::json!({
+                            "name":"qa", "url":"http://127.0.0.1/qa", "creationTime":1, "size":10,
+                            "lookupMode":"local"
+                        }))
+                        .unwrap(),
+                    );
+                }
+                _ => {}
+            }
+            client.observe_manifest_poll(Some(&manifest), None);
+            let mut resumed = client.session(None);
+            resumed.restore_answers(retained);
+            if matches!(change, "unchanged" | "other" | "url_renewal") {
+                assert_eq!(resumed.unconfirmed.len(), 1);
+                assert_eq!(lookup_user(&mut resumed, &internal, "qa", "id"), answer);
+                // Even a successful answer must not become reusable by the next getter.
+                assert!(matches!(
+                    user_entry(&cache, &client, "qa", "id"),
+                    CachedLookup::Pending { start: true, .. }
+                ));
+            } else {
+                assert!(resumed.unconfirmed.is_empty(), "{change}");
+            }
+        }
+    }
 }
 
 impl Statsig {
@@ -606,7 +699,7 @@ async fn assignment_sdk(options: StatsigOptions) -> Statsig {
     use crate::{SpecsAdapter, StatsigBootstrapSpecsAdapter};
     use serde_json::json;
 
-    let specs = json!({
+    let mut specs = json!({
         "time": 1, "has_updates": true, "feature_gates": {}, "experiment_to_layer": {"E": "L"},
         "condition_map": {
             "member": {"type":"unit_id","operator":"in_segment_list","targetValue":"A","idType":"userID"},
@@ -627,6 +720,10 @@ async fn assignment_sdk(options: StatsigOptions) -> Statsig {
             ]
         }}
     });
+    specs["condition_map"]["nonmember"] = specs["condition_map"]["member"].clone();
+    specs["condition_map"]["nonmember"]["operator"] = json!("not_in_segment_list");
+    specs["dynamic_configs"]["exclusion"] = specs["dynamic_configs"]["E"].clone();
+    specs["dynamic_configs"]["exclusion"]["rules"][0]["conditions"] = json!(["nonmember"]);
     let sdk = Statsig::new(
         "secret-test",
         Some(Arc::new(StatsigOptions {
@@ -667,6 +764,12 @@ async fn only_confirmed_remote_lists_require_a_membership_answer() {
 
 #[tokio::test]
 async fn unlisted_exclusion_does_not_make_the_fallback_sticky() {
+    for encoded_files in [false, true] {
+        check_missing_list_persistence(encoded_files).await;
+    }
+}
+
+async fn check_missing_list_persistence(encoded_files: bool) {
     use crate::{
         ExperimentEvaluationOptions, PersistentStorage, StickyValues, UserPersistedValues,
     };
@@ -691,11 +794,19 @@ async fn unlisted_exclusion_does_not_make_the_fallback_sticky() {
         }
     }
 
+    let mut options = options_with_remote_id_lists();
+    if encoded_files {
+        options
+            .experimental_flags
+            .as_mut()
+            .unwrap()
+            .insert("variable_width_id_lists".into());
+    }
     let storage = Arc::new(Storage::default());
     let sdk = assignment_sdk(StatsigOptions {
         persistent_storage: Some(storage.clone()),
         id_lists_url: Some("http://127.0.0.1/v1/get_id_lists".into()),
-        ..options_with_remote_id_lists()
+        ..options
     })
     .await;
     let get = |user: &StatsigUser| {
@@ -710,7 +821,14 @@ async fn unlisted_exclusion_does_not_make_the_fallback_sticky() {
     };
     let member = StatsigUser::with_user_id("member");
     assert_eq!(get(&member).rule_id, "B");
+    assert_eq!(sdk.get_experiment(&member, "exclusion").rule_id, "A");
     assert!(storage.0.lock().is_empty());
+
+    // A known Local list permits persisting the ordinary missing-file fallback.
+    sdk.set_test_id_list_mode("A", "local");
+    let local = StatsigUser::with_user_id("listed-local");
+    assert_eq!(get(&local).rule_id, "B");
+    assert_eq!(get(&local).details.reason, "Persisted");
 
     // Seed matching SFP answers without waiting on a network round trip.
     sdk.set_test_id_list_mode("A", "remote");
@@ -724,4 +842,305 @@ async fn unlisted_exclusion_does_not_make_the_fallback_sticky() {
     assert_eq!(get(&other).rule_id, "B");
     assert_eq!(get(&other).details.reason, "Persisted");
     sdk.shutdown().await.unwrap();
+}
+
+#[test]
+fn restoring_initial_answers_preserves_the_callers_deadline() {
+    let client = test_resolver();
+    let deadline = Instant::now();
+    let mut session = client.session(Some(deadline));
+    session.restore_answers(RemoteIdListAnswers::default());
+    assert_eq!(session.deadline, Some(deadline));
+}
+
+#[test]
+fn unversioned_updates_do_not_join_an_old_membership_request() {
+    for change in ["recreated", "creation_time", "size"] {
+        let client = test_resolver();
+        let mut manifest = test_manifest(10);
+        manifest.get_mut("qa").unwrap().metadata.file_id = None;
+        client.observe_manifest_poll(Some(&manifest), None);
+        let cache = RemoteIdListCache::new(&client);
+        let old = pending_entry(&client, &cache, "qa", "id");
+        // Unrelated changes must not break singleflight for a surviving list.
+        manifest.remove("remote");
+        client.observe_manifest_poll(Some(&manifest), None);
+        assert!(matches!(
+            user_entry(&cache, &client, "qa", "id"),
+            CachedLookup::Pending { start: false, .. }
+        ));
+        match change {
+            "creation_time" => manifest.get_mut("qa").unwrap().metadata.creation_time += 1,
+            "size" => manifest.get_mut("qa").unwrap().metadata.size += 1,
+            _ => client.observe_manifest_poll(Some(&Default::default()), None),
+        }
+        client.observe_manifest_poll(Some(&manifest), None);
+        let new = pending_entry(&client, &cache, "qa", "id");
+        assert!(!Arc::ptr_eq(&old, &new), "{change}");
+        old.finish(Some(MembershipAnswer {
+            is_member: true,
+            revision: None,
+        }));
+        assert!(
+            new.answer.get().is_none(),
+            "{change}: old completion must stay detached"
+        );
+    }
+}
+
+#[cfg(all(feature = "reqwest", not(feature = "custom_network_provider")))]
+mod selected_file {
+    use super::*;
+    use crate::StatsigBootstrapSpecsAdapter;
+    use serde_json::{Value, json};
+    use wiremock::matchers::{body_json, header, query_param};
+
+    // Golden files emitted by the TypeScript snapshot and append writers.
+    const FIXTURE: &str = include_str!("../../../tests/data/id_list_files.json");
+    const KEY: &str = "secret-test-file-selection";
+
+    fn membership_specs() -> String {
+        let mut specs: Value =
+            serde_json::from_str(include_str!("../../../tests/data/lazy_id_lists_dcs.json"))
+                .unwrap();
+        for (name, field, setting) in [
+            ("exclusion", "operator", "not_in_segment_list"),
+            ("workspace", "idType", "workspaceID"),
+        ] {
+            let conditions = &mut specs["condition_map"];
+            conditions[name] = conditions["member"].clone();
+            conditions[name][field] = json!(setting);
+            let configs = &mut specs["dynamic_configs"];
+            configs[name] = configs["membership"].clone();
+            configs[name]["rules"][0]["conditions"] = json!([name]);
+        }
+        specs.to_string()
+    }
+
+    async fn serve_manifest(server: &MockServer, row: &Value) {
+        Mock::given(path("/v1/get_id_lists"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"members":row})))
+            .up_to_n_times(1)
+            .mount(server)
+            .await;
+    }
+
+    fn check(sdk: &Statsig, id: &str, member: bool) {
+        let user = StatsigUser::with_user_id(id);
+        for (config, included) in [("membership", true), ("exclusion", false)] {
+            assert_eq!(
+                sdk.get_dynamic_config(&user, config).value["member"],
+                member == included,
+                "{config}: {id}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn local_file_selection_and_remote_lookups_are_independent() {
+        let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+        let member = fixture["member"].as_str().unwrap();
+        let collision = fixture["collision"].as_str().unwrap();
+        let exact = fixture["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["encoding"] == "user-id-144")
+            .unwrap();
+        let base = exact["base"].as_str().unwrap();
+        let delta = exact["delta"].as_str().unwrap();
+        let committed = (base.len() + delta.len()) as u64;
+        let file = "idlist-v2.user-id-144.generation";
+        let route = format!("/v1/download_id_list_file/company%2F{file}");
+        let server = MockServer::start().await;
+        let mut row = json!({
+            "name":"members", "size":10, "creationTime":1, "fileID":"generation",
+            "url":format!("{}/legacy", server.uri()),
+            "encodedFile":{"size":base.len(), "fileID":file,
+                "encoding":"user-id-144", "companyID":"company"}
+        });
+        Mock::given(path("/legacy"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(fixture["legacy"]["base"].as_str().unwrap()),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        let header_end = base.find('\n').unwrap() + 1;
+        for (start, records) in [
+            (0, &base[..header_end]),
+            (header_end, &base[header_end..]),
+            (base.len(), delta),
+        ] {
+            let end = start + records.len();
+            let partial = ResponseTemplate::new(206)
+                .insert_header(
+                    "Content-Range",
+                    format!("bytes {start}-{}/{}", end - 1, end.max(base.len())),
+                )
+                .set_body_string(records);
+            Mock::given(path(&route))
+                .and(header("range", format!("bytes={start}-")))
+                .and(query_param("private", "true"))
+                .and(header("statsig-api-key", KEY))
+                .respond_with(partial)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+
+        let mut seen = 0;
+        let mut expect_downloads = async |expected: &[&str]| {
+            let requests = server.received_requests().await.unwrap();
+            let paths: Vec<_> = requests[seen..]
+                .iter()
+                .filter(|r| r.method == "GET")
+                .map(|r| r.url.path())
+                .collect();
+            assert_eq!(paths, expected);
+            seen = requests.len();
+        };
+
+        let bootstrap = membership_specs();
+        let worker = |flag: &str| {
+            let options = StatsigOptions {
+                id_lists_url: Some(format!("{}/v1/get_id_lists", server.uri())),
+                specs_adapter: Some(Arc::new(StatsigBootstrapSpecsAdapter::new(
+                    bootstrap.clone(),
+                ))),
+                experimental_flags: Some([flag.into()].into()),
+                disable_all_logging: Some(true),
+                disable_country_lookup: Some(true),
+                disable_remote_telemetry: Some(true),
+                ..Default::default()
+            };
+            Statsig::new(KEY, Some(Arc::new(options)))
+        };
+        serve_manifest(&server, &row).await;
+        let legacy = worker("remote_id_lists");
+        legacy.initialize().await.unwrap();
+        check(&legacy, collision, true);
+        expect_downloads(&["/legacy"]).await;
+
+        serve_manifest(&server, &row).await;
+        let sdk = worker("variable_width_id_lists");
+        assert!(!sdk.has_remote_id_list_resolver());
+        sdk.initialize().await.unwrap();
+        // The first range ends on the header newline. Commit it and resume
+        // at the first record on the next poll.
+        check(&sdk, member, false);
+        expect_downloads(&[route.as_str()]).await;
+        serve_manifest(&server, &row).await;
+        poll_lists(&sdk).await.unwrap();
+        check(&sdk, member, true);
+        check(&sdk, collision, false);
+        check(&sdk, &format!("{member}__workspace"), false);
+        check(&sdk, &member.to_ascii_lowercase(), false);
+
+        let mut user = StatsigUser::with_user_id(collision);
+        user.set_custom_ids(HashMap::from([("workspaceID", member)]));
+        assert_eq!(
+            sdk.get_dynamic_config(&user, "workspace").value["member"],
+            true
+        );
+
+        row["encodedFile"]["size"] = json!(committed);
+        // A server may ignore Range. Change only the header so the valid
+        // append is still exactly at the installed cursor.
+        let wrong_version = base.replacen("-v2 ", "-v1 ", 1) + delta;
+        Mock::given(path(&route))
+            .and(header("range", format!("bytes={}-", base.len())))
+            .respond_with(ResponseTemplate::new(200).set_body_string(wrong_version))
+            .with_priority(1)
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        serve_manifest(&server, &row).await;
+        assert!(poll_lists(&sdk).await.is_err());
+        check(&sdk, member, true);
+        check(&sdk, collision, false);
+
+        serve_manifest(&server, &row).await;
+        poll_lists(&sdk).await.unwrap();
+        check(&sdk, member, false);
+        check(&sdk, collision, true);
+
+        expect_downloads(&[route.as_str(); 3]).await;
+
+        fail_next_manifest(&server, 403).await;
+        assert!(poll_lists(&sdk).await.is_err());
+        check(&sdk, collision, true); // A failed refresh preserves the installed file.
+
+        row["encodedFile"] = Value::Null;
+        serve_manifest(&server, &row).await;
+        assert!(poll_lists(&sdk).await.is_err());
+        check(&sdk, member, false);
+        check(&sdk, collision, true);
+        expect_downloads(&[]).await;
+
+        row["lookupMode"] = json!("remote");
+        serve_manifest(&server, &row).await;
+        poll_lists(&sdk).await.unwrap();
+
+        // Without RPC, main downloads the original file for this Remote row.
+        check(&sdk, member, true);
+        check(&sdk, collision, true);
+        expect_downloads(&["/legacy"]).await;
+        serve_manifest(&server, &row).await;
+        poll_lists(&legacy).await.unwrap();
+        Mock::given(path("/v1/id_list_membership"))
+            .and(header("statsig-api-key", KEY))
+            .and(body_json(json!({
+                "list_id": "members", "id_type": "userID", "id": collision
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"is_member": true})))
+            .expect(2)
+            .mount(&server)
+            .await;
+        check(&legacy, collision, true);
+        legacy.shutdown().await.unwrap();
+
+        // Only the lookup mode changes. The installed legacy cursor still
+        // matches, but Local has no usable file at this revision.
+        row["lookupMode"] = json!("local");
+        serve_manifest(&server, &row).await;
+        let error = poll_lists(&sdk).await.unwrap_err();
+        assert!(error.to_string().contains("no selected ID-list file"));
+        check(&sdk, member, true);
+        check(&sdk, collision, true);
+        expect_downloads(&[]).await;
+
+        let replacement = "idlist-v2.user-id-144.ready";
+        let ready_route = format!("/v1/download_id_list_file/company%2F{replacement}");
+        row["fileID"] = json!("ready");
+        row["encodedFile"] = json!({
+            "companyID": "company", "fileID": replacement,
+            "encoding": "user-id-144", "size": base.len(),
+        });
+        // Serve the same full body twice. Until the manifest commits the
+        // delta, neither membership nor the append cursor may include it.
+        for start in [0, base.len()] {
+            Mock::given(path(&ready_route))
+                .and(header("range", format!("bytes={start}-")))
+                .respond_with(ResponseTemplate::new(200).set_body_string(format!("{base}{delta}")))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        serve_manifest(&server, &row).await;
+        poll_lists(&sdk).await.unwrap();
+        check(&sdk, member, true);
+        check(&sdk, collision, false);
+        expect_downloads(&[ready_route.as_str()]).await;
+        row["encodedFile"]["size"] = json!(committed);
+        serve_manifest(&server, &row).await;
+        poll_lists(&sdk).await.unwrap();
+        check(&sdk, member, false);
+        check(&sdk, collision, true);
+        expect_downloads(&[ready_route.as_str()]).await;
+        sdk.shutdown().await.unwrap();
+        expect_downloads(&[]).await;
+    }
 }

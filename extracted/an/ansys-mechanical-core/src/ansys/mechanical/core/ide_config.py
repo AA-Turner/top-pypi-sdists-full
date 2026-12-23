@@ -30,8 +30,9 @@ import site
 import sys
 import warnings
 
-import ansys.tools.common.path as atp
 import click
+
+from ansys.mechanical.core import _installation
 
 
 def get_stubs_location():
@@ -253,7 +254,7 @@ def _cli_impl(
     "--revision",
     default=None,
     type=int,
-    help='The Mechanical revision number, e.g. "252" or "261". If unspecified,\
+    help='The Mechanical revision number, e.g. "261" or "271". If unspecified,\
 it finds and uses the default version from ansys-tools-path.',
 )
 def cli(ide: str, target: str, revision: int) -> None:
@@ -278,8 +279,13 @@ def cli(ide: str, target: str, revision: int) -> None:
 
     """
     if not revision:
-        exe = atp.get_mechanical_path(allow_input=False, version=revision)
-        version = atp.version_from_path("mechanical", exe)
+        installation = _installation.find(prefer_locator=True)
+        if installation is None:
+            raise click.ClickException(
+                "Mechanical installation not found. Set the AWP_ROOT<version> environment "
+                "variable or pass --revision."
+            )
+        version = installation.version
     else:
         version = revision
 

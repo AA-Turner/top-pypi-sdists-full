@@ -10,7 +10,6 @@ from .context.parameterContext import ParameterContext
 
 log = logging.getLogger(__name__)
 
-# from .domain import Domain
 
 MAX_CLIENT_RUNS_BEFORE_EXIT = 1000
 
@@ -62,7 +61,7 @@ class ProcFunc:
         reply = self.parent_conn.recv()
         log.info("OneItem:RECEIVE: %s", reply)
 
-        if reply["status"] is True:
+        if reply["status"]:
             # possibly re convert this into a Domain object.
             return reply["result"]
 

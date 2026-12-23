@@ -29,11 +29,11 @@ use crate::{
         explicit_params::ExplicitParameters,
         param_store_types::ParameterStore,
         parse_options::{SpecsResponseParseOptions, is_strict_full, with_parse_options},
-        proto_compression::ProtoCompression,
+        proto_compression::{ProtoCompression, ProtobufBody},
         proto_stream_reader::{BUFFER_SIZE, ProtoStreamReader},
         spec_types::UnavailableValues,
         spec_types::{
-            Condition, ConditionOperator, ConditionType, Rule, SharedControlExperiment, Spec,
+            Condition, ConditionMetadata, ConditionOperator, Rule, SharedControlExperiment, Spec,
             SpecsResponseFull,
         },
         specs_hash_map::{SpecDecodeStats, SpecPointer, SpecsHashMap},
@@ -50,12 +50,14 @@ use crate::specs_adapter::remote_config_value_hydrator::{
     rewrite_top_level_envelope, rewrite_top_level_envelope_with_remote_metadata,
 };
 
+mod map_reuse;
 mod parser;
 mod pending_configs;
 
 use pending_configs::repair_carried_configs;
 pub(crate) use pending_configs::repair_pending_blob_configs;
 
+pub(crate) use map_reuse::{ProtobufMapChanges, ProtobufMapReuse};
 use parser::ProtobufParser;
 
 const TAG: &str = "ProtoSpecs";
@@ -82,6 +84,7 @@ pub(crate) struct ProtobufStoreParseBase<'a> {
     pub(crate) partial_delta: Option<&'a PartialBlobRefresh<'a>>,
     pub(crate) pending_producer_configs: Option<&'a HashMap<InternedString, SpecPointer>>,
     pub(crate) unavailable: Option<&'a UnavailableValues>,
+    pub(crate) map_reuse: Option<(&'a ProtobufMapReuse, &'a Arc<SpecsResponseFull>)>,
 }
 
 impl<'a> ProtobufStoreParseBase<'a> {
@@ -100,6 +103,7 @@ impl<'a> ProtobufStoreParseBase<'a> {
             partial_delta: None,
             pending_producer_configs: None,
             unavailable: None,
+            map_reuse: None,
         }
     }
     fn is_incomplete(&self, name: &InternedString) -> bool {
@@ -117,6 +121,7 @@ pub(crate) struct HydratedProtobufStoreUpdate {
     pub(crate) hydrated_data_store_bytes: Option<Vec<u8>>,
     pub(crate) verified_remote_values: VerifiedRemoteConfigValues,
     pub(crate) partial_hydration: Option<PartialHydration>,
+    pub(crate) map_changes: Option<ProtobufMapChanges>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -201,9 +206,8 @@ impl SpecsFieldChecksums {
 }
 
 /// Streams a hydrated protobuf copy while the main parser consumes the
-/// original compressed body. The copy keeps the original compression format
-/// so the codec-specific datastore key and bytes agree; it is discarded when no
-/// remote metadata was actually hydrated.
+/// response. Match the datastore key's codec (original coding, or Brotli if
+/// HTTP already decoded the body). Discard if no remote metadata was hydrated.
 struct HydratedProtobufDataStoreCapture {
     writer: HydratedProtobufDataStoreWriter,
     saw_remote_metadata: bool,
@@ -547,6 +551,7 @@ pub(crate) async fn prepare_protobuf_store_update(
 ) -> Result<HydratedProtobufStoreUpdate, StatsigErr> {
     let mut hydration =
         hydrator.begin_protobuf_hydration_with_trigger(options.source_url, options.sync_trigger);
+    hydration.discard_parsed_bodies = !options.capture_data_store_bytes;
     hydration.pending_proofs = options.pending_proofs;
     hydration.published_values = options.published_values;
     let started_at = Instant::now();
@@ -603,6 +608,7 @@ async fn deserialize_protobuf_for_store_with_hydration_inner<'a>(
         verified_remote_values: current_verified_values,
         partial_delta,
         pending_producer_configs,
+        map_reuse,
         ..
     } = base;
     let StoreHydrationOptions {
@@ -614,19 +620,21 @@ async fn deserialize_protobuf_for_store_with_hydration_inner<'a>(
     } = options;
     let mut data_store_capture: Option<HydratedProtobufDataStoreCapture> = None;
     let mut pending_entity_batch = PendingEntityBatch::default();
-    let data_store_compression =
-        ProtoCompression::from_response(data).unwrap_or(ProtoCompression::Brotli);
+    let data_store_compression = ProtobufBody::from_response(data)
+        .map_or(ProtoCompression::Brotli, ProtobufBody::storage_codec);
 
+    let mut parser = ProtobufParser::new(
+        ops_stats,
+        base.reuse_layer_map,
+        current_specs,
+        previous_spec_decode_stats,
+        current_field_checksums,
+        next_specs,
+        parse_options,
+    )?;
+    parser.map_reuse = map_reuse;
     let mut parser_context = PendingEntityParserContext {
-        parser: ProtobufParser::new(
-            ops_stats,
-            base.reuse_layer_map,
-            current_specs,
-            previous_spec_decode_stats,
-            current_field_checksums,
-            next_specs,
-            parse_options,
-        )?,
+        parser,
         hydrated_sidecar_provenance: false,
         hydration,
         mmap_project_id,
@@ -731,6 +739,7 @@ async fn deserialize_protobuf_for_store_with_hydration_inner<'a>(
                     spec_decode_stats: parser_context.spec_decode_stats,
                     hydrated_data_store_bytes,
                     verified_remote_values,
+                    map_changes: parser_context.parser.map_changes.take(),
                     partial_hydration: PartialHydration::from_failures(
                         parser_context.unavailable_values,
                         parser_context
@@ -902,6 +911,9 @@ fn prepare_pending_entity_update(
     } else {
         context.parser.prepare_entity_update()?
     };
+    if let Some(changes) = &mut context.parser.map_changes {
+        changes.record_entity(kind, &envelope.name);
+    }
     let raw_frame = capture_hydrated_frame.then(|| raw_envelope.to_vec());
 
     if kind != pb::SpecsEnvelopeKind::DynamicConfig {
@@ -2256,31 +2268,29 @@ fn condition_from_pb(v: pb::Condition) -> Result<Condition, StatsigErr> {
         None => None,
     };
     let compiled_operator = ConditionOperator::from_str(operator.as_deref());
-    let mut condition = Condition {
-        compiled_condition_type: ConditionType::from_str(condition_type.as_str()),
+    let mut target_value =
+        target_value_from_pb(v.target_value, compiled_operator.evaluator_array_key_mode())?;
+    let field = v.field.map(DynamicString::from);
+    let metadata = ConditionMetadata {
         condition_type,
-        target_value: target_value_from_pb(
-            v.target_value,
-            compiled_operator.evaluator_array_key_mode(),
-        )?,
-        compiled_operator,
-        compiled_cron_window: None,
         operator,
-        field: v.field.map(DynamicString::from),
         additional_values: additional_values_from_pb(v.additional_values)?,
-        id_type: id_type_from_pb_to_dynamic_string(v.id_type)?,
-        checksum: None,
     };
-
-    if condition.operator.as_deref() == Some("str_matches") {
-        if let Some(ref mut target_value) = condition.target_value {
-            target_value.compile_regex();
+    let id_type = id_type_from_pb_to_dynamic_string(v.id_type)?;
+    if compiled_operator == ConditionOperator::StrMatches {
+        if let Some(target) = &mut target_value {
+            target.compile_regex();
         }
     }
 
-    condition.compile_cron_window();
-
-    Ok(condition)
+    Ok(Condition::from_parts(
+        metadata,
+        compiled_operator,
+        target_value,
+        field,
+        id_type,
+        None,
+    ))
 }
 
 fn additional_values_from_pb(

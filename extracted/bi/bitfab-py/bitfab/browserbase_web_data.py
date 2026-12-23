@@ -433,21 +433,29 @@ def domain_names(domains: Iterable[str], argument: str) -> tuple[str, ...]:
     return tuple(names)
 
 
+@dataclass(frozen=True)
+class _BodyFilter:
+    capture_from: frozenset[str] | None
+    skip_from: frozenset[str]
+
+    def __call__(self, url: str) -> bool:
+        host = (urlsplit(url).hostname or "").lower()
+        if any(_within(host, domain) for domain in self.skip_from):
+            return False
+        return self.capture_from is None or any(
+            _within(host, domain) for domain in self.capture_from
+        )
+
+
 def body_filter(
     capture_from: tuple[str, ...] | None, skip_from: tuple[str, ...]
 ) -> KeepsBody | None:
     if capture_from is None and not skip_from:
         return None
-
-    def keeps(url: str) -> bool:
-        host = (urlsplit(url).hostname or "").lower()
-        if any(_within(host, domain) for domain in skip_from):
-            return False
-        return capture_from is None or any(
-            _within(host, domain) for domain in capture_from
-        )
-
-    return keeps
+    return _BodyFilter(
+        None if capture_from is None else frozenset(capture_from),
+        frozenset(skip_from),
+    )
 
 
 def _same_address_shape(url: str) -> tuple[str, str, tuple[str, ...]]:

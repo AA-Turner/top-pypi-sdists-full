@@ -14,13 +14,10 @@
 import logging
 
 import pytest
-from opentelemetry.propagate import get_global_textmap
-from opentelemetry.propagators.composite import CompositePropagator
 
 from splunk_otel.__about__ import __version__ as version
 from splunk_otel.distro import EnvironmentConfiguration
 from splunk_otel.env import Env
-from splunk_otel.propagator import CallgraphsPropagator
 
 
 def test_distro_env():
@@ -54,24 +51,15 @@ def test_access_token_whitespace():
     assert "OTEL_EXPORTER_OTLP_HEADERS" not in env_store
 
 
-def test_profiling_endpt():
+@pytest.mark.parametrize("enabled_setting", ["SPLUNK_PROFILER_ENABLED", "SPLUNK_SNAPSHOT_PROFILER_ENABLED"])
+def test_profiling_override_keeps_the_application_logs_endpoint(enabled_setting):
     env_store = {
-        "SPLUNK_PROFILER_ENABLED": "true",
-        "SPLUNK_PROFILER_LOGS_ENDPOINT": "my-logs-endpoint",
+        enabled_setting: "true",
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "application-logs-endpoint",
+        "SPLUNK_PROFILER_LOGS_ENDPOINT": "profiling-logs-endpoint",
     }
     configure_environment(env_store)
-    assert "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" in env_store
-
-
-def test_snapshot_profiling_endpt():
-    # SPLUNK_PROFILER_LOGS_ENDPOINT should also be forwarded when only snapshot
-    # profiling is enabled. Old code only checked SPLUNK_PROFILER_ENABLED.
-    env_store = {
-        "SPLUNK_SNAPSHOT_PROFILER_ENABLED": "true",
-        "SPLUNK_PROFILER_LOGS_ENDPOINT": "my-logs-endpoint",
-    }
-    configure_environment(env_store)
-    assert env_store.get("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT") == "my-logs-endpoint"
+    assert env_store["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"] == "application-logs-endpoint"
 
 
 def test_resource_attributes():
@@ -134,67 +122,6 @@ def test_invalid_realm_is_ignored(caplog, realm):
     assert "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" not in env_store
     assert "OTEL_EXPORTER_OTLP_PROTOCOL" not in env_store
     assert "Ignoring invalid SPLUNK_REALM value" in caplog.text
-
-
-def test_callgraphs_propagator_disabled_by_default():
-    env_store = {}
-    configure_environment(env_store)
-
-    textmap = get_global_textmap()
-    if isinstance(textmap, CompositePropagator):
-        propagators = textmap._propagators  # noqa SLF001
-        callgraphs_propagators = [p for p in propagators if isinstance(p, CallgraphsPropagator)]
-        assert len(callgraphs_propagators) == 0
-    else:
-        assert not isinstance(textmap, CallgraphsPropagator)
-
-
-def test_callgraphs_propagator_enabled():
-    env_store = {"SPLUNK_SNAPSHOT_PROFILER_ENABLED": "true"}
-    configure_environment(env_store)
-
-    textmap = get_global_textmap()
-    assert isinstance(textmap, CompositePropagator)
-
-    propagators = textmap._propagators  # noqa SLF001
-    callgraphs_propagators = [p for p in propagators if isinstance(p, CallgraphsPropagator)]
-    assert len(callgraphs_propagators) == 1
-
-
-def test_callgraphs_propagator_selection_probability():
-    env_store = {
-        "SPLUNK_SNAPSHOT_PROFILER_ENABLED": "true",
-        "SPLUNK_SNAPSHOT_SELECTION_PROBABILITY": "0.5",
-    }
-    configure_environment(env_store)
-
-    textmap = get_global_textmap()
-    propagators = textmap._propagators  # noqa SLF001
-    callgraphs_propagator = next(p for p in propagators if isinstance(p, CallgraphsPropagator))
-    assert callgraphs_propagator.selection_probability == 0.5
-
-
-def test_callgraphs_propagator_idempotent():
-    # Configuring twice with snapshot enabled should not accumulate propagators.
-    env_store = {"SPLUNK_SNAPSHOT_PROFILER_ENABLED": "true"}
-    configure_environment(env_store)
-    configure_environment(env_store)
-
-    textmap = get_global_textmap()
-    propagators = textmap._propagators  # noqa SLF001
-    callgraphs_propagators = [p for p in propagators if isinstance(p, CallgraphsPropagator)]
-    assert len(callgraphs_propagators) == 1
-
-
-def test_callgraphs_propagator_removed_when_disabled():
-    # Enabling then disabling snapshot profiling should leave no CallgraphsPropagator.
-    configure_environment({"SPLUNK_SNAPSHOT_PROFILER_ENABLED": "true"})
-    configure_environment({})
-
-    textmap = get_global_textmap()
-    propagators = textmap._propagators  # noqa SLF001
-    callgraphs_propagators = [p for p in propagators if isinstance(p, CallgraphsPropagator)]
-    assert len(callgraphs_propagators) == 0
 
 
 def configure_environment(env_store):

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tobler
-Version: 0.14.1
+Version: 0.15.0
 Summary: Tobler is a Python library for areal interpolation.
 Author-email: Eli Knaap <ek@knaaptime.com>, Serge Rey <sjsrey@gmail.com>
 Maintainer: pysal contributors
@@ -12,13 +12,12 @@ Classifier: Development Status :: 5 - Production/Stable
 Classifier: Intended Audience :: Science/Research
 Classifier: Natural Language :: English
 Classifier: Operating System :: OS Independent
-Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
 Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: 3.15
 Classifier: Programming Language :: Python :: 3
 Classifier: Topic :: Scientific/Engineering :: GIS
-Requires-Python: >=3.12
+Requires-Python: >=3.13
 Description-Content-Type: text/x-rst
 License-File: LICENSE.txt
 Requires-Dist: geopandas>=1.0
@@ -26,41 +25,41 @@ Requires-Dist: joblib>=1.4
 Requires-Dist: libpysal>=4.10
 Requires-Dist: numpy>=2.0
 Requires-Dist: pandas>=2.2
-Requires-Dist: rasterio>=1.4
-Requires-Dist: rasterstats>=0.20
-Requires-Dist: scipy>=1.13
-Requires-Dist: statsmodels>=0.14
-Requires-Dist: tqdm>=4.67
+Requires-Dist: rasterio>=1.5
+Requires-Dist: rasterstats>=0.21
+Requires-Dist: scipy>=1.16
+Requires-Dist: statsmodels>=0.15
+Requires-Dist: tqdm>=4.68
 Provides-Extra: plus
 Requires-Dist: astropy; extra == "plus"
 Requires-Dist: dask-geopandas; extra == "plus"
-Requires-Dist: h3; extra == "plus"
+Requires-Dist: h3>4.2; extra == "plus"
 Requires-Dist: pointpats; extra == "plus"
 Provides-Extra: dev
 Requires-Dist: pre-commit; extra == "dev"
 Requires-Dist: ruff; extra == "dev"
 Provides-Extra: docs
+Requires-Dist: contextily; extra == "docs"
+Requires-Dist: geodatasets; extra == "docs"
+Requires-Dist: mkdocs-jupyter; extra == "docs"
+Requires-Dist: myst_nb; extra == "docs"
+Requires-Dist: myst-parser; extra == "docs"
 Requires-Dist: nbsphinx; extra == "docs"
 Requires-Dist: numpydoc; extra == "docs"
+Requires-Dist: osmnx; extra == "docs"
 Requires-Dist: pandoc; extra == "docs"
+Requires-Dist: pytidycensus; extra == "docs"
 Requires-Dist: sphinx; extra == "docs"
 Requires-Dist: sphinxcontrib-bibtex; extra == "docs"
 Requires-Dist: sphinx_bootstrap_theme; extra == "docs"
-Requires-Dist: mkdocs-jupyter; extra == "docs"
-Requires-Dist: myst-parser; extra == "docs"
-Requires-Dist: sphinx-immaterial; extra == "docs"
-Requires-Dist: myst_nb; extra == "docs"
 Requires-Dist: sphinx-copybutton; extra == "docs"
-Requires-Dist: pytidycensus; extra == "docs"
-Requires-Dist: contextily; extra == "docs"
-Requires-Dist: osmnx; extra == "docs"
-Requires-Dist: geodatasets; extra == "docs"
+Requires-Dist: sphinx-immaterial; extra == "docs"
 Provides-Extra: tests
 Requires-Dist: codecov; extra == "tests"
 Requires-Dist: coverage; extra == "tests"
 Requires-Dist: pytest>=9.0; extra == "tests"
-Requires-Dist: pytest-mpl; extra == "tests"
 Requires-Dist: pytest-cov; extra == "tests"
+Requires-Dist: pytest-mpl; extra == "tests"
 Requires-Dist: pytest-xdist; extra == "tests"
 Requires-Dist: watermark; extra == "tests"
 Provides-Extra: all

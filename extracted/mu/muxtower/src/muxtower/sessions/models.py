@@ -7,12 +7,14 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
+from muxtower.runtimes.errors import ErrorKind
 from muxtower.runtimes.models import APPROVABLE_STATES, AgentState, Option, PendingQuestion, Queue
 from muxtower.sessions.images import is_video, shown_images, shown_media
 from muxtower.sessions.name_rules import SessionName
 from muxtower.sessions.ports import SessionSource
 from muxtower.shared.models import SharedFile
 from muxtower.teams.heads import read_head
+from muxtower.terminal.models import MAX_IMAGES, MAX_TEXT, ImageInput
 from muxtower.tokens.models import SessionContext
 
 
@@ -41,6 +43,31 @@ class TriggerAsk(BaseModel):
     id: str
     name: str
     instruction: str | None = Field(default=None, description="what its events ask the agent to do")
+
+
+class TurnError(BaseModel):
+    """Why a session's last turn failed; it stands until a later turn."""
+
+    kind: ErrorKind = Field(
+        description="login_required: signed out there. subscription: its plan or account does not allow it. "
+        "usage_limit: used up until it resets (`resets_at`, where said). rate_limited, connection: passes by itself. "
+        "unknown: `detail` says what the agent said"
+    )
+    since: datetime = Field(description="when that turn failed")
+    signed_in_at: datetime | None = Field(
+        default=None,
+        description="login_required: when its sign-in changed since, so it may work again; null: not known",
+    )
+    prompt: str | None = Field(
+        default=None,
+        description="a digest of the prompt whose turn failed, by which a task's sender is told; null: not known",
+    )
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _known(cls, kind: object) -> object:
+        """A newer node's kind reads as unknown: never a session refused whole."""
+        return kind if not isinstance(kind, str) or kind in set(ErrorKind) else ErrorKind.UNKNOWN
 
 
 class PendingAction(BaseModel):
@@ -74,11 +101,15 @@ class PendingAction(BaseModel):
         description="a usage limit the agent shows: when it lifts, as its screen says (read in that machine's local "
         "time); null: not said",
     )
+    error: TurnError | None = Field(
+        default=None, description="state error: why its last turn failed. null from a node older than this field"
+    )
     takes_text: bool | None = Field(default=None, description="the dialog has a focused text field")
     login: bool | None = Field(default=None, description="the dialog belongs to an authentication flow")
     request_id: str | None = Field(
         default=None,
-        description="the agent's own id for this request, where it gives one (a linked server's): send it back as "
+        description="the id of this request, where it has one (a linked server's own, or one made of a "
+        "prompt's questions): send it back as "
         "`expected` with approve or deny, which then answer it only if it is still the one waiting (else 409)",
     )
 
@@ -258,9 +289,20 @@ class HeldInputDelivery(StrEnum):
     OWNER = "owner"
 
 
+class HeldInputKind(StrEnum):
+    DIALOG = "dialog"
+    FIRST = "first"
+
+
 class HeldInputView(BaseModel):
     id: str
     delivery: HeldInputDelivery
+    kind: HeldInputKind = Field(
+        default=HeldInputKind.DIALOG,
+        description="`first`: its session's first message, which goes in by itself once the agent is ready, and which "
+        "its Send (type-now) sends as any message; `dialog`: held for a dialog",
+    )
+    late: bool = Field(default=False, description="a first message whose agent is not ready after 2 minutes")
 
 
 class UnansweredPrompt(BaseModel):
@@ -498,6 +540,12 @@ class Session(BaseModel):
     def needs_you(self) -> bool:
         return self.needs_attention or bool(self.trigger_approvals)
 
+    @property
+    def on_prompt(self) -> bool:
+        """Its agent is stopped on something that asks: text typed now may answer it. Not so after a failed turn, which
+        needs the owner too, but at an agent that takes the next message."""
+        return self.state != AgentState.ERROR and (self.needs_attention or self.pending is not None)
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def listing(self) -> Listing:
@@ -523,6 +571,12 @@ class CreateSession(BaseModel):
         default=None, max_length=100_000,
         description="its first message, given after every option (`--`): any length, lines and characters",
     )  # fmt: skip
+    images: list[ImageInput] = Field(
+        default_factory=list, max_length=MAX_IMAGES,
+        description="pictures for its first message, where the runtime takes them (`RuntimeInfo.first_images`, "
+        "`first_images_headless`): the message is then held and typed in once the agent is ready "
+        "(`Session.held_inputs`), and is at most as long as any message (`SendInput.text`)",
+    )  # fmt: skip
     headless: bool = Field(
         default=False, description="run it without a terminal, where the runtime can (`RuntimeInfo.headless`)"
     )
@@ -532,6 +586,12 @@ class CreateSession(BaseModel):
         description='one of its runtime\'s `permission_modes`, or "agent" (its own settings); null: the configured '
         "default (`launch.<runtime>_mode`)",
     )
+
+    @model_validator(mode="after")
+    def _message_fits(self) -> "CreateSession":
+        if self.images and len(self.prompt or "") > MAX_TEXT:
+            raise ValueError(f"a first message with pictures is at most {MAX_TEXT} characters")
+        return self
 
 
 class HideSession(BaseModel):
@@ -717,6 +777,12 @@ class Conversation(BaseModel):
         default=None,
         description="which of the agent's conversations the items are of, where it starts new ones (Claude Code: on "
         "/clear, a new transcript): items of another one replace all shown (their seqs are their own, from its start)",
+    )
+    numbering: str | None = Field(
+        default=None,
+        description="which run of numbers the items' seqs are of, where one conversation can be numbered again (kept "
+        "in memory and rebuilt after a restart, or a long transcript read from its end): a seq means another item "
+        "under another numbering; null: not known to change",
     )
 
 

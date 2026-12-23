@@ -293,6 +293,10 @@ class Workstep(Item):
         workstep_state = _common.get(workstep_data, 'state', default=dict(), assign_default=True)
         return _common.get(workstep_state, 'stores', default=dict(), assign_default=True)
 
+    def _get_workstep_stores_without_defaults(self):
+        workstep_state = _common.get(self.data, 'state', default=dict())
+        return _common.get(workstep_state, 'stores', default=dict())
+
     def _get_workstep_version(self):
         workstep_data = _common.get(self.definition, 'Data', default=dict())
         return _common.get(workstep_data, 'version', default=0)

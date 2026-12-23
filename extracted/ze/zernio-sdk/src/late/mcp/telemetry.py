@@ -9,6 +9,7 @@ from fastmcp.exceptions import FastMCPError, NotFoundError, ToolError
 from pydantic import ValidationError as PydanticValidationError
 from sentry_sdk.integrations.logging import ignore_logger
 from sentry_sdk.integrations.mcp import MCPIntegration
+from starlette.requests import ClientDisconnect
 
 from late.client.exceptions import LateError
 from late.mcp.axiom_sink import axiom_handler_from_env
@@ -35,6 +36,76 @@ def _tool_call_sampler(rate: float) -> Callable[[dict[str, Any]], float]:
     return sample
 
 
+_MCP_SCRUB_DATA_PREFIXES = ("mcp.request.argument.",)
+_MCP_SCRUB_DATA_KEYS = frozenset(
+    {
+        "mcp.tool.result.content",
+        "mcp.prompt.result.message_content",
+        "mcp.prompt.result.message_role",
+        "http.query",
+        "http.fragment",
+    }
+)
+
+
+def _scrub_span_data(data: Any) -> None:
+    """Strip MCP tool/prompt payloads and HTTP query strings from span data."""
+    if not isinstance(data, dict):
+        return
+    for key in list(data):
+        if key.startswith(_MCP_SCRUB_DATA_PREFIXES) or key in _MCP_SCRUB_DATA_KEYS:
+            del data[key]
+
+
+def _scrub_sentry_event(
+    event: dict[str, Any], _hint: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Scrub MCP inputs/outputs and HTTP query strings from Sentry events.
+
+    Defense-in-depth alongside ``send_default_pii=False`` and disabling
+    ``MCPIntegration``: removes ``mcp.request.argument.*``, MCP result content
+    keys, and ``http.query``/``http.fragment`` from both root trace context
+    data and child spans while keeping error reports and trace metadata.
+    """
+    contexts = event.get("contexts")
+    if isinstance(contexts, dict):
+        trace = contexts.get("trace")
+        if isinstance(trace, dict):
+            _scrub_span_data(trace.get("data"))
+
+    spans = event.get("spans")
+    if isinstance(spans, list):
+        for span in spans:
+            if isinstance(span, dict):
+                _scrub_span_data(span.get("data"))
+
+    return event
+
+
+def is_client_disconnect(
+    exc: BaseException | None,
+    disconnect_types: tuple[type[BaseException], ...] = (ClientDisconnect,),
+) -> bool:
+    """Whether exc is a disconnect, or a group made only of disconnects."""
+    if exc is None:
+        return False
+    subexceptions = getattr(exc, "exceptions", None)
+    if subexceptions:
+        return all(is_client_disconnect(sub, disconnect_types) for sub in subexceptions)
+    return isinstance(exc, disconnect_types)
+
+
+def _before_send(
+    event: dict[str, Any], hint: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
+    # anyio's Closed/BrokenResourceError stay reported: the server closing its
+    # own streams too early raises them as well, not only a client leaving.
+    exc_info = (hint or {}).get("exc_info")
+    if exc_info and is_client_disconnect(exc_info[1]):
+        return None
+    return _scrub_sentry_event(event, hint)
+
+
 def init_sentry() -> bool:
     dsn = os.getenv("SENTRY_DSN")
     if not dsn:
@@ -47,7 +118,10 @@ def init_sentry() -> bool:
         environment=os.getenv("RAILWAY_ENVIRONMENT_NAME") or "production",
         traces_sampler=_tool_call_sampler(tool_call_sample_rate),
         send_default_pii=False,
+        include_local_variables=False,
         disabled_integrations=[MCPIntegration()],
+        before_send=_before_send,
+        before_send_transaction=_scrub_sentry_event,
     )
     return True
 

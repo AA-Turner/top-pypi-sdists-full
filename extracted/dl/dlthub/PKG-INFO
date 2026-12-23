@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: dlthub
-Version: 0.33.1
+Version: 0.34.0
 Summary: dlthub is a commercial extension to dlt
 Author-email: ScaleVector GmbH <services@dlthub.com>
 Maintainer-email: Marcin Rudolf <marcin@dlthub.com>, Adrian Brudaru <adrian@dlthub.com>, Anton Burnashev <anton@dlthub.com>, David Scharf <david@dlthub.com>
@@ -49,6 +49,9 @@ Requires-Dist: pyarrow>=17; extra == 'mcp'
 Provides-Extra: mssql
 Requires-Dist: pyodbc>=4.0.39; extra == 'mssql'
 Requires-Dist: sqlalchemy>1.4; extra == 'mssql'
+Provides-Extra: oracle
+Requires-Dist: oracledb>=2.0.0; extra == 'oracle'
+Requires-Dist: sqlalchemy>=2.0; extra == 'oracle'
 Provides-Extra: snowflake
 Requires-Dist: dlt[snowflake]; extra == 'snowflake'
 Description-Content-Type: text/markdown

@@ -6,6 +6,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol
 
+from numpy_groupies.validation import OUT_ONLY_NUMBA, UAGGREGATE_SKIPS_NO_ROW
+
 if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
@@ -30,9 +32,8 @@ def bind_uaggregate(
     unpack: Callable[..., Any],
     unpack_into: Callable[..., Any] | None,
 ) -> UAggregate:
-    """The ``uaggregate`` of an implementation: its aggregate, gathered by its
-    ``unpack`` - and into an array of the caller by ``unpack_into``, where the
-    implementation has one."""
+    """The ``uaggregate`` of an implementation: its aggregate gathered by ``unpack``, or by
+    ``unpack_into`` into the caller's array where the implementation has one."""
 
     def uaggregate(
         group_idx: npt.NDArray[np.integer],
@@ -41,10 +42,8 @@ def bind_uaggregate(
         **kwargs: Any,
     ) -> AResult | list[Any]:
         """
-        Aggregate the values of ``a`` by the groups in ``group_idx`` and broadcast the result
-        back to the size of ``a``, so that every element carries the result of its own group.
-        This is equivalent to ``unpack(group_idx, aggregate(group_idx, a, ...))``, i.e.
-        ``aggregate(...)[group_idx]``, and takes the same arguments as ``aggregate``.
+        The aggregate of the group of every item of ``a``: ``aggregate(...)[group_idx]``.
+        Takes the arguments of ``aggregate``; ``skip_negative_idx=True`` is refused (a skipped item has no group).
 
         By example:
 
@@ -55,17 +54,16 @@ def bind_uaggregate(
         with ``func='mean'``. A typical use is demeaning within each group, as in
         ``a - uaggregate(group_idx, a, func='mean')``.
 
-        Pass ``out`` to gather into an array provided by the caller, which must match the
-        shape of ``ret[group_idx]`` and the dtype of ``ret``. Only the numba implementation
-        supports this, the others raise ``NotImplementedError``.
-
-        See also ``aggregate``, ``unpack``, ``unpack_into``.
+        ``out`` gathers into the caller's array, of the shape of ``ret[group_idx]`` and the dtype of
+        ``ret`` (numba implementation only).
         """
+        if kwargs.get("skip_negative_idx"):
+            raise ValueError(UAGGREGATE_SKIPS_NO_ROW)
         ret = aggregate(group_idx, a, **kwargs)
         if out is None:
             return unpack(group_idx, ret)  # type: ignore[no-any-return]
         if unpack_into is None:
-            raise NotImplementedError("out= is only supported by the numba implementation")
+            raise NotImplementedError(OUT_ONLY_NUMBA)
         return unpack_into(group_idx, ret, out)  # type: ignore[no-any-return]
 
     return uaggregate

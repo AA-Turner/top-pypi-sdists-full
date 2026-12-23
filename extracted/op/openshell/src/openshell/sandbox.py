@@ -11,6 +11,7 @@ import json
 import math
 import os
 import pathlib
+import re
 import sys
 import tempfile
 import threading
@@ -285,10 +286,29 @@ def _is_loopback_host(hostname: str | None) -> bool:
     return False
 
 
-def _is_local_grpc_endpoint(endpoint: str) -> bool:
-    if endpoint.startswith("unix:"):
-        return True
-    return _is_loopback_host(urlparse(f"//{endpoint}").hostname)
+def _validate_bearer_transport(
+    endpoint: str,
+    tls: TlsConfig | None,
+    *,
+    allow_plaintext: bool = False,
+    using_client_credentials: bool = False,
+) -> None:
+    if tls is not None or (allow_plaintext and not using_client_credentials):
+        return
+    if os.name == "posix" and endpoint.startswith(("unix:", "unix-abstract:")):
+        return
+    # Match the complete host[:port] target, including brackets for IPv6.
+    address = re.fullmatch(r"(?:\[([^]]+)\]|([^:]+))(?::[0-9]+)?", endpoint)
+    if address and _is_loopback_host(address[1] or address[2]):
+        return
+    if using_client_credentials:
+        raise SandboxError(
+            "OAuth client credentials require TLS for non-loopback gateway endpoints"
+        )
+    raise SandboxError(
+        "Bearer credentials require TLS for non-loopback gateway endpoints; "
+        "set allow_plaintext_bearer=True to send a bearer token unencrypted"
+    )
 
 
 def _validate_oauth_url(name: str, raw: str) -> str:
@@ -392,9 +412,7 @@ class ClientCredentialsAuth:
             value = metadata.get("oidc_audience")
             self._audience = value if isinstance(value, str) and value else None
         if self._scopes is None:
-            value = metadata.get("oidc_scopes")
-            if isinstance(value, str):
-                self._scopes = tuple(value.split())
+            self._scopes = _parse_oidc_scopes(metadata)
         # Preserve an explicit provider-level opt-in while also honoring the
         # active-gateway construction flag used by the existing OIDC refresher.
         self._insecure = self._insecure or insecure
@@ -729,6 +747,7 @@ class SandboxClient:
         tls: TlsConfig | None = None,
         bearer_token: str | Callable[[], str] | None = None,
         client_credentials: ClientCredentialsAuth | None = None,
+        allow_plaintext_bearer: bool = False,
         timeout: float = 30.0,
         cluster_name: str | None = None,
         _bearer_close: Callable[[], None] | None = None,
@@ -737,15 +756,21 @@ class SandboxClient:
 
         Args:
             endpoint: host:port for the gateway gRPC service.
-            tls: mTLS material. None for a plaintext channel.
+            tls: TLS configuration. Required for bearer authentication on
+                non-loopback gateways. None for a plaintext channel.
             bearer_token: OIDC access token, or a zero-arg callable
                 returning the current token (called per RPC; supports
                 runtime refresh). Combines with `tls` — pass both when
                 the gateway uses mTLS for transport identity and OIDC
                 for user identity.
             client_credentials: renewable OAuth client-credentials provider.
-                Mutually exclusive with `bearer_token`. A non-loopback endpoint
-                requires `tls` so the acquired bearer is never sent in cleartext.
+                Mutually exclusive with `bearer_token`. Always requires `tls`
+                on a non-loopback gateway.
+            allow_plaintext_bearer: when True, sends `bearer_token` to a
+                non-loopback gateway without TLS. This option never applies
+                to `ClientCredentialsAuth`, even when passed as `bearer_token`.
+                Anyone on the network path can read and reuse a plaintext
+                token. Off by default.
             timeout: default per-call timeout in seconds.
             cluster_name: optional friendly name for error messages.
             _bearer_close: internal — wired by `from_active_cluster`
@@ -759,13 +784,18 @@ class SandboxClient:
             raise SandboxError(
                 "bearer_token and client_credentials are mutually exclusive"
             )
-        if (
-            client_credentials is not None
-            and tls is None
-            and not _is_local_grpc_endpoint(endpoint)
-        ):
-            raise SandboxError(
-                "OAuth client credentials require TLS for non-loopback gateway endpoints"
+        provider = _normalize_bearer(
+            client_credentials if client_credentials is not None else bearer_token
+        )
+        if provider is not None:
+            _validate_bearer_transport(
+                endpoint,
+                tls,
+                allow_plaintext=allow_plaintext_bearer,
+                using_client_credentials=(
+                    client_credentials is not None
+                    or isinstance(bearer_token, ClientCredentialsAuth)
+                ),
             )
         self._endpoint = endpoint
         self._timeout = timeout
@@ -786,7 +816,6 @@ class SandboxClient:
                 ),
             )
             self._channel = grpc.secure_channel(endpoint, credentials)
-        provider = _normalize_bearer(client_credentials or bearer_token)
         if provider is not None:
             self._channel = grpc.intercept_channel(
                 self._channel,
@@ -807,8 +836,12 @@ class SandboxClient:
         write_back: bool = True,
         insecure: bool = False,
         client_credentials: ClientCredentialsAuth | None = None,
+        allow_plaintext_bearer: bool = False,
     ) -> SandboxClient:
         """Construct a `SandboxClient` from the active gateway's on-disk state.
+
+        Non-loopback OIDC gateways require HTTPS unless
+        `allow_plaintext_bearer` is set.
 
         Args:
             cluster: explicit gateway name; otherwise reads
@@ -838,7 +871,11 @@ class SandboxClient:
             client_credentials: renewable OAuth client-credentials provider.
                 Omitted issuer, client ID, audience, and scopes are filled from
                 the registered gateway metadata. This provider does not read or
-                write `oidc_token.json`. Remote plaintext gateways are rejected.
+                write `oidc_token.json`. Always requires an HTTPS gateway
+                unless the gateway is on loopback.
+            allow_plaintext_bearer: when True, sends the cached OIDC access
+                token to a non-loopback `http://` gateway. Anyone on the
+                network path can read and reuse the token. Off by default.
         """
         cluster_name = cluster or _resolve_active_cluster()
         gateway_dir = _xdg_config_home() / "openshell" / "gateways" / cluster_name
@@ -851,6 +888,8 @@ class SandboxClient:
             raise SandboxError(f"gateway '{cluster_name}' metadata missing endpoint")
         parsed = urlparse(metadata["gateway_endpoint"])
         host = parsed.hostname or "127.0.0.1"
+        if ":" in host:
+            host = f"[{host}]"
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
         endpoint = f"{host}:{port}"
 
@@ -885,6 +924,9 @@ class SandboxClient:
                 )
             client_credentials._apply_gateway_metadata(metadata, insecure=insecure)
         elif metadata.get("auth_mode") == "oidc":
+            _validate_bearer_transport(
+                endpoint, tls, allow_plaintext=allow_plaintext_bearer
+            )
             bearer_token, bearer_close = _make_cluster_bearer_provider(
                 gateway_dir,
                 cluster_name,
@@ -898,6 +940,7 @@ class SandboxClient:
             tls=tls,
             bearer_token=bearer_token,
             client_credentials=client_credentials,
+            allow_plaintext_bearer=allow_plaintext_bearer,
             timeout=timeout,
             cluster_name=cluster_name,
             _bearer_close=bearer_close,
@@ -1792,6 +1835,7 @@ class Sandbox:
         write_back: bool = True,
         insecure: bool = False,
         client_credentials: ClientCredentialsAuth | None = None,
+        allow_plaintext_bearer: bool = False,
     ) -> None:
         """Bind a Sandbox context to the active gateway.
 
@@ -1799,8 +1843,8 @@ class Sandbox:
         `timeout`. Raise it for drivers that hold the delete open while the
         workload terminates.
 
-        OIDC kwargs (`auto_refresh`, `write_back`, `insecure`, and
-        `client_credentials`) forward
+        OIDC kwargs (`auto_refresh`, `write_back`, `insecure`,
+        `client_credentials`, and `allow_plaintext_bearer`) forward
         directly to `SandboxClient.from_active_cluster` and have the
         same semantics. They're surfaced on `Sandbox` so callers using
         the higher-level wrapper get parity with `SandboxClient` for
@@ -1823,6 +1867,7 @@ class Sandbox:
         self._write_back = write_back
         self._insecure = insecure
         self._client_credentials = client_credentials
+        self._allow_plaintext_bearer = allow_plaintext_bearer
         self._client: SandboxClient | None = None
         self._session: SandboxSession | None = None
 
@@ -1857,6 +1902,7 @@ class Sandbox:
             write_back=self._write_back,
             insecure=self._insecure,
             client_credentials=self._client_credentials,
+            allow_plaintext_bearer=self._allow_plaintext_bearer,
         )
         try:
             self._open_session(self._client)
@@ -2179,6 +2225,31 @@ def _read_oidc_token_bundle(gateway_dir: pathlib.Path) -> dict | None:
         return None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
+
+
+def _parse_oidc_scopes(metadata: Mapping[str, object]) -> tuple[str, ...] | None:
+    """Split gateway metadata's `oidc_scopes` on whitespace, like the CLI.
+
+    Returns `None` when the field is absent or not a string.
+    """
+    value = metadata.get("oidc_scopes")
+    return tuple(value.split()) if isinstance(value, str) else None
+
+
+def _read_oidc_scopes(gateway_dir: pathlib.Path) -> str:
+    """Return the gateway's `oidc_scopes` from `metadata.json`, space-joined.
+
+    The Rust CLI sends these scopes on the refresh-token grant. Returns ""
+    if the file is absent or unreadable, or has no non-blank scopes.
+    """
+    metadata_path = gateway_dir / "metadata.json"
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return ""
+    if not isinstance(metadata, dict):
+        return ""
+    return " ".join(_parse_oidc_scopes(metadata) or ())
 
 
 def _normalize_issuer(bundle: dict) -> str | None:
@@ -2525,18 +2596,19 @@ class _OidcRefresher:
         token_endpoint = self._discover_token_endpoint(bundle)
         client_id = bundle.get("client_id", "openshell-cli")
 
-        # RFC 6749 §6: refresh_token grant. Form-encoded POST with
-        # grant_type, refresh_token, and (for a public client) client_id.
+        # RFC 6749 §6: form-encoded refresh-token grant with optional scope.
         # No Authorization header (token_endpoint_auth_method="none").
+        form = {
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+            "client_id": client_id,
+        }
+        scope = _read_oidc_scopes(self._gateway_dir)
+        if scope:
+            form["scope"] = scope
+
         try:
-            resp = self._http.post(
-                token_endpoint,
-                data={
-                    "grant_type": "refresh_token",
-                    "refresh_token": refresh_token,
-                    "client_id": client_id,
-                },
-            )
+            resp = self._http.post(token_endpoint, data=form)
         except httpx.HTTPError as e:
             raise SandboxError(
                 f"OIDC token refresh failed for gateway "

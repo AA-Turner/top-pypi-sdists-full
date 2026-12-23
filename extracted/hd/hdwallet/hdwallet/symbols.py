@@ -208,6 +208,8 @@ ICX: str = "ICX"
 INJ: str = "INJ"
 # InsaneCoin
 INSN: str = "INSN"
+# Internet Computer
+ICP: str = "ICP"
 # Internet Of People
 IOP: str = "IOP"
 # IRISnet
@@ -314,6 +316,8 @@ PI: str = "PI"
 PINK: str = "PINK"
 # Pivx
 PIVX: str = "PIVX"
+# Polkadot
+DOT: str = "DOT"
 # Polygon
 MATIC: str = "MATIC"
 # PoSW Coin
@@ -386,6 +390,8 @@ THT: str = "THT"
 # TOA Coin
 TOA: str = "TOA"
 # The Open Network
+# Triangles
+TRI: str = "TRI"
 # Tron
 TRX: str = "TRX"
 # TWINS
@@ -534,6 +540,7 @@ __all__: List[str] = [
     "ICX",
     "INJ",
     "INSN",
+    "ICP",
     "IOP",
     "IRIS",
     "IXC",
@@ -587,6 +594,7 @@ __all__: List[str] = [
     "PI",
     "PINK",
     "PIVX",
+    "DOT",
     "MATIC",
     "POSW",
     "POT",
@@ -623,6 +631,7 @@ __all__: List[str] = [
     "THETA",
     "THT",
     "TOA",
+    "TRI",
     "TRX",
     "TWINS",
     "USC",

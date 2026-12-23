@@ -41,3 +41,39 @@ fn public_manifest_type_uses_the_sdk_wire_schema() {
     let malformed_row = format!(r#"{{"canonical":{row},"malformed":null}}"#);
     assert!(serde_json::from_str::<IdListManifest>(&malformed_row).is_err());
 }
+
+#[test]
+fn portable_snapshot_supports_a_short_circuiting_rank_visitor() {
+    use statsig_rust::portable_id_list_ef::{encode_prefix_v1, validate_v1};
+
+    let (_, bytes) = encode_prefix_v1(b"+AAAAAAAC\n+AAAAAAAA\n", 10)
+        .unwrap()
+        .unwrap();
+    let snapshot = validate_v1(&bytes).unwrap();
+    let mut ranks = Vec::new();
+    let completed = snapshot.walk(&bytes, |rank| {
+        ranks.push(rank);
+        false
+    });
+    assert!(!completed.unwrap());
+    assert_eq!(ranks, [0]);
+}
+
+#[test]
+fn portable_packers_write_the_count_at_the_start_with_an_offset_directory() {
+    use statsig_rust::portable_id_list_ef::packed::Ef;
+
+    let ef = Ef::layout(1, 16).unwrap();
+    let mut bulk = vec![0; ef.end];
+    let mut streamed = bulk.clone();
+
+    ef.pack(&[7u64.to_ne_bytes()], &mut bulk);
+    let mut stream = ef.stream(&mut streamed);
+    assert!(stream.push(7));
+    assert!(stream.finish());
+
+    assert_eq!(&bulk[..8], &1u64.to_le_bytes());
+    assert_eq!(&bulk[8..16], &[0; 8]);
+    assert_eq!(bulk, streamed);
+    assert!(ef.contains(&streamed, 7));
+}

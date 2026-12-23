@@ -87,6 +87,8 @@ TARGETS = (
     Target("agent/src/probe/generated/artifact_names.py", make_file_render("artifact_names.py")),
     # Why a snapshot held a file back, in words (D14 rev 2): the alert and the CLI say it the same way.
     Target("agent/src/probe/generated/hold_reasons.py", make_file_render("hold_reasons.py")),
+    # Whether a run's code can be rebuilt from git, in words (agent feedback D77): the run reads, the alert and the CLI.
+    Target("agent/src/probe/generated/code_state.py", make_file_render("code_state.py")),
 )
 
 

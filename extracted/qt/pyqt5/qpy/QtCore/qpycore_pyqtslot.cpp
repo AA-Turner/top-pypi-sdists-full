@@ -1,6 +1,6 @@
 // This contains the implementation of the PyQtSlot class.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -23,22 +23,20 @@
 #include "qpycore_chimera.h"
 #include "qpycore_pyqtslot.h"
 
+#include "sipAPIQtCore.h"
+
 
 // Create the slot for an unbound method.
 PyQtSlot::PyQtSlot(PyObject *method, PyObject *type,
-        const Chimera::Signature *slot_signature)
+        const ChimeraSignature *slot_signature)
     : mfunc(method), mself(0), mself_wr(0), other(0), signature(slot_signature)
 {
-#if PY_MAJOR_VERSION < 3
-    mclass = type;
-#else
     Q_UNUSED(type)
-#endif
 }
 
 
 // Create the slot for a callable.
-PyQtSlot::PyQtSlot(PyObject *callable, const Chimera::Signature *slot_signature)
+PyQtSlot::PyQtSlot(PyObject *callable, const ChimeraSignature *slot_signature)
     : mfunc(0), mself(0), mself_wr(0), other(0), signature(slot_signature)
 {
     sipMethodDef callable_m;
@@ -48,9 +46,6 @@ PyQtSlot::PyQtSlot(PyObject *callable, const Chimera::Signature *slot_signature)
         // Save the component parts.
         mfunc = callable_m.pm_function;
         mself = callable_m.pm_self;
-#if PY_MAJOR_VERSION < 3
-        mclass = callable_m.pm_class;
-#endif
 
         // Try and create a weak reference to the instance object.
         mself_wr = PyWeakref_NewRef(mself, 0);
@@ -101,7 +96,9 @@ PyQtSlot::Result PyQtSlot::invoke(void **qargs, PyObject *self, void *result,
     else
     {
         // Use the value we have if one wasn't supplied.
-        if (!self)
+        if (self)
+            Py_INCREF(self);
+        else
             self = instance();
 
         // If self is NULL then we didn't have a method in the first place.
@@ -112,22 +109,26 @@ PyQtSlot::Result PyQtSlot::invoke(void **qargs, PyObject *self, void *result,
 
         // See if the instance has gone (which isn't an error).
         if (self == Py_None)
+        {
+            Py_DECREF(self);
             return PyQtSlot::Ignored;
+        }
 
         // If the receiver wraps a C++ object then ignore the call if it no
         // longer exists.
         if (!no_receiver_check && PyObject_TypeCheck(self, sipSimpleWrapper_Type) && !sipGetAddress((sipSimpleWrapper *)self))
+        {
+            Py_DECREF(self);
             return PyQtSlot::Ignored;
+        }
 
         sipMethodDef callable_m;
 
         callable_m.pm_function = mfunc;
         callable_m.pm_self = self;
-#if PY_MAJOR_VERSION < 3
-        callable_m.pm_class = mclass;
-#endif
 
         callable = sipFromMethod(&callable_m);
+        Py_DECREF(self);
     }
 
     // Convert the C++ arguments to Python objects.
@@ -188,12 +189,11 @@ bool PyQtSlot::operator==(PyObject *callable) const
         if (other)
             return false;
 
-        return (mfunc == callable_m.pm_function
-                && instance() == callable_m.pm_self
-#if PY_MAJOR_VERSION < 3
-                && mclass == callable_m.pm_class
-#endif
-                );
+        PyObject *instance_obj = instance();
+        bool res = (mfunc == callable_m.pm_function && instance_obj == callable_m.pm_self);
+        Py_XDECREF(instance_obj);
+
+        return res;
     }
 
     if (!other)
@@ -214,14 +214,30 @@ bool PyQtSlot::operator==(PyObject *callable) const
 }
 
 
-// Get the instance object.
+// Get a strong reference to the instance object, otherwise return NULL or a
+// strong reference to Py_None.
 PyObject *PyQtSlot::instance() const
 {
+    PyObject *instance_obj;
+
     // Use the weak reference if possible.
     if (mself_wr)
-        return PyWeakref_GetObject(mself_wr);
+    {
+#if PY_VERSION_HEX >= 0x030f0000
+        if (PyWeakref_GetRef(mself_wr, &instance_obj) < 0)
+            instance_obj = NULL;
+#else
+        instance_obj = PyWeakref_GetObject(mself_wr);
+        Py_XINCREF(instance_obj);
+#endif
+    }
+    else
+    {
+        instance_obj = mself;
+        Py_XINCREF(instance_obj);
+    }
 
-    return mself;
+    return instance_obj;
 }
 
 

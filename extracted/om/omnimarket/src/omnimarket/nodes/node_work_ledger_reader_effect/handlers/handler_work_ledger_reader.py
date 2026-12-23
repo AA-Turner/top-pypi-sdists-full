@@ -266,7 +266,9 @@ class HandlerWorkLedgerReader:
         return ModelPointAnswer(
             lines=tuple(lines),
             matched=len(lines),
-            watermark=min(marks) if len(marks) == len(halves) else None,
+            # Each half reports the newest projection inside it, so the newest of the two is the window's: the older
+            # half of a long range carries projections of weeks ago and read as a stale store (OMN-28005).
+            watermark=max(marks) if len(marks) == len(halves) else None,
         )
 
     def _read_pages(
@@ -291,6 +293,13 @@ class HandlerWorkLedgerReader:
         )
         if request.limit is not None:
             page_size = min(page_size, request.limit)
+        # One named lane is also sent as ``lane``: the query node narrows its store read by that field only, so a
+        # lane's week is read, not counted against the node's row bound with every other lane's (OMN-21959).
+        one_lane = (
+            request.lanes[0]
+            if request.query is EnumReaderQuery.ROWS and len(request.lanes) == 1
+            else None
+        )
         # A refused page is read again smaller and does not count against max_pages: the page budget counts answers.
         while len(pages) < max_pages:
             page = self._read.read(
@@ -298,7 +307,7 @@ class HandlerWorkLedgerReader:
                     query="rows" if is_rows else request.query.value,
                     lane=request.lane
                     if request.query is EnumReaderQuery.OPEN_CLAIMS
-                    else None,
+                    else one_lane,
                     lanes=(request.lane,)
                     if request.query is EnumReaderQuery.INBOX and request.lane
                     else request.lanes,
@@ -384,7 +393,10 @@ class HandlerWorkLedgerReader:
         return now - timedelta(hours=request.window_hours), None
 
     def _parity(self, now: datetime) -> EnumReaderParity:
-        """The window parity the query node computes from the daily parity receipts."""
+        """The window parity the query node computes from the daily parity receipts.
+
+        A closed UTC day with no receipt row reads not-exact (OMN-22728). Today has no
+        receipt yet, because a receipt is written for the previous day, so it does not."""
         settings = self._overlay.parity
         answer = self._read.read(
             ModelPointQuery(
@@ -396,6 +408,9 @@ class HandlerWorkLedgerReader:
         )
         if answer.error is not None or answer.parity is None:
             return EnumReaderParity.UNREAD
+        today = now.date().isoformat()
+        if any(day < today for day in answer.unreceipted_days):
+            return EnumReaderParity.NOT_EXACT
         return _PARITY.get(answer.parity, EnumReaderParity.UNREAD)
 
     def _finish(

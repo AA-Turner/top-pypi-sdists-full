@@ -9,7 +9,7 @@ use crate::{
 	span::{Span, Spanned, Syntax, Trace},
 };
 
-use super::{Link, ParsedLink, parse_and_validate_url};
+use super::{Link, LinkKind, ParsedLink, parse_and_validate_url};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedContact<'data> {
@@ -100,6 +100,8 @@ pub fn contact<'data, S: Span>(
 		span: contact.span,
 	};
 	let link = Link {
+		kind: LinkKind::Contact,
+		bracketed: true,
 		text: Some(Spanned {
 			value: vec![text],
 			span,
@@ -130,8 +132,10 @@ mod test {
 
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_inline(Element::Link(LinkKind::Contact, res)),
+			resolved_inline(Element::Link(res)),
 			Inline::Link(Link {
+				kind: LinkKind::Contact,
+				bracketed: true,
 				url: Url::parse("tel:+1-(800)-588-2300").unwrap(),
 				text: Some(spanned_vec![text!("+1 (800) 588-2300")]),
 				title: None,
@@ -155,8 +159,10 @@ mod test {
 
 		assert_eq!(rem, "");
 		assert_eq!(
-			resolved_inline(Element::Link(LinkKind::Contact, res)),
+			resolved_inline(Element::Link(res)),
 			Inline::Link(Link {
+				kind: LinkKind::Contact,
+				bracketed: true,
 				url: Url::parse("mailto:tim@apple.com").unwrap(),
 				text: Some(spanned_vec![text!("tim@apple.com")]),
 				title: None,

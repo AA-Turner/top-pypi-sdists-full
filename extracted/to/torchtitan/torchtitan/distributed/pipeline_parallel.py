@@ -15,6 +15,7 @@ import torch
 import torch.nn as nn
 from torch.distributed._mesh_layout import _MeshLayout
 from torch.distributed.device_mesh import DeviceMesh
+from torch.distributed.fsdp import FSDPModule
 from torch.distributed.pipelining import PipelineStage
 from torch.distributed.pipelining.schedules import (
     _PipelineSchedule,
@@ -28,10 +29,11 @@ from torch.distributed.pipelining.schedules import (
 )
 
 from torchtitan.components.loss import ChunkedLossWrapper, LossFunction
-from torchtitan.config import TORCH_DTYPE_MAP, TrainingConfig
+from torchtitan.config import PrecisionConfig, TORCH_DTYPE_MAP, TrainingConfig
 from torchtitan.config.parallelism import ParallelismConfig
 from torchtitan.distributed import ParallelismContext
 from torchtitan.distributed.activation_remat import ActivationRematConfig
+from torchtitan.distributed.local_compile import LocalCompileConfig
 from torchtitan.models.base.model import BaseModel
 from torchtitan.models.base.module import ModuleDict, ModuleList
 from torchtitan.models.common.decoder import Decoder
@@ -40,10 +42,13 @@ logger = logging.getLogger(__name__)
 
 
 __all__ = [
+    "build_decoder_stage_io",
+    "DecoderStageIO",
     "get_module_fqns_per_model_part",
-    "prepare_pipeline_schedule_for_cuda_graph",
+    "prepare_pipeline_schedule_for_accelerator_graph",
     "pipeline_llm",
     "pipeline_with_first_last_stage_modules",
+    "split_module",
 ]
 
 
@@ -76,8 +81,9 @@ def pipeline_llm(
     *,
     parallelism_context: ParallelismContext,
     training: TrainingConfig,
+    precision: PrecisionConfig,
     parallelism: ParallelismConfig,
-    local_compile_regions: list[str],
+    local_compile: LocalCompileConfig,
     activation_remat: ActivationRematConfig | None,
     dump_folder: str,
     device: torch.device,
@@ -115,10 +121,11 @@ def pipeline_llm(
                 f"metadata, but {unsupported}. Split stage boundaries between "
                 "decoder blocks or use a real pipeline process group."
             )
-        stage_io = _build_decoder_stage_io(
+        stage_io = build_decoder_stage_io(
             parallelism_context=parallelism_context,
             parallelism=parallelism,
             training=training,
+            precision=precision,
             model_config=model_config,
             lm_head_in_loss=isinstance(loss_fn, ChunkedLossWrapper),
         )
@@ -141,9 +148,9 @@ def pipeline_llm(
         # apply SPMD-style PT-D techniques
         m = m.parallelize(
             parallelism_context=parallelism_context,
-            training=training,
+            precision=precision,
             parallelism=parallelism,
-            local_compile_regions=local_compile_regions,
+            local_compile=local_compile,
             activation_remat=activation_remat,
             dump_folder=dump_folder,
         )
@@ -327,7 +334,6 @@ def _get_pipeline_metadata(
 
     # Calculate number of virtual stages
     if layers_per_stage is not None:
-
         # Calculate number of virtual stages needed (using ceiling division)
         # This allows for unequal distribution where stages can differ by at most 1 layer
         num_virtual_stages = math.ceil(
@@ -372,7 +378,7 @@ def _get_pipeline_metadata(
     return num_virtual_stages, num_layers, input_weight, output_weight
 
 
-def prepare_pipeline_schedule_for_cuda_graph(
+def prepare_pipeline_schedule_for_accelerator_graph(
     schedule: _PipelineSchedule,
     *,
     args: tuple[Any, ...],
@@ -381,7 +387,7 @@ def prepare_pipeline_schedule_for_cuda_graph(
     loss_kwargs: dict[str, Any],
     for_eval: bool = False,
 ) -> None:
-    """Prepare training or eval pipeline metadata outside CUDA graph capture."""
+    """Prepare training or eval pipeline metadata outside accelerator graph capture."""
     # TODO: Use a public pipeline schedule initialization API.
     if isinstance(schedule, PipelineScheduleSingle):
         stages = [schedule._stage]
@@ -513,6 +519,16 @@ def _build_pipeline_schedule(
         )
         schedule._load_csv(pp_schedule_csv)
 
+    # Chunked partial backwards preserve deferred-reduction policies during
+    # metadata inference, leaving unsharded gradients outside param.grad.
+    # TODO: Move this reset into PipelineStage's metadata cleanup.
+    # https://github.com/pytorch/pytorch/issues/203178
+    for stage in stages:
+        if isinstance(stage.submod, FSDPModule):
+            schedule.register_post_metadata_inference_cleanup(
+                stage.submod.reset_iter_state
+            )
+
     return schedule
 
 
@@ -629,7 +645,7 @@ def _generate_llm_fqn_per_model_part(
     return module_names_per_stage
 
 
-def _split_module(
+def split_module(
     whole_model: BaseModel,
     module_names: list[str],
 ) -> BaseModel:
@@ -732,7 +748,7 @@ def _get_pp_rank_to_stage_indices_mapping(
 
 
 @dataclasses.dataclass(frozen=True)
-class _DecoderStageIO:
+class DecoderStageIO:
     """Example tensors describing decoder pipeline boundaries."""
 
     decoder_input: torch.Tensor
@@ -761,14 +777,15 @@ def _unsupported_static_split(
     return None
 
 
-def _build_decoder_stage_io(
+def build_decoder_stage_io(
     *,
     parallelism_context: ParallelismContext,
     parallelism: ParallelismConfig,
     training: TrainingConfig,
+    precision: PrecisionConfig,
     model_config: Decoder.Config,
     lm_head_in_loss: bool,
-) -> _DecoderStageIO:
+) -> DecoderStageIO:
     """Build static metadata for tensors crossing decoder stage boundaries."""
     cp_shards = parallelism_context.cp
     num_tokens, cp_remainder = divmod(
@@ -789,7 +806,7 @@ def _build_decoder_stage_io(
                 f"be divisible by TP ({parallelism_context.tp}) with sequence parallelism."
             )
 
-    dtype = TORCH_DTYPE_MAP[training.mixed_precision_param]
+    dtype = TORCH_DTYPE_MAP[precision.param_dtype]
 
     def example(*shape: int, dtype: torch.dtype = dtype) -> torch.Tensor:
         return torch.empty(shape, dtype=dtype, device="meta")
@@ -807,7 +824,7 @@ def _build_decoder_stage_io(
             local_vocab_size += tp_rank < remainder
         decoder_output = example(num_tokens, local_vocab_size)
 
-    return _DecoderStageIO(
+    return DecoderStageIO(
         decoder_input=example(num_tokens, dtype=torch.int64),
         hidden=hidden,
         decoder_output=decoder_output.requires_grad_(),
@@ -815,7 +832,7 @@ def _build_decoder_stage_io(
 
 
 def _static_stage_metadata(
-    stage_io: _DecoderStageIO,
+    stage_io: DecoderStageIO,
     stage_idx: int,
     num_stages: int,
 ) -> dict[str, Any]:
@@ -840,7 +857,7 @@ def _pipeline_module_split(
     device: torch.device,
     module_names_per_stage: list[list[str]],
     get_mesh: Callable | None = None,
-    stage_io: _DecoderStageIO | None = None,
+    stage_io: DecoderStageIO | None = None,
 ) -> tuple[list[PipelineStage], list[BaseModel]]:
     """Create pipeline stages based on specified module names for each stage.
 
@@ -889,7 +906,7 @@ def _pipeline_module_split(
     )
     for stage_idx in pp_rank_to_stage_indices:
         module_names = module_names_per_stage[stage_idx]
-        model_chunk = _split_module(whole_model, module_names)
+        model_chunk = split_module(whole_model, module_names)
         stage = PipelineStage(
             model_chunk,
             stage_idx,

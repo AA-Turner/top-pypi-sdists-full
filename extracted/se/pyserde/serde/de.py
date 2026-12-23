@@ -8,7 +8,10 @@ import abc
 import itertools
 import collections
 import dataclasses
+import enum
+import re
 import functools
+import inspect
 import typing
 import jinja2
 from collections.abc import Callable, Sequence, Iterable, Mapping
@@ -53,6 +56,7 @@ from .compat import (
     is_list,
     is_literal,
     is_none,
+    is_bare_opt,
     is_opt,
     is_ordered_dict,
     is_primitive,
@@ -95,6 +99,7 @@ from .core import (
     ensure,
     fields,
     is_instance,
+    is_plain_class,
     literal_func_name,
     logger,
     union_func_name,
@@ -342,6 +347,10 @@ def deserialize(
         g["BeartypeCallHintParamViolation"] = BeartypeCallHintParamViolation
         g["is_bearable"] = is_bearable
         g["_Mapping"] = Mapping
+        init_check = _init_check(cls) if type_check.is_strict() else None
+        if init_check is not None:
+            g["serde_init_cls"] = cls
+            g["serde_checked_init"], g["serde_raw_init"], g["serde_init_types"] = init_check
         if deserializer:
             g["serde_legacy_custom_class_deserializer"] = functools.partial(
                 serde_legacy_custom_class_deserializer, custom=deserializer
@@ -397,7 +406,13 @@ def deserialize(
         add_func(
             scope,
             FROM_ITER,
-            render_from_iter(cls, deserializer, type_check, class_deserializer=class_deserializer),
+            render_from_iter(
+                cls,
+                deserializer,
+                type_check,
+                class_deserializer=class_deserializer,
+                init_check=init_check is not None,
+            ),
             g,
         )
         add_func(
@@ -410,6 +425,7 @@ def deserialize(
                 type_check,
                 class_deserializer=class_deserializer,
                 deny_unknown_fields=deny_unknown_fields,
+                init_check=init_check is not None,
             ),
             g,
         )
@@ -455,6 +471,77 @@ def is_dataclass_without_de(cls: type[Any]) -> bool:
     if not scope:
         return True
     return FROM_DICT not in scope.funcs
+
+
+# The data of a value in the generated code that can be read more than once: a name
+# such as `v`, or an item such as `data["a"]` or `data[0]`.
+_SIMPLE_DATA = re.compile(r'[A-Za-z_]\w*(\["[^"\\]*"\]|\[\d+\])*')
+
+
+def _is_plain_enum(typ: Any) -> bool:
+    """
+    True if `typ(value)` returns `typ._value2member_map_[value]` for a value that is in
+    it: the Enum class uses the `__call__` and `__new__` of `enum`, which look there
+    first.
+    """
+    return (
+        isinstance(typ, enum.EnumType)
+        and type(typ).__call__ is enum.EnumType.__call__
+        and typ.__new__ is enum.Enum.__new__  # type: ignore[comparison-overlap]
+        and isinstance(getattr(typ, "_value2member_map_", None), dict)
+    )
+
+
+_INIT_CHECK_TYPES = (int, str, float, bool)
+
+
+def _isinstance_hint(typ: Any) -> Any:
+    """
+    The class (or tuple of classes) for `isinstance` that beartype checks a value of the
+    type hint `typ` against, if its check is only `isinstance`. Otherwise None.
+    """
+    try:
+        if typ in _INIT_CHECK_TYPES:
+            return typ
+    except TypeError:  # an unhashable type hint
+        return None
+    if is_opt(typ) and not is_bare_opt(typ):
+        inner = _isinstance_hint(type_args(typ)[0])
+        return (inner, type(None)) if isinstance(inner, type) else None
+    if isinstance(typ, type) and (is_enum(typ) or dataclasses.is_dataclass(typ)):
+        return typ
+    return None
+
+
+def _init_check(cls: type[Any]) -> tuple[Any, Any, tuple[Any, ...]] | None:
+    """
+    For the inline type check in the generated from_dict and from_iter: the __init__ of
+    `cls` that beartype checks, the __init__ it wraps, and the `isinstance` classes of its
+    parameters in the order of the fields. None if beartype checks a parameter with more
+    than `isinstance`, or if `cls` is not built with `object.__new__` and `__init__`.
+    """
+    checked_init = cls.__dict__.get("__init__")
+    raw_init = getattr(checked_init, "__wrapped__", None)
+    if raw_init is None or hasattr(raw_init, "__wrapped__"):
+        return None
+    if (
+        type(cls).__call__ is not type.__call__
+        or cls.__new__ is not object.__new__  # type: ignore[comparison-overlap]
+    ):
+        return None
+    params = list(inspect.signature(raw_init).parameters.values())[1:]
+    fields = list(filter(renderable, defields(cls)))
+    if [p.name for p in params] != [f.name for f in fields]:
+        return None
+    types = []
+    for param, f in zip(params, fields, strict=True):
+        if param.kind not in (param.POSITIONAL_OR_KEYWORD, param.KEYWORD_ONLY):
+            return None
+        hint = _isinstance_hint(f.type)
+        if hint is None:
+            return None
+        types.append(hint)
+    return checked_init, raw_init, tuple(types)
 
 
 class Deserializer(Generic[T], metaclass=abc.ABCMeta):
@@ -506,6 +593,19 @@ def _deserialize_optional(
 _UNHANDLED = object()
 
 
+def _key_func(key_type: Any, thisfunc: Callable[[Any, Any], Any]) -> Callable[[Any], Any]:
+    """
+    The function that deserializes a key of a dict.
+
+    JSON and YAML write the key `1.5` as "1.5", so a float key is built from its
+    text with the type, like the generated code does. `thisfunc` would give the
+    text to `deserialize_numbers`, which only accepts numbers.
+    """
+    if isinstance(key_type, type) and issubclass(key_type, float):
+        return key_type
+    return functools.partial(thisfunc, key_type)
+
+
 def _from_obj_collection(
     c: Any,
     o: Any,
@@ -528,7 +628,8 @@ def _from_obj_collection(
     if is_counter(c):
         if is_bare_counter(c):
             return collections.Counter(o)
-        return collections.Counter({thisfunc(type_args(c)[0], k): v for k, v in o.items()})
+        key = _key_func(type_args(c)[0], thisfunc)
+        return collections.Counter({key(k): v for k, v in o.items()})
     if is_tuple(c):
         if is_bare_tuple(c) or is_variable_tuple(c):
             return tuple(e for e in o)
@@ -536,9 +637,10 @@ def _from_obj_collection(
     if is_dict(c):
         if is_bare_dict(c):
             return o
+        key = _key_func(type_args(c)[0], thisfunc)
         if is_ordered_dict(c):
             return collections.OrderedDict(
-                (thisfunc(type_args(c)[0], k), thisfunc(type_args(c)[1], v)) for k, v in o.items()
+                (key(k), thisfunc(type_args(c)[1], v)) for k, v in o.items()
             )
         if is_default_dict(c):
             f = DeField(c, "")
@@ -546,10 +648,47 @@ def _from_obj_collection(
             origin = get_origin(v.type)
             return collections.defaultdict(
                 origin if origin else v.type,
-                {thisfunc(type_args(c)[0], k): thisfunc(type_args(c)[1], v) for k, v in o.items()},
+                {key(k): thisfunc(type_args(c)[1], v) for k, v in o.items()},
             )
-        return {thisfunc(type_args(c)[0], k): thisfunc(type_args(c)[1], v) for k, v in o.items()}
+        return {key(k): thisfunc(type_args(c)[1], v) for k, v in o.items()}
     return _UNHANDLED
+
+
+def _generated_func(c: Any, o: Any, func_name: str) -> Callable[..., Any] | None:
+    """
+    The generated `func_name` function of `c` if `c` is a pyserde class, `o` is not
+    already an object of `c` and no global class deserializer is registered for `c`,
+    else None. Calling it with `c` as `cls` and `maybe_generic` gives the same result
+    as the full path of `from_obj`, without its checks.
+    """
+    if type(o) is c or not isinstance(c, type):
+        return None
+    scope: Scope | None = getattr(c, SERDE_SCOPE, None)
+    if scope is None:
+        return None
+    if GLOBAL_CLASS_DESERIALIZER and find_global_class_deserializer(c) is not None:
+        return None
+    return scope.funcs.get(func_name)
+
+
+def _call_generated_func(
+    func: Callable[..., Any],
+    c: Any,
+    o: Any,
+    reuse_instances: bool | None,
+    deserialize_numbers: Callable[[str | int], float] | None,
+) -> Any:
+    """
+    Call a generated function from `_generated_func`, and raise errors like `from_obj`.
+    """
+    try:
+        # cls, maybe_generic, maybe_generic_type_vars, data, variable_type_args,
+        # reuse_instances, deserialize_numbers
+        return func(c, c, None, o, None, reuse_instances, deserialize_numbers)
+    except UserError as e:
+        raise e.inner from None
+    except Exception as e:
+        raise SerdeError(e) from None
 
 
 def from_obj(
@@ -569,6 +708,11 @@ def from_obj(
     """
 
     res: Any
+
+    # Fast path for a pyserde class: call its generated function directly.
+    func = _generated_func(c, o, FROM_DICT if named else FROM_ITER)
+    if func is not None:
+        return _call_generated_func(func, c, o, reuse_instances, deserialize_numbers)  # type: ignore[no-any-return]
 
     # A PEP 695 type alias (``type T = Foo | Bar``) is a TypeAliasType, not the
     # aliased type itself, so unwrap it to recognize e.g. a union. A NewType over a
@@ -712,6 +856,10 @@ def from_dict(
     >>> from_dict(list[Foo], lst)
     [Foo(i=10, s='foo', f=100.0, b=True), Foo(i=20, s='foo', f=100.0, b=True)]
     """
+    # The fast path of from_obj, without the extra call.
+    func = _generated_func(cls, o, FROM_DICT)
+    if func is not None:
+        return _call_generated_func(func, cls, o, reuse_instances, deserialize_numbers)
     return from_obj(
         cls,
         o,
@@ -778,6 +926,10 @@ def from_tuple(
     >>> from_tuple(list[Foo], lst)
     [Foo(i=10, s='foo', f=100.0, b=True), Foo(i=20, s='foo', f=100.0, b=True)]
     """
+    # The fast path of from_obj, without the extra call.
+    func = _generated_func(cls, o, FROM_ITER)
+    if func is not None:
+        return _call_generated_func(func, cls, o, reuse_instances, deserialize_numbers)
     return from_obj(
         cls,
         o,
@@ -1128,15 +1280,18 @@ class Renderer:
         if arg.iterbased or isinstance(arg, InnerField):
             exists = f"{arg.data} is not None"
         elif arg.flatten:
-            # Check nullabilities of all nested fields.
+            # The nested dataclass exists when any of its fields has a value: a field that is None
+            # (e.g. Optional[int]) must not turn the whole dataclass into None.
             inner_cls = get_dataclass_type(inner.type)
             assert inner_cls is not None
-            exists = " and ".join(
-                [
-                    f'{arg.datavar}.get("{f.name}") is not None'
-                    for f in dataclasses.fields(inner_cls)
-                ]
-            )
+            checks = []
+            for subarg in defields(inner_cls):
+                # The key of a field is its renamed name, and it may have aliases.
+                keys = ",".join(f'"{s}"' for s in [subarg.conv_name(), *subarg.alias])
+                checks.append(
+                    f"_get_by_aliases({arg.datavar}, [{keys}], raise_error=False) is not None"
+                )
+            exists = " or ".join(checks)
         else:
             name = arg.conv_name()
             if arg.alias:
@@ -1154,7 +1309,8 @@ class Renderer:
         if is_bare_list(arg.type):
             return f"list({arg.data})"
         else:
-            return f"[{self.render(arg[0])} for v in {arg.data}]"
+            rvalue = self.render(arg[0])
+            return self._copy_plain(rvalue, f"list({arg.data})", f"[{rvalue} for v in {arg.data}]")
 
     def set(self, arg: DeField[Any]) -> str:
         """
@@ -1162,10 +1318,12 @@ class Renderer:
         """
         if is_bare_set(arg.type):
             return f"set({arg.data})"
-        elif is_frozen_set(arg.type):
-            return f"frozenset({self.render(arg[0])} for v in {arg.data})"
         else:
-            return f"set({self.render(arg[0])} for v in {arg.data})"
+            rvalue = self.render(arg[0])
+            ctor = "frozenset" if is_frozen_set(arg.type) else "set"
+            return self._copy_plain(
+                rvalue, f"{ctor}({arg.data})", f"{ctor}({rvalue} for v in {arg.data})"
+            )
 
     def deque(self, arg: DeField[Any]) -> str:
         """
@@ -1174,7 +1332,12 @@ class Renderer:
         if is_bare_deque(arg.type):
             return f"collections.deque({arg.data})"
         else:
-            return f"collections.deque({self.render(arg[0])} for v in {arg.data})"
+            rvalue = self.render(arg[0])
+            return self._copy_plain(
+                rvalue,
+                f"collections.deque({arg.data})",
+                f"collections.deque({rvalue} for v in {arg.data})",
+            )
 
     def counter(self, arg: DeField[Any]) -> str:
         """
@@ -1197,7 +1360,10 @@ class Renderer:
         elif is_variable_tuple(arg.type):
             earg = arg[0]
             earg.datavar = "v"
-            return f"tuple({self.render(earg)} for v in {arg.data})"
+            rvalue = self.render(earg)
+            return self._copy_plain(
+                rvalue, f"tuple({arg.data})", f"tuple({rvalue} for v in {arg.data})"
+            )
         else:
             values = []
             for i, _typ in enumerate(type_args(arg.type)):
@@ -1234,7 +1400,27 @@ class Renderer:
         else:
             k = arg.key_field()
             v = arg.value_field()
-            return f"{{{self.dict_key(k)}: {self.render(v)} for k, v in {arg.data}.items()}}"
+            krvalue = self.dict_key(k)
+            vrvalue = self.render(v)
+            comp = f"{{{krvalue}: {vrvalue} for k, v in {arg.data}.items()}}"
+            if krvalue != "k":
+                return comp
+            # dict(x.items()), not dict(x): a value that is not a mapping is still an error.
+            return self._copy_plain(vrvalue, f"dict({arg.data}.items())", comp)
+
+    def _copy_plain(self, rvalue: str, copy: str, comp: str) -> str:
+        """
+        Render the copy of a container from the code `rvalue` for its values.
+
+        If the values are used as is, `copy` copies the container in C. If they are
+        floats, which `deserialize_numbers` may convert, `comp` is used only when it is
+        given. Otherwise `comp`, which converts each value.
+        """
+        if rvalue == "v":
+            return copy
+        if rvalue == "deserialize_numbers(v) if deserialize_numbers else v":
+            return f"({comp} if deserialize_numbers else {copy})"
+        return comp
 
     def dict_key(self, arg: DeField[Any]) -> str:
         """
@@ -1261,7 +1447,15 @@ class Renderer:
         # member itself. Coercing the value beforehand (e.g. via ``coerce_object``)
         # would eagerly call ``EnumType(value)`` and fail for stringified keys of
         # ``IntEnum``/``IntFlag`` produced by JSON (e.g. ``"1"``).
-        return f"deserialize_enum({typename(arg.type)}, {arg.data})"
+        name = typename(arg.type)
+        d = arg.data
+        call = f"deserialize_enum({name}, {d})"
+        if not _SIMPLE_DATA.fullmatch(d) or not _is_plain_enum(arg.type):
+            return call
+        # The Enum class returns the member in _value2member_map_ for a value that is
+        # there: skip the call. Only str and int values, which are hashable.
+        m = f"{name}._value2member_map_"
+        return f"({m}[{d}] if {d}.__class__ in (str, int) and {d} in {m} else {call})"
 
     def primitive(self, arg: DeField[Any], suppress_coerce: bool = False) -> str:
         """
@@ -1298,23 +1492,42 @@ class Renderer:
 
     def union_func(self, arg: DeField[Any]) -> str:
         func_name = union_func_name(UNION_DE_PREFIX, type_args(arg.type))
-        return (
-            f"serde_scope.funcs['{func_name}']("
+        # The union function is defined in the same globals, so call it by name
+        # instead of looking it up in serde_scope.funcs for every value.
+        call = (
+            f"{func_name}("
             "cls=cls, "
             f"data={arg.data}, "
             "reuse_instances=reuse_instances, "
             "deserialize_numbers=deserialize_numbers)"
         )
+        types = _plain_union_types(self.cls, type_args(arg.type))
+        if types is None or not _SIMPLE_DATA.fullmatch(arg.data):
+            return call
+        # The union function returns a value of one of these classes as is: skip the call.
+        d = arg.data
+        return f"({d} if {d}.__class__ in ({', '.join(types)},) else {call})"
 
     def literal(self, arg: DeField[Any]) -> str:
-        func_name = literal_func_name(type_args(arg.type))
-        return (
-            f"serde_scope.funcs['{func_name}']("
+        literal_args: Sequence[Any] = type_args(arg.type)
+        func_name = literal_func_name(literal_args)
+        # The literal function is defined in the same globals, so call it by name
+        # instead of looking it up in serde_scope.funcs for every value.
+        call = (
+            f"{func_name}("
             "cls=cls, "
             f"data={arg.data}, "
             "reuse_instances=reuse_instances, "
             "deserialize_numbers=deserialize_numbers)"
         )
+        if not _SIMPLE_DATA.fullmatch(arg.data) or not all(
+            type(a) in _PLAIN_LITERAL_TYPES for a in literal_args
+        ):
+            return call
+        # The literal function returns the value if it is `in` these values, else raises.
+        d = arg.data
+        values = ", ".join(repr(a) for a in literal_args)
+        return f"({d} if {d} in ({values},) else {call})"
 
     def default(self, arg: DeField[Any], code: str) -> str:
         """
@@ -1333,12 +1546,11 @@ class Renderer:
             assert inner_cls is not None
             flattened = []
             for subarg in defields(inner_cls):
-                if subarg.alias:
-                    aliases = get_aliased_fields(subarg)
-                    flattened.append(f"_exists_by_aliases({arg.datavar}, [{','.join(aliases)}])")
-                else:
-                    flattened.append(f'"{subarg.name}" in {arg.datavar}')
-            exists = " and ".join(flattened)
+                aliases = get_aliased_fields(subarg)
+                flattened.append(f"_exists_by_aliases({arg.datavar}, [{','.join(aliases)}])")
+            # The default is used only if no key of an optional flattened dataclass is there:
+            # a missing key of the others is then reported or filled in by the dataclass.
+            exists = (" or " if is_opt(arg.type) else " and ").join(flattened)
         else:
             if arg.alias:
                 aliases = get_aliased_fields(arg)
@@ -1392,6 +1604,27 @@ def {{func}}(cls=cls, maybe_generic=None, maybe_generic_type_vars=None, data=Non
   {% endfor %}
 
   try:
+  {% if init_check %}
+    # The checks of beartype on __init__, inline: build the object with the __init__
+    # that beartype wraps. A value that fails a check goes through cls() below, so
+    # beartype raises its error as before.
+    if (cls is serde_init_cls and cls.__init__ is serde_checked_init
+        {% for f in fields %}
+        and isinstance(__{{f.name}}, serde_init_types[{{loop.index0}}])
+        {% endfor %}
+    ):
+      obj = object.__new__(cls)
+      serde_raw_init(obj,
+      {% for f in fields %}
+      {%- if false %}
+      {{f.name}}=__{{f.name}},
+      {% else %}
+      __{{f.name}},
+      {% endif -%}
+      {% endfor %}
+      )
+      return obj
+  {% endif %}
     return cls(
       {% for f in fields %}
       __{{f.name}},
@@ -1482,6 +1715,27 @@ def {{func}}(cls=cls, maybe_generic=None, maybe_generic_type_vars=None, data=Non
   {% endfor %}
 
   try:
+  {% if init_check %}
+    # The checks of beartype on __init__, inline: build the object with the __init__
+    # that beartype wraps. A value that fails a check goes through cls() below, so
+    # beartype raises its error as before.
+    if (cls is serde_init_cls and cls.__init__ is serde_checked_init
+        {% for f in fields %}
+        and isinstance(__{{f.name}}, serde_init_types[{{loop.index0}}])
+        {% endfor %}
+    ):
+      obj = object.__new__(cls)
+      serde_raw_init(obj,
+      {% for f in fields %}
+      {%- if f.kw_only %}
+      {{f.name}}=__{{f.name}},
+      {% else %}
+      __{{f.name}},
+      {% endif -%}
+      {% endfor %}
+      )
+      return obj
+  {% endif %}
     return cls(
     {% for f in fields %}
     {% if f.kw_only %}
@@ -1526,6 +1780,12 @@ def {{func}}(cls=cls, maybe_generic=None, maybe_generic_type_vars=None, data=Non
              deserialize_numbers=None):
   errors = []
   {% for t in union_args %}
+  {% if is_passthrough(t) -%}
+  # A plain primitive that is used as is: no need for the general code below.
+  if isinstance(data, {{typename(t)}}):
+    return data
+  errors.append(" Failed to deserialize into {{typename(t)}}: Not a type of {{typename(t)}}")
+  {% else -%}
   try:
     # create fake dict so we can reuse the normal render function
     {% if tagging.is_external() and is_taggable(t)  %}
@@ -1554,10 +1814,15 @@ def {{func}}(cls=cls, maybe_generic=None, maybe_generic_type_vars=None, data=Non
         raise Exception("Not a type of {{typename(t)}}")
     {% endif %}
     res = {{rvalue(arg(t))}}
+    {% if is_plain_class(t) -%}
+    ensure(isinstance(res, {{typename(t)}}), "object is not of type '{{typename(t)}}'")
+    {% else -%}
     ensure(is_bearable(res, {{typename(t)}}), "object is not of type '{{typename(t)}}'")
+    {% endif -%}
     return res
   except Exception as e:
     errors.append(f" Failed to deserialize into {{typename(t)}}: {e}")
+  {% endif -%}
   {% endfor %}
   raise SerdeError("Can not deserialize " + repr(data) + " of type " + \
           typename(type(data)) + " into {{union_name}}.\\nReasons:\\n" + "\\n".join(errors))
@@ -1580,6 +1845,7 @@ def render_from_iter(
     legacy_class_deserializer: DeserializeFunc | None = None,
     type_check: TypeCheck = strict,
     class_deserializer: ClassDeserializer | None = None,
+    init_check: bool = False,
 ) -> str:
     renderer = Renderer(
         FROM_ITER,
@@ -1611,6 +1877,7 @@ def render_from_iter(
             cls_type_vars=get_type_var_names(cls),
             rvalue=renderer.render,
             arg=to_iter_arg,
+            init_check=init_check and not any(f.kw_only for f in fields),
         )
 
     if renderer.import_numpy:
@@ -1672,6 +1939,7 @@ def render_from_dict(
     type_check: TypeCheck = strict,
     class_deserializer: ClassDeserializer | None = None,
     deny_unknown_fields: bool = False,
+    init_check: bool = False,
 ) -> str:
     renderer = Renderer(
         FROM_DICT,
@@ -1733,6 +2001,7 @@ def render_from_dict(
             has_flatten_dict=has_flatten_dict,
             is_flatten_dict=is_flatten_dict,
             flattened_dataclass_child_scopes=flattened_dataclass_child_scopes,
+            init_check=init_check,
         )
 
     if renderer.import_numpy:
@@ -1741,12 +2010,52 @@ def render_from_dict(
     return res
 
 
+# Literal values whose `repr` is the code for the same value.
+_PLAIN_LITERAL_TYPES = (str, int, bool, type(None))
+
+
+def _union_member_arg(t: Any) -> DeField[Any]:
+    return DeField(t, datavar="fake_dict", name="fake_key")
+
+
+def _is_passthrough(cls: Any, t: Any) -> bool:
+    """
+    A primitive member of a Union, like `int` or `str`, whose value is used as is. Then
+    `isinstance(data, t)` is the whole check, the same as the general code gives.
+    """
+    renderer = Renderer(FROM_DICT, cls=cls, suppress_coerce=True)
+    return (
+        not Tagging.is_taggable(t)
+        and is_primitive(t)
+        and is_plain_class(t)
+        and renderer.render(_union_member_arg(t)) == 'fake_dict["fake_key"]'
+    )
+
+
+def _plain_union_types(cls: Any, union_args: Sequence[Any]) -> list[str] | None:
+    """
+    The names of the members of a Union if every member is `int`, `str` or `bool`
+    and passthrough: the union function then returns a value of one of these classes
+    as is.
+    """
+    if not union_args or not all(
+        t in (int, str, bool) and _is_passthrough(cls, t) for t in union_args
+    ):
+        return None
+    return [typename(t) for t in union_args]
+
+
 def render_union_func(
     cls: type[Any], union_args: Sequence[type[Any]], tagging: Tagging = DefaultTagging
 ) -> str:
     union_name = f"Union[{', '.join([typename(a) for a in union_args])}]"
 
     renderer = Renderer(FROM_DICT, cls=cls, suppress_coerce=True)
+    arg = _union_member_arg
+
+    def is_passthrough(t: Any) -> bool:
+        return _is_passthrough(cls, t)
+
     return jinja2_env.get_template("union").render(
         func=union_func_name(UNION_DE_PREFIX, union_args),
         serde_scope=getattr(cls, SERDE_SCOPE),
@@ -1754,8 +2063,10 @@ def render_union_func(
         union_name=union_name,
         tagging=tagging,
         is_taggable=Tagging.is_taggable,
-        arg=lambda x: DeField(x, datavar="fake_dict", name="fake_key"),
+        arg=arg,
         rvalue=renderer.render,
+        is_passthrough=is_passthrough,
+        is_plain_class=is_plain_class,
         is_primitive=is_primitive,
         is_none=is_none,
         typename=typename,

@@ -1,7 +1,9 @@
-import pytest
-from iminuit import Minuit
 from pathlib import Path
+
 import numpy as np
+import pytest
+
+from iminuit import Minuit
 
 mpl = pytest.importorskip("matplotlib")
 plt = pytest.importorskip("matplotlib.pyplot")
@@ -25,8 +27,7 @@ def fig(request):
     fig = plt.figure()
     yield fig
     p = Path(__file__).parent / "fig"
-    if not p.exists():
-        p.mkdir()
+    p.mkdir(exist_ok=True)
     fig.savefig(p / (request.node.name + ".svg"))
     plt.close()
 

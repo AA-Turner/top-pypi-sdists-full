@@ -1,6 +1,6 @@
 // This is the implementation of the Chimera class.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -27,32 +27,16 @@
 #include "qpycore_chimera.h"
 #include "qpycore_misc.h"
 #include "qpycore_pyqtpyobject.h"
+#include "qpycore_state.h"
 #include "qpycore_types.h"
 
 #include "sipAPIQtCore.h"
 
 
-// The registered Python enum types.
-QSet<PyObject *> Chimera::_py_enum_types;
-
-// The cache of previously parsed argument type lists.
-QHash<QByteArray, QList<const Chimera *> > Chimera::_previously_parsed;
-
-// The registered QVariant to PyObject convertors.
-Chimera::FromQVariantConvertors Chimera::registeredFromQVariantConvertors;
-
-// The registered PyObject to QVariant convertors.
-Chimera::ToQVariantConvertors Chimera::registeredToQVariantConvertors;
-
-// The registered PyObject to QVariant data convertors.
-Chimera::ToQVariantDataConvertors Chimera::registeredToQVariantDataConvertors;
-
-const int UnknownType = QMetaType::UnknownType;
-
 // Construct an invalid type.
 Chimera::Chimera()
-    : _type(0), _py_type(0), _metatype(UnknownType), _inexact(false),
-      _is_qflags(false)
+    : _type(sipType_Invalid), _py_type(0), _metatype(QMetaType::UnknownType),
+      _inexact(false), _is_qflags(false)
 {
 }
 
@@ -82,8 +66,9 @@ Chimera::~Chimera()
 // Register the type of a Python enum.
 void Chimera::registerPyEnum(PyObject *enum_type)
 {
-    Py_INCREF(enum_type);
-    _py_enum_types.insert(enum_type);
+    QtCoreState *ms = get_qtcore_state();
+
+    ms->py_enum_types.insert(Py_NewRef(enum_type));
 }
 
 
@@ -169,7 +154,7 @@ const Chimera *Chimera::parse(const QMetaProperty &mprop)
 
 
 // Parse a normalised C++ signature as a list of types.
-Chimera::Signature *Chimera::parse(const QByteArray &sig, const char *context)
+ChimeraSignature *Chimera::parse(const QByteArray &sig, const char *context)
 {
     // Extract the argument list.
     int start_idx = sig.indexOf('(');
@@ -189,14 +174,17 @@ Chimera::Signature *Chimera::parse(const QByteArray &sig, const char *context)
         len = end_idx - start_idx;
 
     // Parse each argument type.
-    Chimera::Signature *parsed_sig = new Chimera::Signature(sig, true);
+    ChimeraSignature *parsed_sig = new ChimeraSignature(sig, true);
 
     if (len > 0)
     {
         QByteArray args_str = sig.mid(start_idx, len);
 
         // Check we haven't already done it.
-        QList<const Chimera *> parsed_args = _previously_parsed.value(args_str);
+        QtCoreState *ms = get_qtcore_state();
+
+        QList<const Chimera *> parsed_args = ms->previously_parsed.value(
+                args_str);
 
         if (parsed_args.isEmpty())
         {
@@ -260,7 +248,7 @@ Chimera::Signature *Chimera::parse(const QByteArray &sig, const char *context)
             }
 
             // Only parse once.
-            _previously_parsed.insert(args_str, parsed_args);
+            ms->previously_parsed.insert(args_str, parsed_args);
         }
 
         parsed_sig->parsed_arguments = parsed_args;
@@ -272,13 +260,13 @@ Chimera::Signature *Chimera::parse(const QByteArray &sig, const char *context)
 
 // Parses a C++ signature given as a Python tuple of types and an optional
 // name.  Return 0 if there was an error.
-Chimera::Signature *Chimera::parse(PyObject *types, const char *name,
+ChimeraSignature *Chimera::parse(PyObject *types, const char *name,
         const char *context)
 {
     if (!name)
         name = "";
 
-    Chimera::Signature *parsed_sig = new Chimera::Signature(name, false);
+    ChimeraSignature *parsed_sig = new ChimeraSignature(name, false);
 
     parsed_sig->signature.append('(');
     parsed_sig->py_signature.append('[');
@@ -360,9 +348,10 @@ void Chimera::raiseParseCppException(const char *type, const char *context)
 // Parse the given Python type object.
 bool Chimera::parse_py_type(PyTypeObject *type_obj)
 {
-    const sipTypeDef *td = sipTypeFromPyTypeObject(type_obj);
+    QtCoreState *ms = get_qtcore_state();
+    sipTypeID td = sipTypeFromPyTypeObject(type_obj);
 
-    if (td)
+    if (td != sipType_Invalid)
     {
         if (sipTypeIsNamespace(td))
             return false;
@@ -405,7 +394,7 @@ bool Chimera::parse_py_type(PyTypeObject *type_obj)
             }
         }
     }
-    else if (_py_enum_types.contains((PyObject *)type_obj))
+    else if (ms->py_enum_types.contains((PyObject *)type_obj))
     {
         _metatype = QMetaType::Int;
         _name = sipPyTypeName(type_obj);
@@ -414,37 +403,15 @@ bool Chimera::parse_py_type(PyTypeObject *type_obj)
     {
         _metatype = QMetaType::QVariantList;
     }
-#if PY_MAJOR_VERSION >= 3
     else if (type_obj == &PyUnicode_Type)
     {
         _type = sipType_QString;
         _metatype = QMetaType::QString;
     }
-#else
-    else if (type_obj == &PyString_Type || type_obj == &PyUnicode_Type)
-    {
-        // In this case we accept that the reverse conversion will result in an
-        // object of a different type (i.e. a QString rather than a Python
-        // string).
-        _type = sipType_QString;
-        _metatype = QMetaType::QString;
-    }
-#endif
     else if (type_obj == &PyBool_Type)
     {
         _metatype = QMetaType::Bool;
     }
-#if PY_MAJOR_VERSION < 3
-    else if (type_obj == &PyInt_Type)
-    {
-        // We choose to map to a C++ int, even though a Python int is
-        // potentially much larger, as it represents the most common usage in
-        // Qt.  However we will allow a larger type to be used if the context
-        // is right.
-        _metatype = QMetaType::Int;
-        _inexact = true;
-    }
-#endif
     else if (type_obj == &PyLong_Type)
     {
         // We choose to map to a C++ int for the same reasons as above and to
@@ -465,7 +432,7 @@ bool Chimera::parse_py_type(PyTypeObject *type_obj)
     }
 
     // Fallback to using a PyQt_PyObject.
-    if (_metatype == UnknownType)
+    if (_metatype == QMetaType::UnknownType)
         _metatype = PyQt_PyObject::metatype;
 
     // If there is no name so far then use the meta-type name.
@@ -619,7 +586,7 @@ bool Chimera::parse_cpp_type(const QByteArray &type)
     _metatype = QMetaType::type(resolved.constData());
 
     // If not then use the PyQt_PyObject wrapper.
-    if (_metatype == UnknownType)
+    if (_metatype == QMetaType::UnknownType)
         _metatype = PyQt_PyObject::metatype;
 
     // See if the type (without a pointer) is known to SIP.
@@ -704,11 +671,13 @@ bool Chimera::parse_cpp_type(const QByteArray &type)
 bool Chimera::fromPyObject(PyObject *py, void *cpp) const
 {
     // Let any registered convertors have a go first.
-    for (int i = 0; i < registeredToQVariantDataConvertors.count(); ++i)
+    QtCoreState *ms = get_qtcore_state();
+
+    for (int i = 0; i < ms->registeredToQVariantDataConvertors.count(); ++i)
     {
         bool ok;
 
-        if (registeredToQVariantDataConvertors.at(i)(py, cpp, _metatype, &ok))
+        if (ms->registeredToQVariantDataConvertors.at(i)(py, cpp, _metatype, &ok))
             return ok;
     }
 
@@ -726,11 +695,7 @@ bool Chimera::fromPyObject(PyObject *py, void *cpp) const
         // Truncate it if necessary to fit into a C++ int.  This will
         // automatically handle enums and flag types as Python knows how to
         // convert them to ints.
-#if PY_MAJOR_VERSION >= 3
         *reinterpret_cast<int *>(cpp) = PyLong_AsLong(py);
-#else
-        *reinterpret_cast<int *>(cpp) = PyInt_AsLong(py);
-#endif
         break;
 
     case QMetaType::UInt:
@@ -930,11 +895,13 @@ bool Chimera::fromPyObject(PyObject *py, QVariant *var, bool strict) const
     // null QString.
     if (py != Py_None)
     {
-        for (int i = 0; i < registeredToQVariantConvertors.count(); ++i)
+        QtCoreState *ms = get_qtcore_state();
+
+        for (int i = 0; i < ms->registeredToQVariantConvertors.count(); ++i)
         {
             bool ok;
 
-            if (registeredToQVariantConvertors.at(i)(py, *var, &ok))
+            if (ms->registeredToQVariantConvertors.at(i)(py, *var, &ok))
                 return ok;
         }
     }
@@ -977,11 +944,7 @@ bool Chimera::fromPyObject(PyObject *py, QVariant *var, bool strict) const
         if (!_inexact || isEnum())
         {
             // It must fit into a C++ int.
-#if PY_MAJOR_VERSION >= 3
             tmp_storage.tmp_int = PyLong_AsLong(py);
-#else
-            tmp_storage.tmp_int = PyInt_AsLong(py);
-#endif
         }
         else
         {
@@ -1006,7 +969,7 @@ bool Chimera::fromPyObject(PyObject *py, QVariant *var, bool strict) const
                     PyErr_Clear();
 
                     *var = keep_as_pyobject(py);
-                    metatype_used = UnknownType;
+                    metatype_used = QMetaType::UnknownType;
                 }
                 else
                 {
@@ -1101,7 +1064,7 @@ bool Chimera::fromPyObject(PyObject *py, QVariant *var, bool strict) const
             if (to_QVariantList(py, ql))
             {
                 *var = QVariant(ql);
-                metatype_used = UnknownType;
+                metatype_used = QMetaType::UnknownType;
             }
             else
             {
@@ -1118,7 +1081,7 @@ bool Chimera::fromPyObject(PyObject *py, QVariant *var, bool strict) const
             if (qpycore_toQVariantMap(py, qm))
             {
                 *var = QVariant(qm);
-                metatype_used = UnknownType;
+                metatype_used = QMetaType::UnknownType;
             }
             else if (strict)
             {
@@ -1130,7 +1093,7 @@ bool Chimera::fromPyObject(PyObject *py, QVariant *var, bool strict) const
                 PyErr_Clear();
 
                 *var = keep_as_pyobject(py);
-                metatype_used = UnknownType;
+                metatype_used = QMetaType::UnknownType;
             }
 
             break;
@@ -1143,7 +1106,7 @@ bool Chimera::fromPyObject(PyObject *py, QVariant *var, bool strict) const
             if (to_QVariantHash(py, qh))
             {
                 *var = QVariant(qh);
-                metatype_used = UnknownType;
+                metatype_used = QMetaType::UnknownType;
             }
             else
             {
@@ -1202,7 +1165,7 @@ bool Chimera::fromPyObject(PyObject *py, QVariant *var, bool strict) const
     {
         *var = QVariant(*reinterpret_cast<QVariant *>(variant_data));
     }
-    else if (metatype_used != UnknownType)
+    else if (metatype_used != QMetaType::UnknownType)
     {
         *var = QVariant(metatype_used, variant_data);
     }
@@ -1223,13 +1186,15 @@ QVariant Chimera::fromAnyPyObject(PyObject *py, int *is_err)
 
     if (py != Py_None)
     {
+        QtCoreState *ms = get_qtcore_state();
+
         // Let any registered convertors have a go first.
-        for (int i = 0; i < registeredToQVariantConvertors.count(); ++i)
+        for (int i = 0; i < ms->registeredToQVariantConvertors.count(); ++i)
         {
             QVariant var;
             bool ok;
 
-            if (registeredToQVariantConvertors.at(i)(py, var, &ok))
+            if (ms->registeredToQVariantConvertors.at(i)(py, var, &ok))
             {
                 *is_err = !ok;
 
@@ -1312,11 +1277,13 @@ PyObject *Chimera::toPyObject(const QVariant &var) const
     }
 
     // Let any registered convertors have a go first.
-    for (int i = 0; i < registeredFromQVariantConvertors.count(); ++i)
+    QtCoreState *ms = get_qtcore_state();
+
+    for (int i = 0; i < ms->registeredFromQVariantConvertors.count(); ++i)
     {
         PyObject *py;
 
-        if (registeredFromQVariantConvertors.at(i)(var, &py))
+        if (ms->registeredFromQVariantConvertors.at(i)(var, &py))
             return py;
     }
 
@@ -1605,14 +1572,14 @@ PyObject *Chimera::toAnyPyObject(const QVariant &var)
         return Py_None;
     }
 
-    const sipTypeDef *td = sipFindType(type_name);
+    sipTypeID td = sipFindType(type_name);
     Chimera *ct = new Chimera;
 
     ct->_type = td;
     ct->_name = type_name;
     ct->_metatype = var.userType();
 
-    if (td && sipTypeIsClass(td))
+    if (td != sipType_Invalid && sipTypeIsClass(td))
         ct->set_qflags();
 
     PyObject *py = ct->toPyObject(var);
@@ -1706,7 +1673,13 @@ bool Chimera::isEnum() const
     if (_is_qflags)
         return true;
 
-    return (_py_type ? _py_enum_types.contains((PyObject *)_py_type) : false);
+    if (_py_type)
+    {
+        QtCoreState *ms = get_qtcore_state();
+        return ms->py_enum_types.contains((PyObject *)_py_type);
+    }
+
+    return false;
 }
 
 

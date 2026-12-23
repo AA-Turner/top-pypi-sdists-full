@@ -112,6 +112,7 @@ from .hush import Hush
 from .icon import Icon
 from .injective import Injective
 from .insanecoin import InsaneCoin
+from .internetcomputer import InternetComputer
 from .internetofpeople import InternetOfPeople
 from .irisnet import IRISnet
 from .ixcoin import IXCoin
@@ -165,6 +166,7 @@ from .phore import Phore
 from .pinetwork import PiNetwork
 from .pinkcoin import Pinkcoin
 from .pivx import Pivx
+from .polkadot import Polkadot
 from .polygon import Polygon
 from .poswcoin import PoSWCoin
 from .potcoin import Potcoin
@@ -201,6 +203,7 @@ from .theopennetwork import TheOpenNetwork
 from .theta import Theta
 from .thoughtai import ThoughtAI
 from .toacoin import TOACoin
+from .triangles import Triangles
 from .tron import Tron
 from .twins import TWINS
 from .ultimatesecurecash import UltimateSecureCash
@@ -331,6 +334,7 @@ class CRYPTOCURRENCIES:
         Icon.NAME: Icon,
         Injective.NAME: Injective,
         InsaneCoin.NAME: InsaneCoin,
+        InternetComputer.NAME: InternetComputer,
         InternetOfPeople.NAME: InternetOfPeople,
         IRISnet.NAME: IRISnet,
         IXCoin.NAME: IXCoin,
@@ -384,6 +388,7 @@ class CRYPTOCURRENCIES:
         PiNetwork.NAME: PiNetwork,
         Pinkcoin.NAME: Pinkcoin,
         Pivx.NAME: Pivx,
+        Polkadot.NAME: Polkadot,
         Polygon.NAME: Polygon,
         PoSWCoin.NAME: PoSWCoin,
         Potcoin.NAME: Potcoin,
@@ -420,6 +425,7 @@ class CRYPTOCURRENCIES:
         Theta.NAME: Theta,
         ThoughtAI.NAME: ThoughtAI,
         TOACoin.NAME: TOACoin,
+        Triangles.NAME: Triangles,
         Tron.NAME: Tron,
         TWINS.NAME: TWINS,
         UltimateSecureCash.NAME: UltimateSecureCash,

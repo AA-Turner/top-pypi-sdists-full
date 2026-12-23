@@ -401,7 +401,7 @@ class CreateEntityBillingControlsRequestBodyTypedDict(TypedDict):
     spend_limits: NotRequired[List[CreateEntitySpendLimitRequestBodyTypedDict]]
     r"""List of spend limits per feature. Each entry caps overage (overage_limit) and/or per-interval usage (usage_limit)."""
     usage_limits: NotRequired[List[CreateEntityUsageLimitRequestBodyTypedDict]]
-    r"""List of hard usage caps per feature for this entity. An entity entry overrides the customer's for that feature."""
+    r"""List of hard usage caps per feature for this entity. Applies together with the customer's limit for that feature. The entity's usage counts toward both, and whichever is reached first blocks."""
     usage_alerts: NotRequired[List[CreateEntityUsageAlertRequestBodyTypedDict]]
     r"""List of usage alert configurations per feature."""
     overage_allowed: NotRequired[List[CreateEntityOverageAllowedRequestBodyTypedDict]]
@@ -415,7 +415,7 @@ class CreateEntityBillingControlsRequestBody(BaseModel):
     r"""List of spend limits per feature. Each entry caps overage (overage_limit) and/or per-interval usage (usage_limit)."""
 
     usage_limits: Optional[List[CreateEntityUsageLimitRequestBody]] = None
-    r"""List of hard usage caps per feature for this entity. An entity entry overrides the customer's for that feature."""
+    r"""List of hard usage caps per feature for this entity. Applies together with the customer's limit for that feature. The entity's usage counts toward both, and whichever is reached first blocks."""
 
     usage_alerts: Optional[List[CreateEntityUsageAlertRequestBody]] = None
     r"""List of usage alert configurations per feature."""
@@ -872,6 +872,16 @@ CreateEntityCombine = Union[
     UnrecognizedStr,
 ]
 r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
+
+
+CreateEntityUsageLayout = Union[
+    Literal[
+        "per_feature",
+        "single_line",
+    ],
+    UnrecognizedStr,
+]
+r"""Credit systems only: this credit system's own invoice layout for new balances ('per_feature' or 'single_line'). Omitted when it has none and follows the organization's invoice_settings.credit_usage_layout."""
 
 
 class CreateEntityMultipliers3TypedDict(TypedDict):
@@ -1352,6 +1362,8 @@ class CreateEntityFeatureTypedDict(TypedDict):
     r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
     monetary_credits: NotRequired[bool]
     r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
+    usage_layout: NotRequired[CreateEntityUsageLayout]
+    r"""Credit systems only: this credit system's own invoice layout for new balances ('per_feature' or 'single_line'). Omitted when it has none and follows the organization's invoice_settings.credit_usage_layout."""
     event_names: NotRequired[List[str]]
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
     credit_schema: NotRequired[List[CreateEntityCreditSchemaUnionTypedDict]]
@@ -1394,6 +1406,9 @@ class CreateEntityFeature(BaseModel):
     monetary_credits: Optional[bool] = None
     r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
 
+    usage_layout: Optional[CreateEntityUsageLayout] = None
+    r"""Credit systems only: this credit system's own invoice layout for new balances ('per_feature' or 'single_line'). Omitted when it has none and follows the organization's invoice_settings.credit_usage_layout."""
+
     event_names: Optional[List[str]] = None
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
 
@@ -1421,6 +1436,7 @@ class CreateEntityFeature(BaseModel):
             [
                 "combine",
                 "monetary_credits",
+                "usage_layout",
                 "event_names",
                 "credit_schema",
                 "model_markups",
@@ -1937,7 +1953,7 @@ class CreateEntityBillingControlsResponseTypedDict(TypedDict):
     spend_limits: NotRequired[List[CreateEntitySpendLimitResponseTypedDict]]
     r"""List of spend limits per feature. Each entry caps overage (overage_limit) and/or per-interval usage (usage_limit)."""
     usage_limits: NotRequired[List[CreateEntityUsageLimitResponseTypedDict]]
-    r"""List of hard usage caps per feature for this entity. An entity entry overrides the customer's for that feature."""
+    r"""List of hard usage caps per feature for this entity. Applies together with the customer's limit for that feature. The entity's usage counts toward both, and whichever is reached first blocks."""
     usage_alerts: NotRequired[List[CreateEntityUsageAlertResponseTypedDict]]
     r"""List of usage alert configurations per feature."""
     overage_allowed: NotRequired[List[CreateEntityOverageAllowedResponseTypedDict]]
@@ -1951,7 +1967,7 @@ class CreateEntityBillingControlsResponse(BaseModel):
     r"""List of spend limits per feature. Each entry caps overage (overage_limit) and/or per-interval usage (usage_limit)."""
 
     usage_limits: Optional[List[CreateEntityUsageLimitResponse]] = None
-    r"""List of hard usage caps per feature for this entity. An entity entry overrides the customer's for that feature."""
+    r"""List of hard usage caps per feature for this entity. Applies together with the customer's limit for that feature. The entity's usage counts toward both, and whichever is reached first blocks."""
 
     usage_alerts: Optional[List[CreateEntityUsageAlertResponse]] = None
     r"""List of usage alert configurations per feature."""

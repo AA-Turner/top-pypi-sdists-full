@@ -1,10 +1,12 @@
 pub use ahash::*;
 pub use djb2::*;
 pub use hash_util::*;
+pub use id_list_fingerprint_width::IdListFingerprintWidth;
 
 pub mod ahash;
 mod djb2;
 mod hash_util;
+mod id_list_fingerprint_width;
 mod memo_sha_256;
 
 pub(crate) fn lowercase_hex(bytes: &[u8]) -> String {

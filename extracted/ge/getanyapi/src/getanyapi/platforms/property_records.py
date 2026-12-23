@@ -22,7 +22,7 @@ class PropertyRecordsEnformionInput(TypedDict, total=False):
     allowFallbacks: NotRequired[bool]
     """Optional, default true. We recommend leaving it out. Setting it to false is experimental (its behavior may change) and ties the request to the sources listed in `source`: only they may serve, the request is refused with no charge if none of them can, and no other source rescues it when they fail. To control cost, set `max_cost_usd` instead: the REST query parameter or MCP `run_api` argument, on requests paid from your AnyAPI wallet. When true, the listed sources are tried first and any other source may serve after them, at the normal price. Default: true."""
     city: Required[str]
-    """City of the property, e.g. Austin."""
+    """City of the property, e.g. Cupertino."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     preferLatencyUnderMs: NotRequired[int]
@@ -32,11 +32,11 @@ class PropertyRecordsEnformionInput(TypedDict, total=False):
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
     state: Required[str]
-    """US state of the property, as its two-letter code, e.g. TX."""
+    """US state of the property, as its two-letter code, e.g. CA."""
     street: Required[str]
-    """Street line of one US property address, e.g. 4510 Secure Ln. Include a unit number when there is one."""
+    """Street line of one US property address, e.g. 1 Infinite Loop. Include a unit number when there is one."""
     zip: NotRequired[str]
-    """Five-digit ZIP code, optionally with its four-digit extension, e.g. 78725."""
+    """Five-digit ZIP code, optionally with its four-digit extension, e.g. 95014."""
 
 
 class PropertyRecordsEnformionData(BaseModel):
@@ -168,7 +168,7 @@ class PropertyRecordsEnformionRecord(BaseModel):
     )
     state: str | None = Field(default=None, description="Two-letter US state code.")
     street: str | None = Field(
-        description="Street line of the property address, e.g. 4510 Secure LN."
+        description="Street line of the property address, e.g. 1 Infinite Loop."
     )
     tax_account_number: str | None = Field(
         default=None,
@@ -242,7 +242,7 @@ class PropertyRecordsNamespace:
         returns.
 
         Example:
-            res = client.property_records.enformion(city="Austin", state="TX", street="4510 Secure Ln", zip="78725")
+            res = client.property_records.enformion(city="Cupertino", state="CA", street="1 Infinite Loop", zip="95014")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "property_records.enformion", dict(input), options
@@ -272,7 +272,7 @@ class AsyncPropertyRecordsNamespace:
         returns.
 
         Example:
-            res = client.property_records.enformion(city="Austin", state="TX", street="4510 Secure Ln", zip="78725")
+            res = client.property_records.enformion(city="Cupertino", state="CA", street="1 Infinite Loop", zip="95014")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "property_records.enformion", dict(input), options

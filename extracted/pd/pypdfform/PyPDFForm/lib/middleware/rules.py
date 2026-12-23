@@ -1,6 +1,4 @@
 # -*- coding: utf-8 -*-
-# pyright: reportArgumentType=error, reportIndexIssue=error, reportOperatorIssue=error
-# pyright: reportGeneralTypeIssues=error, reportAttributeAccessIssue=error
 """
 Rules for the values of widget properties and of placement arguments.
 
@@ -840,7 +838,7 @@ FONT_RULES = {
 """The rules of the font properties that text fields and dropdowns share."""
 
 
-class ValueRule(PropertyRule):  # pylint: disable=W0223
+class ValueRule(PropertyRule, ABC):
     """
     Checks a value a widget is filled with, through `fill` or its `value`.
 
@@ -1149,6 +1147,16 @@ class ImageValue(ValueRule):
             dict: The schema.
         """
         return self.RULE.json_schema()
+
+
+SHAPE_COLORS = {"color": Color(), "fill_color": Color()}
+BOX_ARGUMENTS = {
+    "page_number": Integer(minimum=1),
+    "x": Number(),
+    "y": Number(),
+    "width": Number(minimum=0),
+    "height": Number(minimum=0),
+}
 
 
 class Arguments:

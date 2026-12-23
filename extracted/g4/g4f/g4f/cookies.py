@@ -7,32 +7,71 @@ import json
 from typing import Any, Optional, List, Union
 from urllib.parse import urlparse
 
-try:
-    from platformdirs import user_config_dir
+# ``platformdirs`` and ``browser_cookie3`` are only needed when cookies
+# are actually loaded from a browser, and both drag in ``tempfile`` /
+# ``shutil`` on import. They are therefore loaded lazily on first access
+# to ``BROWSERS`` / ``has_browser_cookie3`` / ``has_platformdirs`` /
+# ``BrowserCookieError`` (PEP 562, cached in the module namespace), so
+# ``import g4f`` -- which imports this module -- stays light even with
+# the full optional dependencies installed. Public names and the
+# missing-dependency fallbacks are unchanged.
+BROWSERS: List[Any]
+has_browser_cookie3: bool
+has_platformdirs: bool
+BrowserCookieError: type[Exception]
+user_config_dir: Any
 
-    has_platformdirs = True
-except ImportError:
-    has_platformdirs = False
+_LAZY_BROWSER_NAMES = frozenset(
+    {"BROWSERS", "has_browser_cookie3", "has_platformdirs", "BrowserCookieError"}
+)
+_browsers_loaded = False
 
-try:
-    from browser_cookie3 import (
-        chrome,
-        chromium,
-        opera,
-        opera_gx,
-        brave,
-        edge,
-        vivaldi,
-        firefox,
-        _LinuxPasswordManager,
-        BrowserCookieError,
-    )
+
+def _load_browsers() -> None:
+    global _browsers_loaded
+    if _browsers_loaded:
+        return
+    _browsers_loaded = True
+    # ``Any`` (matching the module-level ``user_config_dir``): the
+    # fallback is ``None``, and in the mypy-only CI environment
+    # ``platformdirs`` is not installed, so the import is ``Any``
+    # there and a ``type: ignore`` on the fallback would be unused.
+    _user_config_dir: Any
+    try:
+        from platformdirs import user_config_dir as _platformdirs_user_config_dir
+
+        _user_config_dir = _platformdirs_user_config_dir
+        has_platformdirs = True
+    except ImportError:
+        _user_config_dir = None
+        has_platformdirs = False
+    globals()["user_config_dir"] = _user_config_dir
+    globals()["has_platformdirs"] = has_platformdirs
+    try:
+        from browser_cookie3 import (
+            chrome,
+            chromium,
+            opera,
+            opera_gx,
+            brave,
+            edge,
+            vivaldi,
+            firefox,
+            _LinuxPasswordManager,
+            BrowserCookieError,
+        )
+    except ImportError:
+        globals()["has_browser_cookie3"] = False
+        # A BROWSERS list assigned before first access (cli/gui filter
+        # it in place) is kept, not overwritten.
+        globals().setdefault("BROWSERS", [])
+        return
 
     def g4f(domain_name: str) -> list[Any]:
         """
         Load cookies from the 'g4f' browser (if exists).
         """
-        if not has_platformdirs:
+        if not has_platformdirs or user_config_dir is None:
             return []
         user_data_dir = user_config_dir("g4f")
         cookie_file = os.path.join(user_data_dir, "Default", "Cookies")
@@ -40,21 +79,30 @@ try:
             [] if not os.path.exists(cookie_file) else chrome(cookie_file, domain_name)
         )
 
-    BROWSERS: List[Any] = [
-        g4f,
-        firefox,
-        chrome,
-        chromium,
-        opera,
-        opera_gx,
-        brave,
-        edge,
-        vivaldi,
-    ]
-    has_browser_cookie3 = True
-except ImportError:
-    has_browser_cookie3 = False
-    BROWSERS = []
+    globals().setdefault(
+        "BROWSERS",
+        [g4f, firefox, chrome, chromium, opera, opera_gx, brave, edge, vivaldi],
+    )
+    globals()["has_browser_cookie3"] = True
+    globals()["BrowserCookieError"] = BrowserCookieError
+    if os.environ.get("DBUS_SESSION_BUS_ADDRESS", "/dev/null") == "/dev/null":
+        _LinuxPasswordManager.get_password = lambda a, b: b"secret"
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_BROWSER_NAMES:
+        _load_browsers()
+        try:
+            return globals()[name]
+        except KeyError:
+            raise AttributeError(
+                f"module {__name__!r} has no attribute {name!r}"
+            ) from None
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | _LAZY_BROWSER_NAMES)
 
 from .typing import Dict, Cookies as Cookies
 from .errors import MissingRequirementsError
@@ -81,6 +129,11 @@ class BrowserConfig:
     executable_path: Optional[str] = None
     connection_timeout: float = 0.25
     headless: bool = True
+    # Where a visible (non-headless) browser window goes: "normal", or
+    # "offscreen" to open it outside the screen. The page still runs as a
+    # real window (no headless fingerprint for Cloudflare/Turnstile), it just
+    # isn't in the way. Logins that need the user should use "normal".
+    window: str = "normal"
     disable_web_security: bool = False
     # "extension": route CDP through the g4f browser extension relay
     # (see g4f/api/cdp_relay.py) instead of a local Chrome CDP port.
@@ -99,13 +152,25 @@ class BrowserConfig:
             cls.port = int(env_port)
         cls.host = os.environ.get("G4F_BROWSER_HOST", cls.host)
         cls.headless = os.environ.get("G4F_BROWSER_HEADLESS", str(cls.headless)).lower() in ("1", "true", "yes")
+        window = os.environ.get("G4F_BROWSER_WINDOW", cls.window).strip().lower()
+        if window in ("normal", "offscreen"):
+            cls.window = window
+        elif window:
+            debug.log(f"G4F_BROWSER_WINDOW={window!r} is not 'normal' or 'offscreen': keeping {cls.window!r}")
         cls.disable_web_security = os.environ.get("G4F_BROWSER_DISABLE_WEB_SECURITY", str(cls.disable_web_security)).lower() in ("1", "true", "yes")
         cls.executable_path = os.environ.get(
             "G4F_BROWSER_EXECUTABLE_PATH", cls.executable_path
         )
-        cls.connection_timeout = float(
-            os.environ.get("G4F_BROWSER_CONNECTION_TIMEOUT", cls.connection_timeout)
-        )
+        # Empty (example.env) / invalid / non-positive values keep the
+        # default: 0 or nan would make every browser probe fail instantly.
+        raw_timeout = os.environ.get("G4F_BROWSER_CONNECTION_TIMEOUT")
+        if raw_timeout is not None and raw_timeout.strip():
+            try:
+                timeout = float(raw_timeout)
+            except ValueError:
+                timeout = cls.connection_timeout
+            if timeout > 0 and timeout != float("inf"):
+                cls.connection_timeout = timeout
         if cls.port:
             cls.port = int(cls.port)
             debug.log(f"Using browser: {cls.host}:{cls.port}")
@@ -130,11 +195,6 @@ COOKIE_DOMAINS = (
     "ollama.com",
 )
 
-if (
-    has_browser_cookie3
-    and os.environ.get("DBUS_SESSION_BUS_ADDRESS", "/dev/null") == "/dev/null"
-):
-    _LinuxPasswordManager.get_password = lambda a, b: b"secret"
 
 
 def get_headers(domain_name: str) -> Dict[str, str]:
@@ -193,6 +253,7 @@ def load_cookies_from_browsers(
     single_browser: Union[bool, str, None] = None,
 ) -> Dict[str, Any]:
     """Helper to load cookies from all supported browsers."""
+    _load_browsers()
     if not has_browser_cookie3:
         if raise_requirements_error:
             raise MissingRequirementsError('Install "browser_cookie3" package')

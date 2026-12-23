@@ -26,7 +26,7 @@ front-end-only ergonomics live with their front-end.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, TypeVar
 
 from . import commands
 from .commands import feedback as feedback_commands
@@ -70,6 +70,7 @@ class Verb:
 # Module-scope binding also makes the table trivially inspectable.
 _VERBS: tuple["Verb", ...] = (
     Verb("ps", commands.top.cmd_ps, "top_level", shortcut_for="deployments list"),
+    Verb("checkout", commands.top.cmd_checkout, "top_level"),
     Verb("deploy", commands.top.cmd_deploy, "top_level"),
     Verb("optimize", commands.top.cmd_optimize, "top_level"),
     Verb("feedback", feedback_commands.cmd_feedback, "top_level"),
@@ -102,7 +103,10 @@ def top_level() -> tuple[Verb, ...]:
     return tuple(v for v in all_verbs() if v.shell_kind == "top_level")
 
 
-def assert_entity_methods(cls: type) -> type:
+_EntityType = TypeVar("_EntityType", bound=type)
+
+
+def assert_entity_methods(cls: _EntityType) -> _EntityType:
     """Class decorator: assert the entity exposes every verb declared for it.
 
     Drift guard at the class-definition boundary. If a new ``Verb`` is

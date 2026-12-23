@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -22,6 +23,11 @@ class PaneInfo:
     dead: bool = False  # the pane's command exited while `remain-on-exit` kept the pane
     dead_status: int | None = None  # exit code when `dead` and the process exited normally
     dead_signal: int | None = None  # terminating signal (e.g. 9 for OOM SIGKILL) when `dead`
+
+    @property
+    def untold(self) -> bool:
+        """Dead, and tmux does not say how its process ended: not yet, or not at all (`catch_up`)."""
+        return self.dead and self.dead_status is None and self.dead_signal is None
 
 
 @dataclass(frozen=True)
@@ -138,9 +144,40 @@ class TmuxPort(Protocol):
         """Remove only this same dead, marked pane, checked again by tmux."""
         ...
 
+    def catch_up(self, pane: PaneInfo) -> None:
+        """Make the tmux server this pane was just read from look again for processes that ended: it can miss
+        one, and then never says how a dead pane's ended."""
+        ...
+
     def keep_failed(self, pane: PaneInfo) -> None:
         """Keep the pane on abnormal exit (`remain-on-exit failed`) so reconcile can tell crashes from /exit."""
         ...
 
     def kill_session(self, socket: str, name: str) -> None: ...
     def kill_pane(self, pane: PaneRef) -> None: ...
+
+
+@dataclass(frozen=True)
+class StoredTyped:
+    """A message typed and not proved sent, as it is kept across a restart (`terminal/typed.py`): no text of it."""
+
+    session_id: str
+    socket: str
+    pane_id: str
+    digest: str
+    lines: int | None
+    chars: int | None
+    images: int
+    token: str | None
+    id: str
+    pushes: int
+    known: bool
+    unsent_at: datetime | None
+
+
+class TypedStore(Protocol):
+    def load(self) -> list[StoredTyped]: ...
+
+    def save(self, row: StoredTyped) -> None: ...
+
+    def drop(self, session_id: str) -> None: ...

@@ -343,6 +343,16 @@ TEST_CASE("Integer operators") {
     EVAL("xlit", "64'hxxxxxxxxxxxxxxx3"_si);
     EVAL("blit", "64'h3"_si);
 
+    // Unsized literals wider than 32 bits keep their leading x or z digit (GH #2145)
+    EVAL("$bits('hz_0000_0000)", 36);
+    EVAL("$bits('hx3x2x1x0x)", 36);
+    EVAL("$bits('h1_0000_0000)", 33);
+    EVAL("$bits('ox_0000_0000_000)", 36);
+    EVAL("$bits('bx)", 32);
+    EVAL("1 ? 'hz_0000_0000 : 64'h0", "64'hzzzzzzzz00000000"_si);
+    EVAL("'hx3x2x1x0x | 64'h0", "64'hxxxxxxxx3x2x1x0x"_si);
+    EVAL("$bits(8'hx00)", 8);
+
     // Unbased unsized literals
     EVAL("1 << '1", 2);
     EVAL("'1 + 65'b0", "65'h1ffffffffffffffff"_si);
@@ -929,6 +939,36 @@ endmodule
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::BadAssignment);
+}
+
+TEST_CASE("Empty assignment pattern for associative array") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic int f();
+        int a[int];
+        a[1] = 1;
+        a[2] = 2;
+        a = '{};
+        return a.num();
+    endfunction
+
+    localparam int p = f();
+    string s[string] = '{};
+    int bad[int] = '{1, 2};
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto diags = compilation.getAllDiagnostics().filter({diag::EmptyAssignmentPattern});
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::EmptyAssociativePattern);
+    CHECK(diags[1].code == diag::EmptyAssociativePattern);
+    CHECK(diags[2].code == diag::AssignmentPatternAssociativeType);
+
+    auto& p = compilation.getRoot().lookupName<ParameterSymbol>("m.p");
+    CHECK(p.getValue().integer() == 0);
 }
 
 TEST_CASE("Queue eval") {
@@ -1545,7 +1585,11 @@ endfunction
     CHECK(sformatf("%p", "va") == "'{10:'{sw:OFF, s:\"switch10\"}, 20:'{sw:ON, s:\"switch20\"}}");
     CHECK(sformatf("%p", "\"Hello World\"") == "\"Hello World\"");
     CHECK(sformatf("%0p", "va") == "'{10:'{OFF,\"switch10\"},20:'{ON,\"switch20\"}}");
-    CHECK(sformatf("%p", "up") == "'{a:4'b1111}");
+    CHECK(sformatf("%p", "up") == "'{a:15}");
+    CHECK(sformatf("%p", "8'd5") == "5");
+    CHECK(sformatf("%p", "-8'sd7") == "-7");
+    CHECK(sformatf("%p", "4'bx01z") == "X");
+    CHECK(sformatf("%p", "4'bxxxx") == "x");
     CHECK(sformatf("%p", "da") == "'{3, 0, 0, 1}");
     CHECK(sformatf("%0p", "fa") == "'{1,1,4,1,1,1,1,1}");
     CHECK(sformatf("%0p", "qa") == "'{1,2,3}");

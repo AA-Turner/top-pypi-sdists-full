@@ -46,6 +46,7 @@ from tomlrt._layout_ops import (
     clone_aot_entry_layout,
     clone_graft_slots,
     extract_subtree_slots,
+    has_dotted_kvs,
     has_owned_headers,
     split_subtree_slots,
 )
@@ -91,7 +92,7 @@ def _graft_regions(v: object) -> tuple[bool, bool] | None:
         return None
     if not isinstance(v, Container) or v._kind is not _Kind.IMPLICIT_SECTION:  # noqa: SLF001
         return False, True
-    body = bool(v._dotted_kvs)  # noqa: SLF001
+    body = has_dotted_kvs(v)
     blocks = has_owned_headers(v)
     assert body or blocks, "an implicit section is spelled by its own slots"
     return body, blocks
@@ -337,10 +338,7 @@ def _inline_value(
             array.items.append(
                 ArrayItem(
                     _inline_value(sub, nl, scalar_memo),
-                    "",
-                    i != last,
-                    "",
-                    " " if i != last else "",
+                    ", " if i != last else "",
                 )
             )
         return array
@@ -358,10 +356,7 @@ def _inline_value(
                     key_path,
                     " ",
                     " ",
-                    "",
-                    i != last,
-                    "",
-                    " ",
+                    ", " if i != last else " ",
                 )
             )
         pad = InlineTableValue._single_line_pad if items else ""  # noqa: SLF001

@@ -15,7 +15,12 @@ from omnimarket.models.lab_rollout.model_lab_rollout_decision import (
     ModelWorkloadImage,
 )
 from omnimarket.nodes.node_lab_rollout_scheduled_effect.models import (
+    ModelCronJobPin,
+    ModelDeploymentReadiness,
     ModelLabBranchPin,
+    ModelMergedChange,
+    ModelPinAlarm,
+    ModelProvenBuild,
     ModelRolloutCheck,
     ModelRolloutStatusRow,
 )
@@ -28,11 +33,45 @@ class ProtocolRegistryTagReader(Protocol):
 class ProtocolWorkloadReader(Protocol):
     def read_images(self, namespace: str) -> tuple[ModelWorkloadImage, ...]: ...
 
+    def read_readiness(
+        self, namespace: str
+    ) -> tuple[ModelDeploymentReadiness, ...]: ...
+
 
 class ProtocolRolloutApplier(Protocol):
-    def apply(self, roll: ModelRoll) -> None: ...
+    def apply(self, roll: ModelRoll, factory_image: str | None = None) -> None: ...
 
     def roll_back(self, roll: ModelRoll) -> None: ...
+
+
+class ProtocolCronJobPinReader(Protocol):
+    def read_pins(self, namespace: str) -> tuple[ModelCronJobPin, ...]: ...
+
+
+class ProtocolImageCommit(Protocol):
+    """The omnimarket commit an image holds; raises when it cannot be read."""
+
+    def read_commit(self, image: str, tag: str) -> str: ...
+
+
+class ProtocolMergedHistory(Protocol):
+    """The oldest merged change to a node that a commit lacks; raises when the history cannot be read."""
+
+    def oldest_missing(self, commit: str, node: str) -> ModelMergedChange | None: ...
+
+
+class ProtocolFactoryImage(Protocol):
+    """The factory image of one build: its reference, or why there is none to pass to the apply."""
+
+    def resolve(self, tag: str) -> tuple[str | None, str]: ...
+
+
+class ProtocolPinAlarmHold(Protocol):
+    """The last old-pin alarm, kept between runs."""
+
+    def read(self) -> ModelPinAlarm | None: ...
+
+    def write(self, alarm: ModelPinAlarm | None) -> None: ...
 
 
 class ProtocolRolloutCheck(Protocol):
@@ -59,9 +98,21 @@ class ProtocolBranchPin(Protocol):
     def write(self, pin: ModelLabBranchPin | None) -> None: ...
 
 
+class ProtocolProvenBuild(Protocol):
+    """The newest build a namespace passed its check on, kept between runs; none recorded is ``None`` (OMN-28156)."""
+
+    def read(self) -> ModelProvenBuild | None: ...
+
+    def write(self, build: ModelProvenBuild) -> None: ...
+
+
 @dataclass(frozen=True)
 class LabRolloutPorts:
-    """The five ports one run uses, and the hold and branch pin a host that starts a fresh process per run keeps between them."""
+    """The five ports one run uses, and what a host that starts a fresh process per run keeps between them.
+
+    ``proven`` is where this namespace records the build it passed its check on. ``follows`` is another namespace's
+    record: when it is set, no build newer than the recorded one is a candidate.
+    """
 
     registry: ProtocolRegistryTagReader
     workloads: ProtocolWorkloadReader
@@ -70,11 +121,25 @@ class LabRolloutPorts:
     status: ProtocolStatusWriter
     hold: ProtocolRollHold | None = None
     pin: ProtocolBranchPin | None = None
+    proven: ProtocolProvenBuild | None = None
+    follows: ProtocolProvenBuild | None = None
+    pins: ProtocolCronJobPinReader | None = None
+    factory: ProtocolFactoryImage | None = None
+    pin_alarm: ProtocolPinAlarmHold | None = None
+    image_commits: ProtocolImageCommit | None = None
+    history: ProtocolMergedHistory | None = None
+    lag_alarm: ProtocolPinAlarmHold | None = None
 
 
 __all__: list[str] = [
     "LabRolloutPorts",
     "ProtocolBranchPin",
+    "ProtocolCronJobPinReader",
+    "ProtocolFactoryImage",
+    "ProtocolImageCommit",
+    "ProtocolMergedHistory",
+    "ProtocolPinAlarmHold",
+    "ProtocolProvenBuild",
     "ProtocolRegistryTagReader",
     "ProtocolRollHold",
     "ProtocolRolloutApplier",

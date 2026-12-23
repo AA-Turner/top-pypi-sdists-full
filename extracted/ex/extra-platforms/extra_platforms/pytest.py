@@ -196,10 +196,12 @@ if TYPE_CHECKING:
     skip_all_traits: MarkDecorator
     skip_all_windows: MarkDecorator
     skip_almalinux: MarkDecorator
+    skip_alpaquita: MarkDecorator
     skip_alpine: MarkDecorator
     skip_altlinux: MarkDecorator
     skip_amzn: MarkDecorator
     skip_android: MarkDecorator
+    skip_aosc: MarkDecorator
     skip_apple_terminal: MarkDecorator
     skip_arch: MarkDecorator
     skip_arch_32_bit: MarkDecorator
@@ -213,11 +215,15 @@ if TYPE_CHECKING:
     skip_artix: MarkDecorator
     skip_ash: MarkDecorator
     skip_azure_pipelines: MarkDecorator
+    skip_azurelinux: MarkDecorator
     skip_bamboo: MarkDecorator
     skip_bash: MarkDecorator
+    skip_bazzite: MarkDecorator
     skip_big_endian: MarkDecorator
+    skip_bluefin: MarkDecorator
     skip_bourne_shells: MarkDecorator
     skip_bsd: MarkDecorator
+    skip_bsd_not_darwin: MarkDecorator
     skip_bsd_not_macos: MarkDecorator
     skip_buildkite: MarkDecorator
     skip_buildroot: MarkDecorator
@@ -241,15 +247,19 @@ if TYPE_CHECKING:
     skip_csh: MarkDecorator
     skip_cursor: MarkDecorator
     skip_cygwin: MarkDecorator
+    skip_darwin: MarkDecorator
     skip_dash: MarkDecorator
     skip_debian: MarkDecorator
     skip_dragonfly_bsd: MarkDecorator
+    skip_elementary: MarkDecorator
+    skip_emscripten: MarkDecorator
     skip_endeavouros: MarkDecorator
     skip_exherbo: MarkDecorator
     skip_fedora: MarkDecorator
     skip_fish: MarkDecorator
     skip_foot: MarkDecorator
     skip_freebsd: MarkDecorator
+    skip_garuda: MarkDecorator
     skip_gemini_cli: MarkDecorator
     skip_generic_linux: MarkDecorator
     skip_gentoo: MarkDecorator
@@ -262,6 +272,7 @@ if TYPE_CHECKING:
     skip_gravity: MarkDecorator
     skip_guix: MarkDecorator
     skip_haiku: MarkDecorator
+    skip_hardenedbsd: MarkDecorator
     skip_hermetic_build: MarkDecorator
     skip_heroku_ci: MarkDecorator
     skip_hurd: MarkDecorator
@@ -272,8 +283,11 @@ if TYPE_CHECKING:
     skip_ibm_mainframe: MarkDecorator
     skip_ibm_powerkvm: MarkDecorator
     skip_illumos: MarkDecorator
+    skip_instantos: MarkDecorator
+    skip_ios: MarkDecorator
     skip_iterm2: MarkDecorator
     skip_kali: MarkDecorator
+    skip_kde_neon: MarkDecorator
     skip_kitty: MarkDecorator
     skip_konsole: MarkDecorator
     skip_ksh: MarkDecorator
@@ -303,22 +317,27 @@ if TYPE_CHECKING:
     skip_nutyx: MarkDecorator
     skip_omarchy: MarkDecorator
     skip_openbsd: MarkDecorator
+    skip_opencloudos: MarkDecorator
+    skip_openeuler: MarkDecorator
     skip_opensuse: MarkDecorator
     skip_openwrt: MarkDecorator
     skip_oracle: MarkDecorator
     skip_os400: MarkDecorator
     skip_other_posix: MarkDecorator
     skip_other_shells: MarkDecorator
+    skip_paldo: MarkDecorator
     skip_parallels: MarkDecorator
     skip_pi: MarkDecorator
     skip_pidora: MarkDecorator
     skip_pikaos: MarkDecorator
+    skip_pop_os: MarkDecorator
     skip_powerpc: MarkDecorator
     skip_powershell: MarkDecorator
     skip_ppc: MarkDecorator
     skip_ppc64: MarkDecorator
     skip_ppc64le: MarkDecorator
     skip_raspbian: MarkDecorator
+    skip_redox: MarkDecorator
     skip_rhel: MarkDecorator
     skip_rio: MarkDecorator
     skip_riscv: MarkDecorator
@@ -349,6 +368,7 @@ if TYPE_CHECKING:
     skip_ultramarine: MarkDecorator
     skip_unix: MarkDecorator
     skip_unix_layers: MarkDecorator
+    skip_unix_not_darwin: MarkDecorator
     skip_unix_not_macos: MarkDecorator
     skip_unknown: MarkDecorator
     skip_unknown_agent: MarkDecorator
@@ -357,6 +377,7 @@ if TYPE_CHECKING:
     skip_unknown_platform: MarkDecorator
     skip_unknown_shell: MarkDecorator
     skip_unknown_terminal: MarkDecorator
+    skip_uos: MarkDecorator
     skip_void: MarkDecorator
     skip_vscode_terminal: MarkDecorator
     skip_wasm32: MarkDecorator
@@ -376,11 +397,14 @@ if TYPE_CHECKING:
     skip_xonsh: MarkDecorator
     skip_xterm: MarkDecorator
     skip_zellij: MarkDecorator
+    skip_zenwalk: MarkDecorator
+    skip_zorin: MarkDecorator
     skip_zsh: MarkDecorator
     unless_aarch64: MarkDecorator
     unless_aix: MarkDecorator
     unless_alacritty: MarkDecorator
     unless_almalinux: MarkDecorator
+    unless_alpaquita: MarkDecorator
     unless_alpine: MarkDecorator
     unless_altlinux: MarkDecorator
     unless_amzn: MarkDecorator
@@ -396,6 +420,7 @@ if TYPE_CHECKING:
     unless_any_terminal: MarkDecorator
     unless_any_trait: MarkDecorator
     unless_any_windows: MarkDecorator
+    unless_aosc: MarkDecorator
     unless_apple_terminal: MarkDecorator
     unless_arch: MarkDecorator
     unless_arch_32_bit: MarkDecorator
@@ -409,11 +434,15 @@ if TYPE_CHECKING:
     unless_artix: MarkDecorator
     unless_ash: MarkDecorator
     unless_azure_pipelines: MarkDecorator
+    unless_azurelinux: MarkDecorator
     unless_bamboo: MarkDecorator
     unless_bash: MarkDecorator
+    unless_bazzite: MarkDecorator
     unless_big_endian: MarkDecorator
+    unless_bluefin: MarkDecorator
     unless_bourne_shells: MarkDecorator
     unless_bsd: MarkDecorator
+    unless_bsd_not_darwin: MarkDecorator
     unless_bsd_not_macos: MarkDecorator
     unless_buildkite: MarkDecorator
     unless_buildroot: MarkDecorator
@@ -437,15 +466,19 @@ if TYPE_CHECKING:
     unless_csh: MarkDecorator
     unless_cursor: MarkDecorator
     unless_cygwin: MarkDecorator
+    unless_darwin: MarkDecorator
     unless_dash: MarkDecorator
     unless_debian: MarkDecorator
     unless_dragonfly_bsd: MarkDecorator
+    unless_elementary: MarkDecorator
+    unless_emscripten: MarkDecorator
     unless_endeavouros: MarkDecorator
     unless_exherbo: MarkDecorator
     unless_fedora: MarkDecorator
     unless_fish: MarkDecorator
     unless_foot: MarkDecorator
     unless_freebsd: MarkDecorator
+    unless_garuda: MarkDecorator
     unless_gemini_cli: MarkDecorator
     unless_generic_linux: MarkDecorator
     unless_gentoo: MarkDecorator
@@ -458,6 +491,7 @@ if TYPE_CHECKING:
     unless_gravity: MarkDecorator
     unless_guix: MarkDecorator
     unless_haiku: MarkDecorator
+    unless_hardenedbsd: MarkDecorator
     unless_hermetic_build: MarkDecorator
     unless_heroku_ci: MarkDecorator
     unless_hurd: MarkDecorator
@@ -468,8 +502,11 @@ if TYPE_CHECKING:
     unless_ibm_mainframe: MarkDecorator
     unless_ibm_powerkvm: MarkDecorator
     unless_illumos: MarkDecorator
+    unless_instantos: MarkDecorator
+    unless_ios: MarkDecorator
     unless_iterm2: MarkDecorator
     unless_kali: MarkDecorator
+    unless_kde_neon: MarkDecorator
     unless_kitty: MarkDecorator
     unless_konsole: MarkDecorator
     unless_ksh: MarkDecorator
@@ -499,22 +536,27 @@ if TYPE_CHECKING:
     unless_nutyx: MarkDecorator
     unless_omarchy: MarkDecorator
     unless_openbsd: MarkDecorator
+    unless_opencloudos: MarkDecorator
+    unless_openeuler: MarkDecorator
     unless_opensuse: MarkDecorator
     unless_openwrt: MarkDecorator
     unless_oracle: MarkDecorator
     unless_os400: MarkDecorator
     unless_other_posix: MarkDecorator
     unless_other_shells: MarkDecorator
+    unless_paldo: MarkDecorator
     unless_parallels: MarkDecorator
     unless_pi: MarkDecorator
     unless_pidora: MarkDecorator
     unless_pikaos: MarkDecorator
+    unless_pop_os: MarkDecorator
     unless_powerpc: MarkDecorator
     unless_powershell: MarkDecorator
     unless_ppc: MarkDecorator
     unless_ppc64: MarkDecorator
     unless_ppc64le: MarkDecorator
     unless_raspbian: MarkDecorator
+    unless_redox: MarkDecorator
     unless_rhel: MarkDecorator
     unless_rio: MarkDecorator
     unless_riscv: MarkDecorator
@@ -545,6 +587,7 @@ if TYPE_CHECKING:
     unless_ultramarine: MarkDecorator
     unless_unix: MarkDecorator
     unless_unix_layers: MarkDecorator
+    unless_unix_not_darwin: MarkDecorator
     unless_unix_not_macos: MarkDecorator
     unless_unknown: MarkDecorator
     unless_unknown_agent: MarkDecorator
@@ -553,6 +596,7 @@ if TYPE_CHECKING:
     unless_unknown_platform: MarkDecorator
     unless_unknown_shell: MarkDecorator
     unless_unknown_terminal: MarkDecorator
+    unless_uos: MarkDecorator
     unless_void: MarkDecorator
     unless_vscode_terminal: MarkDecorator
     unless_wasm32: MarkDecorator
@@ -572,4 +616,6 @@ if TYPE_CHECKING:
     unless_xonsh: MarkDecorator
     unless_xterm: MarkDecorator
     unless_zellij: MarkDecorator
+    unless_zenwalk: MarkDecorator
+    unless_zorin: MarkDecorator
     unless_zsh: MarkDecorator

@@ -27,6 +27,10 @@ TMetricLevel = Literal["column", "table", "dataset"]
 
 TCheckOutcome = Literal["pass", "fail"]
 
+TCheckSeverity = Literal["warn", "error"]
+"""Consequence of a failed check: `error` fails a run that raises on failed checks, `warn` is
+only reported"""
+
 
 # TODO create TMetricHintInline to set on `dlt.Schema.tables[table_name]`
 # TODO create TMetricHintStandalone to set on `dlt.Schema.metrics`

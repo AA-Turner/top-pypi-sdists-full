@@ -126,6 +126,11 @@ pub trait SqlAdapter: Sync + std::fmt::Debug {
         false
     }
 
+    /// Whether a `replace` build table starts as a copy of the live table (`LIKE` or `AS`), so it lacks the columns a plan adds until they are added to it, rather than being created from the planned columns.
+    fn builds_from_live(&self) -> bool {
+        false
+    }
+
     /// Whether SQLLoad's reader keeps nanosecond times and timestamps whole for the warehouse, instead of cutting them to microseconds.
     fn keeps_nanoseconds(&self) -> bool {
         true
@@ -400,6 +405,16 @@ pub trait SqlAdapter: Sync + std::fmt::Debug {
         staging_id: &str,
     ) -> (TableName, String) {
         staging_table(self, table, columns, staging_id)
+    }
+
+    /// Why no key of the warehouse's tables can hold a column of `sql_type`; `None` when one can.
+    fn key_type_problem(&self, _sql_type: &str) -> Option<&'static str> {
+        None
+    }
+
+    /// The query reading `table`'s own `CREATE TABLE` statement, which a `--reload` changing the type of a column in one of its keys builds the new table from; `None` where the warehouse changes any column's type.
+    fn render_show_create_table(&self, _table: &TableName) -> Option<String> {
+        None
     }
 
     /// The statements creating `build` in `table`'s own shape, so batches land in their final form, what the destination added stays, and the swap copies nothing: from the table's `definition` by default. A `--reload` passes the `differing` live columns, as it rebuilds with the current columns.

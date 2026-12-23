@@ -29,6 +29,12 @@ class MuscleFactory:
         found = []
         if not has_tracing(client_interceptors):
             found.append(MissionTracingInterceptor() if MissionTracingInterceptor is not None else TracingInterceptor())
+        try:                                        # before the step events: a refused step never "started"
+            from guardianhub.agents.mission_stop import MissionStopInterceptor
+            if MissionStopInterceptor is not None:
+                found.append(MissionStopInterceptor())
+        except Exception as e:
+            logger.warning(f"Mission stop not installed: {type(e).__name__}: {e}")
         try:
             from guardianhub.agents.step_events import StepEventsInterceptor
             if StepEventsInterceptor is not None:

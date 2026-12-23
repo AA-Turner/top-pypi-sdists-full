@@ -105,6 +105,12 @@ _MAX_TOKENS_HINT: Final[str] = (
     ' budget on reasoning before any text is produced).'
 )
 
+_TRUNCATED_OUTPUT_WARNING: Final[str] = (
+    'Gemini stopped at the output token limit (finish_reason=MAX_TOKENS), so'
+    ' the response is likely incomplete and may fail to parse. Consider'
+    ' raising max_output_tokens or lowering max_char_buffer.'
+)
+
 
 def _no_text_diagnostic(
     response: genai_types.GenerateContentResponse, text: str | None
@@ -488,6 +494,14 @@ class GeminiLanguageModel(base_model.BaseLanguageModel):  # pylint: disable=too-
     diagnostic = _no_text_diagnostic(response, output_text)
     if diagnostic is not None:
       raise exceptions.InferenceRuntimeError(diagnostic, provider='Gemini')
+    candidates = getattr(response, 'candidates', None)
+    if (
+        output_text
+        and isinstance(candidates, (list, tuple))
+        and candidates
+        and candidates[0].finish_reason == genai_types.FinishReason.MAX_TOKENS
+    ):
+      logging.warning(_TRUNCATED_OUTPUT_WARNING)
     return core_types.ScoredOutput(score=1.0, output=output_text)
 
   def infer(
@@ -536,10 +550,19 @@ class GeminiLanguageModel(base_model.BaseLanguageModel):  # pylint: disable=too-
           batch_config = {
               key: value for key, value in config.items() if value is not None
           }
-          # Schema fields use the separate schema_config argument.
-          batch_config.pop('response_mime_type', None)
-          batch_config.pop('response_schema', None)
-          batch_config.pop('response_json_schema', None)
+          # Schema fields use the separate schema_config argument; keep
+          # caller-supplied ones when no gemini_schema is attached.
+          caller_schema_config = {
+              key: batch_config.pop(key)
+              for key in (
+                  'response_mime_type',
+                  'response_schema',
+                  'response_json_schema',
+              )
+              if key in batch_config
+          }
+          if schema_config is None and caller_schema_config:
+            schema_config = caller_schema_config
           # Extract top-level fields that don't belong in generationConfig
           system_instruction = batch_config.pop('system_instruction', None)
           safety_settings = batch_config.pop('safety_settings', None)

@@ -29,6 +29,7 @@ class ProviderLoader:
         "Antigravity",
         "AgentTools",
         "Airforce",
+        "AIHorde",
         "BingCreateImages",
         "BraveSearch",
         "BlackForestLabs_Flux1Dev",
@@ -67,6 +68,7 @@ class ProviderLoader:
         "MarkItDown",
         "MetaAI",
         "MetaAIAccount",
+        "Muse",
         "Nvidia",
         "RelayRouter",
         "KiloCode",
@@ -98,6 +100,11 @@ class ProviderLoader:
     ]
     extra = [
         "APIRoute",
+        "AIHubMix",
+        "BlazeAPI",
+        "Requesty",
+        "VoidAI",
+        "ZenMux",
         "LLM7",
         "OpenCode",
         "OpenaiTemplate",
@@ -276,6 +283,12 @@ class ProviderLoader:
             provider_cls.__name__ = name
             provider_cls.url = "https://llm7.io"
             # Disabled: hidden from provider lists and skipped by AnyProvider.
+            # LLM7 retired its published free tier in Nov 2026 and moved
+            # to pay-as-you-go; the live catalog (api.llm7.io/v1/models,
+            # probed 2026-12-16, 93 models) is usage-based.  Trackers
+            # conflict on whether an occasional keyless call still
+            # answers, which is not a free tier to build on, so this
+            # stays disabled until a free allowance is published again.
             provider_cls.working = False
             provider_cls.active_by_default = False
             setattr(provider_cls, "default_model", "default")

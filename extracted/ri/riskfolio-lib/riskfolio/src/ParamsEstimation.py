@@ -21,6 +21,8 @@ import riskfolio.src.DBHT as db
 import riskfolio.src.GerberStatistic as gs
 import riskfolio.external.cppfunctions as cf
 
+ArrayLike = np.ndarray | pd.DataFrame | pd.Series
+
 __all__ = [
     "mean_vector",
     "covar_matrix",
@@ -39,7 +41,12 @@ __all__ = [
 ]
 
 
-def mean_vector(X, method="hist", d=0.94, target="b1"):
+def mean_vector(
+    X: pd.DataFrame,
+    method: str = "hist",
+    d: float = 0.94,
+    target: str = "b1",
+):
     r"""
     Calculate the expected returns vector using the selected method.
 
@@ -58,11 +65,9 @@ def mean_vector(X, method="hist", d=0.94, target="b1"):
         - 'JS': James-Stein estimator. For more information see :cite:`b-Meucci2005` and :cite:`b-Feng2016`.
         - 'BS': Bayes-Stein estimator. For more information see :cite:`b-Jorion1986`.
         - 'BOP': BOP estimator. For more information see :cite:`b-Bodnar2019`.
-
     d : float, optional
         The smoothing factor of ewma methods.
         The default is 0.94.
-
     target : str, optional
         The target mean vector. The default value is 'b1'.
         Possible values are:
@@ -73,13 +78,8 @@ def mean_vector(X, method="hist", d=0.94, target="b1"):
 
     Returns
     -------
-    mu : 1d-array
+    mu : ndarray
         The estimation of expected returns.
-
-    Raises
-    ------
-    ValueError
-        When the value cannot be calculated.
 
     """
 
@@ -114,15 +114,26 @@ def mean_vector(X, method="hist", d=0.94, target="b1"):
 
         # Calculate Estimators
         if method == "JS":
-            alpha_1 = (
-                1
-                / T
-                * (n * np.mean(eigvals) - 2 * np.max(eigvals))
-                / ((mu - b).T @ (mu - b))
+            alpha_1 = np.maximum(
+                0,
+                np.minimum(
+                    1,
+                    (
+                        1
+                        / T
+                        * (n * np.mean(eigvals) - 2 * np.max(eigvals))
+                        / ((mu - b).T @ (mu - b))
+                    ),
+                ),
             )
             mu = (1 - alpha_1) * mu + alpha_1 * b
         elif method == "BS":
-            alpha_1 = (n + 2) / ((n + 2) + T * (mu - b).T @ Sigma_inv @ (mu - b))
+            alpha_1 = np.maximum(
+                0,
+                np.minimum(
+                    1, (n + 2) / ((n + 2) + T * (mu - b).T @ Sigma_inv @ (mu - b))
+                ),
+            )
             mu = (1 - alpha_1) * mu + alpha_1 * b
         elif method == "BOP":
             alpha_1 = (mu.T @ Sigma_inv @ mu - n / (T - n)) * b.T @ Sigma_inv @ b - (
@@ -141,14 +152,14 @@ def mean_vector(X, method="hist", d=0.94, target="b1"):
 
 
 def covar_matrix(
-    X,
-    method="hist",
-    d=0.94,
-    alpha=0.1,
-    bWidth=0.01,
-    detone=False,
-    mkt_comp=1,
-    threshold=0.5,
+    X: pd.DataFrame,
+    method: str = "hist",
+    d: float = 0.94,
+    alpha: float = 0.1,
+    bWidth: float = 0.01,
+    detone: bool = False,
+    mkt_comp: int = 1,
+    threshold: float = 0.5,
 ):
     r"""
     Calculate the covariance matrix using the selected method.
@@ -176,11 +187,10 @@ def covar_matrix(
         - 'shrink': denoise using shrink method. For more information see chapter 2 of :cite:`b-MLforAM`.
         - 'gerber1': use the Gerber statistic 1. For more information see: :cite:`b-Gerber2021`.
         - 'gerber2': use the Gerber statistic 2. For more information see: :cite:`b-Gerber2021`.
-
     d : float, optional
         The smoothing factor of ewma methods. The default is 0.94.
     alpha : float, optional
-        The shrinkage factor of shrunk and shrink method. The default is 0.1.
+        The shrinkage factor of the 'shrunk' and 'shrink' methods. The default is 0.1.
     bWidth : float, optional
         The bandwidth of the kernel for 'fixed', 'spectral' and 'shrink' methods.
     detone : bool, optional
@@ -194,13 +204,8 @@ def covar_matrix(
 
     Returns
     -------
-    cov : nd-array
+    cov : ndarray
         The estimation of covariance matrix.
-
-    Raises
-    ------
-    ValueError
-        When the value cannot be calculated.
 
     """
 
@@ -272,12 +277,12 @@ def covar_matrix(
 
 
 def cokurt_matrix(
-    X,
-    method="hist",
-    alpha=0.1,
-    bWidth=0.01,
-    detone=False,
-    mkt_comp=1,
+    X: pd.DataFrame,
+    method: str = "hist",
+    alpha: float = 0.1,
+    bWidth: float = 0.01,
+    detone: bool = False,
+    mkt_comp: int = 1,
 ):
     r"""
     Calculate the cokurtosis square matrix using the selected method.
@@ -297,7 +302,7 @@ def cokurt_matrix(
         - 'spectral': denoise using spectral method. For more information see chapter 2 of :cite:`b-MLforAM`.
         - 'shrink': denoise using shrink method. For more information see chapter 2 of :cite:`b-MLforAM`.
     alpha : float, optional
-        The shrinkage factor of shrink method. The default is 0.1.
+        The shrinkage factor of the 'shrink' method. The default is 0.1.
     bWidth : float, optional
         The bandwidth of the kernel for 'fixed', 'spectral' and 'shrink' methods.
     detone : bool, optional
@@ -309,13 +314,8 @@ def cokurt_matrix(
 
     Returns
     -------
-    kurt : nd-array
+    kurt : ndarray
         The estimation of cokurtosis square matrix.
-
-    Raises
-    ------
-    ValueError
-        When the value cannot be calculated.
 
     """
 
@@ -349,7 +349,13 @@ def cokurt_matrix(
     return kurt
 
 
-def forward_regression(X, y, criterion="pvalue", threshold=0.05, verbose=False):
+def forward_regression(
+    X: pd.DataFrame,
+    y: pd.DataFrame | pd.Series,
+    criterion: str = "pvalue",
+    threshold: float = 0.05,
+    verbose: bool = False,
+):
     r"""
     Select the variables that estimate the best model using stepwise
     forward regression. In case none of the variables has a p-value lower
@@ -360,8 +366,9 @@ def forward_regression(X, y, criterion="pvalue", threshold=0.05, verbose=False):
     X : DataFrame of shape (n_samples, n_factors)
         Risk factors returns matrix, where n_samples is the number of samples
         and n_factors is the number of risk factors.
-    y : Series or single-column DataFrame of shape (n_samples,)
-        Asset returns, where n_samples is the number of samples.
+    y : DataFrame or Series of shape (n_samples, 1)
+        Asset returns column DataFrame or Series, where n_samples is the number
+        of samples.
     criterion : str, optional
         The default is 'pvalue'. Possible values of the criterion used to select
         the best features are:
@@ -371,7 +378,6 @@ def forward_regression(X, y, criterion="pvalue", threshold=0.05, verbose=False):
         - 'SIC': select the features based on lowest Schwarz Information Criterion.
         - 'R2': select the features based on highest R Squared.
         - 'R2_A': select the features based on highest Adjusted R Squared.
-
     threshold : float, optional
         Is the maximum p-value for each variable that will be
         accepted in the model. The default is 0.05.
@@ -383,12 +389,8 @@ def forward_regression(X, y, criterion="pvalue", threshold=0.05, verbose=False):
     value : list
         A list of the variables that produce the best model.
 
-    Raises
-    ------
-    ValueError
-        When the value cannot be calculated.
-
     """
+
     if not isinstance(X, pd.DataFrame):
         raise TypeError("X must be a DataFrame")
 
@@ -461,7 +463,6 @@ def forward_regression(X, y, criterion="pvalue", threshold=0.05, verbose=False):
                 print(
                     "Add {} with p-value {:.6}".format(pvalues.idxmax(), pvalues.max())
                 )
-
     else:
         excluded = X.columns.tolist()
         flag = False
@@ -531,7 +532,13 @@ def forward_regression(X, y, criterion="pvalue", threshold=0.05, verbose=False):
     return included
 
 
-def backward_regression(X, y, criterion="pvalue", threshold=0.05, verbose=False):
+def backward_regression(
+    X: pd.DataFrame,
+    y: pd.DataFrame | pd.Series,
+    criterion: str = "pvalue",
+    threshold: float = 0.05,
+    verbose: bool = False,
+):
     r"""
     Select the variables that estimate the best model using stepwise
     backward regression. In case none of the variables has a p-value lower
@@ -542,8 +549,9 @@ def backward_regression(X, y, criterion="pvalue", threshold=0.05, verbose=False)
     X : DataFrame of shape (n_samples, n_factors)
         Risk factors returns matrix, where n_samples is the number of samples
         and n_factors is the number of risk factors.
-    y : Series or single-column DataFrame of shape (n_samples,)
-        Asset returns, where n_samples is the number of samples.
+    y : DataFrame or Series of shape (n_samples, 1)
+        Asset returns column DataFrame or Series, where n_samples is the number
+        of samples.
     criterion : str, optional
         The default is 'pvalue'. Possible values of the criterion used to select
         the best features are:
@@ -563,11 +571,6 @@ def backward_regression(X, y, criterion="pvalue", threshold=0.05, verbose=False)
     -------
     value : list
         A list of the variables that produce the best model.
-
-    Raises
-    ------
-    ValueError
-        When the value cannot be calculated.
 
     """
 
@@ -702,7 +705,11 @@ def backward_regression(X, y, criterion="pvalue", threshold=0.05, verbose=False)
     return included
 
 
-def PCR(X, y, n_components=0.95):
+def PCR(
+    X: pd.DataFrame,
+    y: pd.DataFrame | pd.Series,
+    n_components: int | float = 0.95,
+):
     r"""
     Estimate the coefficients using Principal Components Regression (PCR).
 
@@ -711,7 +718,7 @@ def PCR(X, y, n_components=0.95):
     X : DataFrame of shape (n_samples, n_factors)
         Risk factors returns matrix, where n_samples is the number of samples
         and n_factors is the number of risk factors.
-    y : Series or single-column DataFrame of shape (n_samples,)
+    y : DataFrame or Series of shape (n_samples, 1)
         Asset returns, where n_samples is the number of samples.
     n_components : int or float, optional
         If between 0 and 1, specifies the fraction of variance to retain. If
@@ -722,13 +729,8 @@ def PCR(X, y, n_components=0.95):
 
     Returns
     -------
-    value : nd-array
+    value : ndarray
         An array with the coefficients of the model calculated using PCR.
-
-    Raises
-    ------
-    ValueError
-        When the value cannot be calculated.
 
     """
 
@@ -745,7 +747,7 @@ def PCR(X, y, n_components=0.95):
     mean = np.array(np.mean(X, axis=0), ndmin=2)
     std = np.array(np.std(X, axis=0, ddof=1), ndmin=2)
 
-    X_std = (np.array(X) - mean)/std
+    X_std = (np.array(X, ndmin=2) - mean) / std
 
     if n_components > 0 and n_components < 1:
         pca = PCA(n_components=n_components)
@@ -771,14 +773,14 @@ def PCR(X, y, n_components=0.95):
 
 
 def loadings_matrix(
-    X,
-    Y,
-    feature_selection="stepwise",
-    stepwise="Forward",
-    criterion="pvalue",
-    threshold=0.05,
-    n_components=0.95,
-    verbose=False,
+    X: pd.DataFrame,
+    Y: pd.DataFrame,
+    feature_selection: str = "stepwise",
+    stepwise: str = "Forward",
+    criterion: str = "pvalue",
+    threshold: float = 0.05,
+    n_components: int | float = 0.95,
+    verbose: bool = False,
 ):
     r"""
     Estimate the loadings matrix using stepwise regression.
@@ -826,12 +828,8 @@ def loadings_matrix(
     loadings : DataFrame
         Loadings matrix.
 
-    Raises
-    ------
-    ValueError
-        When the value cannot be calculated.
-
     """
+
     if not isinstance(X, pd.DataFrame):
         raise TypeError("X must be a DataFrame")
 
@@ -868,22 +866,22 @@ def loadings_matrix(
 
 
 def risk_factors(
-    X,
-    Y,
-    B=None,
-    const=True,
-    method_mu="hist",
-    method_cov="hist",
-    method_kurt="hist",
-    feature_selection="stepwise",
-    stepwise="Forward",
-    criterion="pvalue",
-    threshold=0.05,
-    n_components=0.95,
-    higher_comoments=False,
-    dict_mu={},
-    dict_cov={},
-    dict_kurt={},
+    X: pd.DataFrame,
+    Y: pd.DataFrame,
+    B: pd.DataFrame | None = None,
+    const: bool = True,
+    method_mu: str = "hist",
+    method_cov: str = "hist",
+    method_kurt: str = "hist",
+    feature_selection: str = "stepwise",
+    stepwise: str = "Forward",
+    criterion: str = "pvalue",
+    threshold: float = 0.05,
+    n_components: int | float = 0.95,
+    higher_comoments: bool = False,
+    dict_mu: dict = {},
+    dict_cov: dict = {},
+    dict_kurt: dict = {},
 ):
     r"""
     Estimate the expected returns vector, covariance matrix, coskewness tensor and
@@ -1012,6 +1010,9 @@ def risk_factors(
         components. Values greater than 0 are required.
         See `PCA <https://scikit-learn.org/stable/modules/generated/sklearn.decomposition.PCA.html>`_
         for more details. The default is 0.95.
+    higher_comoments : bool, optional
+        If True calculate the coskewness tensor and cokurtosis square matrix.
+        The default is False.
     dict_mu : dict, optional
         Other variables related to the expected returns.
     dict_cov : dict, optional
@@ -1034,20 +1035,15 @@ def risk_factors(
     kurt : DataFrame
         The cokurtosis square matrix of risk factors model.
 
-
-    Raises
-    ------
-    ValueError
-        When the value cannot be calculated.
-
     """
+
     if not isinstance(X, pd.DataFrame) or not isinstance(Y, pd.DataFrame):
         raise TypeError("X and Y must be DataFrames")
 
     if B is None:
         B = loadings_matrix(
-            X,
-            Y,
+            X=X,
+            Y=Y,
             feature_selection=feature_selection,
             stepwise=stepwise,
             criterion=criterion,
@@ -1106,17 +1102,17 @@ def risk_factors(
 
 
 def black_litterman(
-    X,
-    w,
-    P,
-    Q,
-    delta=1,
-    rf=0,
-    eq=True,
-    method_mu="hist",
-    method_cov="hist",
-    dict_mu={},
-    dict_cov={},
+    X: pd.DataFrame,
+    w: ArrayLike,
+    P: ArrayLike,
+    Q: ArrayLike,
+    delta: float = 1,
+    rf: float = 0,
+    eq: bool = True,
+    method_mu: str = "hist",
+    method_cov: str = "hist",
+    dict_mu: dict = {},
+    dict_cov: dict = {},
 ):
     r"""
     Estimate the expected returns vector and covariance matrix based
@@ -1161,15 +1157,11 @@ def black_litterman(
         Assets returns DataFrame, where n_samples is the number of
         observations and n_assets is the number of assets.
     w : array_like of shape (n_assets, 1) or (1, n_assets)
-        Portfolio weights. DataFrames, Series, NumPy arrays, lists and tuples
-        are converted to a NumPy array.
+        Portfolio weights, where n_assets is the number of assets.
     P : array_like of shape (n_views, n_assets)
-        Analyst's views matrix, can be relative or absolute. NumPy arrays,
-        pandas Series or DataFrames, lists, and tuples are converted to a
-        NumPy array.
+        Analyst's views matrix, can be relative or absolute.
     Q : array_like of shape (n_views, 1)
-        Expected returns of analyst's views. NumPy arrays, pandas Series or
-        DataFrames, lists, and tuples are converted to a NumPy array.
+        Expected returns of analyst's views.
     delta : float, optional
         Risk aversion factor. The default value is 1.
     rf : float, optional
@@ -1204,9 +1196,9 @@ def black_litterman(
         - 'shrink': denoise using shrink method. For more information see chapter 2 of :cite:`b-MLforAM`.
         - 'gerber1': use the Gerber statistic 1. For more information see: :cite:`b-Gerber2021`.
         - 'gerber2': use the Gerber statistic 2. For more information see: :cite:`b-Gerber2021`.
-    dict_mu : dict
+    dict_mu : dict, optional
         Other variables related to the mean vector estimation method.
-    dict_cov : dict
+    dict_cov : dict, optional
         Other variables related to the covariance estimation method.
 
     Returns
@@ -1218,71 +1210,67 @@ def black_litterman(
     w : DataFrame
         The equilibrium weights of Black Litterman model, without constraints.
 
-    Raises
-    ------
-    ValueError
-        When the value cannot be calculated.
-
     """
+
     if not isinstance(X, pd.DataFrame):
         raise TypeError("X must be a DataFrame")
 
     assets = X.columns.tolist()
 
-    w = np.array(w, ndmin=2)
-    if w.shape[0] == 1:
-        w = w.T
-    if w.ndim != 2 or w.shape[1] != 1 or w.shape[0] != len(assets):
+    w_ = np.array(w, ndmin=2)
+    if w_.shape[0] == 1:
+        w_ = w_.T
+    if w_.ndim != 2 or w_.shape[1] != 1 or w_.shape[0] != len(assets):
         raise ValueError("w must contain one weight per asset")
 
     mu = np.array(mean_vector(X, method=method_mu, **dict_mu), ndmin=2)
     S = np.array(covar_matrix(X, method=method_cov, **dict_cov), ndmin=2)
-    P = np.array(P, ndmin=2)
-    Q = np.array(Q, ndmin=2)
+    P_ = np.array(P, ndmin=2)
+    Q_ = np.array(Q, ndmin=2)
     tau = 1 / X.shape[0]
-    Omega = np.array(np.diag(np.diag(P @ (tau * S) @ P.T)), ndmin=2)
+    Omega = np.array(np.diag(np.diag(P_ @ (tau * S) @ P_.T)), ndmin=2)
 
     if eq is True:
-        PI = delta * (S @ w)
+        PI = delta * (S @ w_)
     elif eq is False:
         PI = mu.T - rf
 
-    PI_ = inv(inv(tau * S) + P.T @ inv(Omega) @ P) @ (
-        inv(tau * S) @ PI + P.T @ inv(Omega) @ Q
+    PI_ = inv(inv(tau * S) + P_.T @ inv(Omega) @ P_) @ (
+        inv(tau * S) @ PI + P_.T @ inv(Omega) @ Q_
     )
-    M = inv(inv(tau * S) + P.T @ inv(Omega) @ P)
+    M = inv(inv(tau * S) + P_.T @ inv(Omega) @ P_)
     # PI_1 = PI + (tau * S* P.T) * inv(P * tau * S * P.T + Omega) * (Q - P * PI)
     # M = tau * S - (tau * S * P.T) * inv(P * tau * S * P.T + Omega) * P * tau * S
 
     mu = PI_ + rf
     mu = mu.T
     cov = S + M
-    w = inv(delta * cov) @ PI_
+    w_ = inv(delta * cov) @ PI_
 
     mu = pd.DataFrame(mu, columns=assets)
     cov = pd.DataFrame(cov, index=assets, columns=assets)
-    w = pd.DataFrame(w, index=assets)
+    w = pd.DataFrame(w_, index=assets)
 
     return mu, cov, w
 
 
 def augmented_black_litterman(
-    X,
-    w,
-    F,
-    B,
-    P=None,
-    Q=None,
-    P_f=None,
-    Q_f=None,
-    delta=1,
-    rf=0,
-    eq=True,
-    const=True,
-    method_mu="hist",
-    method_cov="hist",
-    dict_mu={},
-    dict_cov={},
+    X: pd.DataFrame,
+    w: ArrayLike,
+    F: pd.DataFrame,
+    B: pd.DataFrame,
+    P: ArrayLike | None = None,
+    Q: ArrayLike | None = None,
+    P_f: ArrayLike | None = None,
+    Q_f: ArrayLike | None = None,
+    delta: float = 1,
+    rf: float = 0,
+    eq: bool = True,
+    const: bool = True,
+    method_mu: str = "hist",
+    method_cov: str = "hist",
+    dict_mu: dict = {},
+    dict_cov: dict = {},
 ):
     r"""
     Estimate the expected returns vector and covariance matrix based
@@ -1349,25 +1337,25 @@ def augmented_black_litterman(
         Assets returns DataFrame, where n_samples is the number of
         observations and n_assets is the number of assets.
     w : array_like of shape (n_assets, 1) or (1, n_assets)
-        Portfolio weights. DataFrames, Series, NumPy arrays, lists and tuples
-        are converted to a NumPy array.
+        Portfolio weights, where n_assets is the number of assets.
     F : DataFrame of shape (n_samples, n_factors)
         Risk factors returns DataFrame, where n_samples is the number of samples
         and n_factors is the number of risk factors.
     B : DataFrame of shape (n_assets, n_factors)
         Loadings matrix, where n_assets is the number assets and n_factors is
-        the number of risk factors. This parameter must be a pandas DataFrame.
+        the number of risk factors.
     P : array_like of shape (n_views, n_assets), optional
-        Analyst's views matrix, can be relative or absolute. Supply together
+        Analyst's views matrix, can be relative or absolute.  Supply together
         with Q.
     Q : array_like of shape (n_views, 1), optional
-        Expected returns of analyst's views. Supply together with P.
+        Expected returns of analyst's views. Supply together
+        with P.
     P_f : array_like of shape (n_views, n_factors), optional
-        Analyst's factors views matrix, can be relative or absolute. Supply
-        together with Q_f.
+        Analyst's factors views matrix, can be relative or absolute.  Supply together
+        with Q_f.
     Q_f : array_like of shape (n_views, 1), optional
-        Expected returns of analyst's factors views. Supply together with
-        P_f. P, Q, P_f and Q_f are converted to NumPy arrays.
+        Expected returns of analyst's factors views. Supply together
+        with P_f.
     delta : float, optional
         Risk aversion factor. The default value is 1.
     rf : float, optional
@@ -1419,26 +1407,34 @@ def augmented_black_litterman(
     w : DataFrame
         The equilibrium weights of Augmented Black Litterman model, without constraints.
 
-    Raises
-    ------
-    ValueError
-        When the value cannot be calculated.
-
     """
+
     if not isinstance(X, pd.DataFrame):
         raise TypeError("X must be a DataFrame")
 
     if not isinstance(F, pd.DataFrame) or not isinstance(B, pd.DataFrame):
-        raise TypeError("F and B must be DataFrames")
+        raise TypeError("F must be a Series or a DataFrame and B must be a DataFrame")
+
+    if w.shape[0] > 1 and w.shape[1] > 1:
+        raise TypeError("w must be a column DataFrame")
+
+    if all(i is None for i in (P, Q, P_f, Q_f)):
+        raise ValueError("At least one pair (P, Q) or (P_f, Q_f) must be provided.")
+
+    if (P is None) != (Q is None):
+        raise ValueError("P and Q must be provided together.")
+
+    if (P_f is None) != (Q_f is None):
+        raise ValueError("P_f and Q_f must be provided together.")
+
+    assets = X.columns.tolist()
+    N = len(assets)
 
     w_ = np.array(w, ndmin=2)
     if w_.shape[0] == 1:
         w_ = w_.T
     if w_.ndim != 2 or w_.shape[1] != 1:
         raise ValueError("w must contain one weight per asset")
-
-    assets = X.columns.tolist()
-    N = len(assets)
 
     if B is not None:
         B_ = np.array(B, ndmin=2)
@@ -1490,6 +1486,10 @@ def augmented_black_litterman(
             PI_a_ = mu_vstack - rf
 
     elif P is not None and Q is not None and P_f is not None and Q_f is not None:
+        P_ = np.array(P, ndmin=2)
+        Q_ = np.array(Q, ndmin=2)
+        P_f_ = np.array(P_f, ndmin=2)
+        Q_f_ = np.array(Q_f, ndmin=2)
         zeros_1 = np.zeros((P_f_.shape[0], S.shape[1]))
         zeros_2 = np.zeros((P_.shape[0], S_f.shape[1]))
         P_a = np.bmat([[P_, zeros_2], [zeros_1, P_f_]])
@@ -1528,18 +1528,18 @@ def augmented_black_litterman(
 
 
 def black_litterman_bayesian(
-    X,
-    F,
-    B,
-    P_f,
-    Q_f,
-    delta=1,
-    rf=0,
-    const=True,
-    method_mu="hist",
-    method_cov="hist",
-    dict_mu={},
-    dict_cov={},
+    X: pd.DataFrame,
+    F: pd.DataFrame,
+    B: pd.DataFrame,
+    P_f: ArrayLike,
+    Q_f: ArrayLike,
+    delta: float = 1,
+    rf: float = 0,
+    const: bool = True,
+    method_mu: str = "hist",
+    method_cov: str = "hist",
+    dict_mu: dict = {},
+    dict_cov: dict = {},
 ):
     r"""
     Estimate the expected returns vector and covariance matrix based
@@ -1595,7 +1595,7 @@ def black_litterman_bayesian(
         and n_factors is the number of risk factors.
     B : DataFrame of shape (n_assets, n_factors)
         Loadings matrix, where n_assets is the number assets and n_factors is
-        the number of risk factors. This parameter must be a pandas DataFrame.
+        the number of risk factors. The default is None.
     P_f : array_like of shape (n_views, n_factors)
         Analyst's factors views matrix, can be relative or absolute.
     Q_f : array_like of shape (n_views, 1)
@@ -1634,9 +1634,9 @@ def black_litterman_bayesian(
         - 'shrink': denoise using shrink method. For more information see chapter 2 of :cite:`b-MLforAM`.
         - 'gerber1': use the Gerber statistic 1. For more information see: :cite:`b-Gerber2021`.
         - 'gerber2': use the Gerber statistic 2. For more information see: :cite:`b-Gerber2021`.
-    dict_mu : dict
+    dict_mu : dict, optional
         Other variables related to the mean vector estimation method.
-    dict_cov : dict
+    dict_cov : dict, optional
         Other variables related to the covariance estimation method.
 
     Returns
@@ -1648,12 +1648,8 @@ def black_litterman_bayesian(
     w : DataFrame
         The equilibrium weights of Black Litterman model, without constraints.
 
-    Raises
-    ------
-    ValueError
-        When the value cannot be calculated.
-
     """
+
     if not isinstance(X, pd.DataFrame):
         raise TypeError("X must be a DataFrame")
 
@@ -1684,13 +1680,18 @@ def black_litterman_bayesian(
     S_e = np.diag(np.var(np.array(e), ddof=1, axis=0))
     S = S + S_e
 
+    P_f_ = np.array(P_f, ndmin=2)
+    Q_f_ = np.array(Q_f, ndmin=2)
+
     Omega_f = np.array(np.diag(np.diag(P_f_ @ (tau * S_f) @ P_f_.T)), ndmin=2)
 
     S_hat = inv(inv(S_f) + P_f_.T @ inv(Omega_f) @ P_f_)
 
     Pi_hat = S_hat @ (inv(S_f) @ mu_f + P_f_.T @ inv(Omega_f) @ Q_f_)
 
-    S_blb = inv(inv(S) - inv(S) @ B_ @ inv(inv(S_hat) + B_.T @ inv(S) @ B_) @ B_.T @ inv(S))
+    S_blb = inv(
+        inv(S) - inv(S) @ B_ @ inv(inv(S_hat) + B_.T @ inv(S) @ B_) @ B_.T @ inv(S)
+    )
 
     Pi_blb = (
         S_blb @ inv(S) @ B_ @ inv(inv(S_hat) + B_.T @ inv(S) @ B_) @ inv(S_hat) @ Pi_hat
@@ -1700,6 +1701,7 @@ def black_litterman_bayesian(
 
     if const is True:
         mu = mu + alpha
+
     mu = mu.T
     cov = S_blb
     w = inv(delta * cov) @ Pi_blb
@@ -1712,22 +1714,25 @@ def black_litterman_bayesian(
 
 
 def entropy_pooling(
-    X: np.ndarray | pd.DataFrame,
-    P_eq: np.ndarray | None = None,
-    Q_eq: np.ndarray | None = None,
-    P_in: np.ndarray | None = None,
-    Q_in: np.ndarray | None = None,
+    X: ArrayLike,
+    P_eq: ArrayLike | None = None,
+    Q_eq: ArrayLike | None = None,
+    P_in: ArrayLike | None = None,
+    Q_in: ArrayLike | None = None,
+    prior: ArrayLike | None = None,
+    tail_views: pd.DataFrame | None = None,
     higher_comoments: bool = False,
     solver: str = "CLARABEL",
 ):
     r"""
     Estimate the optimal scenario weights and comoments parameters using the
-    Entropy Pooling model. The Entropy Pooling model consist in solve the
-    following optimization problem:
+    Entropy Pooling model :cite:`b-Meucci2010`, :cite:`b-Alexandersson2021`,
+    :cite:`b-Cajas16`, and :cite:`b-Cajas17`. The Entropy Pooling model
+    consists of solving the following optimization problem:
 
     .. math::
         \begin{align}
-        \min_{Z} & \quad \sum^{T}_{i=1}Z_{i} \ln (Z_{i}) - Z_{i} ln \left ( \frac{1}{T} \right) \\
+        \min_{Z} & \quad \sum^{T}_{i=1}Z_{i} \ln (Z_{i}) - Z_{i} ln \left ( p_{i} \right) \\
         \text{s. t.} & \quad Z \geq 0\\
         & \quad Z \leq 1\\
         & \quad \mathbf{1}^{\prime}_{T} Z = 1\\
@@ -1738,48 +1743,87 @@ def entropy_pooling(
     Where:
 
     :math:`Z` are the scenario weights.
+    :math:`p_{i}` are the prior scenario probabilities.
 
     Parameters
     ----------
-    X : ndarray or DataFrame of shape (n_samples, n_assets)
-        Asset returns. This parameter is converted to a NumPy array for
-        determining its dimensions.
-    P_eq : ndarray, optional
-        Matrix P of views that can be expressed as equality constraints.
-        Provide together with Q_eq.
-    Q_eq : ndarray, optional
-        Matrix Q of views that can be expressed as equality constraints.
-        Provide together with P_eq.
-    P_in : ndarray, optional
-        Matrix P of views that can be expressed as inequality constraints.
-        Provide together with Q_in.
+    X : DataFrame of shape (n_samples, n_assets)
+        Assets returns DataFrame, where n_samples is the number of
+        observations and n_assets is the number of assets.
+    P_eq : array_like, optional
+        Matrix P of views that can be expressed as equality constraints. Supply together
+        with Q_eq.
+    Q_eq : array_like, optional
+        Matrix Q of views that can be expressed as equality constraints. Supply together
+        with Q_eq.
+    P_in : array_like, optional
+        Matrix P of views that can be expressed as inequality constraints. Supply together
+        with Q_in.
     Q_in : ndarray, optional
-        Matrix Q of views that can be expressed as inequality constraints.
-        Provide together with P_in.
+        Matrix Q of views that can be expressed as inequality constraints. Supply together
+        with P_in.
+    tail_views : pd.DataFrame of shape (n_views, n_fields)
+        views DataFrame, where n_views is the number of views
+        and n_fields is the number of fields of views DataFrame, the fields
+        are:
+
+        - Disabled: (bool) indicates if the view is enable.
+        - Kind: (str) can be: 'VaR', 'CVaR', 'EVaR' and 'RLVaR'.
+        - Position: (str) the name of the asset of the view.
+        - Sign: (str) can be '>=' or '=='.
+        - Return: (float) is the return of the view.
+        - Alpha: (float) is the significance level of the tail risk measure.
+        - Kappa: (float) is the deformation parameter of the RLVaR view.
+
     higher_comoments : bool, optional
-        If True calculate coskewness tensor and cokurtosis square matrix.
+        If True, calculate coskewness tensor and cokurtosis square matrix.
     solver : str, optional
         CVXPY solver used to solve the Entropy Pooling problem. The default is
         'CLARABEL'.
 
     Returns
     -------
-    mu: np.array
+    mu: ndarray
         Weighted mean vector based on optimal scenario weights obtained with the Entropy Pooling model.
-    cov: np.array
+    cov: ndarray
         Weighted covariance matrix based on optimal scenario weights obtained with the Entropy Pooling model.
-    skew: np.array
+    skew: ndarray
         Weighted coskewness tensor based on optimal scenario weights obtained with the Entropy Pooling model.
-    kurt: np.array
+    kurt: ndarray
         Weighted cokurtosis tensor based on optimal scenario weights obtained with the Entropy Pooling model.
-    Z : np.array
+    Z : np.ndarray
         Optimal scenario weights obtained with the Entropy Pooling model.
 
     """
 
     X_ = np.array(X, ndmin=2)
+    if all(x is None for x in (tail_views, P_eq, Q_eq, P_in, Q_in)):
+        raise ValueError(
+            "At least tail_views, or one pair (P_eq, Q_eq) or (P_in, Q_in) must be provided."
+        )
+
+    if (P_eq is None) != (Q_eq is None):
+        raise ValueError("P_eq and Q_eq must be provided together.")
+
+    if (P_in is None) != (Q_in is None):
+        raise ValueError("P_in and Q_in must be provided together.")
+
+    T, N = X_.shape
+    if prior is None:
+        prior_ = np.ones((T, 1)) / T
+    else:
+        prior_ = np.array(prior, ndmin=2)
+        if prior_.shape[0] == 1 and prior_.shape[1] > 1:
+            prior_ = prior_.T
+        if prior_.shape[0] > 1 and prior_.shape[1] > 1:
+            raise ValueError("prior must have Tx1 size")
+        if np.sum(prior_) <= 0.9999:
+            raise ValueError("prior must sum one")
+        if not np.all(np.isfinite(prior_)):
+            raise ValueError("prior must not contain NaN or infinite values")
+
+    cols = X.columns.tolist()
     T, n = X_.shape
-    ones = np.ones((T, 1)) / T
 
     # Variable
     Z = cp.Variable((T, 1))
@@ -1790,23 +1834,151 @@ def entropy_pooling(
         Z >= 0,
         Z <= 1,
     ]
-    if P_eq is not None:
+    if P_eq is not None and Q_eq is not None:
+        P_eq_ = np.array(P_eq, ndmin=2)
+        Q_eq_ = np.array(Q_eq, ndmin=2)
         constraints += [
-            P_eq @ Z == Q_eq,
+            P_eq_ @ Z == Q_eq_,
         ]
-    if P_in is not None:
+    if P_in is not None and Q_in is not None:
+        P_in_ = np.array(P_in, ndmin=2)
+        Q_in_ = np.array(Q_in, ndmin=2)
         constraints += [
-            P_in @ Z >= Q_in,
+            P_in_ @ Z >= Q_in_,
         ]
 
+    if tail_views is not None:
+
+        def ln_k(x, kappa=0.3):
+            return (x**kappa - x ** (-kappa)) / (2 * kappa)
+
+        (
+            p_1,
+            p_2,
+            p_3,
+        ) = (
+            {},
+            {},
+            {},
+        )
+        t_2, u_3, v_3 = {}, {}, {}
+        tail_risk = ["VaR", "CVaR", "EVaR", "RLVaR"]
+
+        tail_views0 = tail_views.values.tolist()
+        for tail_view in tail_views0:
+            error_message = (
+                "Tail view |"
+                + "|".join(str(x) for x in tail_view)
+                + "| is not well designed"
+            )
+            if tail_view[0] is False:
+                if tail_view[1] not in tail_risk:
+                    raise ValueError(error_message)
+                elif tail_view[2] not in cols:
+                    raise ValueError(error_message)
+                elif (
+                    tail_view[2] in cols
+                    and isinstance(tail_view[4], float)
+                    and isinstance(tail_view[5], float)
+                ):
+                    key = tail_view[2]
+                    target = tail_view[4]
+                    alpha = tail_view[5]
+                    item = cols.index(key)
+                    index = np.where(-X_[:, item] >= target)[0]
+                    if tail_view[1] == "VaR":
+                        if tail_view[6] != "":
+                            raise ValueError(error_message)
+                        else:
+                            if tail_view[3] == "==":
+                                constraints += [cp.sum(Z[index]) * 1000 == alpha * 1000]
+                            elif tail_view[3] == ">=":
+                                constraints += [cp.sum(Z[index]) * 1000 >= alpha * 1000]
+                            else:
+                                raise ValueError(error_message)
+                    elif tail_view[1] == "CVaR":
+                        if tail_view[6] != "":
+                            raise ValueError(error_message)
+                        else:
+                            p_1[key] = cp.Variable((T, 1), nonneg=True)
+                            constraints += [p_1[key] <= Z / alpha]
+                            constraints += [cp.sum(p_1[key]) == 1]
+                            if tail_view[3] == "==":
+                                constraints += [
+                                    p_1[key].T @ -X_[:, item : item + 1] * 1000
+                                    == target * 1000
+                                ]
+                            elif tail_view[3] == ">=":
+                                constraints += [
+                                    p_1[key].T @ -X_[:, item : item + 1] * 1000
+                                    >= target * 1000
+                                ]
+                            else:
+                                raise ValueError(error_message)
+                    elif tail_view[1] == "EVaR":
+                        if tail_view[6] != "":
+                            raise ValueError(error_message)
+                        else:
+                            p_2[key] = cp.Variable((T, 1), nonneg=True)
+                            t_2[key] = cp.Variable((T, 1))
+                            constraints += [cp.sum(t_2[key]) <= np.log(1 / (alpha))]
+                            constraints += [cp.ExpCone(-t_2[key], p_2[key], Z)]
+                            constraints += [cp.sum(p_2[key]) == 1]
+                            if tail_view[3] == "==":
+                                constraints += [
+                                    p_2[key].T @ -X_[:, item : item + 1] * 1000
+                                    == target * 1000
+                                ]
+                            elif tail_view[3] == ">=":
+                                constraints += [
+                                    p_2[key].T @ -X_[:, item : item + 1] * 1000
+                                    >= target * 1000
+                                ]
+                    elif tail_view[1] == "RLVaR":
+                        if tail_view[6] == "":
+                            raise ValueError(error_message)
+                        else:
+                            kappa = tail_view[6]
+                            p_3[key] = cp.Variable((T, 1), nonneg=True)
+                            u_3[key] = cp.Variable((T, 1))
+                            v_3[key] = cp.Variable((T, 1))
+                            constraints += [
+                                cp.sum(u_3[key] - v_3[key]) / (2 * kappa)
+                                <= ln_k(1 / (alpha * T), kappa=kappa)
+                            ]
+                            constraints += [
+                                cp.PowCone3D(
+                                    Z * T, u_3[key], p_3[key], kappa / (1 + kappa)
+                                )
+                            ]
+                            constraints += [
+                                cp.PowCone3D(Z * T, p_3[key], v_3[key], kappa)
+                            ]
+                            constraints += [cp.sum(p_3[key]) == 1]
+                            if tail_view[3] == "==":
+                                constraints += [
+                                    p_3[key].T @ -X_[:, item : item + 1] * 1000
+                                    == target * 1000
+                                ]
+                            elif tail_view[3] == ">=":
+                                constraints += [
+                                    p_3[key].T @ -X_[:, item : item + 1] * 1000
+                                    >= target * 1000
+                                ]
+                            else:
+                                raise ValueError(error_message)
+                else:
+                    raise ValueError(error_message)
+
     # Objective function
-    entropy = -cp.sum(cp.entr(Z)) - Z.T @ np.log(ones)
+    entropy = -cp.sum(cp.entr(Z)) - Z.T @ np.log(prior_)
     objective = cp.Minimize(entropy)
 
     # Solving the problem
     prob = cp.Problem(objective, constraints)
     prob.solve(solver=solver)
-    Z = Z.value
+    Z = np.abs(Z.value)
+    Z /= Z.sum()
 
     if Z is not None:
         mu = Z.T @ X
@@ -1825,14 +1997,14 @@ def entropy_pooling(
 
 
 def bootstrapping(
-    X,
-    kind="stationary",
-    q=0.05,
-    n_sim=6000,
-    window=3,
-    diag=False,
-    threshold=1e-15,
-    seed=0,
+    X: pd.DataFrame,
+    kind: str = "stationary",
+    q: float = 0.05,
+    n_sim: int = 6000,
+    window: int = 3,
+    diag: bool = False,
+    threshold: float = 1e-15,
+    seed: int = 0,
 ):
     r"""
     Estimates the uncertainty sets of mean and covariance matrix through the selected
@@ -1895,11 +2067,6 @@ def bootstrapping(
     k_sigma : DataFrame
         The square root of size of elliptical constraint of covariance matrix
         estimation error based on 1-q percentile.
-
-    Raises
-    ------
-    ValueError
-        When the value cannot be calculated.
 
     """
 
@@ -1983,7 +2150,14 @@ def bootstrapping(
     return mu_l, mu_u, cov_l, cov_u, cov_mu, cov_sigma, k_mu, k_sigma
 
 
-def normal_simulation(X, q=0.05, n_sim=6000, diag=False, threshold=1e-15, seed=0):
+def normal_simulation(
+    X: pd.DataFrame,
+    q: float = 0.05,
+    n_sim: int = 6000,
+    diag: bool = False,
+    threshold: float = 1e-15,
+    seed: int = 0,
+):
     r"""
     Estimates the uncertainty sets of mean and covariance matrix assuming that
     assets returns follows a multivariate normal distribution.
@@ -2004,7 +2178,7 @@ def normal_simulation(X, q=0.05, n_sim=6000, diag=False, threshold=1e-15, seed=0
         errors following :cite:`b-fabozzi2007robust`. The default is False.
     threshold : float, optional
         Parameter used to fix covariance matrices in case they are not positive
-        semidefinite. The default is 1e-15.
+        semidefinite. The default is 1e-10.
     seed : int, optional
         Seed used to generate random numbers for simulation.
         The default is 0.
@@ -2035,11 +2209,6 @@ def normal_simulation(X, q=0.05, n_sim=6000, diag=False, threshold=1e-15, seed=0
     k_sigma : DataFrame
         The square root of size of elliptical constraint of covariance matrix
         estimation error based on 1-q percentile.
-
-    Raises
-    ------
-    ValueError
-        When the value cannot be calculated.
 
     """
 

@@ -7,13 +7,9 @@ Author: Gertjan van den Burg
 
 """
 
+from collections.abc import Iterable
 from enum import Enum
 from io import StringIO
-
-from typing import Dict
-from typing import Iterable
-from typing import Optional
-from typing import Union
 
 from .consistency import ConsistencyDetector
 from .dialect import SimpleDialect
@@ -55,20 +51,20 @@ class Detector:
     def sniff(
         self,
         sample: str,
-        delimiters: Optional[Iterable[str]] = None,
+        delimiters: Iterable[str] | None = None,
         verbose: bool = False,
-    ) -> Optional[SimpleDialect]:
+    ) -> SimpleDialect | None:
         # Compatibility method for Python
         return self.detect(sample, delimiters=delimiters, verbose=verbose)
 
     def detect(
         self,
         sample: str,
-        delimiters: Optional[Iterable[str]] = None,
+        delimiters: Iterable[str] | None = None,
         verbose: bool = False,
-        method: Union[DetectionMethod, str] = DetectionMethod.AUTO,
+        method: DetectionMethod | str = DetectionMethod.AUTO,
         skip: bool = True,
-    ) -> Optional[SimpleDialect]:
+    ) -> SimpleDialect | None:
         """Detect the dialect of a CSV file
 
         This method detects the dialect of the CSV file using the specified
@@ -110,13 +106,13 @@ class Detector:
         method = DetectionMethod(method) if isinstance(method, str) else method
         if delimiters is not None:
             delimiters = list(delimiters)
-        if method == DetectionMethod.NORMAL or method == DetectionMethod.AUTO:
+        if method is DetectionMethod.NORMAL or method is DetectionMethod.AUTO:
             if verbose:
                 print("Running normal form detection ...", flush=True)
             dialect = detect_dialect_normal(
                 sample, delimiters=delimiters, verbose=verbose
             )
-            if dialect is not None:
+            if dialect is not None or method is DetectionMethod.NORMAL:
                 self.method_ = DetectionMethod.NORMAL
                 return dialect
 
@@ -129,8 +125,8 @@ class Detector:
     def has_header(self, sample: str, max_rows_to_check: int = 20) -> bool:
         """Detect if a file has a header from a sample.
 
-        This function is copied from CPython! The only change we've made is to
-        use our dialect detection method.
+        This function is adapted from CPython's ``csv.Sniffer.has_header``,
+        using CleverCSV's dialect detection and a few edge-case fixes.
 
         """
 
@@ -149,14 +145,17 @@ class Detector:
 
         rdr = reader(StringIO(sample), dialect)
 
-        header = next(rdr)  # assume first row is header
+        try:
+            header = next(rdr)  # assume first row is header
+        except StopIteration:
+            return False
 
         columns = len(header)
-        columnTypes: Dict[int, Optional[Union[int, type]]] = {}
+        columnTypes: dict[int, int | type | None] = {}
         for i in range(columns):
             columnTypes[i] = None
 
-        thisType: Union[int, type]
+        thisType: int | type
         checked = 0
         for row in rdr:
             # arbitrary number of rows to check, to keep it sane
@@ -181,6 +180,11 @@ class Detector:
                 if thisType != columnTypes[col]:
                     if columnTypes[col] is None:  # add new column type
                         columnTypes[col] = thisType
+                    elif (thisType is float and columnTypes[col] is int) or (
+                        thisType is int and columnTypes[col] is float
+                    ):
+                        # mismatch between float and int, assume float
+                        columnTypes[col] = float
                     else:
                         # type is inconsistent, remove column from
                         # consideration
@@ -197,7 +201,6 @@ class Detector:
                     hasHeader -= 1
             else:  # attempt typecast
                 if colType is None:
-                    hasHeader += 1
                     continue
 
                 try:

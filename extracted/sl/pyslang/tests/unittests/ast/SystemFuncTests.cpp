@@ -4,8 +4,12 @@
 #include "Test.h"
 
 #include "slang/ast/Expression.h"
+#include "slang/ast/Statement.h"
+#include "slang/ast/statements/LoopStatements.h"
+#include "slang/ast/statements/MiscStatements.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/ast/symbols/ParameterSymbols.h"
+#include "slang/ast/symbols/SubroutineSymbols.h"
 #include "slang/ast/types/Type.h"
 #include "slang/syntax/AllSyntax.h"
 
@@ -107,6 +111,104 @@ endmodule
     CHECK(diags[18].code == diag::FormatNoArgument);
     CHECK(diags[19].code == diag::FormatTooManyArgs);
     CHECK(diags[20].code == diag::FormatRealInt);
+}
+
+TEST_CASE("Raw format specifiers on unpacked unions use the first member") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef union { int a; real r; } uu_t;
+    typedef union { real r; int a; } ur_t;
+
+    function automatic string f1;
+        uu_t u;
+        u.r = 1.5;
+        return $sformatf("%u%z", u, u);
+    endfunction
+
+    function automatic string f2;
+        uu_t u;
+        u.a = 65;
+        return $sformatf("%u", u);
+    endfunction
+
+    localparam string s1 = f1();
+    localparam string s2 = f2();
+
+    uu_t uu;
+    ur_t ur;
+    initial begin
+        $display("%u %z", uu, uu);
+        $display("%u", ur);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::FormatMismatchedType);
+
+    auto& s2 = compilation.getRoot().lookupName<ParameterSymbol>("m.s2");
+    CHECK(s2.getValue().str() == "A");
+}
+
+TEST_CASE("String arguments of system functions accept integral values") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    logic [8*20:1] fn = "out.txt";
+    logic [8:1] mode = "w";
+    logic [8*3:1] plus = "foo";
+    string s = "x";
+    real r;
+    integer fd, fd2, p;
+    initial begin
+        fd = $fopen(fn);
+        fd2 = $fopen("out2.txt", mode);
+        p = $test$plusargs(plus);
+        fd = $fopen(s, "r");
+        $dumpfile(fn);
+        fd = $fopen(r);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::BadAssignment);
+}
+
+TEST_CASE("fread into unpacked structs and unions") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    typedef struct { int x; byte y; } us_t;
+    typedef union { int x; real r; } uu_t;
+    typedef struct { int x; uu_t u; byte b[2]; } nest_t;
+    typedef struct { int x; real r; } bs_t;
+    typedef union { real r; int x; } bu_t;
+    us_t us; uu_t uu; nest_t n; bs_t bs; bu_t bu;
+    integer fd, c;
+    initial begin
+        c = $fread(us, fd);
+        c = $fread(uu, fd);
+        c = $fread(n, fd);
+        c = $fread(bs, fd);
+        c = $fread(bu, fd);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::BadSystemSubroutineArg);
+    CHECK(diags[1].code == diag::BadSystemSubroutineArg);
 }
 
 TEST_CASE("Format string - class handle and null types") {
@@ -689,6 +791,28 @@ endmodule
     CHECK(diags[5].code == diag::BadSystemSubroutineArg);
 }
 
+TEST_CASE("assertcontrol allows empty optional arguments") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    initial begin
+        $assertcontrol(4, , , 0);
+        $assertcontrol(3, , 7);
+        $assertcontrol(3, 15, , 1, m);
+        $assertcontrol(3, 15, 7, 1, );
+        $assertoff(, m);
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::EmptyArgNotAllowed);
+    CHECK(diags[1].code == diag::EmptyArgNotAllowed);
+}
+
 TEST_CASE("assertcontrol") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1188,6 +1312,29 @@ endmodule
     CHECK(diags[5].code == diag::GlobalSampledValueNested);
 }
 
+TEST_CASE("Sampled value functions with empty trailing arguments") {
+    auto tree = SyntaxTree::fromText(R"(
+module m(input logic clk);
+    logic a, r;
+    logic [7:0] x, y;
+    always @(posedge clk) begin
+        r <= $rose(a,);
+        r <= $fell(a,);
+        r <= $stable(a,);
+        r <= $changed(a,);
+        x <= $past(y,,,);
+        x <= $past(y,2,,);
+    end
+
+    assert property (@(posedge clk) $rose(a,) |-> $past(y,,,) == 0);
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
 TEST_CASE("Global clock sys func") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
@@ -1331,14 +1478,14 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 7);
-    CHECK(diags[0].code == diag::UndefineBuiltinDirective);
-    CHECK(diags[1].code == diag::TooManyArguments);
-    CHECK(diags[2].code == diag::NoImplicitConversion);
-    CHECK(diags[3].code == diag::CouldNotResolveHierarchicalPath);
-    CHECK(diags[4].code == diag::UndeclaredIdentifier);
-    CHECK(diags[5].code == diag::ExpectedModuleInstance);
-    CHECK(diags[6].code == diag::NoImplicitConversion);
+    // The coverage macros are ordinary text macros, so undefining one is fine.
+    REQUIRE(diags.size() == 6);
+    CHECK(diags[0].code == diag::TooManyArguments);
+    CHECK(diags[1].code == diag::NoImplicitConversion);
+    CHECK(diags[2].code == diag::CouldNotResolveHierarchicalPath);
+    CHECK(diags[3].code == diag::UndeclaredIdentifier);
+    CHECK(diags[4].code == diag::ExpectedModuleInstance);
+    CHECK(diags[5].code == diag::NoImplicitConversion);
 }
 
 TEST_CASE("Coverage function non-string value argument error") {
@@ -1926,12 +2073,24 @@ module m;
         $stacktrace;
         s = $stacktrace;
     end
+
+    function automatic void f;
+        $stacktrace;
+        void'($stacktrace);
+    endfunction
 endmodule
 )");
 
     Compilation compilation;
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+
+    // A void cast calls a function [13.4.1], so only the bare statement is the task.
+    auto& f = compilation.getRoot().lookupName<SubroutineSymbol>("m.f");
+    auto& stmts = f.getBody().as<StatementList>().list;
+    REQUIRE(stmts.size() == 2);
+    CHECK(stmts[0]->as<ExpressionStatement>().expr.type->isVoid());
+    CHECK(stmts[1]->as<ExpressionStatement>().expr.type->isString());
 }
 
 TEST_CASE("Annex D option system tasks and functions") {
@@ -2009,8 +2168,74 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::UnusedResult);
+    CHECK(diags[1].code == diag::FormatMismatchedType);
+}
+
+TEST_CASE("Format args with type parameter types are not checked -- GH #2173") {
+    auto tree = SyntaxTree::fromText(R"(
+class formatter #(type T = string);
+  typedef T U;
+  static function string render(T value, U value2, bit as_time);
+    if (as_time) return $sformatf("%0t %0t", value, value2);
+    $display(value);
+    return $sformatf("%s", value);
+  endfunction
+endclass
+
+module n #(type T = string, parameter T p = "hello");
+  $info("%t", p);
+endmodule
+
+module top;
+  typedef int arr_t[2];
+  string text;
+  arr_t arr;
+  initial begin
+    text = formatter#(string)::render("hello", "world", 0);
+    text = formatter#(time)::render($time, 0, 1);
+    text = formatter#(arr_t)::render(arr, arr, 0);
+  end
+
+  n n1();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::FormatMismatchedType);
+}
+
+TEST_CASE("Format arg errors don't invalidate the call") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+  string s;
+  int arr[2];
+  function automatic string f;
+    $display(arr);
+    return $sformatf("%t %d", s);
+  endfunction
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 3);
+    CHECK(diags[0].code == diag::FormatUnspecifiedType);
+    CHECK(diags[1].code == diag::FormatNoArgument);
+    CHECK(diags[2].code == diag::FormatMismatchedType);
+
+    auto& f = compilation.getRoot().lookupName<SubroutineSymbol>("m.f");
+    auto& stmts = f.getBody().as<StatementList>().list;
+    REQUIRE(stmts.size() == 2);
+    CHECK(!stmts[0]->as<ExpressionStatement>().expr.bad());
+    CHECK(!stmts[1]->as<ReturnStatement>().expr->bad());
 }
 
 TEST_CASE("$sformat eval corner cases") {
@@ -2236,13 +2461,15 @@ TEST_CASE("Queue method errors") {
     auto tree = SyntaxTree::fromText(R"(
 module m;
     int q[$];
+    string s;
     initial begin
         q.pop_front(1);    // too many args
         q.push_back();     // too few args
         q.insert();        // too few args (needs 2)
-        q.insert(3.5, 1);  // non-integral index
+        q.insert(3.5, 1);  // real index is converted
         q.delete(1, 2);    // too many args
-        q.delete(3.5);     // non-integral arg
+        q.delete(3.5);     // real index is converted
+        q.delete(s);       // not convertible
     end
 endmodule
 )");
@@ -2251,13 +2478,14 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 6);
+    REQUIRE(diags.size() == 7);
     CHECK(diags[0].code == diag::TooManyArguments);
     CHECK(diags[1].code == diag::TooFewArguments);
     CHECK(diags[2].code == diag::TooFewArguments);
-    CHECK(diags[3].code == diag::BadSystemSubroutineArg);
+    CHECK(diags[3].code == diag::ConstantConversion);
     CHECK(diags[4].code == diag::TooManyArguments);
-    CHECK(diags[5].code == diag::BadSystemSubroutineArg);
+    CHECK(diags[5].code == diag::ConstantConversion);
+    CHECK(diags[6].code == diag::NoImplicitConversion);
 }
 
 TEST_CASE("Queue method out-of-bounds eval") {
@@ -2305,8 +2533,9 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 1);
-    CHECK(diags[0].code == diag::SysFuncNotConst);
+    REQUIRE(diags.size() == 2);
+    CHECK(diags[0].code == diag::SignConversion);
+    CHECK(diags[1].code == diag::SysFuncNotConst);
 }
 
 TEST_CASE("Iterator index method errors") {
@@ -2404,13 +2633,13 @@ endmodule
 source:3:5: note: $info encountered: 3
     $info($sformatf("""\x250d""", 3));
     ^
-source:8:34: error: no argument provided for '%d' format specifier
+source:8:34: warning: no argument provided for '%d' format specifier [-Wformat-no-arg]
         s = $sformatf("""\t\n %d \x250d \1 \xf""", a);
                                  ^~~~~~
-source:8:52: error: value of type 'int$[]' is invalid for '%d' format specifier
+source:8:52: warning: value of type 'int$[]' is invalid for '%d' format specifier [-Wformat-type]
         s = $sformatf("""\t\n %d \x250d \1 \xf""", a);
                               ~~                   ^
-source:11:1: error: no argument provided for '%d' format specifier
+source:11:1: warning: no argument provided for '%d' format specifier [-Wformat-no-arg]
 \45d""");
 ^~~~
 )");
@@ -2540,9 +2769,8 @@ endmodule
     compilation.addSyntaxTree(tree);
 
     auto& diags = compilation.getAllDiagnostics();
-    REQUIRE(diags.size() == 2);
+    REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::WrongLanguageVersion);
-    CHECK(diags[1].code == diag::IntFloatConv);
 }
 
 TEST_CASE("Iterator index on wildcard associative array") {
@@ -2647,4 +2875,86 @@ endmodule
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::InfoTask);
     CHECK(report(diags).find("$info encountered: ok") != std::string::npos);
+}
+
+TEST_CASE("v1800-2023: $timeunit and $timeprecision are constant") {
+    auto options = optionsFor(LanguageVersion::v1800_2023);
+    auto tree = SyntaxTree::fromText(R"(
+timeunit 100ps / 10fs;
+module a_dat;
+    timeunit 1ms / 1us;
+    localparam int RU = $timeunit($root);
+    localparam int RP = $timeprecision($root);
+    localparam int UU = $timeunit($unit);
+    localparam int UP = $timeprecision($unit);
+    localparam int AU = $timeunit;
+    localparam int AP = $timeprecision;
+    localparam int CU = $timeunit(b_dat.c1);
+    localparam int CP = $timeprecision(b_dat.c1);
+endmodule
+
+`timescale 10 fs / 1 fs
+module b_dat;
+    c_dat c1 ();
+endmodule
+
+`timescale 1 ns / 1 ns
+module c_dat;
+endmodule
+)",
+                                     options);
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+
+    auto& root = compilation.getRoot();
+    auto get = [&](std::string_view name) {
+        return root.lookupName<ParameterSymbol>("a_dat."s + std::string(name))
+            .getValue()
+            .integer()
+            .as<int32_t>()
+            .value();
+    };
+
+    // These match the example output in [20.4.1].
+    CHECK(get("RU") == -15);
+    CHECK(get("RP") == -15);
+    CHECK(get("UU") == -10);
+    CHECK(get("UP") == -14);
+    CHECK(get("AU") == -3);
+    CHECK(get("AP") == -6);
+    CHECK(get("CU") == -9);
+    CHECK(get("CP") == -9);
+
+    CHECK(compilation.getSimulationTimeUnit() ==
+          TimeScaleValue(TimeUnit::Femtoseconds, TimeScaleMagnitude::One));
+}
+
+TEST_CASE("Queue insert and delete index argument conversion") {
+    auto tree = SyntaxTree::fromText(R"(
+module m;
+    function automatic int f();
+        int q[$] = {10, 20, 30};
+        real r = 1.5;
+        longint big = 64'h1_0000_0000;
+        q.insert(r, 99);   // index 2: {10, 20, 99, 30}
+        q.insert(big, 5);  // truncated to index 0: {5, 10, 20, 99, 30}
+        q.delete(r);       // index 2: {5, 10, 99, 30}
+        return q[0] * 1000 + q[2] * 10 + q.size();
+    endfunction
+
+    localparam int p = f();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    // The conversions only warn, as they would for any input argument.
+    for (auto& diag : compilation.getAllDiagnostics())
+        CHECK(!diag.isError());
+
+    auto& p = compilation.getRoot().lookupName<ParameterSymbol>("m.p");
+    CHECK(p.getValue().integer() == 5000 + 990 + 4);
 }

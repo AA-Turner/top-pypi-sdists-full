@@ -227,7 +227,7 @@ class DrainSendersMixin:
         if refused_at is not None:
             # Set aside with every other write of that credential: no re-asking the API, no
             # holding anyone else's writes up.
-            raise CredentialNotHere(
+            raise CredentialUnconfirmed(
                 f"its credential was refused by the API at {refused_at}; it waits for a "
                 f"new sign-in ({SIGN_IN_HINT}), or for the process that holds that credential"
             )
@@ -268,7 +268,7 @@ class DrainSendersMixin:
                     login_fp or ""
                 )
                 if login_refused:
-                    raise CredentialNotHere(
+                    raise CredentialUnconfirmed(
                         f"adopted by the login stored here, which the API refused at "
                         f"{login_refused}; it waits for a new sign-in ({SIGN_IN_HINT})"
                     )
@@ -456,7 +456,7 @@ class DrainSendersMixin:
             self.record_token_account(op)
 from probe.sdk.delivery.outbox.drain.adoption import AdoptedRouteRefused  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import CredentialNotHere  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.outbox.drain.report import CredentialNotRead  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.drain.report import CredentialNotRead, CredentialUnconfirmed  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.credentials import CredentialSource  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import DELIVERY_SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.report import LaneStall  # noqa: E402 -- pieces need each other; the front door loads this one first

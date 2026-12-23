@@ -2,14 +2,26 @@
 group, and the callable of the caller, which sees one group at a time."""
 
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.npg_numpy.ops.reductions import fill_untouched
-from numpy_groupies.npg_numpy.steps import sort_key
-from numpy_groupies.typing import AScalar
+from numpy_groupies.dtypes import resolve_callable_dtype_and_fill, scalar_dtype
+from numpy_groupies.npg_numpy.steps import narrow_group_idx_for_sort
+from numpy_groupies.registry import call_on_no_values
+from numpy_groupies.temporal import resolve_callable_temporal_fill
+from numpy_groupies.typing import AFillValue, AScalar
+from numpy_groupies.validation import (
+    ARRAY_FILL_NOT_EMPTY,
+    INTEGER_KINDS,
+    STRING_KINDS,
+    TEMPORAL_KINDS,
+    check_callable_results_are_strings,
+    check_callable_results_are_temporal,
+    check_integers_fit_dtype,
+    check_requested_dtype_of_callable_results,
+    check_result_fits_memory,
+)
 
 
 def array_op(
@@ -19,30 +31,79 @@ def array_op(
     fill_value: Sequence[AScalar],
     dtype: npt.DTypeLike | None = None,
 ) -> npt.NDArray[np.object_]:
-    """groups a into separate arrays, keeping the order intact."""
-    order_group_idx = np.argsort(sort_key(group_idx), kind="stable")
+    """The values of every group as an array, in input order."""
+    order_group_idx = np.argsort(narrow_group_idx_for_sort(group_idx), kind="stable")
     counts = np.bincount(group_idx, minlength=size)
-    blocks = np.split(a[order_group_idx], np.cumsum(counts)[:-1])
+    # a block per group (``np.split`` would answer one empty block for no split)
+    ends = np.cumsum(counts)
+    ordered = a[order_group_idx]
+    blocks = [ordered[end - count : end] for end, count in zip(ends, counts)]
     return blocks_to_object_array(blocks, group_idx, fill_value)
 
 
-def generic_callable(
+def apply_callable_per_group(
     group_idx: npt.NDArray[np.integer],
     a: npt.NDArray[np.number],
     size: int,
-    fill_value: AScalar | None,
+    fill_value: AFillValue,
     dtype: npt.DTypeLike | None = None,
-    func: Callable[..., AScalar] = lambda g: g,
-    **kwargs: Any,
+    *,
+    func: Callable[..., AScalar],
 ) -> npt.NDArray[np.number]:
-    """groups a by inds and applies func to each group in turn, into an array."""
+    """``func`` applied to the values of every group, into an array of the dtype of its answers
+    (``dtypes.resolve_callable_dtype_and_fill``) or of a dtype asked for of their kind
+    (``validation.check_requested_dtype_of_callable_results``), whose range holds them; an answer of that dtype
+    larger than the memory of the machine is refused before it is allocated
+    (``validation.check_result_fits_memory``)."""
     groups = array_op(group_idx, a, size, ())
-    ret = np.full(size, fill_value, dtype=dtype or np.float64)
+    groups_with_values = [i for i, grp in enumerate(groups) if np.ndim(grp) == 1 and len(grp) > 0]
+    results = [func(groups[i]) for i in groups_with_values]
+    result_dtype = None
+    if dtype is None:
+        result_dtype = _resolve_dtype_of_callable_results(func, results, scalar_dtype(a))
+    else:
+        check_requested_dtype_of_callable_results(func, dtype, results, scalar_dtype(a))
+        if np.dtype(dtype).kind in INTEGER_KINDS:
+            # an integer dtype holds every integer result, as of the named functions: none is wrapped
+            check_integers_fit_dtype((result for result in results if isinstance(result, (int, np.integer))), dtype)
+    # (the fill is checked here, after the callable has run: only its results tell the dtype it has to hold)
+    dtype, fill_value = resolve_callable_dtype_and_fill(func, dtype, result_dtype, scalar_dtype(a), fill_value)
+    if dtype.kind in TEMPORAL_KINDS:
+        fill_value = resolve_callable_temporal_fill(fill_value, dtype)
+    check_result_fits_memory(size, np.dtype(dtype).itemsize)
+    ret = np.full(size, fill_value, dtype=dtype)
 
-    for i, grp in enumerate(groups):
-        if np.ndim(grp) == 1 and len(grp) > 0:
-            ret[i] = func(grp)
+    # an answer beyond a narrower float dtype is its infinity, as in the named functions
+    with np.errstate(over="ignore"):
+        for i, result in zip(groups_with_values, results):
+            ret[i] = result
     return ret
+
+
+def _resolve_dtype_of_callable_results(
+    func: Callable[..., AScalar], results: list[AScalar], values_dtype: np.dtype
+) -> np.dtype | None:
+    """The dtype numpy gives the answers of the callable together; where no group answers, the dtype of its
+    answer for no values, as numba infers it from the type of the values. ``None`` where the callable answers
+    no values with an exception (``x[0]``) or the answers are a sequence per group. Strings beside numbers,
+    which numpy would make strings of, are refused (``validation.check_callable_results_are_strings``), and
+    so are dates or durations beside values of another kind or unit
+    (``validation.check_callable_results_are_temporal``)."""
+    if not results:
+        results = call_on_no_values(func, np.empty(0, dtype=values_dtype))
+        if not results:
+            return None
+    results_array = np.asarray(results)
+    if results_array.ndim != 1:
+        return None
+    if results_array.dtype.kind in STRING_KINDS:
+        # (numpy makes strings of the numbers beside strings)
+        check_callable_results_are_strings(func, results)
+    if results_array.dtype.kind in TEMPORAL_KINDS + "O":
+        # (numpy reads numbers beside durations as their ticks, durations beside dates as dates, and makes
+        # objects of numbers beside dates)
+        check_callable_results_are_temporal(func, results)
+    return results_array.dtype
 
 
 def blocks_to_object_array(
@@ -50,28 +111,24 @@ def blocks_to_object_array(
     group_idx: npt.NDArray[np.integer],
     fill_value: AScalar | Sequence[AScalar] | None,
 ) -> npt.NDArray[np.object_]:
-    """The blocks of the groups as an object array, one sequence per group.
-
-    Built element by element - ``np.asanyarray`` would collapse equal-length
-    groups into a regular array, losing the sequences. Empty groups take the
-    fill value.
-    The numba backend collects with it as well.
+    """The blocks as an object array, one sequence per group, built element by element (``np.asanyarray``
+    would stack equal-length blocks). Empty groups take the fill. The numba implementation collects with it too.
     """
     if fill_value is not None and not (
         np.isscalar(fill_value) or (isinstance(fill_value, Sequence) and len(fill_value) == 0)
     ):
-        raise ValueError("fill_value must be None, a scalar or an empty sequence")
+        raise ValueError(ARRAY_FILL_NOT_EMPTY)
     blocks = list(blocks)
     ret = np.empty(len(blocks), dtype=object)
     for g, block in enumerate(blocks):
         ret[g] = block
     if fill_value is None or np.isscalar(fill_value):
-        fill_untouched(group_idx, ret, cast("AScalar", fill_value))
+        for g, block in enumerate(blocks):
+            if len(block) == 0:
+                ret[g] = fill_value
     return ret
 
 
-# the operations of the module by the name of their function: the table the
-# backend is put together from
 OPS = {
     "array": array_op,
 }

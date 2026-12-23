@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nRsentry_protos/billing/v1/services/spend_allocation/v1/spend_allocation_usage.proto\x12\x35sentry_protos.billing.v1.services.spend_allocation.v1\"b\n\x14SpendAllocationUsage\x12\x12\n\nproject_id\x18\x01 \x01(\x04\x12\x15\n\rline_item_uid\x18\x02 \x01(\t\x12\x11\n\tallocated\x18\x03 \x01(\x04\x12\x0c\n\x04used\x18\x04 \x01(\x04\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\nRsentry_protos/billing/v1/services/spend_allocation/v1/spend_allocation_usage.proto\x12\x35sentry_protos.billing.v1.services.spend_allocation.v1\"b\n\x14SpendAllocationUsage\x12\x12\n\nproject_id\x18\x01 \x01(\x04\x12\x15\n\rline_item_uid\x18\x02 \x01(\t\x12\x11\n\tallocated\x18\x03 \x01(\x04\x12\x0c\n\x04used\x18\x04 \x01(\x04\"7\n\x10UnallocatedUsage\x12\x15\n\rline_item_uid\x18\x01 \x01(\t\x12\x0c\n\x04used\x18\x02 \x01(\x04\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -33,4 +33,6 @@ if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
   _globals['_SPENDALLOCATIONUSAGE']._serialized_start=141
   _globals['_SPENDALLOCATIONUSAGE']._serialized_end=239
+  _globals['_UNALLOCATEDUSAGE']._serialized_start=241
+  _globals['_UNALLOCATEDUSAGE']._serialized_end=296
 # @@protoc_insertion_point(module_scope)

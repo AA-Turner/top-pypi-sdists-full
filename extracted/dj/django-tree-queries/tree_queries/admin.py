@@ -11,7 +11,8 @@ from django.contrib.admin.options import (
 from django.contrib.admin.views.main import ORDER_VAR, ChangeList
 from django.core import checks
 from django.core.exceptions import ValidationError
-from django.db.models import F, Max
+from django.db import IntegrityError, router, transaction
+from django.db.models import F, Max, Min
 from django.http import HttpResponse
 from django.urls import path
 from django.utils.html import format_html, format_html_join, mark_safe
@@ -133,7 +134,7 @@ class TreeAdmin(ModelAdmin):
 
     @csrf_protect_m
     def changelist_view(self, request, **kwargs):
-        from js_asset import Script  # noqa: PLC0415
+        from js_asset import Script  # ruff: ignore[import-outside-top-level]
 
         response = super().changelist_view(request, **kwargs)
         if not hasattr(response, "context_data"):
@@ -428,8 +429,7 @@ class MoveNodeForm(forms.Form):
         if move and position:
             parent, after = self._new_location(move, position, relative_to)
             if not self.modeladmin.has_change_permission(self.request, move) or (
-                parent is not None
-                and not self.modeladmin.has_change_permission(self.request, parent)
+                parent is not None and not self._may_move_into(parent)
             ):
                 raise forms.ValidationError(
                     _(
@@ -444,6 +444,18 @@ class MoveNodeForm(forms.Form):
                 )
 
         return cleaned_data
+
+    def _may_move_into(self, parent):
+        """
+        Return whether the user may move nodes below ``parent``
+
+        ``before`` and ``after`` take the parent of ``relative_to``, which
+        doesn't come from the admin's queryset, so check that it's visible.
+        """
+        return (
+            self.modeladmin.has_change_permission(self.request, parent)
+            and self.modeladmin.get_queryset(self.request).filter(pk=parent.pk).exists()
+        )
 
     def _new_location(self, move, position, relative_to):
         """
@@ -510,13 +522,44 @@ class MoveNodeForm(forms.Form):
             messages.error(self.request, str(exc))
             return "error"
 
+        try:
+            with transaction.atomic(using=router.db_for_write(type(move))):
+                self._save_move(move, position, relative_to, siblings_qs)
+                self._log_move(move)
+        except IntegrityError:
+            # E.g. a unique constraint which includes the parent
+            messages.error(
+                self.request, _("'{}' cannot be moved to this location.").format(move)
+            )
+            return "error"
+
+        messages.success(
+            self.request,
+            _("Node '{}' has been moved to its new position.").format(move),
+        )
+        return "ok"
+
+    def _log_move(self, move):
+        fields = ["parent"]
+        if self.modeladmin.position_field:
+            fields.append(self.modeladmin.position_field)
+        # Same format as ModelAdmin.construct_change_message()
+        names = [str(move._meta.get_field(name).verbose_name) for name in fields]
+        self.modeladmin.log_change(self.request, move, [{"changed": {"fields": names}}])
+
+    def _save_move(self, move, position, relative_to, siblings_qs):
+        """
+        Make space between the siblings if necessary and save the moved node
+        """
         position_field = self.modeladmin.position_field
 
         if position == "before" and position_field:
             siblings_qs.filter(**{
                 f"{position_field}__gte": getattr(relative_to, position_field)
             }).update(**{position_field: F(position_field) + 10})
-            setattr(move, position_field, getattr(relative_to, position_field))
+            # The siblings from here on have been moved to 10 or higher if the
+            # position was 0. OrderableTreeNode.save() treats 0 as unset.
+            setattr(move, position_field, getattr(relative_to, position_field) or 9)
             move.save()
 
         elif position == "after" and position_field:
@@ -527,8 +570,14 @@ class MoveNodeForm(forms.Form):
             move.save()
 
         elif position == "first-child" and position_field:
+            first = siblings_qs.exclude(pk=move.pk).aggregate(m=Min(position_field))[
+                "m"
+            ]
             siblings_qs.update(**{position_field: F(position_field) + 10})
-            setattr(move, position_field, 10)
+            # The first sibling is at first + 10 now
+            setattr(
+                move, position_field, 10 if first is None or first > 0 else first + 9
+            )
             move.save()
 
         elif position == "last-child" and position_field:
@@ -553,12 +602,6 @@ class MoveNodeForm(forms.Form):
 
         else:  # pragma: no cover
             pass
-
-        messages.success(
-            self.request,
-            _("Node '{}' has been moved to its new position.").format(move),
-        )
-        return "ok"
 
 
 class AncestorFilter(SimpleListFilter):
@@ -585,18 +628,22 @@ class AncestorFilter(SimpleListFilter):
     def indent(self, depth):
         return mark_safe("&#x251c;" * depth)
 
+    def __init__(self, request, params, model, model_admin):
+        self.model_admin = model_admin
+        super().__init__(request, params, model, model_admin)
+
     def lookups(self, request, model_admin):
+        # Only offer the nodes the user sees in this admin
+        nodes = model_admin.get_queryset(request).with_tree_fields()
         return [
-            (node.id, format_html("{} {}", self.indent(node.tree_depth), node))
-            for node in model_admin.model._default_manager.with_tree_fields().filter(
-                tree_depth__lte=self.max_depth
-            )
+            (node.pk, format_html("{} {}", self.indent(node.tree_depth), node))
+            for node in nodes.filter(tree_depth__lte=self.max_depth)
         ]
 
     def queryset(self, request, queryset):
         if self.value():
             try:
-                node = queryset.model._default_manager.get(pk=self.value())
+                node = self.model_admin.get_queryset(request).get(pk=self.value())
             except (TypeError, ValueError, queryset.model.DoesNotExist) as exc:
                 raise IncorrectLookupParameters() from exc
             return queryset.descendants(node, include_self=True)

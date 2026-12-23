@@ -4894,7 +4894,10 @@ def _pattern(
     thetas = request.theta0_deg + request.d_theta_deg * np.arange(request.n_theta)
     phis = request.phi0_deg + request.d_phi_deg * np.arange(request.n_phi)
     k = 2.0 * math.pi / wavelength
-    mid, moment, _nodes, _delta = solver.element_currents(coeffs)
+    # The far-field sources: the solved current integrated along each
+    # segment (`_ElementCurrents.far_elements`, momwire#1664).
+    # A cliff's medium is picked per SEGMENT, at its midpoint (`seg_mid`).
+    mid, moment, seg_mid = solver.far_elements(coeffs, segment_mids=True)
     e_theta, e_phi, g_v, g_h = pattern_fields(
         mid,
         moment,
@@ -4906,6 +4909,7 @@ def _pattern(
         frequency_mhz * 1e6,
         p_in,
         cliff=cliff,
+        cliff_mid=seg_mid,
     )
     # Over ANY ground a direction below the horizon (θ > 90°) is not computed:
     # the licensed engine prints the row as all zeros, gains at the -999.99

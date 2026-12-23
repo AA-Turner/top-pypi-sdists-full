@@ -7,6 +7,7 @@ pub use event_logging_adapter::*;
 pub use gcir::gcir_formatter::GCIRResponseFormat;
 pub use gcir::gcir_options::ClientInitResponseOptions;
 pub use hashing::HashAlgorithm;
+pub use id_lists_adapter::IdListKeyFormat;
 pub use id_lists_adapter::{
     IdListFileUpdate, IdListFileVersion, IdListManifest, IdListManifestEntry, IdListMembership,
     IdListMetadata, IdListPropagationUpdate, IdListsAdapter, StatsigHttpIdListsAdapter,

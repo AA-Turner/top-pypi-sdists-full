@@ -19,8 +19,14 @@ from agntspace.llm.base import LLMProvider, Message
 from agntspace.vault.reader import VaultReader
 
 if TYPE_CHECKING:
-    from agntspace.security.contract import ContractEnforcer
-    from agntspace.skills.loader import SkillLoader
+    from collections.abc import Callable
+    from typing import Protocol
+
+    from agntspace.security.contract import ActionResult, ContractEnforcer
+    from agntspace.skills.loader import Skill, SkillLoader
+
+    class _PermissionCheck(Protocol):
+        def __call__(self, action: str, /, *, integration: str | None) -> ActionResult: ...
 
 log = logging.getLogger(__name__)
 
@@ -441,6 +447,13 @@ class Orchestrator:
 
     def list_agents(self) -> list[dict]:
         """List available subagents for API/UI."""
+        # A roster describes capabilities. It must not load skills, authorize
+        # actions or append an audit event per tool. Refresh rules once per list.
+        evaluate = self._contract.rules.evaluate if self._contract else None
+
+        def lookup(name: str) -> Skill | None:
+            return self._skill_loader.skills.get(name) if self._skill_loader else None
+
         return [
             {
                 "key": key,
@@ -449,7 +462,7 @@ class Orchestrator:
                 "status": a.status,
                 "skills": a.skills,
                 "access": a.access,
-                "effective_tools": sorted(self.get_allowed_tools(key)),
+                "effective_tools": sorted(self._resolve_tools(key, lookup, evaluate)),
                 "type": a.agent_type,
                 "team": a.team,
                 "workflows": a.workflows,
@@ -470,6 +483,18 @@ class Orchestrator:
         2. Otherwise → access tier tools + skill-granted tools
         3. Intersect with contract-allowed tools (global ceiling)
         """
+        return self._resolve_tools(
+            agent_key,
+            self._skill_loader.get_skill if self._skill_loader else None,
+            self._contract.check if self._contract else None,
+        )
+
+    def _resolve_tools(
+        self,
+        agent_key: str,
+        lookup: Callable[[str], Skill | None] | None,
+        check: _PermissionCheck | None,
+    ) -> set[str]:
         agent_def = self.agents.get(agent_key)
         if not agent_def:
             return set()
@@ -483,8 +508,8 @@ class Orchestrator:
 
             # Add skill-granted tools (prefer skill's own tools_granted, fallback to hardcoded map)
             for skill_name in agent_def.skills:
-                if self._skill_loader:
-                    skill = self._skill_loader.get_skill(skill_name)
+                if lookup:
+                    skill = lookup(skill_name)
                     if skill and skill.tools_granted:
                         tools.update(skill.tools_granted)
                         continue
@@ -499,14 +524,14 @@ class Orchestrator:
                 tools.add(ext["name"])
 
         # Contract ceiling: remove any tool whose contract action is blocked
-        if self._contract:
+        if check:
             from agntspace.agent.tools import TOOL_CONTRACT_MAP
             blocked = set()
             for tool_name in tools:
                 action = TOOL_CONTRACT_MAP.get(tool_name)
                 if action:
                     _reg_tool = self._registry._tools.get(tool_name) if self._registry else None
-                    result = self._contract.check(action, integration=getattr(_reg_tool, "integration", None))
+                    result = check(action, integration=getattr(_reg_tool, "integration", None))
                     if not result.allowed:
                         blocked.add(tool_name)
             tools -= blocked

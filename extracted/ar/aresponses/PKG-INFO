@@ -1,24 +1,29 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: aresponses
-Version: 3.0.0
+Version: 3.1.0
 Summary: Asyncio response mocking. Similar to the responses library used for 'requests'
-Home-page: https://github.com/aresponses/aresponses
-Author: Bryce Drennan
-Author-email: aresponses@brycedrennan.com   
-License: UNKNOWN
-Download-URL: https://github.com/aresponses/aresponses/tarball/3.0.0
-Keywords: asyncio,testing,responses
-Platform: UNKNOWN
-Classifier: Programming Language :: Python :: 3.7
-Classifier: Programming Language :: Python :: 3.8
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
+Author-email: Bryce Drennan <aresponses@brycedrennan.com>
+License-Expression: MIT
+Project-URL: Homepage, https://github.com/aresponses/aresponses
+Project-URL: Changelog, https://github.com/aresponses/aresponses#changelog
+Keywords: asyncio,testing,responses,aiohttp,mock
+Classifier: Framework :: AsyncIO
+Classifier: Framework :: aiohttp
+Classifier: Framework :: Pytest
+Classifier: Programming Language :: Python :: 3
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
-Classifier: License :: OSI Approved :: MIT License
-Requires-Python: >=3.7
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Programming Language :: Python :: 3.15
+Classifier: Topic :: Software Development :: Testing :: Mocking
+Classifier: Typing :: Typed
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
+Requires-Dist: aiohttp>=3.9
+Requires-Dist: pytest-asyncio>=0.23
+Dynamic: license-file
 
 
 
@@ -26,8 +31,7 @@ License-File: LICENSE
 
 [![image](https://img.shields.io/pypi/v/aresponses.svg)](https://pypi.org/project/aresponses/)
 [![image](https://img.shields.io/pypi/pyversions/aresponses.svg)](https://pypi.org/project/aresponses/)
-[![build status](https://github.com/CircleUp/aresponses/workflows/Python%20Checks/badge.svg)](https://github.com/CircleUp/aresponses/actions?query=branch%3Amaster)
-[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/ambv/black)
+[![build status](https://github.com/aresponses/aresponses/actions/workflows/ci.yaml/badge.svg)](https://github.com/aresponses/aresponses/actions/workflows/ci.yaml)
 
 
 an asyncio testing server for mocking external services
@@ -51,7 +55,7 @@ def add(
     response="", 
     *, 
     route=None, 
-    body_pattern=ANY, m
+    body_pattern=ANY, 
     match_querystring=False, 
     repeat=1
     )
@@ -87,7 +91,7 @@ In aresponses 1.x requests that didn't match a route stopped the event
 loop and thus forced an exception.  In aresponses >2.x it's required to
 make assertions at the end of the test.
 
-There are three assertions functions provided:
+There are three assertion functions provided:
 - `aresponses.assert_no_unused_routes` Raises `UnusedRouteError` if all
 the routes defined were not used up.
 - `aresponses.assert_called_in_order` - Raises `UnorderedRouteCallError`
@@ -109,7 +113,7 @@ be either strings (exact match) or regular expressions.
 The repeat argument permits a route to be used multiple times.
 
 If you want to just blanket mock a service, without concern for how many
-times its called you could set repeat to a large number and not call
+times its called, you could set repeat to a large number and not call
 `aresponses.assert_plan_strictly_followed` or
 `arespones.assert_no_unused_routes`.
 
@@ -150,7 +154,7 @@ async def test_json(aresponses):
 #### Custom Handler
 
 Custom functions can be used for whatever other complex logic is
-desired. In example below the handler is set to repeat infinitely
+desired. In the example below, the handler is set to repeat infinitely
 and always return 500.
 
 ```python
@@ -174,7 +178,7 @@ Pass `aresponses.passthrough` into the response argument to allow a
 request to bypass mocking.
 
 ```python
-    aresponses.add('httpstat.us', '/200', 'get', aresponses.passthrough)
+    aresponses.add('example.com', '/', 'get', aresponses.passthrough)
 ```
 
 #### Inspecting history
@@ -201,21 +205,24 @@ async def test_history(aresponses):
 
 #### Context manager usage
 ```python
+import asyncio
+
 import aiohttp
 import pytest
 import aresponses
 
 
 @pytest.mark.asyncio
-async def test_foo(event_loop):
-    async with aresponses.ResponsesMockServer(loop=event_loop) as arsps:
+async def test_foo():
+    loop = asyncio.get_running_loop()
+    async with aresponses.ResponsesMockServer(loop=loop) as arsps:
         arsps.add('foo.com', '/', 'get', 'hi there!!')
         arsps.add(arsps.ANY, '/', 'get', arsps.Response(text='hey!'))
         
-        async with aiohttp.ClientSession(loop=event_loop) as session:
+        async with aiohttp.ClientSession(loop=loop) as session:
             async with session.get('http://foo.com') as response:
                 text = await response.text()
-                assert text == 'hi'
+                assert text == 'hi there!!'
             
             async with session.get('https://google.com') as response:
                 text = await response.text()
@@ -225,45 +232,38 @@ async def test_foo(event_loop):
 
 #### working with [pytest-aiohttp](https://github.com/aio-libs/pytest-aiohttp)
 
-If you need to use aresponses together with pytest-aiohttp, you should re-initialize main aresponses fixture with `loop` fixture
-```python
-from aresponses import ResponsesMockServer
-
-@pytest.fixture
-async def aresponses(loop):
-    async with ResponsesMockServer(loop=loop) as server:
-        yield server
-```
-
-If you're trying to use the `aiohttp_client` test fixture then you'll need to mock out the aiohttp `loop` fixture
-instead:
-```python
-@pytest.fixture
-def loop(event_loop):
-    """replace aiohttp loop fixture with pytest-asyncio fixture"""
-    return event_loop
-```
+pytest-aiohttp fixtures like `aiohttp_client` work alongside the `aresponses`
+fixture. aresponses intercepts requests to your local test server too, so let
+them through with `aresponses.add_local_passthrough()`.
 
 ## Contributing
 
 ### Dev environment setup
-  - **install pyenv and pyenv-virtualenv**  - Makes it easy to install specific versions of python and switch between them. Make sure you install the virtualenv bash hook
+  - install [uv](https://docs.astral.sh/uv/)
   - `git clone` the repo and `cd` into it.
-  - `make init` - installs proper version of python, creates the virtual environment, activates it and installs all the requirements
+  - `make init` - creates the virtual environment and installs all the requirements
   
 ### Submitting a feature request  
   - **`git checkout -b my-feature-branch`** 
   - **make some cool changes**
-  - **`make autoformat`**
-  - **`make test`**
-  - **`make lint`**
+  - **`make check`** - autoformat, lint, typecheck, and test
   - **create pull request**
 
 ### Updating package on pypi
-  - `make deploy`
+  - `gh release create vX.Y.Z --generate-notes` - CI publishes to pypi
 
 
 ## Changelog
+
+#### 3.1.0
+- feature: requests that don't match a route raise `UnmatchedRequestError` (a
+  `ServerDisconnectedError` subclass) describing the request and remaining routes (#84)
+- feature: exceptions raised in a custom handler are raised in the client instead
+  of returning a 500
+- fix: preserve repeated request headers (#88)
+- fix: `repeat=math.inf` routes no longer fail `assert_no_unused_routes` once used
+- fix: passthrough keeps response headers and supports all http methods
+- drop support for python < 3.11 and aiohttp < 3.9
 
 #### 3.0.0
 - fix: start using `asyncio.get_running_loop()` instead of `event_loop` per the error:
@@ -333,5 +333,3 @@ will be generated
 * Marco Castelluccio, Mozilla <mcastelluccio@mozilla.com>
 * Jesse Vogt, CircleUp <jesse.vogt@gmail.com>
 * Pavol Vargovcik, Kiwi.com <pavol.vargovcik@gmail.com>
-
-

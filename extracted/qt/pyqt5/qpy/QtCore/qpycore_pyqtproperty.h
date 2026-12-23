@@ -1,6 +1,6 @@
 // This contains the definitions for the implementation of pyqtProperty.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -70,10 +70,6 @@ typedef struct {
 } qpycore_pyqtProperty;
 
 }
-
-
-// The type object.
-extern PyTypeObject *qpycore_pyqtProperty_TypeObject;
 
 
 bool qpycore_pyqtProperty_init_type();

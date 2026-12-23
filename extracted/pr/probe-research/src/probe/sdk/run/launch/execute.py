@@ -30,6 +30,9 @@ from ....foundation.safe_warn import safe_warn as _diagnostics
 #: under `probe exec` that opens run B and hands PROBE_RUN_ID=B to a job passes
 #: this variable on too, and B has no launcher to close it.
 EXEC_FINALIZES_ENV = "PROBE_EXEC_FINALIZES"
+#: The job that could not join the run PROBE_RUN_ID named (`<pid>:<digest>`, `fluent.attach.mark_unjoined_run`): for its
+#: own `multiprocessing` workers, never for a job started with a run of its own.
+UNJOINED_RUN_ENV = "PROBE_UNJOINED_RUN"
 #: `attributes.role` on the launcher's `process` span (D1): `submitter` when it SUBMITTED its job
 #: (`finalize=False`), so the server reads its exit as the launch command's, never the run's; `job` when it
 #: ran the job, whose exit is the run's. Twin of `app/runs/findings/detectors/process.py` `SUBMITTER_ROLE`.
@@ -75,6 +78,8 @@ class ExecuteMixin:
         """
         if not argv:
             raise ValueError("argv must not be empty")
+        # Once, for the program, the spans and every capture below: they name one folder.
+        cwd = _program.get_absolute_folder(cwd) if cwd else None
         # Span attributes are persisted telemetry, not the launch mechanism --
         # they must carry the SAME scrubbed argv the launch block ships, never
         # the raw one. The raw argv is kept only for the actual subprocess
@@ -107,7 +112,7 @@ class ExecuteMixin:
             name=os.path.basename(argv[0]),
             status="running",
             started_at=started_at,
-            attributes={"argv": scrubbed_argv, "cwd": os.path.abspath(cwd or os.getcwd()), **role},
+            attributes={"argv": scrubbed_argv, "cwd": cwd or os.getcwd(), **role},
         )
         # 0205. The EPOCH travels with the id. A run id names a row, not an
         # execution attempt: a stale process that still has the id would
@@ -178,6 +183,7 @@ class ExecuteMixin:
             process_env["PROBE_RUN_EPOCH"] = str(self.write_epoch)
         else:
             process_env.pop("PROBE_RUN_EPOCH", None)
+        process_env.pop(UNJOINED_RUN_ENV, None)
         # What the child reads (lineage). This process cannot see a child's
         # opens, so a Python child gets a small stdlib hook through an injected
         # `sitecustomize` and spools them; this launcher hashes and sends them
@@ -275,7 +281,7 @@ class ExecuteMixin:
                     self._client._kick_drainer(force=True)
                 except Exception:  # noqa: BLE001
                     pass
-            failed_attributes = {"argv": scrubbed_argv, "cwd": os.path.abspath(cwd or os.getcwd()), **role}
+            failed_attributes = {"argv": scrubbed_argv, "cwd": cwd or os.getcwd(), **role}
             if _program.is_refused_start(exc):
                 failed_attributes["error"] = str(exc)  # X3: why the program never started
             self.span(
@@ -315,7 +321,7 @@ class ExecuteMixin:
             self._release_dead_writer(verdict)
         attributes = {
             "argv": scrubbed_argv,
-            "cwd": os.path.abspath(cwd or os.getcwd()),
+            "cwd": cwd or os.getcwd(),
             "exit_code": result.returncode,
             **role,
         }

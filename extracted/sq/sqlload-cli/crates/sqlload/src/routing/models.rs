@@ -212,6 +212,19 @@ impl Route {
         )
     }
 
+    /// Whether the destination reads a files source's own files where they are, so no row passes through SQLLoad, as `in_place_only` requires; a route copying the files to the destination's stage first is direct but not in place.
+    pub fn is_in_place(&self) -> bool {
+        matches!(
+            self.steps.as_slice(),
+            [Step::UseFiles(_), Step::DestinationPulls(_)]
+        )
+    }
+
+    /// Whether rows pass through SQLLoad on the way: not when the destination loads a files source's own files, or a warehouse source's unloaded files or selected rows, itself.
+    pub fn passes_rows(&self) -> bool {
+        !(self.is_direct() || self.pulls_unloaded())
+    }
+
     /// Whether the route has the destination load a files source's own files.
     pub fn is_direct(&self) -> bool {
         matches!(

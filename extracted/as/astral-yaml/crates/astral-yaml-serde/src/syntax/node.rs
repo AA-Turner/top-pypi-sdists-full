@@ -49,6 +49,14 @@ pub enum NodeKind {
 }
 
 impl NodeKind {
+    pub(super) fn collection_len_and_style(&self) -> Option<(usize, CollectionStyle)> {
+        match self {
+            Self::Sequence { items, style } => Some((items.len(), *style)),
+            Self::Mapping { entries, style } => Some((entries.len(), *style)),
+            Self::Scalar { .. } | Self::Alias { .. } => None,
+        }
+    }
+
     /// Compare stored styles for nodes of the same kind. Aliases have no style.
     pub(super) fn same_style(&self, other: &Self) -> bool {
         match (self, other) {
@@ -192,7 +200,10 @@ impl Node {
                 value: scalar.value.into_owned(),
                 style: scalar.style,
             },
-            astral_yaml::NodeKind::Sequence { items, style } => NodeKind::Sequence { items, style },
+            astral_yaml::NodeKind::Sequence { items, style } => NodeKind::Sequence {
+                items: items.into_vec(),
+                style,
+            },
             astral_yaml::NodeKind::Mapping { entries, style } => NodeKind::Mapping {
                 entries: entries
                     .into_iter()

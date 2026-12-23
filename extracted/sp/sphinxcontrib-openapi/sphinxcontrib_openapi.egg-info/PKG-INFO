@@ -1,8 +1,9 @@
 Metadata-Version: 2.4
 Name: sphinxcontrib-openapi
-Version: 0.10.0
+Version: 0.11.0
 Summary: OpenAPI (fka Swagger) spec renderer for Sphinx
 Author-email: Ihor Kalnytskyi <ihor@kalnytskyi.com>
+Maintainer-email: Stephen Finucane <stephen@that.guru>
 License-Expression: BSD-3-Clause
 Project-URL: Homepage, https://github.com/sphinx-contrib/openapi
 Project-URL: Documentation, https://sphinxcontrib-openapi.readthedocs.io/
@@ -27,7 +28,7 @@ License-File: LICENSE
 Requires-Dist: sphinx>=2.0
 Requires-Dist: sphinxcontrib-httpdomain>=1.5.0
 Requires-Dist: PyYAML>=3.12
-Requires-Dist: jsonschema>=2.5.1
+Requires-Dist: referencing>=0.30.0
 Requires-Dist: sphinx-mdinclude>=0.5.2
 Requires-Dist: picobox>=2.2
 Requires-Dist: deepmerge>=0.1

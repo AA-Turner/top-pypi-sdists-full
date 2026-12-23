@@ -2836,6 +2836,18 @@ async def lifespan(app: FastAPI):
             name="index-orphan-prune",
         )
 
+    # A console launcher an older Update rewrote for pythonw.exe opens a
+    # console window for every git or powershell its commands start, the
+    # git hooks included (2026-12-22). Repair it once, in one process, off
+    # the event loop. Fail-soft: it logs, it never raises into the task.
+    if _process_mode.should_own_index_maintenance(_proc_mode):
+        from agntspace.infra.console_launcher import repair_console_launchers
+
+        app.state.console_launcher_task = asyncio.create_task(
+            asyncio.to_thread(repair_console_launchers),
+            name="console-launcher-repair",
+        )
+
     # Skill usage sidecar recorder (Hermes-inspired, 2026-05-16 night).
     # Tracks per-skill use_count + view_count via dot-prefixed .usage.json
     # next to each SKILL.md. Construction is unconditional — recorder

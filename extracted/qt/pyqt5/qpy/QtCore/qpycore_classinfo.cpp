@@ -1,6 +1,6 @@
 // This contains the implementation of the Q_CLASSINFO support.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -20,15 +20,11 @@
 
 #include <Python.h>
 
-#include <QMultiHash>
-
 #include "qpycore_api.h"
 #include "qpycore_classinfo.h"
+#include "qpycore_state.h"
 
 #include "sipAPIQtCore.h"
-
-
-static QMultiHash<const struct _frame *, ClassInfo> class_info_hash;
 
 
 // Add the given name/value pair to the current class info hash.
@@ -39,8 +35,10 @@ PyObject *qpycore_ClassInfo(const char *name, const char *value)
             "Q_CLASSINFO is not supported on PyPy");
     return 0;
 #else
+    QtCoreState *ms = get_qtcore_state();
+
     // We need the frame we were called from, not the current one.
-    struct _frame *frame = sipGetFrame(1);
+    PyFrameObject *frame = sipGetFrameRef(1);
 
     if (!frame)
     {
@@ -48,7 +46,7 @@ PyObject *qpycore_ClassInfo(const char *name, const char *value)
         return 0;
     }
 
-    class_info_hash.insert(frame,
+    ms->class_info_hash.insert(frame,
             ClassInfo(QByteArray(name), QByteArray(value)));
 
     Py_INCREF(Py_None);
@@ -63,10 +61,19 @@ QList<ClassInfo> qpycore_get_class_info_list()
     QList<ClassInfo> class_info_list;
 
 #if !defined(PYPY_VERSION)
-    struct _frame *frame = sipGetFrame(0);
+    QtCoreState *ms = get_qtcore_state();
 
-    class_info_list = class_info_hash.values(frame);
-    class_info_hash.remove(frame);
+    PyFrameObject *frame = sipGetFrameRef(0);
+
+    class_info_list = ms->class_info_hash.values(frame);
+    qsizetype nr_refs = ms->class_info_hash.remove(frame);
+
+    // Remove each strong reference to the frame object.
+    while (nr_refs--)
+        Py_DECREF(frame);
+
+    // Remove our own strong reference.
+    Py_DECREF(frame);
 #endif
 
     return class_info_list;

@@ -9,7 +9,7 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -210,12 +210,14 @@ def _get_scheduled_at(op: dict, version: str, now: float) -> float | None:
     return tried + delay
 
 
-def describe_failures(letters: list) -> list[dict]:
+def describe_failures(letters: list, outboxes: Sequence[Path] = ()) -> list[dict]:
     """`probe outbox status --failed`: one short row per dead letter -- what it writes, why it failed,
-    and when it is re-sent by itself ("never" when nothing will, with what to do instead)."""
+    when it is re-sent by itself ("never" when nothing will, with what to do instead) and who acts.
+    ``outboxes``: the one a plain `probe` opens, then the ones the letters came from; a letter of any but the first
+    carries its folder."""
     from probe.sdk.artifact.storage_handlers.multipart.queue import is_resent_when_its_run_lands
-    from probe.sdk.delivery.ops.ops import (
-        CREATE_DISCARDED_KEY, DELIVERY_NAMESPACE, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY, is_unfinished_rename)
+    from probe.sdk.delivery.journal.failures.next_steps import Repairs, describe_next_step, get_other_outbox
+    from probe.sdk.delivery.ops.ops import DELIVERY_NAMESPACE, TAKEOVER_HOLD_KEY
 
     version = get_cli_version()
     now = time.time()
@@ -225,51 +227,33 @@ def describe_failures(letters: list) -> list[dict]:
             continue
         # The automatic retry and `probe outbox retry` read failed/ only; a refused multipart upload kept no
         # bytes (`settle`). `probe outbox discard` reads both folders.
-        is_multipart = path is not None and Path(path).parent.parent.name == "multipart"
+        queue = Path(path).parent.parent.name if path is not None else None
+        is_multipart = queue == "multipart"
         at = None if is_multipart else _get_scheduled_at(op, version, now)
         is_past_life = at is not None and _is_capped(op, at, now)
         resent = ("never: refused for 7 days" if is_past_life else "never" if at is None else "soon" if at <= now else
                   datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))
         if is_multipart and is_resent_when_its_run_lands(op):
             resent = "when its run is created"  # back in line once that run lands (`retry_failed(waits_for_run=)`)
-        row = {
+        folder = get_other_outbox(path, outboxes)
+        repairs = Repairs(op.get("op_id"), folder)
+        step = describe_next_step(op, repairs, is_multipart=is_multipart, is_receipt=queue == DELIVERY_NAMESPACE,
+                                  is_past_life=is_past_life, is_resent=not resent.startswith("never"))
+        if step is not None:
+            action = {"who_acts": repairs.describe_who_acts(), "next": step}
+        elif op.get(TAKEOVER_HOLD_KEY) is not None:
+            action = {"who_acts": "Probe: the relaunch of its run sends it or drops it"}
+        else:
+            action = {"who_acts": "Probe re-sends it by itself"}
+        rows.append({
             "op_id": op.get("op_id"),
+            **({"dir": str(folder)} if folder is not None else {}),
             "run_ref": op.get("run_ref"),
             "write": describe_write(op),
             "error": describe_error(op.get("last_error")),
             "resent": resent,
-        }
-        if is_multipart and op.get(WAITS_FOR_RUN_KEY) and op.get(CREATE_DISCARDED_KEY):
-            # That run never lands, so nothing sends it: neither a rename nor a resend helps.
-            row["next"] = f"its run's create was discarded, so it is never sent: `probe outbox discard {op.get('op_id')}` drops it"
-        elif get_name_refusal(get_artifact_name(op)) is not None and path is not None and (
-                Path(path).parent.parent.name == DELIVERY_NAMESPACE):
-            # A delivery receipt's write is replayed exactly as it was asked for, so `rename` leaves it.
-            row["next"] = (f"its name is refused on every resend: add the file again with a relative --name, then "
-                           f"`probe outbox discard {op.get('op_id')}`")
-        elif is_unfinished_rename(op):
-            row["next"] = f"a rename stopped before it requeued it: `probe outbox rename {op.get('op_id')}` finishes it"
-        elif get_name_refusal(get_artifact_name(op)) is not None:
-            row["next"] = (f"its name is refused on every resend: `probe outbox rename {op.get('op_id')} NAME` "
-                           "gives it a relative name and sends it again"
-                           + (" (read again from its file; if that is gone, add the file again)" if is_multipart
-                              else ""))
-        elif is_multipart and resent == "never" and get_artifact_name(op) is None:
-            row["next"] = f"`probe outbox discard {op.get('op_id')}` drops it"  # a hosted dataset's blob: no file of theirs
-        elif op.get(SHAPE_REFUSAL_KEY) and is_multipart:
-            row["next"] = (f"Probe refused its {op[SHAPE_REFUSAL_KEY]}: fix it and add the file again, then "
-                           f"`probe outbox discard {op.get('op_id')}` drops this one")
-        elif op.get(SHAPE_REFUSAL_KEY):
-            row["next"] = (f"Probe refused its {op[SHAPE_REFUSAL_KEY]} and refuses it the same way on every resend: "
-                           f"`probe outbox retry {op.get('op_id')}` sends it once more, "
-                           f"`probe outbox discard {op.get('op_id')}` drops it")
-        elif is_past_life:
-            row["next"] = (f"`probe outbox retry {op.get('op_id')}` sends it again and restarts its 7 days, "
-                           f"`probe outbox discard {op.get('op_id')}` drops it")
-        elif is_multipart and resent == "never":
-            # No retry reads its folder: added again it is a new upload; this letter only waits to be dropped.
-            row["next"] = f"add the file again to send it, then `probe outbox discard {op.get('op_id')}` drops this one"
-        rows.append(row)
+            **action,
+        })
     return rows
 
 

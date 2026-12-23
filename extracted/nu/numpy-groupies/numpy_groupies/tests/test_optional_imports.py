@@ -13,13 +13,16 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from numpy_groupies.tests.helpers import compose_import_blocker
 
-_SCRIPT = textwrap.dedent(
+_SCRIPT_WITHOUT_NUMPY = textwrap.dedent(
     """
     import math
 
     from numpy_groupies import npg_purepy
+    from numpy_groupies.fills import default_fill_value
 
     try:
         import numpy
@@ -34,6 +37,18 @@ _SCRIPT = textwrap.dedent(
     # a float group missing from group_idx takes the nan default, an integer one takes 0
     assert math.isnan(npg_purepy.aggregate([0], [1.5], func="min", size=2)[1])
     assert npg_purepy.aggregate([0], [1], func="min", size=2)[1] == 0
+    # an answer of objects holds a nan, as numpy reads the dtype
+    assert math.isnan(default_fill_value(lambda group: group[0], object))
+    # a python type as dtype: the answer in the numbers of its kind, the
+    # default fill of it, and no float answer in an integer dtype
+    largest = npg_purepy.aggregate([0, 0, 2], [1, 2, 3], func="max", dtype=int)
+    assert largest == [2, 0, 3] and all(type(value) is int for value in largest)
+    try:
+        npg_purepy.aggregate([0, 0], [1, 2], func="mean", dtype=int)
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("a float answer in an integer dtype should have been refused")
     # complex input refuses a non-complex output dtype
     try:
         npg_purepy.aggregate([0, 0], [1 + 2j, 3 + 4j], func="sum", dtype=float)
@@ -41,23 +56,12 @@ _SCRIPT = textwrap.dedent(
         pass
     else:
         raise AssertionError("non-complex dtype should have been rejected")
+    # a fill of the caller widens the kind of the results of a callable, also where numpy would refuse it
+    widened = npg_purepy.aggregate([0, 2], [1, 2], func=lambda group: group[0], fill_value=1j)
+    assert widened == [1, 1j, 2] and all(type(value) is complex for value in widened)
     print("ok")
     """
 )
-
-
-def test_import_and_aggregate_without_numpy(tmp_path):
-    (tmp_path / "sitecustomize.py").write_text(compose_import_blocker("numpy"))
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT],
-        capture_output=True,
-        text=True,
-        check=False,  # the returncode is asserted below, with stderr in the message
-        cwd=Path(__file__).parents[2],
-        env={**os.environ, "PYTHONPATH": str(tmp_path)},
-    )
-    assert result.returncode == 0, result.stderr
-    assert "ok" in result.stdout
 
 
 _SCRIPT_WITHOUT_NUMBA = textwrap.dedent(
@@ -85,8 +89,8 @@ _SCRIPT_WITHOUT_NUMBA = textwrap.dedent(
     # the labelling and the groupby over named columns need no kernel
     labels, uniques = npg.to_labels(np.array(["b", "a", "b"]))
     assert labels.tolist() == [0, 1, 0] and uniques.tolist() == ["b", "a"]
-    answer = npg.groupby({"k": np.array([3, 3, 7]), "x": a}, "k").sum()
-    assert answer["k"].tolist() == [3, 7] and answer["x"].tolist() == [3.0, 5.0]
+    grouped = npg.groupby({"k": np.array([3, 3, 7]), "x": a}, "k").sum()
+    assert grouped["k"].tolist() == [3, 7] and grouped["x"].tolist() == [3.0, 5.0]
     # dates and durations are answered by the numpy implementation as well
     dates = np.array(["2020-01-01", "2020-01-03", "2021-01-01"], dtype="M8[D]")
     assert npg.aggregate(group_idx, dates, func="mean")[0] == np.datetime64("2020-01-02")
@@ -95,10 +99,11 @@ _SCRIPT_WITHOUT_NUMBA = textwrap.dedent(
 )
 
 
-def test_import_and_aggregate_without_numba(tmp_path):
-    (tmp_path / "sitecustomize.py").write_text(compose_import_blocker("numba"))
+@pytest.mark.parametrize(("blocked", "script"), [("numpy", _SCRIPT_WITHOUT_NUMPY), ("numba", _SCRIPT_WITHOUT_NUMBA)])
+def test_import_and_aggregate_without(tmp_path, blocked, script):
+    (tmp_path / "sitecustomize.py").write_text(compose_import_blocker(blocked))
     result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT_WITHOUT_NUMBA],
+        [sys.executable, "-c", script],
         capture_output=True,
         text=True,
         check=False,  # the returncode is asserted below, with stderr in the message

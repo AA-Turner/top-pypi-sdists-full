@@ -184,6 +184,13 @@ AllowedPaymentMethodsRequest = Literal[
 ]
 
 
+CreditUsageLayoutRequest = Literal[
+    "per_feature",
+    "single_line",
+]
+r"""How a credit system's usage is laid out on invoices: 'per_feature' shows a line per feature at list price, then discounts and one 'Credits applied' line; 'single_line' shows one credits line for what is billed beyond the credits available. Read when a balance is created, so it applies to new subscriptions and existing subscriptions keep their layout. A credit system's own usage_layout overrides it. Credits priced at exactly 1 per credit, and prices with usage discounts, always show a line per feature."""
+
+
 class UpdateOrganizationInvoiceSettingsRequestTypedDict(TypedDict):
     r"""How invoices Autumn sends are paid and kept. Only the fields stated are written; every other field keeps its value. Per environment, like the other settings."""
 
@@ -193,6 +200,8 @@ class UpdateOrganizationInvoiceSettingsRequestTypedDict(TypedDict):
     r"""Days a customer has to pay an invoice Autumn sends for payment, when the request and template name none. Null falls back to 30."""
     hold_zero_renewals: NotRequired[bool]
     r"""Keep a subscription renewal invoice as a Stripe draft when every line on it is 0 (nothing used), instead of letting Stripe finalize it as a paid 0 invoice. A renewal where invoice credits pay the usage, or a price under a 100% discount, still goes out as usual."""
+    credit_usage_layout: NotRequired[CreditUsageLayoutRequest]
+    r"""How a credit system's usage is laid out on invoices: 'per_feature' shows a line per feature at list price, then discounts and one 'Credits applied' line; 'single_line' shows one credits line for what is billed beyond the credits available. Read when a balance is created, so it applies to new subscriptions and existing subscriptions keep their layout. A credit system's own usage_layout overrides it. Credits priced at exactly 1 per credit, and prices with usage discounts, always show a line per feature."""
     void_on_subscription_deletion: NotRequired[bool]
     r"""When a customer's whole subscription ends, void its unpaid invoices. A past-due plan cancelled at end of cycle is cancelled immediately, with no credit for the unpaid cycle."""
 
@@ -211,6 +220,9 @@ class UpdateOrganizationInvoiceSettingsRequest(BaseModel):
     hold_zero_renewals: Optional[bool] = False
     r"""Keep a subscription renewal invoice as a Stripe draft when every line on it is 0 (nothing used), instead of letting Stripe finalize it as a paid 0 invoice. A renewal where invoice credits pay the usage, or a price under a 100% discount, still goes out as usual."""
 
+    credit_usage_layout: Optional[CreditUsageLayoutRequest] = "per_feature"
+    r"""How a credit system's usage is laid out on invoices: 'per_feature' shows a line per feature at list price, then discounts and one 'Credits applied' line; 'single_line' shows one credits line for what is billed beyond the credits available. Read when a balance is created, so it applies to new subscriptions and existing subscriptions keep their layout. A credit system's own usage_layout overrides it. Credits priced at exactly 1 per credit, and prices with usage discounts, always show a line per feature."""
+
     void_on_subscription_deletion: Optional[bool] = False
     r"""When a customer's whole subscription ends, void its unpaid invoices. A past-due plan cancelled at end of cycle is cancelled immediately, with no credit for the unpaid cycle."""
 
@@ -221,6 +233,7 @@ class UpdateOrganizationInvoiceSettingsRequest(BaseModel):
                 "allowed_payment_methods",
                 "default_net_terms_days",
                 "hold_zero_renewals",
+                "credit_usage_layout",
                 "void_on_subscription_deletion",
             ]
         )
@@ -509,6 +522,16 @@ UpdateOrganizationAllowedPaymentMethodsResponse = Union[
 ]
 
 
+UpdateOrganizationCreditUsageLayoutResponse = Union[
+    Literal[
+        "per_feature",
+        "single_line",
+    ],
+    UnrecognizedStr,
+]
+r"""How a credit system's usage is laid out on invoices: 'per_feature' shows a line per feature at list price, then discounts and one 'Credits applied' line; 'single_line' shows one credits line for what is billed beyond the credits available. Read when a balance is created, so it applies to new subscriptions and existing subscriptions keep their layout. A credit system's own usage_layout overrides it. Credits priced at exactly 1 per credit, and prices with usage discounts, always show a line per feature."""
+
+
 class UpdateOrganizationInvoiceSettingsResponseTypedDict(TypedDict):
     r"""How invoices Autumn sends are paid and kept. Only the fields stated are written; every other field keeps its value. Per environment, like the other settings."""
 
@@ -520,6 +543,8 @@ class UpdateOrganizationInvoiceSettingsResponseTypedDict(TypedDict):
     r"""Days a customer has to pay an invoice Autumn sends for payment, when the request and template name none. Null falls back to 30."""
     hold_zero_renewals: NotRequired[bool]
     r"""Keep a subscription renewal invoice as a Stripe draft when every line on it is 0 (nothing used), instead of letting Stripe finalize it as a paid 0 invoice. A renewal where invoice credits pay the usage, or a price under a 100% discount, still goes out as usual."""
+    credit_usage_layout: NotRequired[UpdateOrganizationCreditUsageLayoutResponse]
+    r"""How a credit system's usage is laid out on invoices: 'per_feature' shows a line per feature at list price, then discounts and one 'Credits applied' line; 'single_line' shows one credits line for what is billed beyond the credits available. Read when a balance is created, so it applies to new subscriptions and existing subscriptions keep their layout. A credit system's own usage_layout overrides it. Credits priced at exactly 1 per credit, and prices with usage discounts, always show a line per feature."""
     void_on_subscription_deletion: NotRequired[bool]
     r"""When a customer's whole subscription ends, void its unpaid invoices. A past-due plan cancelled at end of cycle is cancelled immediately, with no credit for the unpaid cycle."""
 
@@ -538,6 +563,11 @@ class UpdateOrganizationInvoiceSettingsResponse(BaseModel):
     hold_zero_renewals: Optional[bool] = False
     r"""Keep a subscription renewal invoice as a Stripe draft when every line on it is 0 (nothing used), instead of letting Stripe finalize it as a paid 0 invoice. A renewal where invoice credits pay the usage, or a price under a 100% discount, still goes out as usual."""
 
+    credit_usage_layout: Optional[UpdateOrganizationCreditUsageLayoutResponse] = (
+        "per_feature"
+    )
+    r"""How a credit system's usage is laid out on invoices: 'per_feature' shows a line per feature at list price, then discounts and one 'Credits applied' line; 'single_line' shows one credits line for what is billed beyond the credits available. Read when a balance is created, so it applies to new subscriptions and existing subscriptions keep their layout. A credit system's own usage_layout overrides it. Credits priced at exactly 1 per credit, and prices with usage discounts, always show a line per feature."""
+
     void_on_subscription_deletion: Optional[bool] = False
     r"""When a customer's whole subscription ends, void its unpaid invoices. A past-due plan cancelled at end of cycle is cancelled immediately, with no credit for the unpaid cycle."""
 
@@ -547,6 +577,7 @@ class UpdateOrganizationInvoiceSettingsResponse(BaseModel):
             [
                 "default_net_terms_days",
                 "hold_zero_renewals",
+                "credit_usage_layout",
                 "void_on_subscription_deletion",
             ]
         )

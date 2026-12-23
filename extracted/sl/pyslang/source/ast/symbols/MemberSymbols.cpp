@@ -29,6 +29,7 @@
 #include "slang/diagnostics/DeclarationsDiags.h"
 #include "slang/diagnostics/ExpressionsDiags.h"
 #include "slang/diagnostics/LookupDiags.h"
+#include "slang/diagnostics/ParserDiags.h"
 #include "slang/diagnostics/TypesDiags.h"
 #include "slang/syntax/AllSyntax.h"
 #include "slang/util/PoolAllocator.h"
@@ -1183,23 +1184,39 @@ static void createTableRow(const Scope& scope, const UdpEntrySyntax& syntax,
     if (!outputChar)
         return;
 
-    auto matchOutput = [](char state1, char output1, char output2) -> bool {
-        if (output1 != '-')
-            return false;
-
-        switch (state1) {
+    // Checks whether the given state char covers the given concrete state value.
+    auto stateCovers = [](char state, char value) -> bool {
+        switch (state) {
             case '0':
             case '1':
             case 'x':
-                return output2 == state1;
+                return state == value;
             case 'b':
-                return output2 == '0' || output2 == '1';
+                return value == '0' || value == '1';
             case '?':
-                return output2 == '0' || output2 == '1' || output2 == 'x';
+                return true;
             default:
-                // Can happen if e.g. the UDP doesn't have a state char (combinational).
                 return false;
         }
+    };
+
+    // Two rows with overlapping inputs conflict if, for any current state value
+    // that both rows cover, they produce a different next state. A '-' output
+    // means the next state is the same as the current state.
+    auto outputsConflict = [&](char state1, char output1, char state2, char output2) -> bool {
+        if (!state1 || !state2)
+            return output1 != output2;
+
+        for (char value : {'0', '1', 'x'}) {
+            if (!stateCovers(state1, value) || !stateCovers(state2, value))
+                continue;
+
+            auto next1 = output1 == '-' ? value : output1;
+            auto next2 = output2 == '-' ? value : output2;
+            if (next1 != next2)
+                return true;
+        }
+        return false;
     };
 
     SmallVector<const UdpEntrySyntax*> conflicts;
@@ -1210,16 +1227,15 @@ static void createTableRow(const Scope& scope, const UdpEntrySyntax& syntax,
             // otherwise it's just silently ignored.
             auto existingOutput = getOutputChar(existing->next);
             auto existingState = getStateChar(existing->current);
-            if (existingOutput != outputChar &&
-                !matchOutput(existingState, existingOutput, outputChar) &&
-                !matchOutput(stateChar, outputChar, existingOutput)) {
+            if (outputsConflict(existingState, existingOutput, stateChar, outputChar)) {
                 auto& diag = scope.addDiag(diag::UdpDupDiffOutput, syntax.sourceRange());
                 diag.addNote(diag::NotePreviousDefinition, existing->sourceRange());
                 return;
             }
         }
     }
-    else if (allX && outputChar != 'x') {
+    else if (allX && outputChar != 'x' && !(outputChar == '-' && stateChar == 'x')) {
+        // A '-' output keeps the current state, which is fine if that state is 'x'.
         scope.addDiag(diag::UdpAllX, syntax.sourceRange());
         return;
     }
@@ -1364,6 +1380,54 @@ static void checkPrimitiveEdgeCombinations(const PrimitiveSymbol& prim, const Sc
 
     SLANG_ASSERT(prim.ports.size() >= 2);
     UdpEdgeCoverageChecker checker(prim, scope, trie);
+}
+
+// Checks the parts of a primitive table row that depend on whether the primitive
+// is sequential. The parser can't do this since the ports, and so the kind of
+// primitive, can come from an extern declaration [29.3].
+static void checkTableRowKind(const Scope& scope, const UdpEntrySyntax& entry, bool isSequential) {
+    if (isSequential) {
+        if (!entry.current && !entry.semi.isMissing())
+            scope.addDiag(diag::UdpSequentialState, entry.semi.location());
+        return;
+    }
+
+    if (entry.current)
+        scope.addDiag(diag::UdpCombState, entry.current->sourceRange());
+
+    // Edges can only be used in sequential primitives. Only the first edge
+    // in a row is reported; the parser reports any others as duplicates.
+    auto findEdge = [&]() -> std::optional<SourceLocation> {
+        for (auto field : entry.inputs) {
+            if (field->kind == SyntaxKind::UdpEdgeField)
+                return field->getFirstToken().location();
+
+            auto tok = field->as<UdpSimpleFieldSyntax>().field;
+            auto text = tok.rawText();
+            for (size_t i = 0; i < text.length(); i++) {
+                switch (charToLower(text[i])) {
+                    case '*':
+                    case 'r':
+                    case 'f':
+                    case 'p':
+                    case 'n':
+                        return tok.location() + i;
+                    default:
+                        break;
+                }
+            }
+        }
+        return std::nullopt;
+    };
+
+    if (auto loc = findEdge())
+        scope.addDiag(diag::UdpEdgeInComb, *loc);
+
+    if (entry.next && entry.next->kind == SyntaxKind::UdpSimpleField) {
+        auto tok = entry.next->as<UdpSimpleFieldSyntax>().field;
+        if (tok.rawText() == "-")
+            scope.addDiag(diag::UdpInvalidMinus, tok.location());
+    }
 }
 
 PrimitiveSymbol& PrimitiveSymbol::fromSyntax(const Scope& scope,
@@ -1611,6 +1675,8 @@ PrimitiveSymbol& PrimitiveSymbol::fromSyntax(const Scope& scope,
             createTableRow(scope, *entry, table, ports.size(), trie, trieAlloc);
             if (!table.empty() && !prim->isEdgeSensitive)
                 prim->isEdgeSensitive = table.back().isEdgeSensitive;
+
+            checkTableRowKind(scope, *entry, prim->isSequential);
         }
 
         prim->table = table.copy(comp);
@@ -2257,7 +2323,9 @@ void RandSeqProductionSymbol::createRuleVariables(const RsRuleSyntax& syntax, co
     for (auto [symbol, count] : prodMap) {
         auto var = comp.emplace<VariableSymbol>(symbol->name, syntax.getFirstToken().location(),
                                                 VariableLifetime::Automatic);
-        var->flags |= VariableFlags::Const | VariableFlags::CompilerGenerated;
+        // These are implicitly declared variables [18.17.7], and other tools
+        // allow assigning to them, so they aren't const.
+        var->flags |= VariableFlags::CompilerGenerated;
 
         if (count == 1) {
             var->setType(symbol->getReturnType());
@@ -2426,6 +2494,27 @@ struct NetAlias {
     Compilation::AliasBitRange bounds;
 };
 
+// Gets the symbol at the root of a chain of selects and member accesses, which
+// for a valid net alias is the net itself (not a member of the net's type).
+static const Symbol* getRootSymbol(const Expression& expr) {
+    auto curr = &expr;
+    while (true) {
+        switch (curr->kind) {
+            case ExpressionKind::MemberAccess:
+                curr = &curr->as<MemberAccessExpression>().value();
+                break;
+            case ExpressionKind::ElementSelect:
+                curr = &curr->as<ElementSelectExpression>().value();
+                break;
+            case ExpressionKind::RangeSelect:
+                curr = &curr->as<RangeSelectExpression>().value();
+                break;
+            default:
+                return curr->getSymbolReference();
+        }
+    }
+}
+
 struct NetAliasVisitor {
     const ASTContext& context;
     const NetType* commonNetType = nullptr;
@@ -2448,7 +2537,7 @@ struct NetAliasVisitor {
                     if (expr.hasHierarchicalReference()) {
                         context.addDiag(diag::NetAliasHierarchical, expr.sourceRange);
                     }
-                    else if (auto sym = expr.getSymbolReference()) {
+                    else if (auto sym = getRootSymbol(expr)) {
                         if (sym->kind != SymbolKind::Net) {
                             context.addDiag(diag::NetAliasNotANet, expr.sourceRange) << sym->name;
                         }

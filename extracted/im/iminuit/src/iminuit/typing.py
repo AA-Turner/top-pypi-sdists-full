@@ -4,28 +4,31 @@ Types for iminuit.
 These are used by mypy and similar tools.
 """
 
-from typing import (
-    Protocol,
-    Optional,
-    List,
-    Union,
-    runtime_checkable,
-    NamedTuple,
-    Annotated,
-)
-from numpy.typing import NDArray
-import numpy as np
+__lazy_modules__ = {"numpy", "numpy.typing"}
+
 import dataclasses
+from typing import (
+    Annotated,
+    Any,
+    NamedTuple,
+    Protocol,
+    runtime_checkable,
+)
+
+import numpy as np
+from numpy.typing import NDArray
 
 # Key for ValueView, ErrorView, etc.
-Key = Union[int, str, slice, List[Union[int, str]]]
+Key = int | str | slice | list[int] | list[str] | list[int | str]
 
 
+# In the protocols below, *args: Any, **kwargs: Any accept any further parameters, so
+# that functions like f(x, a, b) match. With *args: float, only f(x, *args) would.
 @runtime_checkable
 class Model(Protocol):
     """Type for user-defined model."""
 
-    def __call__(self, x: np.ndarray, *args: float) -> np.ndarray:
+    def __call__(self, x: np.ndarray, /, *args: Any, **kwargs: Any) -> np.ndarray:
         """Evaluate model at locations x and return results as an array."""
         ...  # pragma: no cover
 
@@ -34,8 +37,28 @@ class Model(Protocol):
 class ModelGradient(Protocol):
     """Type for user-defined model gradient."""
 
-    def __call__(self, x: np.ndarray, *args: float) -> np.ndarray:
+    def __call__(self, x: np.ndarray, /, *args: Any, **kwargs: Any) -> np.ndarray:
         """Evaluate model gradient at locations x and return results as an array."""
+        ...  # pragma: no cover
+
+
+class ExtendedModel(Protocol):
+    """Type for user-defined model of an extended unbinned likelihood."""
+
+    def __call__(
+        self, x: np.ndarray, /, *args: Any, **kwargs: Any
+    ) -> tuple[float, np.ndarray]:
+        """Return the integral of the density and the density at locations x."""
+        ...  # pragma: no cover
+
+
+class ExtendedModelGradient(Protocol):
+    """Type for user-defined model gradient of an extended unbinned likelihood."""
+
+    def __call__(
+        self, x: np.ndarray, /, *args: Any, **kwargs: Any
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return the gradient of the integral and of the density at locations x."""
         ...  # pragma: no cover
 
 
@@ -43,7 +66,7 @@ class ModelGradient(Protocol):
 class Cost(Protocol):
     """Type for user-defined cost function."""
 
-    def __call__(self, *args: float) -> float:
+    def __call__(self, *args: Any, **kwargs: Any) -> float:
         """Evaluate cost and return results as a float."""
         ...  # pragma: no cover
 
@@ -52,7 +75,7 @@ class Cost(Protocol):
 class CostVector(Protocol):
     """Type for user-defined gradient, G2, Hessian of a cost function."""
 
-    def __call__(self, *args: float) -> np.ndarray:
+    def __call__(self, *args: Any, **kwargs: Any) -> np.ndarray:
         """Evaluate gradient, G2, or Hessian and return results as an array."""
         ...  # pragma: no cover
 
@@ -65,7 +88,7 @@ CostGradient = CostVector
 class LossFunction(Protocol):
     """Type for user-defined loss function for LeastSquares clas."""
 
-    def __call__(self, z: NDArray) -> NDArray:
+    def __call__(self, z: NDArray, /) -> NDArray:
         """Evaluate loss function on values."""
         ...  # pragma: no cover
 
@@ -73,8 +96,8 @@ class LossFunction(Protocol):
 class UserBound(NamedTuple):
     """Type for user-defined limit."""
 
-    min: Optional[float]
-    max: Optional[float]
+    min: float | None
+    max: float | None
 
 
 @dataclasses.dataclass
@@ -109,10 +132,10 @@ class Le:
 class Interval:
     """Annotation compatible with annotated-types."""
 
-    gt: Optional[float] = None
-    ge: Optional[float] = None
-    lt: Optional[float] = None
-    le: Optional[float] = None
+    gt: float | None = None
+    ge: float | None = None
+    lt: float | None = None
+    le: float | None = None
 
 
 # common convenience types

@@ -17,7 +17,8 @@ class CdnSwapRecord:
 
         Attributes:
             name (str): The record's host name (the site's domain).
-            type_ (CdnSwapRecordType): The record type.
+            type_ (CdnSwapRecordType): The record type: CNAME for a subdomain; for an apex (where most DNS hosts refuse a
+                CNAME) A or AAAA to the CDN edge address, or ALIAS where the edge did not resolve.
             value (str): The new CDN hostname the record must point at.
     """
 

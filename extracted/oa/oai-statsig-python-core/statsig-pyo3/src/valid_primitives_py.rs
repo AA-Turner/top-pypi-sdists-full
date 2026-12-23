@@ -1,3 +1,4 @@
+use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 use pyo3_stub_gen::{PyStubType, TypeInfo};
 use serde_json::Value;
@@ -45,7 +46,7 @@ pub enum ValidArrayItemPyRef<'a> {
     String(&'a str),
 }
 
-#[derive(IntoPyObject, Clone)]
+#[derive(Clone)]
 pub enum ValidPrimitivesPy {
     Bool(bool),
     Float(f64),
@@ -53,6 +54,25 @@ pub enum ValidPrimitivesPy {
     Array(Vec<Option<ValidArrayItemPy>>),
     String(String),
     Dictionary(HashMap<String, Option<ValidPrimitivesPy>>),
+}
+
+// With experimental-inspect, deriving OUTPUT_TYPE recurses through Dictionary.
+// Keep the default Any for both enums. PyStubType supplies the public types.
+impl<'py> IntoPyObject<'py> for ValidPrimitivesPy {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        match self {
+            Self::Bool(value) => value.into_bound_py_any(py),
+            Self::Float(value) => value.into_bound_py_any(py),
+            Self::Int(value) => value.into_bound_py_any(py),
+            Self::Array(value) => value.into_bound_py_any(py),
+            Self::String(value) => value.into_bound_py_any(py),
+            Self::Dictionary(value) => value.into_bound_py_any(py),
+        }
+    }
 }
 
 impl<'a, 'py> FromPyObject<'a, 'py> for ValidPrimitivesPy {
@@ -172,7 +192,6 @@ impl ValidPrimitivesPy {
     }
 }
 
-#[derive(IntoPyObject)]
 pub enum ValidPrimitivesPyRef<'a> {
     Bool(bool),
     Float(f64),
@@ -180,6 +199,23 @@ pub enum ValidPrimitivesPyRef<'a> {
     Array(Vec<Option<ValidArrayItemPyRef<'a>>>),
     String(&'a str),
     Dictionary(HashMap<String, Option<ValidPrimitivesPyRef<'a>>>),
+}
+
+impl<'py> IntoPyObject<'py> for ValidPrimitivesPyRef<'_> {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Self::Output> {
+        match self {
+            Self::Bool(value) => value.into_bound_py_any(py),
+            Self::Float(value) => value.into_bound_py_any(py),
+            Self::Int(value) => value.into_bound_py_any(py),
+            Self::Array(value) => value.into_bound_py_any(py),
+            Self::String(value) => value.into_bound_py_any(py),
+            Self::Dictionary(value) => value.into_bound_py_any(py),
+        }
+    }
 }
 
 impl PyStubType for ValidPrimitivesPyRef<'_> {

@@ -942,6 +942,7 @@ async fn id_list_snapshot_rejected_lazy_refresh_preserves_manifest_for_next_cold
     let mut server = Server::new_async().await;
     let (mut adapter, store) = client(&server);
     adapter.lazy_id_lists = Some(LazyIdLists {
+        load_on_init: Default::default(),
         manifest: Default::default(),
         build_permits: None,
         before_build: None,

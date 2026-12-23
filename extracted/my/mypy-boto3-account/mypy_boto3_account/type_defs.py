@@ -24,23 +24,29 @@ from .literals import (
     AccountStateType,
     AlternateContactTypeType,
     AwsAccountStateType,
+    OperationType,
     PhoneNumberVerificationStatusType,
+    PrimaryEmailMpaSessionStatusType,
     PrimaryEmailUpdateStatusType,
     RegionOptStatusType,
+    RequestStatusType,
 )
 
 if sys.version_info >= (3, 12):
-    from typing import NotRequired, TypedDict
+    from typing import Literal, NotRequired, TypedDict
 else:
-    from typing_extensions import NotRequired, TypedDict
+    from typing_extensions import Literal, NotRequired, TypedDict
 
 
 __all__ = (
     "AcceptPrimaryEmailUpdateRequestTypeDef",
     "AcceptPrimaryEmailUpdateResponseTypeDef",
     "AlternateContactTypeDef",
+    "ConfigurationRequestDetailsTypeDef",
     "ContactInformationTypeDef",
     "DeleteAlternateContactRequestTypeDef",
+    "DeleteMpaConfigurationRequestTypeDef",
+    "DeleteMpaConfigurationResponseTypeDef",
     "DisableRegionRequestTypeDef",
     "EmptyResponseMetadataTypeDef",
     "EnableRegionRequestTypeDef",
@@ -52,6 +58,7 @@ __all__ = (
     "GetContactInformationResponseTypeDef",
     "GetGovCloudAccountInformationRequestTypeDef",
     "GetGovCloudAccountInformationResponseTypeDef",
+    "GetMpaConfigurationResponseTypeDef",
     "GetPrimaryEmailRequestTypeDef",
     "GetPrimaryEmailResponseTypeDef",
     "GetPrimaryEmailUpdateStatusRequestTypeDef",
@@ -62,9 +69,12 @@ __all__ = (
     "ListRegionsRequestTypeDef",
     "ListRegionsResponseTypeDef",
     "PaginatorConfigTypeDef",
+    "PrimaryEmailMpaStatusTypeDef",
     "PutAccountNameRequestTypeDef",
     "PutAlternateContactRequestTypeDef",
     "PutContactInformationRequestTypeDef",
+    "PutMpaConfigurationRequestTypeDef",
+    "PutMpaConfigurationResponseTypeDef",
     "RegionTypeDef",
     "ResponseMetadataTypeDef",
     "SendPhoneNumberVerificationRequestTypeDef",
@@ -77,9 +87,10 @@ __all__ = (
 
 
 class AcceptPrimaryEmailUpdateRequestTypeDef(TypedDict):
-    AccountId: str
     PrimaryEmail: str
     Otp: str
+    AccountId: NotRequired[str]
+    RequesterComment: NotRequired[str]
 
 
 class ResponseMetadataTypeDef(TypedDict):
@@ -96,6 +107,17 @@ class AlternateContactTypeDef(TypedDict):
     EmailAddress: NotRequired[str]
     PhoneNumber: NotRequired[str]
     AlternateContactType: NotRequired[AlternateContactTypeType]
+
+
+class ConfigurationRequestDetailsTypeDef(TypedDict):
+    CurrentTeamSessionArn: NotRequired[str]
+    NewTeamSessionArn: NotRequired[str]
+    Operation: NotRequired[OperationType]
+    Status: NotRequired[RequestStatusType]
+    RequestedTeamArn: NotRequired[str]
+    RequestedProtectedActionsVersion: NotRequired[Literal["V1"]]
+    StartedAt: NotRequired[datetime]
+    CompletedAt: NotRequired[datetime]
 
 
 class ContactInformationTypeDef(TypedDict):
@@ -116,6 +138,11 @@ class ContactInformationTypeDef(TypedDict):
 class DeleteAlternateContactRequestTypeDef(TypedDict):
     AlternateContactType: AlternateContactTypeType
     AccountId: NotRequired[str]
+
+
+class DeleteMpaConfigurationRequestTypeDef(TypedDict):
+    ClientToken: NotRequired[str]
+    RequesterComment: NotRequired[str]
 
 
 class DisableRegionRequestTypeDef(TypedDict):
@@ -146,11 +173,16 @@ class GetGovCloudAccountInformationRequestTypeDef(TypedDict):
 
 
 class GetPrimaryEmailRequestTypeDef(TypedDict):
-    AccountId: str
+    AccountId: NotRequired[str]
 
 
 class GetPrimaryEmailUpdateStatusRequestTypeDef(TypedDict):
     AccountId: NotRequired[str]
+
+
+class PrimaryEmailMpaStatusTypeDef(TypedDict):
+    SessionArn: NotRequired[str]
+    Status: NotRequired[PrimaryEmailMpaSessionStatusType]
 
 
 class GetRegionOptStatusRequestTypeDef(TypedDict):
@@ -190,13 +222,20 @@ class PutAlternateContactRequestTypeDef(TypedDict):
     AccountId: NotRequired[str]
 
 
+class PutMpaConfigurationRequestTypeDef(TypedDict):
+    MpaApprovalTeamArn: str
+    ProtectedActionsVersion: Literal["V1"]
+    ClientToken: NotRequired[str]
+    RequesterComment: NotRequired[str]
+
+
 class SendPhoneNumberVerificationRequestTypeDef(TypedDict):
     AccountId: NotRequired[str]
 
 
 class StartPrimaryEmailUpdateRequestTypeDef(TypedDict):
-    AccountId: str
     PrimaryEmail: str
+    AccountId: NotRequired[str]
 
 
 class VerifyPhoneNumberRequestTypeDef(TypedDict):
@@ -206,6 +245,12 @@ class VerifyPhoneNumberRequestTypeDef(TypedDict):
 
 class AcceptPrimaryEmailUpdateResponseTypeDef(TypedDict):
     Status: PrimaryEmailUpdateStatusType
+    MpaSessionArn: str
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class DeleteMpaConfigurationResponseTypeDef(TypedDict):
+    MpaSessionArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -232,15 +277,15 @@ class GetPrimaryEmailResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
-class GetPrimaryEmailUpdateStatusResponseTypeDef(TypedDict):
-    Status: PrimaryEmailUpdateStatusType
-    UpdatedAt: datetime
-    ResponseMetadata: ResponseMetadataTypeDef
-
-
 class GetRegionOptStatusResponseTypeDef(TypedDict):
     RegionName: str
     RegionOptStatus: RegionOptStatusType
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
+class PutMpaConfigurationResponseTypeDef(TypedDict):
+    CurrentTeamSessionArn: str
+    NewTeamSessionArn: str
     ResponseMetadata: ResponseMetadataTypeDef
 
 
@@ -264,6 +309,13 @@ class GetAlternateContactResponseTypeDef(TypedDict):
     ResponseMetadata: ResponseMetadataTypeDef
 
 
+class GetMpaConfigurationResponseTypeDef(TypedDict):
+    MpaApprovalTeamArn: str
+    ProtectedActionsVersion: Literal["V1"]
+    ConfigurationRequest: ConfigurationRequestDetailsTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
+
+
 class GetContactInformationResponseTypeDef(TypedDict):
     ContactInformation: ContactInformationTypeDef
     VerificationStatus: PhoneNumberVerificationStatusType
@@ -273,6 +325,13 @@ class GetContactInformationResponseTypeDef(TypedDict):
 class PutContactInformationRequestTypeDef(TypedDict):
     ContactInformation: ContactInformationTypeDef
     AccountId: NotRequired[str]
+
+
+class GetPrimaryEmailUpdateStatusResponseTypeDef(TypedDict):
+    Status: PrimaryEmailUpdateStatusType
+    UpdatedAt: datetime
+    MpaStatus: PrimaryEmailMpaStatusTypeDef
+    ResponseMetadata: ResponseMetadataTypeDef
 
 
 class ListRegionsRequestPaginateTypeDef(TypedDict):

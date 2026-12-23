@@ -648,14 +648,7 @@ def test_cross_doc_table_assign_with_explicit_header_and_nested_aot() -> None:
 
 
 def test_aot_append_entry_preserves_nested_aot() -> None:
-    """Appending a parent AoT entry must preserve its nested AoT children.
-
-    ``aot.append(some_entry)`` (``clone_aot_entry``) historically copied
-    only the entry's own ``entry_slots``, which excludes slots owned by
-    nested ``[[a.x]]`` entries living physically inside the parent
-    entry. The nested entries were silently dropped — output stayed
-    valid TOML but ``q`` values were lost. Same class as #108.
-    """
+    """Appending a copy of an entry keeps its nested AoT children (#108)."""
     src = tomlrt.loads(
         "[[outer]]\nv = 1\n[outer.sub]\ns = 2\n"
         "[[outer.aot]]\nq = 3\n[[outer.aot]]\nq = 4\n",
@@ -685,14 +678,7 @@ def test_aot_append_entry_preserves_nested_aot() -> None:
 
 
 def test_aot_replace_entry_preserves_nested_aot() -> None:
-    """Replacing an AoT entry (``aot[i] = src_entry``) preserves nested AoTs.
-
-    ``replace_aot_entry_with_clone`` historically copied only
-    ``src_entry.entry_slots``, which excludes slots owned by nested
-    ``[[a.x]]`` entries living physically inside the source entry —
-    those entries were silently dropped. Same class as the
-    ``aot.append(...)`` bug fixed in #108.
-    """
+    """Replacing an entry with a copy keeps the copy's nested AoT children."""
     src = tomlrt.loads(
         "[[outer]]\nv = 1\n[outer.sub]\ns = 2\n"
         "[[outer.aot]]\nq = 3\n[[outer.aot]]\nq = 4\n",
@@ -1239,17 +1225,8 @@ def test_self_overlap_assign_replaces_with_child_block() -> None:
         """)
 
 
-def test_self_overlap_assign_nested_grandchild_then_del_stays_consistent() -> None:
-    """``t[k] = t[k][grandchild]`` must not leave the old parent's stale
-    binding to the (now relocated) grandchild dangling.
-
-    The grandchild is nested two levels deep in the orphaned subtree
-    ``t[k]`` transplants on overwrite; only ``t[k]`` itself is the
-    orphan's own root, so the grandchild's old ancestor-chain bindings
-    are not scrubbed by that transplant and must be cleaned up when it
-    is adopted at the new destination. Left stale, a later unrelated
-    delete crashes on a dangling slot back-pointer.
-    """
+def test_self_overlap_assign_nested_child_then_del_stays_consistent() -> None:
+    """A table replaced by its own child can still be deleted."""
     doc = tomlrt.loads(
         td("""
         [a]
@@ -1268,22 +1245,13 @@ def test_self_overlap_assign_nested_grandchild_then_del_stays_consistent() -> No
         [a.extend]
         key = [1, 2]
         """)
-    # A later, unrelated delete must not crash on stale bookkeeping left
-    # behind by the overlap-assign above.
     del doc["a"]["extend"]
     assert tomlrt.dumps(doc) == "[a]\n"
     assert doc.to_dict() == {"a": {}}
 
 
-def test_self_overlap_assign_nested_dotted_grandchild_then_del_stays_consistent() -> (
-    None
-):
-    """As above, but the overlapping subtree is header-less (dotted).
-
-    Exercises ``adopt_private_implicit`` rather than
-    ``adopt_private_section`` — the same stale-ancestor-binding hazard,
-    for the dotted-key variant.
-    """
+def test_self_overlap_assign_nested_dotted_child_then_del_stays_consistent() -> None:
+    """As above, but the child has only dotted keys, not a header."""
     doc = tomlrt.loads(
         td("""
         [a]
@@ -1327,9 +1295,8 @@ def test_new_key_assign_of_ancestor_into_its_own_descendant() -> None:
 def test_overlap_adopt_section_with_forward_declared_nested_supports_later_insert() -> (
     None
 ):
-    """As with the cross-doc clone case, a forward-declared nested
-    descendant adopted from a private orphan (the overlap-assign path)
-    must have its binding reach the root, not just the adopted section.
+    """Replacing a table with its own child, whose header follows its
+    descendants', leaves those descendants writable.
     """
     doc = tomlrt.loads(
         td("""
@@ -1361,10 +1328,7 @@ def test_overlap_adopt_section_with_forward_declared_nested_supports_later_inser
 
 
 def test_overlap_adopt_implicit_forward_declared_supports_later_insert() -> None:
-    """As above, but the adopted overlapping subtree is header-less
-    (dotted) — exercises ``adopt_private_implicit`` rather than
-    ``adopt_private_section``.
-    """
+    """As above, but the child has only dotted keys, not a header."""
     doc = tomlrt.loads(
         td("""
         [p]
@@ -1392,11 +1356,7 @@ def test_overlap_adopt_implicit_forward_declared_supports_later_insert() -> None
 
 
 def test_cross_doc_splice_no_doubled_blank_lines() -> None:
-    """Sequential cross-doc copies don't double the blank line between sections.
-
-    Cloned sections retain their original leading blank-line trivia;
-    ``_insert_section_block`` must avoid prepending another one.
-    """
+    """Sequential cross-doc copies don't double the blank line between sections."""
     src = tomlrt.loads(
         td("""
         [a]
@@ -1728,15 +1688,8 @@ def test_aot_constructor_preserves_nested_aot() -> None:
 def test_ior_on_subscripted_table_preserves_position() -> None:
     """``doc[k] |= other`` keeps ``[k]``'s position in the document.
 
-    Python compiles augmented assignment to a subscripted target as
-    ``tmp = doc[k]; tmp.__ior__(other); doc[k] = tmp`` — the third
-    step rebinds even though ``tmp`` is the same object already at
-    ``doc[k]``. The default ``Table.__setitem__`` would detach the
-    "old" value (which is also the "new" value, so it moves the CST
-    sections into an orphan doc) and then re-clone them back via
-    ``_install_attached_table``, losing the original position and
-    surrounding blank-line trivia. The early-return for ``old is
-    value`` short-circuits that round-trip.
+    Python runs it as ``tmp = doc[k]; tmp |= other; doc[k] = tmp``, so
+    assigning a table to the key it already has must do nothing.
     """
     doc = tomlrt.loads(
         td("""
@@ -1812,6 +1765,7 @@ def test_section_replace_preserves_position() -> None:
         [c]
         z = 3
         """)
+    assert list(doc) == ["a", "b", "c"]
 
 
 def test_section_replace_preserves_position_for_implicit_parent() -> None:
@@ -1887,17 +1841,7 @@ def test_aot_assign_purges_implicit_supertable_aot_subtree() -> None:
 
 
 def test_install_aot_same_doc_overlap_preserves_source() -> None:
-    """``doc.install(k, doc.aot(k.sub))`` must not silently lose data.
-
-    ``__setitem__`` snapshots an in-cache ``old`` value via ``_detach``
-    before any structural mutation, which incidentally protected the
-    same-document overlap case. ``install`` skips that path and called
-    ``_install_attached_aot``, which used to clone from the source
-    *after* purging the destination slot — so the source sections were
-    already gone by the time we tried to copy them, leaving an empty
-    result. Aligning the AoT install ordering with the table install
-    (clone-before-purge) closes the gap.
-    """
+    """Replacing a table with an AoT inside it keeps the AoT's entries."""
     src = tomlrt.loads(
         td("""
         [[a.inner]]
@@ -1991,15 +1935,8 @@ def test_aot_entry_subsection_replace_preserves_position() -> None:
 
 
 def test_section_subkey_across_aot_entries_keeps_values_separate() -> None:
-    """Setting the *same* sub-section key on multiple AoT entries does not
-    leak values across entries.
-
-    The freshly inserted ``[aot.k]`` view used to be created without an
-    ``owner_anchor``, so its scope spanned the whole document. When two
-    entries set the same sub-key, scalar writes through the second view
-    found the first entry's section as a "direct" hit and silently
-    overwrote it — corrupting earlier entries and leaving the later
-    [aot.k] section partly empty.
+    """Setting the *same* sub-section key on several AoT entries does not
+    leak values between them.
     """
     doc = Document()
     doc["package"] = AoT(
@@ -2063,17 +2000,7 @@ def test_section_subkey_across_aot_entries_keeps_values_separate() -> None:
 
 
 def test_section_subkey_across_identical_aot_entries() -> None:
-    """Adjacent AoT entries with identical content keep their sub-sections
-    distinct.
-
-    ``_prepare_section_slot`` used ``list.index`` (``==``) to locate the
-    owning ``[[..]]`` anchor inside ``self._doc_node.sections``. When
-    two siblings had identical entries, that returned the first
-    matching position for both, so installing a sub-section under the
-    later sibling spliced an empty placeholder into the *earlier*
-    sibling's range and put the new content next to its existing
-    ``[..source]`` — corrupting both on round-trip.
-    """
+    """Entries that compare equal still get their own sub-sections."""
     doc = Document()
     doc["package"] = AoT([{"n": "a"}, {"n": "b"}, {"n": "b"}])
     doc["package"][0]["source"] = Table.section({"x": "prev"})
@@ -2475,11 +2402,11 @@ def test_inline_table_delitem_missing_raises_keyerror() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Sub-table access through AoT entry (uses the new owned_scope path)
+# Sub-table access through AoT entry
 # ---------------------------------------------------------------------------
 
 
-def test_aot_entry_owned_scope_isolates_sibling_sub_sections() -> None:
+def test_aot_entries_keep_sibling_sub_sections_separate() -> None:
     """[[arr]] / [arr.sub] / x=1 / [[arr]] / [arr.sub] / x=2
 
     Each entry's sub.x must be independent; mutating arr[0].sub.x must
@@ -2960,7 +2887,8 @@ def test_append_preserves_comments_on_both_sides_of_comma() -> None:
         a = [1 # one
         , # separator
         # end
-         2,
+        2
+        ,
         ]
         """)
     assert _reparses(out) == doc.to_dict()
@@ -2980,7 +2908,8 @@ def test_inline_assign_preserves_comments_on_both_sides_of_comma() -> None:
         t = {a = 1 # one
         , # separator
         # end
-         b = 2,
+        b = 2
+        ,
         }
         """)
     assert _reparses(out) == doc.to_dict()
@@ -3072,10 +3001,69 @@ def test_insert_head_preserves_comma_first_array() -> None:
         """)
 
 
+def test_append_lines_up_with_items_below_an_indented_comment() -> None:
+    doc = tomlrt.loads(
+        td("""
+        a = [
+              # head
+          1,
+          2,
+        ]
+        """)
+    )
+    doc.array("a").append(3)
+    assert tomlrt.dumps(doc) == td("""
+        a = [
+              # head
+          1,
+          2,
+          3,
+        ]
+        """)
+
+
+def test_delete_last_item_beside_the_bracket() -> None:
+    doc = tomlrt.loads(
+        td("""
+        plain = [
+          1,
+          2,]
+        commented = [
+          1, # one
+          2,]
+        """)
+    )
+    del doc.array("plain")[1]
+    del doc.array("commented")[1]
+    assert tomlrt.dumps(doc) == td("""
+        plain = [
+          1,]
+        commented = [
+          1, # one
+        ]
+        """)
+
+
+def test_append_leaves_the_space_before_an_existing_comma() -> None:
+    doc = tomlrt.loads(
+        td("""
+        a = [
+          1 ,
+          2 ,
+        ]
+        """)
+    )
+    doc.array("a").append(3)
+    assert tomlrt.dumps(doc) == td("""
+        a = [
+          1 ,
+          2 ,
+          3,
+        ]
+        """)
+
+
 def test_append_comma_first_tail_sharing_bracket_row() -> None:
-    # The former tail shared its row with the closing bracket, so the
-    # bracket break lived in the tail rather than final_trivia; appending
-    # must re-home a break before the closing bracket.
     src = td("""
         a = [
               1
@@ -3088,8 +3076,7 @@ def test_append_comma_first_tail_sharing_bracket_row() -> None:
         a = [
               1
              ,2
-             ,3
-         ]
+             ,3 ]
         """)
 
 
@@ -4179,6 +4166,33 @@ def test_promote_array_moves_trailing_comment_with_no_preceding_whitespace() -> 
     assert tomlrt.dumps(doc) == "[[servers]]\na = 1# tail\n"
 
 
+def test_promote_inline_on_a_last_line_without_a_newline() -> None:
+    doc = tomlrt.loads("t = {x = 1} # keep")
+    doc.promote_inline("t")
+    assert tomlrt.dumps(doc) == td("""
+        [t] # keep
+        x = 1
+        """)
+
+
+def test_promote_empty_inline_moves_up_from_a_last_line_without_a_newline() -> None:
+    doc = tomlrt.loads(
+        td("""
+        [a.b]
+        [c]
+        [a]
+        t = {}
+        """).removesuffix("\n")
+    )
+    doc.table("a").promote_inline("t")
+    assert tomlrt.dumps(doc) == td("""
+        [a.b]
+        [a.t]
+        [c]
+        [a]
+        """)
+
+
 def test_promote_inline_preserves_separator_after_leading_comment() -> None:
     doc = tomlrt.loads(
         td("""
@@ -4737,10 +4751,7 @@ def test_array_pop_drops_the_popped_items_leading_comment() -> None:
 
 
 def test_leading_comments_view_does_not_bleed_eol_comment() -> None:
-    """``leading_comments[i]`` for ``i > 0`` is read out of
-    ``items[i-1].post_comma_trivia``, which also holds item ``i-1``'s
-    EOL comment. The reader used to consume the EOL line as part of the
-    leading block, so users saw a phantom extra line."""
+    """The prior item's EOL comment is not part of the leading comments."""
     src = td("""
         a = [
           1, # eol
@@ -4944,11 +4955,7 @@ def test_replace_dotted_subtable_with_value_no_stray_top_blank() -> None:
 
 def test_setting_eol_comment_does_not_double_indent_next_item() -> None:
     """Adding an EOL comment to a multi-line array item must not push
-    the following item's indent. The parser stores the inter-item
-    ``\\n  `` on the *previous* item's ``post_comma_trivia``; the
-    comment-setter then unconditionally seeded ``next_item.leading``
-    with another indent run, so the next item rendered at double the
-    original indent."""
+    the following item's indent."""
     doc = tomlrt.loads(
         td("""
         arr = [
@@ -5557,10 +5564,8 @@ def test_scalar_overwrite_of_discontiguous_implicit_binding() -> None:
 def test_scalar_overwrite_inside_aot_entry_preserves_position() -> None:
     """Scalar over a nested ``[a.sub]`` inside the second ``[[a]]`` entry.
 
-    The structural-overwrite machinery routes through
-    ``Container._structural_overwrite`` on the AoT-entry's table view
-    (the parent), and the synthesised KV must land where ``[a.sub]``
-    used to be — between the second and third ``[[a]]`` entries.
+    The new key must land where ``[a.sub]`` used to be, between the
+    second and third ``[[a]]`` entries.
     """
     src = td("""
         [[a]]

@@ -1,6 +1,6 @@
 // This contains the support for Python objects and Qt's metatype system.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -22,15 +22,13 @@
 
 #include "qpycore_api.h"
 #include "qpycore_pyqtpyobject.h"
+#include "qpycore_state.h"
 
 #include "sipAPIQtCore.h"
 
 
 // The Qt metatype id.
 int PyQt_PyObject::metatype;
-
-// The current pickle protocol.
-PyObject *qpycore_pickle_protocol;
 
 
 // Wrap a Python object.
@@ -96,37 +94,33 @@ PyQt_PyObject &PyQt_PyObject::operator=(const PyQt_PyObject &other)
 // Serialise operator.
 QDataStream &operator<<(QDataStream &out, const PyQt_PyObject &obj)
 {
+    QtCoreState *ms = get_qtcore_state();
     PyObject *ser_obj = 0;
     const char *ser = 0;
     uint len = 0;
 
     if (obj.pyobject)
     {
-        static PyObject *dumps = 0;
-
         SIP_BLOCK_THREADS
 
-        if (!dumps)
+        if (!ms->dumps)
         {
             PyObject *pickle = PyImport_ImportModule("pickle");
 
             if (pickle)
             {
-                dumps = PyObject_GetAttrString(pickle, "dumps");
+                ms->dumps = PyObject_GetAttrString(pickle, "dumps");
                 Py_DECREF(pickle);
             }
         }
 
-        if (dumps)
+        if (ms->dumps)
         {
-            if (!qpycore_pickle_protocol)
-            {
-                Py_INCREF(Py_None);
-                qpycore_pickle_protocol = Py_None;
-            }
+            if (!ms->pickle_protocol)
+                ms->pickle_protocol = Py_NewRef(Py_None);
 
-            ser_obj = PyObject_CallFunctionObjArgs(dumps, obj.pyobject,
-                    qpycore_pickle_protocol, 0);
+            ser_obj = PyObject_CallFunctionObjArgs(ms->dumps, obj.pyobject,
+                    ms->pickle_protocol, 0);
 
             if (ser_obj)
             {
@@ -166,6 +160,7 @@ QDataStream &operator<<(QDataStream &out, const PyQt_PyObject &obj)
 // De-serialise operator.
 QDataStream &operator>>(QDataStream &in, PyQt_PyObject &obj)
 {
+    QtCoreState *ms = get_qtcore_state();
     char *ser;
     uint len;
 
@@ -173,28 +168,27 @@ QDataStream &operator>>(QDataStream &in, PyQt_PyObject &obj)
 
     if (len)
     {
-        static PyObject *loads = 0;
-
         SIP_BLOCK_THREADS
 
-        if (!loads)
+        if (!ms->loads)
         {
             PyObject *pickle = PyImport_ImportModule("pickle");
 
             if (pickle)
             {
-                loads = PyObject_GetAttrString(pickle, "loads");
+                ms->loads = PyObject_GetAttrString(pickle, "loads");
                 Py_DECREF(pickle);
             }
         }
 
-        if (loads)
+        if (ms->loads)
         {
             PyObject *ser_obj = SIPBytes_FromStringAndSize(ser, len);
 
             if (ser_obj)
             {
-                obj.pyobject = PyObject_CallFunctionObjArgs(loads, ser_obj, 0);
+                obj.pyobject = PyObject_CallFunctionObjArgs(ms->loads, ser_obj,
+                        0);
                 Py_DECREF(ser_obj);
             }
         }

@@ -7,8 +7,8 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
-from ...models.container_release import ContainerRelease
 from ...models.deploy_container_body import DeployContainerBody
+from ...models.deploy_container_response_202 import DeployContainerResponse202
 from ...models.error import Error
 from ...types import Response
 
@@ -37,9 +37,9 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> ContainerRelease | Error | None:
+) -> DeployContainerResponse202 | Error | None:
     if response.status_code == 202:
-        response_202 = ContainerRelease.from_dict(response.json())
+        response_202 = DeployContainerResponse202.from_dict(response.json())
 
         return response_202
 
@@ -76,7 +76,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[ContainerRelease | Error]:
+) -> Response[DeployContainerResponse202 | Error]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -90,7 +90,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: DeployContainerBody,
-) -> Response[ContainerRelease | Error]:
+) -> Response[DeployContainerResponse202 | Error]:
     """Deploy an image as a new release.
 
      Gated on `hosting.deploy.manage`. The image is pinned by digest (`name@sha256:<64 hex>`) or given as
@@ -109,7 +109,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[ContainerRelease | Error]
+        Response[DeployContainerResponse202 | Error]
     """
 
     kwargs = _get_kwargs(
@@ -129,7 +129,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: DeployContainerBody,
-) -> ContainerRelease | Error | None:
+) -> DeployContainerResponse202 | Error | None:
     """Deploy an image as a new release.
 
      Gated on `hosting.deploy.manage`. The image is pinned by digest (`name@sha256:<64 hex>`) or given as
@@ -148,7 +148,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        ContainerRelease | Error
+        DeployContainerResponse202 | Error
     """
 
     return sync_detailed(
@@ -163,7 +163,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: DeployContainerBody,
-) -> Response[ContainerRelease | Error]:
+) -> Response[DeployContainerResponse202 | Error]:
     """Deploy an image as a new release.
 
      Gated on `hosting.deploy.manage`. The image is pinned by digest (`name@sha256:<64 hex>`) or given as
@@ -182,7 +182,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[ContainerRelease | Error]
+        Response[DeployContainerResponse202 | Error]
     """
 
     kwargs = _get_kwargs(
@@ -200,7 +200,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: DeployContainerBody,
-) -> ContainerRelease | Error | None:
+) -> DeployContainerResponse202 | Error | None:
     """Deploy an image as a new release.
 
      Gated on `hosting.deploy.manage`. The image is pinned by digest (`name@sha256:<64 hex>`) or given as
@@ -219,7 +219,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        ContainerRelease | Error
+        DeployContainerResponse202 | Error
     """
 
     return (

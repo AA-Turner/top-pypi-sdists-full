@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sigfig
-Version: 1.4.1
+Version: 1.4.2
 Summary: Python library for rounding numbers (with expected results)
 Author-email: Michael Busuttil <mike.busuttil@gmail.com>, Travis Valdez <valdezt@gmail.com>
 Maintainer-email: Michael Busuttil <mike.busuttil@gmail.com>
@@ -41,6 +41,11 @@ Classifier: Topic :: Utilities
 Requires-Python: <4.0,>=3.8
 Description-Content-Type: text/x-rst
 License-File: LICENSE
+Provides-Extra: docs
+Requires-Dist: pyyaml<7.0.0,>=6.0.1; python_version >= "3.13" and extra == "docs"
+Requires-Dist: sphinx<10.0.0,>=9.2.0; python_version >= "3.13" and extra == "docs"
+Requires-Dist: docutils<0.24,>=0.23.1; python_version >= "3.13" and extra == "docs"
+Requires-Dist: sphinx-rtd-theme<4.0.0,>=3.0.1; python_version >= "3.13" and extra == "docs"
 Dynamic: license-file
 
 ﻿sigfig

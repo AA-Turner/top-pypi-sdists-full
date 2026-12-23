@@ -1,16 +1,15 @@
 Metadata-Version: 2.4
 Name: numtag
-Version: 4.32.2a1
+Version: 4.33.1a2
 Summary: Find every number in a text: exact values as digit strings, kinds and character spans.
 Author: TigreGotico
-License: Apache-2.0
+License-Expression: Apache-2.0 AND Unicode-3.0
 Project-URL: Homepage, https://github.com/TigreGotico/numtag
 Project-URL: Repository, https://github.com/TigreGotico/numtag
 Project-URL: Issues, https://github.com/TigreGotico/numtag/issues
 Keywords: numbers,numerals,nlp,tagger,parser
 Classifier: Development Status :: 2 - Pre-Alpha
 Classifier: Intended Audience :: Developers
-Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python :: 3
 Classifier: Topic :: Text Processing :: Linguistic
 Requires-Python: >=3.11
@@ -21,6 +20,7 @@ Requires-Dist: linguatag>=0.9.1a1
 Provides-Extra: test
 Requires-Dist: pytest; extra == "test"
 Requires-Dist: jsonschema; extra == "test"
+Requires-Dist: setuptools>=77; extra == "test"
 Dynamic: license-file
 
 # numtag
@@ -85,4 +85,4 @@ Contributors and agents find the setup and test commands in [AGENTS.md](AGENTS.m
 
 ## License
 
-Apache-2.0. Some rules in the `writer` blocks of the lexicons come from the Unicode CLDR rule-based number formats, copyright Unicode, Inc., under the Unicode License v3. The text is in [LICENSE-CLDR](LICENSE-CLDR).
+The package licence is `Apache-2.0 AND Unicode-3.0`. The code and the lexicons are Apache-2.0. Some rules in the `writer` blocks of the lexicons come from the Unicode CLDR rule-based number formats, copyright Unicode, Inc., under the Unicode License v3. The text is in [LICENSE-CLDR](LICENSE-CLDR).

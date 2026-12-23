@@ -18,6 +18,7 @@ class Features(BaseSDK):
         consumable: Optional[bool] = None,
         combine: Optional[models.CreateFeatureCombineRequest] = None,
         monetary_credits: Optional[bool] = None,
+        usage_layout: OptionalNullable[models.CreateFeatureUsageLayoutRequest] = UNSET,
         display: Optional[
             Union[
                 models.CreateFeatureDisplayRequestBody,
@@ -59,6 +60,7 @@ class Features(BaseSDK):
         :param consumable: Whether this feature is consumable. A consumable feature is one that periodically resets and is consumed rather than allocated (like credits, API requests, etc.). Applicable only for 'metered' features.
         :param combine: How grants of this feature from several plans combine. 'sum' (default) adds them up. 'max' or 'min' keeps only the highest or lowest grant among plan items with no price; priced items always add on top. Metered and credit system features only.
         :param monetary_credits: Credit systems only. When true, a credit is money: invoices show every feature's usage at its list price (credits × the plan's price per credit), then one 'Credits applied' line for what the included balance covered. When false or omitted, credits are units and only overage is billed, on one line.
+        :param usage_layout: Credit systems only. How this credit system's usage is laid out on invoices, overriding the organization's invoice_settings.credit_usage_layout: 'per_feature' shows a line per feature at list price, then discounts and one 'Credits applied' line; 'single_line' shows one credits line for what is billed beyond the credits available. Omit to leave it as it is; null clears the override, so the organization's setting applies. Read when a balance is created: existing subscriptions keep their layout. Credits priced at exactly 1 per credit, and prices with usage discounts, always show a line per feature.
         :param display: Singular and plural display names for the feature in your user interface.
         :param credit_schema: A schema that maps metered feature IDs to flat or graduated credit costs. For classic credit systems only — AI credit systems use model_markups instead.
         :param model_markups: Per-model markup overrides for AI credit systems. Maps model IDs to their markup configuration.
@@ -86,6 +88,7 @@ class Features(BaseSDK):
             consumable=consumable,
             combine=combine,
             monetary_credits=monetary_credits,
+            usage_layout=usage_layout,
             display=utils.get_pydantic_model(
                 display, Optional[models.CreateFeatureDisplayRequestBody]
             ),
@@ -178,6 +181,7 @@ class Features(BaseSDK):
         consumable: Optional[bool] = None,
         combine: Optional[models.CreateFeatureCombineRequest] = None,
         monetary_credits: Optional[bool] = None,
+        usage_layout: OptionalNullable[models.CreateFeatureUsageLayoutRequest] = UNSET,
         display: Optional[
             Union[
                 models.CreateFeatureDisplayRequestBody,
@@ -219,6 +223,7 @@ class Features(BaseSDK):
         :param consumable: Whether this feature is consumable. A consumable feature is one that periodically resets and is consumed rather than allocated (like credits, API requests, etc.). Applicable only for 'metered' features.
         :param combine: How grants of this feature from several plans combine. 'sum' (default) adds them up. 'max' or 'min' keeps only the highest or lowest grant among plan items with no price; priced items always add on top. Metered and credit system features only.
         :param monetary_credits: Credit systems only. When true, a credit is money: invoices show every feature's usage at its list price (credits × the plan's price per credit), then one 'Credits applied' line for what the included balance covered. When false or omitted, credits are units and only overage is billed, on one line.
+        :param usage_layout: Credit systems only. How this credit system's usage is laid out on invoices, overriding the organization's invoice_settings.credit_usage_layout: 'per_feature' shows a line per feature at list price, then discounts and one 'Credits applied' line; 'single_line' shows one credits line for what is billed beyond the credits available. Omit to leave it as it is; null clears the override, so the organization's setting applies. Read when a balance is created: existing subscriptions keep their layout. Credits priced at exactly 1 per credit, and prices with usage discounts, always show a line per feature.
         :param display: Singular and plural display names for the feature in your user interface.
         :param credit_schema: A schema that maps metered feature IDs to flat or graduated credit costs. For classic credit systems only — AI credit systems use model_markups instead.
         :param model_markups: Per-model markup overrides for AI credit systems. Maps model IDs to their markup configuration.
@@ -246,6 +251,7 @@ class Features(BaseSDK):
             consumable=consumable,
             combine=combine,
             monetary_credits=monetary_credits,
+            usage_layout=usage_layout,
             display=utils.get_pydantic_model(
                 display, Optional[models.CreateFeatureDisplayRequestBody]
             ),
@@ -704,6 +710,7 @@ class Features(BaseSDK):
         consumable: Optional[bool] = None,
         combine: Optional[models.UpdateFeatureCombineRequest] = None,
         monetary_credits: Optional[bool] = None,
+        usage_layout: OptionalNullable[models.UpdateFeatureUsageLayoutRequest] = UNSET,
         display: Optional[
             Union[
                 models.UpdateFeatureDisplayRequestBody,
@@ -747,6 +754,7 @@ class Features(BaseSDK):
         :param consumable: Whether this feature is consumable. A consumable feature is one that periodically resets and is consumed rather than allocated (like credits, API requests, etc.). Applicable only for 'metered' features.
         :param combine: How grants of this feature from several plans combine. 'sum' (default) adds them up. 'max' or 'min' keeps only the highest or lowest grant among plan items with no price; priced items always add on top. Metered and credit system features only.
         :param monetary_credits: Credit systems only. When true, a credit is money: invoices show every feature's usage at its list price (credits × the plan's price per credit), then one 'Credits applied' line for what the included balance covered. When false or omitted, credits are units and only overage is billed, on one line.
+        :param usage_layout: Credit systems only. How this credit system's usage is laid out on invoices, overriding the organization's invoice_settings.credit_usage_layout: 'per_feature' shows a line per feature at list price, then discounts and one 'Credits applied' line; 'single_line' shows one credits line for what is billed beyond the credits available. Omit to leave it as it is; null clears the override, so the organization's setting applies. Read when a balance is created: existing subscriptions keep their layout. Credits priced at exactly 1 per credit, and prices with usage discounts, always show a line per feature.
         :param display: Singular and plural display names for the feature in your user interface.
         :param credit_schema: A schema that maps metered feature IDs to flat or graduated credit costs. For classic credit systems only — AI credit systems use model_markups instead.
         :param model_markups: Per-model markup overrides for AI credit systems. Maps model IDs to their markup configuration.
@@ -776,6 +784,7 @@ class Features(BaseSDK):
             consumable=consumable,
             combine=combine,
             monetary_credits=monetary_credits,
+            usage_layout=usage_layout,
             display=utils.get_pydantic_model(
                 display, Optional[models.UpdateFeatureDisplayRequestBody]
             ),
@@ -870,6 +879,7 @@ class Features(BaseSDK):
         consumable: Optional[bool] = None,
         combine: Optional[models.UpdateFeatureCombineRequest] = None,
         monetary_credits: Optional[bool] = None,
+        usage_layout: OptionalNullable[models.UpdateFeatureUsageLayoutRequest] = UNSET,
         display: Optional[
             Union[
                 models.UpdateFeatureDisplayRequestBody,
@@ -913,6 +923,7 @@ class Features(BaseSDK):
         :param consumable: Whether this feature is consumable. A consumable feature is one that periodically resets and is consumed rather than allocated (like credits, API requests, etc.). Applicable only for 'metered' features.
         :param combine: How grants of this feature from several plans combine. 'sum' (default) adds them up. 'max' or 'min' keeps only the highest or lowest grant among plan items with no price; priced items always add on top. Metered and credit system features only.
         :param monetary_credits: Credit systems only. When true, a credit is money: invoices show every feature's usage at its list price (credits × the plan's price per credit), then one 'Credits applied' line for what the included balance covered. When false or omitted, credits are units and only overage is billed, on one line.
+        :param usage_layout: Credit systems only. How this credit system's usage is laid out on invoices, overriding the organization's invoice_settings.credit_usage_layout: 'per_feature' shows a line per feature at list price, then discounts and one 'Credits applied' line; 'single_line' shows one credits line for what is billed beyond the credits available. Omit to leave it as it is; null clears the override, so the organization's setting applies. Read when a balance is created: existing subscriptions keep their layout. Credits priced at exactly 1 per credit, and prices with usage discounts, always show a line per feature.
         :param display: Singular and plural display names for the feature in your user interface.
         :param credit_schema: A schema that maps metered feature IDs to flat or graduated credit costs. For classic credit systems only — AI credit systems use model_markups instead.
         :param model_markups: Per-model markup overrides for AI credit systems. Maps model IDs to their markup configuration.
@@ -942,6 +953,7 @@ class Features(BaseSDK):
             consumable=consumable,
             combine=combine,
             monetary_credits=monetary_credits,
+            usage_layout=usage_layout,
             display=utils.get_pydantic_model(
                 display, Optional[models.UpdateFeatureDisplayRequestBody]
             ),

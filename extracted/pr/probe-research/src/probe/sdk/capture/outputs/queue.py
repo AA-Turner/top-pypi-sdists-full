@@ -175,9 +175,9 @@ class OutputQueueMixin:
         }
 
     # -- queueing -------------------------------------------------------------------
-    def _queue_upload(self, name: str, path: str, *, meta: dict) -> bool:
+    def _queue_upload(self, name: str, path: str, *, meta: dict, tag: str | None = None) -> bool:
         """Journal a non-blocking, STAGED upload; if the outbox cannot take it,
-        upload now, still through the gate and still fail-open."""
+        upload now, still through the gate and still fail-open. ``tag``: the op's."""
         kind = artifact_kind_for(name, checkpoints=False)
         try:
             queued = self.journal.append_upload(
@@ -192,6 +192,7 @@ class OutputQueueMixin:
                 run_ref=self.run_id,
                 require_staged=True,
                 blocking=False,
+                tag=tag,
             )
         except CredentialBlocked:
             return False
@@ -263,7 +264,7 @@ class OutputQueueMixin:
         )
         self.enqueued += 1
 
-    def _queue_generated(self, name: str, data: bytes, *, meta: dict) -> bool:
+    def _queue_generated(self, name: str, data: bytes, *, meta: dict, tag: str | None = None) -> bool:
         """Upload ``data`` from a private temporary file; the journal stages
         its own copy before this returns."""
         directory = _private_dir("outputs")
@@ -271,7 +272,7 @@ class OutputQueueMixin:
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
-            return self._queue_upload(name, tmp, meta=meta)
+            return self._queue_upload(name, tmp, meta=meta, tag=tag)
         finally:
             Path(tmp).unlink(missing_ok=True)
 

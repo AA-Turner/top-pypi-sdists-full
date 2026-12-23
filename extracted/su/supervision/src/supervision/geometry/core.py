@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from math import sqrt
+from math import hypot
 from typing import Protocol
 
 import numpy as np
@@ -70,6 +70,50 @@ class Point:
         return self.x, self.y
 
 
+def _is_integral(value: float) -> bool:
+    """Check that a float or NumPy longdouble is finite with no fractional part.
+
+    Example:
+        ```pycon
+        >>> import numpy as np
+        >>> _is_integral(np.longdouble(2)), _is_integral(2.5), _is_integral(np.inf)
+        (True, False, False)
+
+        ```
+    """
+    return bool(np.isfinite(value) and value == np.floor(value))
+
+
+def _coordinate_delta(end: float, start: float) -> float:
+    """Subtract unboxed coordinates before rounding mixed integral values.
+
+    Example:
+        ```pycon
+        >>> import numpy as np
+        >>> _coordinate_delta(np.uint16(100), np.uint16(400))
+        -300
+
+        ```
+    """
+    if isinstance(end, np.generic):
+        end = end.item()
+    if isinstance(start, np.generic):
+        start = start.item()
+    # item() leaves longdouble boxed. Subtract integral values exactly before
+    # converting back to the original floating type to preserve unit steps.
+    float_types = (float, np.longdouble)
+    try:
+        # np.longdouble.is_integer needs NumPy 1.22, so test integrality directly.
+        if type(end) is int and type(start) in float_types and _is_integral(start):
+            return type(start)(end - int(start))
+        if type(start) is int and type(end) in float_types and _is_integral(end):
+            return type(end)(int(end) - start)
+    except OverflowError:
+        # Opposite extremes can subtract to infinity in floating-point arithmetic.
+        pass
+    return end - start
+
+
 @dataclass
 class Vector:
     """Represents a vector in 2D space, defined by a start and an end point.
@@ -97,14 +141,14 @@ class Vector:
 
     @property
     def magnitude(self) -> float:
-        """Calculate the magnitude (length) of the vector.
+        """Calculate the vector length, preserving small integral displacements.
 
         Returns:
             The magnitude of the vector.
         """
-        dx = self.end.x - self.start.x
-        dy = self.end.y - self.start.y
-        return sqrt(dx**2 + dy**2)
+        dx = _coordinate_delta(self.end.x, self.start.x)
+        dy = _coordinate_delta(self.end.y, self.start.y)
+        return hypot(dx, dy)
 
     @property
     def center(self) -> Point:

@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: onlyworlds
-Version: 0.184.0
+Version: 0.186.0
 Summary: OnlyWorlds for Python: the world folder format (read, write, push) and a client for the v2 API.
 Project-URL: Homepage, https://docs.onlyworlds.com/docs/development/python
 Project-URL: Source, https://github.com/OnlyWorlds/python-sdk
@@ -58,7 +58,7 @@ print(moppetopia.get_world()["name"])
 
 Create a world at [onlyworlds.com](https://www.onlyworlds.com); its keys are on its world page. A new key is shown once, so copy it then.
 
-- An `ow_r_` key reads, with no PIN: `Client("ow_r_…")`.
+- An `ow_r_` key reads, with no PIN: `Client("ow_r_…")`. One you make reads your whole world, the elements you hid and members' messages and usernames included, so keep it out of anything you hand on.
 - An `ow_w_` key reads and writes. Writes also send a PIN: `Client("ow_w_…", "…")`.
 - For code that writes, give it its own [AI seat](https://docs.onlyworlds.com/docs/development/agents), a key for one tool or script. The seat's key and its `ow_s_` secret (passed as the PIN) work in one world, and you can remove them without touching your account PIN.
 
@@ -435,6 +435,22 @@ rows = openers_for(TOOLS, "element", parse_ow_link(link), {"audience": "member",
 `surface` says what the page knows and nothing is guessed: `audience` (`member` or `public`, the signed-out reader: the public sees the rows that need nothing, and a tool that needs an account as a row that says "Needs an account" and opens nothing, unless its row says it opens a public world with no account (`open.opens_public`); a tool that needs the device is not there), `signed_in` (`None` when the page cannot know, and then no row says so), `browser` (False in a desktop app), `phone`, `online` (False with no connection: every row whose link is a web address then says "Needs a connection"), and `tool`, the page's own client name, whose row says "You are here". The npm SDK's `openersFor` gives the same rows.
 
 A tools row the function cannot read (not a mapping, no string `id` or `name`, or an `open` value outside the tools list's format) is left out, and the rest of the menu answered. Pass `on_skip` to hear each such row as an `OpenerSkip` (`id`, `index`, `reason`); without it, one `UserWarning` per call names them.
+
+### Family ties
+
+Who a Character's parents, spouses, children, brothers and sisters are, read from a world's Relations by the [family ties convention](https://docs.onlyworlds.com/docs/schema/conventions#family-ties). `family_tree` reads the elements once; `of(id)` then answers one person, one step each way, in ids.
+
+```python
+from onlyworlds import family_tree
+
+tree = family_tree(elements)  # a whole world, or its Characters and Relations
+family = tree.of(character_id)
+[parent["id"] for parent in family["parents"]]  # None for a parent the world records and does not name
+[(union["partner"], union["children"]) for union in family["unions"]]
+[(sibling["id"], sibling["half"]) for sibling in family["siblings"]]  # half: None when it cannot be told
+```
+
+A person a Relation names who is not among the Characters read keeps their place with `known` False. `loop` is the shortest line that makes a person their own ancestor, else `None`, and `tree.unread` lists the `Parent` and `Marriage` Relations that could not be read, each with its reason. Room elements are never read; pass `hidden=True` or `proposed=True` to read what carries those marks too. The npm SDK's `familyTree` gives the same answers.
 
 ### The spine
 

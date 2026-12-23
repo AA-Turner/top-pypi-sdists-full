@@ -41,6 +41,29 @@ fn args(server: &MockServer, disable_file_streaming: Option<bool>) -> RequestArg
 }
 
 #[tokio::test]
+async fn disk_disabled_requests_never_probe_file_access() {
+    let server = serve(BODY.to_vec(), false).await;
+    let provider = NetworkProviderReqwest::new();
+    assert!(provider.transport.has_file_write_access.get().is_none());
+
+    let request = args(&server, Some(true));
+    let response = provider.send(&HttpMethod::GET, &request).await;
+    assert_eq!(response.status_code, Some(200));
+    assert_eq!(response.data.unwrap().read_to_bytes().unwrap(), BODY);
+    assert!(provider.transport.has_file_write_access.get().is_none());
+
+    let ResponseLimitOutcome::Response(response) = provider
+        .send_with_response_limit(&HttpMethod::GET, &request, BODY.len() as u64)
+        .await
+    else {
+        panic!("body at the limit should be accepted");
+    };
+    assert_eq!(response.status_code, Some(200));
+    assert_eq!(response.data.unwrap().read_to_bytes().unwrap(), BODY);
+    assert!(provider.transport.has_file_write_access.get().is_none());
+}
+
+#[tokio::test]
 async fn unlimited_memory_shares_bytes_for_both_selection_paths() {
     let server = serve(BODY.to_vec(), false).await;
     for (file_access, disable_streaming) in [(true, Some(true)), (false, None)] {

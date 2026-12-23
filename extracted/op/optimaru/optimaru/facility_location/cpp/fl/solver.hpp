@@ -4,14 +4,14 @@
 #include <utility>
 
 #include "fl/model/domain.hpp"
-#include "optimaru/score/decomposed_objective.hpp"
+#include "optimaru/score/calculation/decomposed_objective.hpp"
 #include "optimaru/solution/editor.hpp"
 #include "optimaru/solver_config.hpp"
 
 namespace fl {
 
 // Thin domain-side wrapper around the generic engine in core/optimaru/. It
-// wires up the incremental score calculator and delegates solving to
+// wires up the constraint assembly and delegates solving to
 // optimaru::Solver<FacilityLocationProblem>, with the engine's adaptive
 // ruin-and-recreate (ALNS) enabled on top of the built-in change/swap moves
 // and the domain's two macro moves (CloseFacilityMove, SwapFacilityMove).
@@ -132,7 +132,7 @@ public:
         // the last four.
         bool swap_facility_moves = true;
 
-        // OpenFacilityMove (search/moves/facility_plan.hpp): open a closed
+        // OpenFacilityMove (move/custom/open_facility_move.hpp): open a closed
         // facility and let it take the consumers nearer to it than to their
         // facility, while it has room, then the facilities that gave consumers
         // away take theirs (two rounds), the pull step of SwapFacilityMove on

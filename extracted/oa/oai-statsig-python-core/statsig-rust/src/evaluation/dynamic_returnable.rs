@@ -192,12 +192,17 @@ impl<'de> Deserialize<'de> for DynamicReturnable {
     where
         D: Deserializer<'de>,
     {
-        let raw_value = RawJson::deserialize(deserializer)?;
+        Self::from_raw_json(&RawJson::deserialize(deserializer)?.0)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl DynamicReturnable {
+    pub(crate) fn from_raw_json(raw: &str) -> serde_json::Result<Self> {
         if crate::specs_response::parse_options::is_strict_full() {
-            return InternedStore::parse_snapshot_returnable(&raw_value.0)
-                .map_err(serde::de::Error::custom);
+            return InternedStore::parse_snapshot_returnable(raw);
         }
-        Ok(InternedStore::get_or_intern_returnable_json(&raw_value.0))
+        Ok(InternedStore::get_or_intern_returnable_json(raw))
     }
 }
 

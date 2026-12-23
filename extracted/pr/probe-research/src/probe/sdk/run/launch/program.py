@@ -22,6 +22,7 @@ import socket
 import subprocess
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from ....foundation.service_api.env import SERVICE_OWNED_ENV
 
@@ -72,11 +73,20 @@ class MissingProgram:
     exit_code: int
 
 
+def get_absolute_folder(folder: str) -> str:
+    """``folder`` in full, as the kernel finds it: a `..` after a link leaves the folder the link names, which
+    `os.path.abspath` and a shell's `cd` get wrong. One with a `..` that is no folder (`gone/..`) stays as given, so
+    starting a program there still fails: resolved, it would name a folder that is there."""
+    if ".." not in Path(folder).parts:
+        return os.path.abspath(folder)
+    return os.path.realpath(folder) if os.path.isdir(folder) else folder
+
+
 def find_missing_program(program: str, *, cwd: str | None = None, env: dict | None = None) -> MissingProgram | None:
     """None when ``program`` starts as the child would find it, else why not. A name is looked up on ``env``'s PATH
     (this process's by default) with relative entries taken from ``cwd`` (the child's folder, R36); a path is
     checked from ``cwd``."""
-    folder = os.path.abspath(cwd) if cwd else os.getcwd()
+    folder = get_absolute_folder(cwd) if cwd else os.getcwd()
     if os.sep in program or (os.altsep and os.altsep in program):
         candidates = [os.path.join(folder, program)]
         where = "no such file"
@@ -170,7 +180,7 @@ class ShimProcess:
             if stream is not None:
                 named.append(name)
                 fds.append(stream if isinstance(stream, int) else stream.fileno())
-        request = {"argv": self.args, "cwd": os.path.abspath(cwd) if cwd else os.getcwd(),
+        request = {"argv": self.args, "cwd": get_absolute_folder(cwd) if cwd else os.getcwd(),
                    "env": dict(os.environ if env is None else env), "fds": named}
         data = json.dumps(request).encode("utf-8") + b"\n"
         sent = socket.send_fds(channel, [data[:65536]], fds) if fds else channel.send(data[:65536])

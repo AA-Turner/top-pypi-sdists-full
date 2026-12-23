@@ -29,7 +29,9 @@ _through_sandbox: list[ThroughSandbox] = []
 
 @dataclass
 class CapturedStep:
+    wanted: bool = True
     web_data: dict[str, Any] | None = None
+    kept_on: dict[str, str] | None = None
     skipped: str | None = None
 
 
@@ -178,14 +180,19 @@ def browserbase_sandbox(
     recorded without it needs, since its ``start`` would otherwise fail.
 
     It works together with ``get_browserbase_integration()`` on the same MCP
-    server: the integration still traces each step, and the sandbox keeps the
-    responses the integration read on the calling trace instead of opening a
-    second connection to the browser. In a replay of a trace recorded with
+    server: the integration still traces each step, and each records with its
+    own settings. When ``request_body_key``, ``capture_timeout``, the body
+    domains, and ``redact`` are the same on both, the page is read once and
+    its responses are stored once, on the step's own trace, where a replay of
+    the turn reads them too, so keep the step traces as long as the turn.
+    When any differ, each reads the page over its own connection and keeps
+    its own copy. In a replay of a trace recorded with
     the sandbox, the integration's steps run for real and the sandbox serves
-    their pages; a trace the integration recorded alone replays as before.
-    Give ``redact`` to either one and both use it; when both have one, the
-    integration's is used. Give both the same ``request_body_key`` if you use
-    one, since the responses are recorded with the integration's.
+    their pages. For a trace the integration recorded alone the sandbox steps
+    aside: the steps run live, or return their recorded results with
+    ``mock_steps_on_replay=True``.
+    A ``redact`` given to only one leaves what the other records unredacted,
+    so give it to both.
 
     Args:
         mode: ``"recorded"``, the only mode.

@@ -66,7 +66,8 @@ class AsyncTransport:
         return h
 
     @staticmethod
-    def _decode(resp):
+    def decode(resp):
+        "Decode an HTTP response by content type to JSON data, text or bytes. Return `None` for an empty body."
         if not resp.content: return None
         ctype = resp.headers.get("content-type", "").partition(";")[0].strip().lower()
         if ctype=="application/json" or ctype.endswith("+json"): return resp.json()
@@ -78,7 +79,7 @@ class AsyncTransport:
         except httpx2.HTTPStatusError as e:
             e.args = (f"{e}\n{resp.text}",)
             raise
-        return resp if raw else self._decode(resp)
+        return resp if raw else self.decode(resp)
 
     async def _send(self, method, url, **kw):
         url, uds = split_uds_url(url)

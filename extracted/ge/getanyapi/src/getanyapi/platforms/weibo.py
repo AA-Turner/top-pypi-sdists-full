@@ -564,7 +564,7 @@ class WeiboNamespace:
         data.
 
         Example:
-            res = client.weibo.profile(userId="1722594714")
+            res = client.weibo.profile(userId="1655363172")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "weibo.profile", dict(input), options
@@ -601,7 +601,7 @@ class WeiboNamespace:
         data.
 
         Example:
-            res = client.weibo.user_posts(feature=3, page=1, userId="7277477906")
+            res = client.weibo.user_posts(feature=3, page=1, userId="1655363172")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "weibo.user_posts", dict(input), options
@@ -725,7 +725,7 @@ class AsyncWeiboNamespace:
         data.
 
         Example:
-            res = client.weibo.profile(userId="1722594714")
+            res = client.weibo.profile(userId="1655363172")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "weibo.profile", dict(input), options
@@ -762,7 +762,7 @@ class AsyncWeiboNamespace:
         data.
 
         Example:
-            res = client.weibo.user_posts(feature=3, page=1, userId="7277477906")
+            res = client.weibo.user_posts(feature=3, page=1, userId="1655363172")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "weibo.user_posts", dict(input), options

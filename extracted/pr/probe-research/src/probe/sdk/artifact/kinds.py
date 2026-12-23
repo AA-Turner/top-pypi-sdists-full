@@ -1,9 +1,9 @@
 """The artifact kind vocabulary, client copy: mirrors ``app/core/artifact_kinds.py``.
 
-`artifacts.kind` holds one of eleven values. Five a person or agent chooses --
-`checkpoint`, `dataset`, `evaluation`, `code`, `other` -- and six Probe writes
+`artifacts.kind` holds one of twelve values. Five a person or agent chooses --
+`checkpoint`, `dataset`, `evaluation`, `code`, `other` -- and seven Probe writes
 itself (`code_snapshot`, `code_bytes`, `inputs_decision`, `harbor_trial`,
-`harbor_capture_manifest`, `config_file`). Any other word is stored as `other` with the word
+`harbor_capture_manifest`, `config_file`, `code_diff`). Any other word is stored as `other` with the word
 kept in `meta.kind_label`; a known alias (`benchmark`, `model`, `script`, ...) is
 stored as its kind with the word kept the same way; `file` and empty are
 `other`, unlabelled.
@@ -26,7 +26,7 @@ from probe.foundation.compat.compat import StrEnum
 
 
 class ArtifactKind(StrEnum):
-    """The eleven values `artifacts.kind` may hold (0336 CHECK; `config_file` 0566)."""
+    """The twelve values `artifacts.kind` may hold (0336 CHECK; `config_file` 0566, `code_diff` 0652)."""
 
     CHECKPOINT = "checkpoint"
     DATASET = "dataset"
@@ -39,6 +39,7 @@ class ArtifactKind(StrEnum):
     HARBOR_TRIAL = "harbor_trial"
     HARBOR_CAPTURE_MANIFEST = "harbor_capture_manifest"
     CONFIG_FILE = "config_file"
+    CODE_DIFF = "code_diff"
 
 
 #: The kinds a person or agent picks; `--kind` offers these and only these.
@@ -59,6 +60,7 @@ SYSTEM_ARTIFACT_KINDS: tuple[ArtifactKind, ...] = (
     ArtifactKind.HARBOR_TRIAL,
     ArtifactKind.HARBOR_CAPTURE_MANIFEST,
     ArtifactKind.CONFIG_FILE,
+    ArtifactKind.CODE_DIFF,
 )
 
 #: What a row gets when the caller names no kind.

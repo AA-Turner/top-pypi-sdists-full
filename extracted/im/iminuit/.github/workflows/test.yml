@@ -9,12 +9,17 @@ on:
       - pyproject.toml
       - CMakeLists.txt
       - .github/workflows/test.yml
+      - .ci/stubtest-allowlist.txt
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
-  CMAKE_ARGS: -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+  CMAKE_ARGS: -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
   # Latest Jupyter requires this to acknowledge deprecation
   JUPYTER_PLATFORM_DIRS: 1
 
@@ -30,9 +35,9 @@ jobs:
           - os: windows-latest
             python-version: "3.12"
             installs: "numpy"
-          - os: macos-14
-            python-version: "3.9"
-            installs: "numpy==1.21.0 scipy matplotlib"
+          - os: macos-latest
+            python-version: "3.10"
+            installs: "numpy==1.21.3 scipy matplotlib"
           - os: ubuntu-latest
             python-version: "pypy-3.11"
           - os: ubuntu-latest
@@ -50,14 +55,16 @@ jobs:
       - uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: ${{ github.job }}-${{ matrix.os }}-${{ matrix.python-version }}
-      - uses: rui314/setup-mold@v1
-        if: runner.os == 'Linux'
-      - uses: astral-sh/setup-uv@v10.0.1
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: ${{ matrix.python-version }}
-          allow-prereleases: true
+          activate-environment: true
       # the test dependency group is not used here to test minimum (faster)
       # cov workflow runs all tests
-      - run: uv pip install --system . pytest pytest-xdist ${{ matrix.installs }}
+      - run: uv pip install . pytest pytest-xdist ${{ matrix.installs }}
       - run: pytest -n 3
+      # the type stub of the C++ module must match the compiled module
+      - if: matrix.python-version == '3.14'
+        run: |
+          uv pip install mypy
+          python -m mypy.stubtest iminuit._core --mypy-config-file pyproject.toml --allowlist .ci/stubtest-allowlist.txt

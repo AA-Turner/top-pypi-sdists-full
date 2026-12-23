@@ -318,6 +318,7 @@ fn update(body: &str) -> IdListUpdate {
 async fn coexisting_sdk_instances_use_their_own_private_id_list_format() {
     let instances = [None, Some(true), Some(false)].map(|flag| {
         let options = StatsigOptions::builder()
+            .experimental_flags(flag.map(|_| ["variable_width_id_lists".into()].into()))
             .enable_id_list_elias_fano(flag)
             .build();
         (
@@ -326,17 +327,35 @@ async fn coexisting_sdk_instances_use_their_own_private_id_list_format() {
         )
     });
 
+    // A custom adapter has already chosen its files. The store evaluates
+    // each in its declared encoding regardless of the SDK's download options.
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/data/id_list_files.json")).unwrap();
+    let user = fixture["member"].as_str().unwrap();
     for (flag, sdk) in &instances {
         let store = sdk.get_context().spec_store;
         let enabled = flag.unwrap_or(true);
         assert_eq!(store.requires_blocking_id_list_publication(), enabled);
-        store.did_receive_id_list_updates(HashMap::from([(
-            "members".into(),
-            update("+AAAAAAAA\n"),
-        )]));
-        let snapshot = store.load_data();
-        let ids = &snapshot.id_lists["members"].ids;
-        assert!(ids.contains("AAAAAAAA"));
-        ids.assert_private_format(enabled);
+        let suffix = user.strip_prefix("user-").unwrap();
+        let mut exact = update(&format!("!statsig-id-list-v2 user-id-144\n+{suffix}\n"));
+        exact.new_metadata.name = "accounts".into();
+        exact.new_metadata.file_id = Some("idlist-v2.user-id-144.1".into());
+        store.did_receive_id_list_updates(HashMap::from([
+            (
+                "members".into(),
+                update(fixture["legacy"]["base"].as_str().unwrap()),
+            ),
+            ("accounts".into(), exact),
+        ]));
+        let catalog = store.load_data();
+        let members = &catalog.id_lists["members"];
+        let accounts = &catalog.id_lists["accounts"];
+        for list in [members, accounts] {
+            assert!(list.contains_value(user));
+        }
+        members.ids.assert_private_format(enabled);
+        accounts
+            .ids
+            .assert_packed_width(enabled.then_some(Width::Bits144));
     }
 }

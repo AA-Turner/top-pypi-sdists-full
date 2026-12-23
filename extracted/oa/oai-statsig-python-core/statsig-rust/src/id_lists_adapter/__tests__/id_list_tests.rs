@@ -1,4 +1,6 @@
 use super::*;
+use crate::IdListKeyFormat;
+use crate::hashing::IdListFingerprintWidth as Width;
 
 fn metadata() -> IdListMetadata {
     IdListMetadata {
@@ -80,8 +82,12 @@ fn resident_membership_uses_sdk_storage_for_uniform_and_dense_lists() {
                     new_metadata: local.metadata.clone(),
                 },
             );
-            assert_eq!(local.ids.has_compact_base(), expect_ef);
-            assert_eq!(resident.ids.has_compact_base(), expect_ef);
+            local
+                .ids
+                .assert_packed_width(expect_ef.then_some(Width::Bits48));
+            resident
+                .ids
+                .assert_packed_width(expect_ef.then_some(Width::Bits48));
             assert_eq!(*resident.ids, *local.ids);
         }
         assert!(!resident.contains(&last));
@@ -126,6 +132,132 @@ fn resident_membership_applies_mixed_edits_and_rejects_invalid_utf8_atomically()
             io::ErrorKind::InvalidData
         );
         assert!(Arc::ptr_eq(&list.ids, &original.ids));
+    }
+}
+
+#[test]
+fn ef_compaction_preserves_packed_and_pinned_readers() {
+    use base64::{Engine, prelude::BASE64_STANDARD_NO_PAD};
+
+    for &width in Width::ALL {
+        let mut ids = Arc::new(IdListIds::with_key_width(width));
+        let keys: Vec<_> = (0..=16)
+            .map(|i| BASE64_STANDARD_NO_PAD.encode(vec![i; width.bytes()]))
+            .collect();
+        let apply = |ids: &mut Arc<IdListIds>, op, slice: &[String]| {
+            let mut body = String::new();
+            for key in slice {
+                body.push(op);
+                body.push_str(key);
+                body.push('\n');
+            }
+            ids.apply_private_elias_fano_changes("members", body.into());
+        };
+        apply(&mut ids, '+', &keys[..16]);
+        apply(&mut ids, '+', &keys[16..]);
+        assert_eq!(ids.delta_len_for_test(), 1);
+        let pinned = Arc::clone(&ids);
+        apply(&mut ids, '-', &keys[..15]);
+        assert_eq!(ids.delta_len_for_test(), 0);
+
+        for (snapshot, expected) in [(pinned, &keys[..]), (ids, &keys[15..])] {
+            assert_eq!(*snapshot, expected.iter().cloned().collect());
+            snapshot.assert_packed_width(Some(width));
+            assert_eq!(snapshot.iter().count(), expected.len());
+        }
+    }
+}
+
+#[test]
+fn resident_replays_wide_writer_logs_and_rejects_incompatible_prefixes() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/data/id_list_files.json")).unwrap();
+    let users = ["member", "collision"].map(|name| fixture[name].as_str().unwrap());
+    let name = "qa";
+    for (file_id, header) in [
+        ("legacy", ""),
+        (
+            "idlist-v2.sha256-48.fixture",
+            "!statsig-id-list-v2 sha256-48\n",
+        ),
+    ] {
+        let body = format!("{header}{}", fixture["legacy"]["base"].as_str().unwrap());
+        let members = IdListFileVersion {
+            file_id: Some(file_id),
+            creation_time: 1,
+            size: body.len() as u64,
+        }
+        .update_from(None)
+        .unwrap()
+        .apply_to_membership(name, None, body.as_bytes())
+        .unwrap();
+        assert_eq!(users.map(|id| members.contains_id(id)), [true, true]);
+    }
+    for vector in fixture["vectors"].as_array().unwrap() {
+        let token = vector["encoding"].as_str().unwrap();
+        let format = IdListKeyFormat::parse(token).unwrap();
+        assert_eq!(format.token(), token);
+        let file = format!("idlist-v2.{token}.fixture");
+        let [base, delta] = ["base", "delta"].map(|part| vector[part].as_str().unwrap());
+        let encoding = KeyEncoding::for_file(Some(&file));
+        let body = format!("{base}{delta}");
+        let version = |size: usize| IdListFileVersion {
+            file_id: Some(&file),
+            creation_time: 1,
+            size: size as u64,
+        };
+        let full = version(base.len()).update_from(None).unwrap();
+        let bytes = body.as_bytes();
+        let mut original = full.apply_to_membership(name, None, bytes).unwrap();
+        // Both 144-bit encodings pack the same rank width. The base and any
+        // appended records must still use the encoding of this generation.
+        let other = |size| IdListFileVersion {
+            file_id: Some(if format.is_exact() {
+                "idlist-v2.sha256-144.fixture"
+            } else {
+                "idlist-v2.user-id-144.fixture"
+            }),
+            ..version(size)
+        };
+        let wrong = other(base.len());
+        for (update, prior) in [
+            (wrong.update_from(None), None),
+            (other(body.len()).update_from(Some(wrong)), Some(&original)),
+        ] {
+            assert!(
+                update
+                    .unwrap()
+                    .apply_to_membership(name, prior, bytes)
+                    .is_err()
+            );
+        }
+        for invalid in [delta.trim_end(), "+HTgQ5uKs\n", "+HTgQ5uKsFq9\n"] {
+            // Missing LF, legacy width, and (for 64-bit keys) nonzero padding bits.
+            assert!(
+                original.apply(name, invalid.as_bytes()).is_err(),
+                "{invalid:?}"
+            );
+        }
+        let append = version(body.len())
+            .update_from(Some(version(base.len())))
+            .unwrap();
+        let mut corrupt_header = bytes.to_vec();
+        corrupt_header[0] = b'?';
+        assert!(
+            append
+                .apply_to_membership(name, Some(&original), &corrupt_header)
+                .is_err()
+        );
+        let apply = |old: &IdListMembership| append.apply_to_membership(name, Some(old), bytes);
+        let updated = apply(&original).unwrap();
+        for (image, present) in [(&original, [true, false]), (&updated, [false, true])] {
+            assert_eq!(image.ids.encoding(), encoding);
+            image.ids.assert_packed_width(encoding.key_width());
+            let actual = users.map(|id| image.contains_id(id));
+            assert_eq!(actual, present, "{file}");
+        }
+        assert!(apply(&IdListMembership::default()).is_err());
+        assert!(apply(&updated).is_err());
     }
 }
 
@@ -280,6 +412,46 @@ fn initial_mixed_replay_owns_the_image_and_preserves_empty_snapshots() {
     assert_eq!(ids.partition_counts(), (1, 1));
     assert!(ids.contains("🍋🍋"));
     assert!(ids.contains("variable-key"));
+}
+
+#[test]
+fn initial_wide_replay_applies_edits_in_file_order() {
+    use base64::{Engine, prelude::BASE64_STANDARD_NO_PAD};
+
+    for width in [Width::Bits64, Width::Bits128, Width::Bits144] {
+        let mut rank = vec![0; width.bytes()];
+        let restored = BASE64_STANDARD_NO_PAD.encode(&rank);
+        rank[width.bytes() - 1] = 1;
+        let removed = BASE64_STANDARD_NO_PAD.encode(&rank);
+
+        let empty = Arc::new(IdListIds::with_key_width(width));
+        let mut ids = Arc::clone(&empty);
+        let body =
+            format!("-{restored}\n+{restored}\n+{removed}\n+{removed}\n-{restored}\n-{removed}\n");
+        ids.apply_private_elias_fano_changes("members", body.as_str().into());
+        assert!(Arc::ptr_eq(&ids, &empty));
+
+        ids.apply_private_elias_fano_changes("members", format!("{body}+{restored}").into());
+        assert_eq!(ids.len(), 1);
+        assert!(ids.contains(&restored));
+        assert!(!ids.contains(&removed));
+        ids.assert_packed_width(Some(width));
+    }
+}
+
+#[test]
+fn initial_wide_replay_keeps_keys_that_cannot_be_packed() {
+    const KEPT: &str = "AAAAAAAAAAA";
+    const REMOVED: &str = "AAAAAAAAAAE";
+    for unencodable in ["short", "!!!!!!!!!!!"] {
+        let mut ids = Arc::new(IdListIds::with_key_width(Width::Bits64));
+        let body = format!("+{KEPT}\n+{REMOVED}\n-{REMOVED}\n+{unencodable}");
+        ids.apply_private_elias_fano_changes("members", body.into());
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(KEPT));
+        assert!(ids.contains(unencodable));
+        assert!(!ids.contains(REMOVED));
+    }
 }
 
 #[test]

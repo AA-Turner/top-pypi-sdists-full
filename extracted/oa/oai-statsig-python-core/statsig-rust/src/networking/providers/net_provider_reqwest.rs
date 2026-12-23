@@ -301,7 +301,7 @@ struct ReqwestTransport {
 impl NetworkProviderReqwest {
     pub fn new() -> Self {
         Self {
-            transport: ReqwestTransport::new(OnceLock::from(tempfile::tempfile().is_ok())),
+            transport: ReqwestTransport::new(OnceLock::new()),
             shared_client: crate::networking::new_reqwest_client_builder()
                 .build()
                 .expect("default HTTP client must initialize"),

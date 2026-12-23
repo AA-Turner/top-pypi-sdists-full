@@ -1,3 +1,4 @@
+pub(crate) mod app_version;
 pub mod gcir_formatter;
 pub mod gcir_options;
 
@@ -12,3 +13,6 @@ pub(crate) mod stringify_sec_exposures;
 pub(crate) mod target_app_id_utils;
 #[doc(hidden)]
 pub mod timing;
+
+#[cfg(test)]
+mod app_version_tests;

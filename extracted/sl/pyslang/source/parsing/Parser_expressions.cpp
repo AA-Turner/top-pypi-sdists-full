@@ -64,13 +64,16 @@ ExpressionSyntax& Parser::parseSubExpression(bitmask<ExpressionOptions> options,
 
         ExpressionSyntax* expr = nullptr;
         if (isPossibleExpression(peek().kind)) {
-            // This is not allowed to be a binary expression,
-            // so use a high precedence to avoid taking any
-            // binary operators that may trail our tag expr.
+            // The member value is a primary [11.9], so use a high precedence
+            // to avoid taking any binary operators that trail our tag expr.
             expr = &parseSubExpression(ExpressionOptions::None, INT_MAX);
         }
 
-        return factory.taggedUnionExpression(tagged, member, expr);
+        // The tagged union expression is itself an operand, so any trailing
+        // binary operators apply to it: tagged B x + 1 is (tagged B x) + 1.
+        auto& taggedExpr = factory.taggedUnionExpression(tagged, member, expr);
+        return parseBinaryExpression(&taggedExpr, options & ~ExpressionOptions::AllowSuperNewCall,
+                                     precedence);
     }
 
     ExpressionSyntax* leftOperand;
@@ -1069,8 +1072,10 @@ PatternSyntax& Parser::parsePattern() {
             auto tagged = consume();
             auto name = expect(TokenKind::Identifier);
 
+            // A '?' here is the start of a conditional operator that uses
+            // this pattern as its predicate, not a nested pattern.
             PatternSyntax* pattern = nullptr;
-            if (isPossiblePattern(peek().kind))
+            if (isPossiblePattern(peek().kind) && !peek(TokenKind::Question))
                 pattern = &parsePattern();
 
             return factory.taggedPattern(tagged, name, pattern);
@@ -1151,15 +1156,16 @@ ConditionalPatternSyntax& Parser::parseConditionalPattern() {
 EventExpressionSyntax& Parser::parseSignalEvent() {
     Token edge = parseEdgeKeyword();
     auto& expr = parseExpression();
+    return factory.signalEventExpression(edge, expr, parseIffEventClause());
+}
 
-    IffEventClauseSyntax* iffClause = nullptr;
-    if (peek(TokenKind::IffKeyword)) {
-        auto iff = consume();
-        auto& iffExpr = parseExpression();
-        iffClause = &factory.iffEventClause(iff, iffExpr);
-    }
+IffEventClauseSyntax* Parser::parseIffEventClause() {
+    if (!peek(TokenKind::IffKeyword))
+        return nullptr;
 
-    return factory.signalEventExpression(edge, expr, iffClause);
+    auto iff = consume();
+    auto& iffExpr = parseExpression();
+    return &factory.iffEventClause(iff, iffExpr);
 }
 
 EventExpressionSyntax& Parser::parseEventExpression() {
@@ -1182,7 +1188,7 @@ EventExpressionSyntax& Parser::parseEventExpression() {
                 newExpr = &parsePostfixExpression(*newExpr, ExpressionOptions::None);
                 newExpr = &parseBinaryExpression(newExpr, ExpressionOptions::None, 0);
 
-                left = &factory.signalEventExpression(Token(), *newExpr, nullptr);
+                left = &factory.signalEventExpression(Token(), *newExpr, parseIffEventClause());
             }
         }
 

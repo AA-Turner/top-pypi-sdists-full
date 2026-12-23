@@ -67,7 +67,9 @@ fn cancelled_job_shares_one_jittered_deadline_with_all_waiters() {
     use super::{LazyDynamicConfigLoad, LoadCompletionGuard};
     use std::{sync::Arc, time::Instant};
 
-    let load = Arc::new(LazyDynamicConfigLoad::new(None, None));
+    let load = Arc::new(LazyDynamicConfigLoad::new(None, None, None));
+    load.admitted
+        .store(true, std::sync::atomic::Ordering::Release);
     let before = Instant::now();
     drop(LoadCompletionGuard(Arc::clone(&load)));
     let after = Instant::now();
@@ -389,7 +391,7 @@ fn check_logger_reentry() {
             "contentType": "application/json", "compression": "none"}, "rules": []
     }).to_string()).unwrap());
     let config = pointer.deferred().unwrap().clone();
-    let existing = Arc::new(LazyDynamicConfigLoad::new(Some(&config), None));
+    let existing = Arc::new(LazyDynamicConfigLoad::new(Some(&config), None, None));
     config.load_state.lock().shared_load = Some(Arc::clone(&existing));
     let mut data = store.load_data().as_ref().clone();
     let mut snapshot = data.snapshot.with_cursor(1, None).unwrap();

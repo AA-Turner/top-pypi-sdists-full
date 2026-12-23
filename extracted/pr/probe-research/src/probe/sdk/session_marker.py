@@ -1437,6 +1437,8 @@ READ_VERBS = frozenset(
         # bibliographies (citation graph, Track C).
         "citations",
         "graph",
+        # `paper details`: one saved paper and its digest.
+        "details",
         # `paper find`: the research literature (the MCP's `find_papers`), an
         # outside index; it adds nothing to the team's records.
         "find",
@@ -1899,10 +1901,11 @@ def daemon_allows_agent(matched: str) -> bool:
 #: server or folder the daemon records with (`login` -- `PROBE_BASE_URL` in the
 #: environment moves the server, out of the guard's sight -- `logout`, `context
 #: use|delete`, `project use`, `token revoke`, `session
-#: initialize`), what drops, holds or releases queued writes (`outbox
-#: discard|pause|resume`), the team's permissions, printed
+#: initialize`), the team's permissions, printed
 #: secrets (`mcp headers|env`, `token create`), the researcher's agent settings
 #: (`statusline install|uninstall`), and the daemon's own ledger and install.
+#: Nobody's but the researcher's, in their own terminal: what drops, renames, moves or holds queued writes
+#: (`outbox adopt|discard|pause|rename|resume`); the daemon is refused them too (`command_rules.MACHINE`).
 #: `session send` messages one of the researcher's own sessions (an orchestrator
 #: steering its workers, G7): the server takes it only for a session of the same
 #: person and labels it as from an agent session, never as the researcher.
@@ -1910,7 +1913,7 @@ def daemon_allows_agent(matched: str) -> bool:
 #: done): the server takes it only for a message of the caller's own session.
 #: `session owed` reads the session's own owed ledger (notes parity N3); the
 #: plugin's end-of-turn hook runs it, and the agent may too. `session home show`
-#: prints where this session's runs go, as `session status` does. `cli search`
+#: prints where this session's runs go, as `session status` does; `session env` prints the session itself. `cli search`
 #: searches this CLI's own commands, on this computer.
 #: Probe's own upkeep the person asks for (install, update, uninstall, imports,
 #: the example, W&B, the new-chat default, the service) is `PROBE_UPKEEP`, read
@@ -1922,7 +1925,7 @@ def daemon_allows_agent(matched: str) -> bool:
 #: `workspace create|use|icon|rename` and a bare `workspace limit` (shows it): workspaces are the person's
 #: own setup, which the daemon never manages.
 DAEMON_PROFILE_ALLOWED = frozenset(
-    {"ask", "session status", "session send", "session answer", "run expect", "paper find",
+    {"ask", "session status", "session env", "session send", "session answer", "run expect", "paper find",
      "docs", "cli search", "feedback send", "approvals", "outbox status", "run check", "sync", "artifact download",
      "daemon status", "context list", "flush", "service check-now",
      "token list", "context show", "outbox drain", "outbox retry", "outbox watch", "statusline status",
@@ -2000,8 +2003,9 @@ DAEMON_PROFILE_PANE_READS = frozenset(
 #: through `probe ask` took 40 s at the median (Bucket, 2026-11-16); read directly it
 #: takes about a second. Searches stay the daemon's (`notes find`, `series latest`).
 #: And plain lookups by id, scoped to one project, experiment or run, or paged
-#: (round 3, 2026-11-17): `--query` on `dataset|source list` filters by text, not a
-#: search; `project contributors` reads unless `--add`/`--remove` (`READ_UNLESS_FLAGS`).
+#: (round 3, 2026-11-17; `paper details` and its hidden names `get` and `show`, 2026-12-23):
+#: `--query` on `dataset|source list` filters by text, not a search; `project contributors`
+#: reads unless `--add`/`--remove` (`READ_UNLESS_FLAGS`).
 #: Kept the daemon's for reading a whole inventory or graph, or hiding pages:
 #: `decision list`, `series latest`, `version list`, `project
 #: branches`, `dataset show`, `paper list`, `shared list`, `views data`.
@@ -2023,12 +2027,17 @@ DAEMON_PROFILE_TABLE_READS = frozenset(
         "artifact list",
         "group list",
         "group get",
+        "paper details",
+        "paper get",
+        "paper show",
         "views list",
         "views show",
         "project contributors",
         "project code list",
         # One project's plan stages: the keys an agent passes as a run's stage (plan stages R21).
         "plan show",
+        # Which projects have a plan, where each file is and how far it got: one page, like `project list`.
+        "plan list",
     }
 )
 

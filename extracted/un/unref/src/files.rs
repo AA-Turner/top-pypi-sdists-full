@@ -27,6 +27,9 @@ static CODING: LazyLock<Regex> = LazyLock::new(|| {
 /// What a Python file defines and refers to.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct FileFacts {
+    /// Inputs to resolving reads in other files, hashed before the cache round-trip can
+    /// change the iteration order of the maps.
+    pub interface: Option<u64>,
     /// The definitions of the file.
     pub definitions: Vec<Definition>,
     /// What the file refers to.
@@ -52,20 +55,39 @@ pub(crate) struct FileFacts {
 
 /// Find what each Python file defines and refers to, or a finding for a file that does not parse.
 ///
-/// Each file is analyzed on its own, in the thread pool that the call runs in.
+/// Each file is analyzed on its own, in the thread pool that the call runs in. With caching
+/// enabled, keep the keys of the exact bytes read, in the same order as the files.
 pub(crate) fn analyze_files(
     paths: &[Arc<Path>],
-    cache_dir: Option<&Path>,
+    cache: Option<&Cache>,
+    keys: &mut Vec<u64>,
 ) -> Vec<Result<FileFacts, Finding>> {
-    let cache = cache_dir.and_then(Cache::open);
+    let Some(cache) = cache else {
+        return paths
+            .par_iter()
+            .map(|path| analyze_file(path, None))
+            .collect();
+    };
+    // The check for cached findings may already have read and hashed all the sources.
+    let hashed = !keys.is_empty();
+    keys.resize(paths.len(), 0);
     paths
         .par_iter()
-        .map(|path| analyze_file(path, cache.as_ref()))
+        .zip(keys.par_iter_mut())
+        .map(|(path, key)| {
+            if hashed && let Some(facts) = cache.entry(path, *key).read() {
+                return Ok(facts);
+            }
+            analyze_file(path, Some((cache, key)))
+        })
         .collect()
 }
 
 /// Find what a Python file defines and refers to, or a finding if it cannot be read or does not parse.
-fn analyze_file(path: &Arc<Path>, cache: Option<&Cache>) -> Result<FileFacts, Finding> {
+pub(crate) fn analyze_file(
+    path: &Path,
+    cache: Option<(&Cache, &mut u64)>,
+) -> Result<FileFacts, Finding> {
     let syntax_error = |line: u32, column: u32, name: String| {
         Finding::new(path.to_path_buf(), line, column, Rule::InvalidSyntax, name)
     };
@@ -75,7 +97,10 @@ fn analyze_file(path: &Arc<Path>, cache: Option<&Cache>) -> Result<FileFacts, Fi
         code: Rule::IoError,
         ..syntax_error(1, 1, error.to_string())
     })?;
-    let entry = cache.map(|cache| cache.entry(path, &bytes));
+    let entry = cache.map(|(cache, key)| {
+        *key = cache.source_key(path, &bytes);
+        cache.entry(path, *key)
+    });
     if let Some(facts) = entry.as_ref().and_then(Entry::read) {
         return Ok(facts);
     }
@@ -95,7 +120,12 @@ fn analyze_file(path: &Arc<Path>, cache: Option<&Cache>) -> Result<FileFacts, Fi
     let (reveal_comments, reveal_findings) =
         find_reveal_comments(&text, parsed.tokens(), &positions, path);
     let lazy = Arc::new(lazy_imports(&parsed, &positions, &definitions, &references));
+    let interface = entry.as_ref().and_then(|_| {
+        let bytes = postcard::to_allocvec(&(&definitions, &references, &lazy)).ok()?;
+        Some(twox_hash::XxHash3_64::oneshot(&bytes))
+    });
     let facts = FileFacts {
+        interface,
         definitions,
         references,
         reads,
@@ -120,11 +150,10 @@ pub(crate) struct ModuleFacts {
     pub(crate) lazy: Arc<FxHashMap<String, Vec<Binding>>>,
 }
 
-/// Find what a module outside the project defines and imports, or None if it cannot be read or does
-/// not parse. Its reads, hints and comments are not looked for, since its code is not checked.
-pub(crate) fn analyze_symbols(path: &Path) -> Option<ModuleFacts> {
-    let bytes = std::fs::read(path).ok()?;
-    let text = decode_source(&bytes).ok()?;
+/// Find what a module outside the project defines and imports, or None if it does not parse.
+/// Its reads, hints and comments are not looked for, since its code is not checked.
+pub(crate) fn analyze_symbols(bytes: &[u8]) -> Option<ModuleFacts> {
+    let text = decode_source(bytes).ok()?;
     let positions = SourcePositions::new(&text);
     let parsed = ruff_python_parser::parse_module(&text).ok()?;
     let (definitions, references, _) = walk_module(parsed.syntax(), &positions, true);

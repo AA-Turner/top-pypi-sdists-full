@@ -560,9 +560,51 @@ endmodule
     CHECK(diags[4].code == diag::UnusedConfigInstance);
     CHECK(diags[5].code == diag::DupConfigRule);
     CHECK(diags[6].code == diag::ConfigInstanceWrongTop);
-    CHECK(diags[7].code == diag::ConfigParamsIgnored);
+    CHECK(diags[7].code == diag::ParameterDoesNotExist);
     CHECK(diags[8].code == diag::WarnUnknownLibrary);
     CHECK(diags[9].code == diag::NestedConfigMultipleTops);
+}
+
+TEST_CASE("Config param overrides applied to nested configs") {
+    auto tree = SyntaxTree::fromText(R"(
+module sub #(parameter P = 1, Q = 2) ();
+endmodule
+
+module top;
+    sub x();
+    sub y();
+endmodule
+
+config cs;
+    design sub;
+endconfig
+
+config cs2;
+    design sub;
+    instance sub use #(.Q(7));
+endconfig
+
+config ct;
+    design top;
+    instance top.x use cs #(.P(5)) : config;
+    instance top.y use cs2 #(.P(6)) : config;
+endconfig
+)");
+    CompilationOptions options;
+    options.topModules.emplace("ct");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree);
+
+    // The nested config's own overrides win over the parent's.
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ConfigParamsIgnored);
+
+    auto& root = compilation.getRoot();
+    CHECK(root.lookupName<ParameterSymbol>("top.x.P").getValue().integer() == 5);
+    CHECK(root.lookupName<ParameterSymbol>("top.y.P").getValue().integer() == 1);
+    CHECK(root.lookupName<ParameterSymbol>("top.y.Q").getValue().integer() == 7);
 }
 
 TEST_CASE("Config rules with param overrides") {
@@ -995,6 +1037,41 @@ endmodule
     auto& diags = compilation.getAllDiagnostics();
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::InvalidTopModule);
+}
+
+TEST_CASE("Config liblist omits library of instantiated cell") {
+    auto lib1 = std::make_unique<SourceLibrary>("lib1", 1);
+
+    auto tree1 = SyntaxTree::fromText(R"(
+module leaf;
+endmodule
+)",
+                                      SyntaxTree::getDefaultSourceManager(), "source", "", {},
+                                      lib1.get());
+    auto tree2 = SyntaxTree::fromText(R"(
+module top;
+    leaf u();
+endmodule
+
+config cfg;
+    design top;
+    default liblist work;
+endconfig
+)");
+
+    CompilationOptions options;
+    options.topModules.emplace("cfg");
+
+    Compilation compilation(options);
+    compilation.addSyntaxTree(tree1);
+    compilation.addSyntaxTree(tree2);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::UnknownModule);
+    REQUIRE(diags[0].notes.size() == 1);
+    CHECK(diags[0].notes[0].code == diag::NoteDefInUnsearchedLib);
+    CHECK(report(diags).find("'leaf' is defined in library 'lib1'") != std::string::npos);
 }
 
 TEST_CASE("Config target multiple primitives") {

@@ -1655,6 +1655,7 @@ _BUILDERS: Final[dict[str, Callable[[_Source, Diagnostic], list[TextEdit]]]] = {
     "SARJ452": _marker_fix,
     "SARJ475": _parameter_fix,
     "SARJ034": _parameter_fix,
+    "SARJ039": _native_fix,
     "SARJ076": _comprehension_fix,
     "SARJ460": _regex_fix,
     "SARJ447": _annotation_fix,
@@ -1693,9 +1694,11 @@ _BUILDERS: Final[dict[str, Callable[[_Source, Diagnostic], list[TextEdit]]]] = {
     "SARJ738": _native_fix,
     "SARJ746": _native_fix,
     "SARJ752": _native_fix,
+    "SARJ765": _native_fix,
     "SARJ790": _native_fix,
     "SARJ797": _native_fix,
     "SARJ802": _native_fix,
+    "SARJ804": _native_fix,
 }
 
 

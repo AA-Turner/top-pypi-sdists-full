@@ -27,6 +27,14 @@ struct Client {
 
 impl Client {
     async fn start(response: ResponseTemplate, blobs: &Blobs) -> Self {
+        Self::start_with_flag(response, blobs, None).await
+    }
+
+    async fn start_with_flag(
+        response: ResponseTemplate,
+        blobs: &Blobs,
+        flag: Option<&str>,
+    ) -> Self {
         let server = MockServer::start().await;
         for (sha, bytes) in blobs {
             Mock::given(method("GET"))
@@ -44,6 +52,7 @@ impl Client {
             specs_url: Some(format!("{}/v2/download_config_specs", server.uri())),
             specs_sync_interval_ms: Some(3_600_000),
             enable_dcs_deltas: Some(true),
+            experimental_flags: flag.map(|name| [name.into()].into()),
             disable_all_logging: Some(true),
             ..StatsigOptions::new()
         };
@@ -95,7 +104,7 @@ impl Client {
     }
 }
 
-async fn mock_specs(server: &MockServer, response: ResponseTemplate) -> MockGuard {
+async fn mock_specs(server: &MockServer, response: impl wiremock::Respond + 'static) -> MockGuard {
     Mock::given(method("GET"))
         .and(path("/v2/download_config_specs"))
         .respond_with(response)
@@ -104,9 +113,13 @@ async fn mock_specs(server: &MockServer, response: ResponseTemplate) -> MockGuar
 }
 
 fn protobuf_response(bytes: Vec<u8>) -> ResponseTemplate {
+    coded_protobuf_response(bytes, "statsig-zstd")
+}
+
+fn coded_protobuf_response(bytes: Vec<u8>, coding: &str) -> ResponseTemplate {
     ResponseTemplate::new(200)
         .insert_header("content-type", "application/octet-stream")
-        .insert_header("content-encoding", "statsig-zstd")
+        .insert_header("content-encoding", coding)
         .set_body_bytes(bytes)
 }
 
@@ -240,6 +253,88 @@ fn tiny_state() -> Value {
         }},
         "layer_configs": {}
     })
+}
+
+#[tokio::test]
+async fn standard_http_zstd_checks_delta_integrity() {
+    let before = tiny_state();
+    let full = codec::encode_full(&before).unwrap();
+    let mut client = Client::start_with_flag(
+        coded_protobuf_response(full, "zstd"),
+        &Blobs::new(),
+        Some("enable_dcs_standard_zstd"),
+    )
+    .await;
+    client.assert_cursor(&before);
+    let mut after = before.clone();
+    after["time"] = json!(2);
+    after["checksum"] = json!("cursor-after-http-delta");
+    after["dynamic_configs"] = json!({});
+    let delta = codec::encode_delta(&before, &after).unwrap();
+
+    // A delta body cannot be passed off as a full snapshot, nor can an
+    // interrupted delta publish its partial changes.
+    let mut truncated = zstd::decode_all(delta.as_slice()).unwrap();
+    truncated.truncate(truncated.len() - 1);
+    for bad in [
+        coded_protobuf_response(delta.clone(), "zstd"),
+        coded_protobuf_response(zstd::encode_all(truncated.as_slice(), 1).unwrap(), "zstd")
+            .insert_header("x-deltas-used", "true"),
+    ] {
+        client.specs_mock = mock_specs(&client.server, bad).await;
+        client.adapter.clone().run_background_sync().await;
+        client.assert_cursor(&before);
+        assert_eq!(client.snapshot(), oracle(&before, &Blobs::new()));
+    }
+
+    let response = coded_protobuf_response(delta, "zstd").insert_header("x-deltas-used", "true");
+    client.specs_mock = mock_specs(&client.server, response).await;
+    client.adapter.clone().run_background_sync().await;
+    client.assert_cursor(&after);
+    assert_eq!(client.snapshot(), oracle(&after, &Blobs::new()));
+    client.sdk.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn standard_http_zstd_recovers_with_a_full_request() {
+    let before = tiny_state();
+    let mut client = Client::start_with_flag(
+        protobuf_response(codec::encode_full(&before).unwrap()),
+        &Blobs::new(),
+        Some("enable_dcs_standard_zstd"),
+    )
+    .await;
+    client.assert_cursor(&before);
+    let mut mislabeled = before.clone();
+    mislabeled["time"] = json!(2);
+    mislabeled["checksum"] = json!("mislabeled");
+    let mut recovered = mislabeled.clone();
+    recovered["time"] = json!(3);
+    recovered["checksum"] = json!("recovered");
+    recovered["feature_gates"] = json!({});
+    let invalid = codec::encode_full(&mislabeled).unwrap();
+    let full = codec::encode_full(&recovered).unwrap();
+    fn accepts_deltas(req: &wiremock::Request) -> bool {
+        req.url
+            .query_pairs()
+            .any(|(k, v)| k == "accept_deltas" && v == "true")
+    }
+    client.specs_mock = mock_specs(&client.server, move |req: &wiremock::Request| {
+        if accepts_deltas(req) {
+            coded_protobuf_response(invalid.clone(), "zstd").insert_header("x-deltas-used", "true")
+        } else {
+            coded_protobuf_response(full.clone(), "zstd")
+        }
+    })
+    .await;
+    client.adapter.clone().run_background_sync().await;
+    let requests = client.specs_mock.received_requests().await;
+    assert_eq!(requests.len(), 2);
+    assert!(accepts_deltas(&requests[0]));
+    assert!(!accepts_deltas(&requests[1]));
+    client.assert_cursor(&recovered);
+    assert_eq!(client.snapshot(), oracle(&recovered, &Blobs::new()));
+    client.sdk.shutdown().await.unwrap();
 }
 
 #[tokio::test]

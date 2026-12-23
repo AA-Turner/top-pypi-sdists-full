@@ -29,6 +29,10 @@ pub const SOURCES: &[(&str, &[u8])] = &[
     ("execute.rs", include_bytes!("execute.rs")),
     ("execute/backend.rs", include_bytes!("execute/backend.rs")),
     (
+        "execute/class_membership.rs",
+        include_bytes!("execute/class_membership.rs"),
+    ),
+    (
         "execute/constraint_advanced.rs",
         include_bytes!("execute/constraint_advanced.rs"),
     ),
@@ -64,14 +68,26 @@ pub const SOURCES: &[(&str, &[u8])] = &[
         "execute/extension.rs",
         include_bytes!("execute/extension.rs"),
     ),
+    (
+        "execute/path_closure.rs",
+        include_bytes!("execute/path_closure.rs"),
+    ),
     ("execute/report.rs", include_bytes!("execute/report.rs")),
     (
         "execute/report_generic.rs",
         include_bytes!("execute/report_generic.rs"),
     ),
+    (
+        "execute/report_namespaces.rs",
+        include_bytes!("execute/report_namespaces.rs"),
+    ),
     ("execute/results.rs", include_bytes!("execute/results.rs")),
     ("execute/rules.rs", include_bytes!("execute/rules.rs")),
     ("execute/targets.rs", include_bytes!("execute/targets.rs")),
+    (
+        "execute/traversal_cache.rs",
+        include_bytes!("execute/traversal_cache.rs"),
+    ),
     (
         "execute/validation.rs",
         include_bytes!("execute/validation.rs"),
@@ -92,6 +108,67 @@ pub const SOURCES: &[(&str, &[u8])] = &[
     ),
     ("graph_views.rs", include_bytes!("graph_views.rs")),
     ("graph_write.rs", include_bytes!("graph_write.rs")),
+    ("html_fragment.rs", include_bytes!("html_fragment.rs")),
+    (
+        "html_fragment/character_reference.rs",
+        include_bytes!("html_fragment/character_reference.rs"),
+    ),
+    (
+        "html_fragment/input.rs",
+        include_bytes!("html_fragment/input.rs"),
+    ),
+    (
+        "html_fragment/tokenizer.rs",
+        include_bytes!("html_fragment/tokenizer.rs"),
+    ),
+    (
+        "html_fragment/tokenizer/markup.rs",
+        include_bytes!("html_fragment/tokenizer/markup.rs"),
+    ),
+    (
+        "html_fragment/tokenizer/script.rs",
+        include_bytes!("html_fragment/tokenizer/script.rs"),
+    ),
+    (
+        "html_fragment/tokenizer/tag.rs",
+        include_bytes!("html_fragment/tokenizer/tag.rs"),
+    ),
+    (
+        "html_fragment/tree.rs",
+        include_bytes!("html_fragment/tree.rs"),
+    ),
+    (
+        "html_fragment/tree/element.rs",
+        include_bytes!("html_fragment/tree/element.rs"),
+    ),
+    (
+        "html_fragment/tree/foreign.rs",
+        include_bytes!("html_fragment/tree/foreign.rs"),
+    ),
+    (
+        "html_fragment/tree/in_body.rs",
+        include_bytes!("html_fragment/tree/in_body.rs"),
+    ),
+    (
+        "html_fragment/tree/in_body_end.rs",
+        include_bytes!("html_fragment/tree/in_body_end.rs"),
+    ),
+    (
+        "html_fragment/tree/in_select.rs",
+        include_bytes!("html_fragment/tree/in_select.rs"),
+    ),
+    (
+        "html_fragment/tree/in_table.rs",
+        include_bytes!("html_fragment/tree/in_table.rs"),
+    ),
+    (
+        "html_fragment/tree/stack.rs",
+        include_bytes!("html_fragment/tree/stack.rs"),
+    ),
+    (
+        "html_fragment/tree/table_rows.rs",
+        include_bytes!("html_fragment/tree/table_rows.rs"),
+    ),
     ("inference_rules.rs", include_bytes!("inference_rules.rs")),
     ("lib.rs", include_bytes!("lib.rs")),
     ("logical_order.rs", include_bytes!("logical_order.rs")),

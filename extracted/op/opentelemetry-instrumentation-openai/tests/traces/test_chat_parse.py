@@ -1,7 +1,7 @@
 import json
 import pytest
 from pydantic import BaseModel
-from opentelemetry.sdk._logs import ReadableLogRecord
+from opentelemetry.sdk.logs import ReadableLogRecord
 from opentelemetry.semconv._incubating.attributes import (
     gen_ai_attributes as GenAIAttributes,
 )
@@ -52,6 +52,7 @@ def test_parsed_completion(
         json.loads(open_ai_span.attributes.get("gen_ai.request.structured_output_schema"))
         == StructuredAnswer.model_json_schema()
     )
+    assert open_ai_span.attributes.get(GenAIAttributes.GEN_AI_OUTPUT_TYPE) == "json"
 
     logs = log_exporter.get_finished_logs()
     assert (
@@ -296,6 +297,7 @@ async def test_async_parsed_completion(
         json.loads(open_ai_span.attributes.get("gen_ai.request.structured_output_schema"))
         == StructuredAnswer.model_json_schema()
     )
+    assert open_ai_span.attributes.get(GenAIAttributes.GEN_AI_OUTPUT_TYPE) == "json"
 
     logs = log_exporter.get_finished_logs()
     assert (

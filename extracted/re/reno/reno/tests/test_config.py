@@ -1,5 +1,3 @@
-# -*- coding: utf-8 -*-
-
 # Licensed under the Apache License, Version 2.0 (the "License"); you may
 # not use this file except in compliance with the License. You may obtain
 # a copy of the License at
@@ -43,9 +41,13 @@ class TestConfig(base.TestCase):
     EXAMPLE_CONFIG = """
 collapse_pre_releases: false
 """
+    EXAMPLE_TOML_CONFIG = """
+[tool.reno]
+collapse_pre_releases = false
+"""
 
     def setUp(self):
-        super(TestConfig, self).setUp()
+        super().setUp()
         # Temporary directory to store our config
         self.tempdir = self.useFixture(fixtures.TempDir())
 
@@ -75,6 +77,21 @@ collapse_pre_releases: false
         expected = expected_options(notesdir='value2')
         self.assertEqual(expected, actual)
 
+    def test_override_uid_overrides(self):
+        c = config.Config(self.tempdir.path)
+        c.override(
+            uid_overrides={
+                'note1-a1b2c3d4e5f67890.yaml': 'override01234567',
+            },
+        )
+        actual = c.options
+        expected = expected_options(
+            uid_overrides={
+                'note1-a1b2c3d4e5f67890.yaml': 'override01234567',
+            },
+        )
+        self.assertEqual(expected, actual)
+
     def test_override_sections_with_subsections(self):
         c = config.Config(self.tempdir.path)
         c.override(
@@ -84,7 +101,7 @@ collapse_pre_releases: false
                 ["features_subsub", "Subsub", 3],
                 ["bugs", "Bugs"],
                 ["bugs_sub", "Sub", 2],
-                ["documentation", "Documentation", 1]
+                ["documentation", "Documentation", 1],
             ],
         )
         actual = c.options
@@ -131,6 +148,98 @@ collapse_pre_releases: false
         config_path = self.tempdir.join('reno.yaml')
         self._test_load_file(config_path)
 
+    def test_load_file_in_pyproject_toml(self):
+        config_path = self.tempdir.join('pyproject.toml')
+        with open(config_path, 'w') as fd:
+            fd.write(self.EXAMPLE_TOML_CONFIG)
+        self.addCleanup(os.unlink, config_path)
+        c = config.Config(self.tempdir.path)
+        self.assertEqual(False, c.collapse_pre_releases)
+
+    def test_load_file_in_pyproject_toml_empty_section(self):
+        config_path = self.tempdir.join('pyproject.toml')
+        with open(config_path, 'w') as fd:
+            fd.write('[tool.reno]\n')
+        self.addCleanup(os.unlink, config_path)
+        c = config.Config(self.tempdir.path)
+        self.assertEqual(True, c.collapse_pre_releases)
+
+    def test_load_file_in_pyproject_toml_without_reno_section(self):
+        config_path = self.tempdir.join('pyproject.toml')
+        with open(config_path, 'w') as fd:
+            fd.write('[tool.other]\nfoo = "bar"\n')
+        self.addCleanup(os.unlink, config_path)
+        missing = 'reno.config.Config._report_missing_config_files'
+        with mock.patch(missing) as error_handler:
+            c = config.Config(self.tempdir.path)
+            self.assertEqual(1, error_handler.call_count)
+        self.assertEqual(True, c.collapse_pre_releases)
+
+    def test_load_file_in_pyproject_toml_invalid_section(self):
+        config_path = self.tempdir.join('pyproject.toml')
+        with open(config_path, 'w') as fd:
+            fd.write('[tool]\nreno = "not a table"\n')
+        self.addCleanup(os.unlink, config_path)
+        with ExpectedException(ValueError):
+            config.Config(self.tempdir.path)
+
+    def test_load_file_precedence_config_yaml_over_pyproject(self):
+        rn_path = self.tempdir.join('releasenotes')
+        os.mkdir(rn_path)
+        config_yaml = self.tempdir.join('releasenotes/config.yaml')
+        with open(config_yaml, 'w') as fd:
+            fd.write('notesdir: from_config_yaml\n')
+        self.addCleanup(os.unlink, config_yaml)
+
+        pyproject = self.tempdir.join('pyproject.toml')
+        with open(pyproject, 'w') as fd:
+            fd.write('[tool.reno]\nnotesdir = "from_pyproject"\n')
+        self.addCleanup(os.unlink, pyproject)
+
+        c = config.Config(self.tempdir.path)
+        self.assertEqual('from_config_yaml', c.notesdir)
+
+    def test_load_file_precedence_reno_yaml_over_pyproject(self):
+        reno_yaml = self.tempdir.join('reno.yaml')
+        with open(reno_yaml, 'w') as fd:
+            fd.write('notesdir: from_reno_yaml\n')
+        self.addCleanup(os.unlink, reno_yaml)
+
+        pyproject = self.tempdir.join('pyproject.toml')
+        with open(pyproject, 'w') as fd:
+            fd.write('[tool.reno]\nnotesdir = "from_pyproject"\n')
+        self.addCleanup(os.unlink, pyproject)
+
+        c = config.Config(self.tempdir.path)
+        self.assertEqual('from_reno_yaml', c.notesdir)
+
+    def test_load_file_in_pyproject_toml_complex_types(self):
+        config_path = self.tempdir.join('pyproject.toml')
+        toml_content = """
+[tool.reno]
+collapse_pre_releases = false
+sections = [
+  ["features", "Features"],
+  ["fixes", "Fixes", 2],
+]
+
+[tool.reno.uid_overrides]
+"note.yaml" = "12345"
+"""
+        with open(config_path, 'w') as fd:
+            fd.write(toml_content)
+        self.addCleanup(os.unlink, config_path)
+        c = config.Config(self.tempdir.path)
+        self.assertEqual(False, c.collapse_pre_releases)
+        self.assertEqual(
+            [
+                Section("features", "Features", section_level=1),
+                Section("fixes", "Fixes", section_level=2),
+            ],
+            c.sections,
+        )
+        self.assertEqual({"note.yaml": "12345"}, c.uid_overrides)
+
     def test_load_file_empty(self):
         config_path = self.tempdir.join('reno.yaml')
         with open(config_path, 'w') as fd:
@@ -160,32 +269,56 @@ collapse_pre_releases: false
 
     def test_override_from_parsed_args_empty(self):
         c = self._run_override_from_parsed_args([])
-        actual = {
-            o.name: getattr(c, o.name)
-            for o in config._OPTIONS
-        }
+        actual = {o.name: getattr(c, o.name) for o in config._OPTIONS}
         self.assertEqual(expected_options(), actual)
 
     def test_override_from_parsed_args_boolean_false(self):
-        c = self._run_override_from_parsed_args([
-            '--no-collapse-pre-releases',
-        ])
+        c = self._run_override_from_parsed_args(
+            [
+                '--no-collapse-pre-releases',
+            ]
+        )
         actual = c.options
         expected = expected_options(collapse_pre_releases=False)
         self.assertEqual(expected, actual)
 
     def test_override_from_parsed_args_boolean_true(self):
-        c = self._run_override_from_parsed_args([
-            '--collapse-pre-releases',
-        ])
+        c = self._run_override_from_parsed_args(
+            [
+                '--collapse-pre-releases',
+            ]
+        )
         actual = c.options
         expected = expected_options(collapse_pre_releases=True)
         self.assertEqual(expected, actual)
 
+    def test_override_from_parsed_args_strict_true(self):
+        c = self._run_override_from_parsed_args(
+            [
+                '--strict',
+            ]
+        )
+        actual = c.options
+        expected = expected_options(strict=True)
+        self.assertEqual(expected, actual)
+
+    def test_override_from_parsed_args_strict_false(self):
+        c = self._run_override_from_parsed_args(
+            [
+                '--no-strict',
+            ]
+        )
+        actual = c.options
+        expected = expected_options(strict=False)
+        self.assertEqual(expected, actual)
+
     def test_override_from_parsed_args_string(self):
-        c = self._run_override_from_parsed_args([
-            '--earliest-version', '1.2.3',
-        ])
+        c = self._run_override_from_parsed_args(
+            [
+                '--earliest-version',
+                '1.2.3',
+            ]
+        )
         actual = c.options
         expected = expected_options(earliest_version='1.2.3')
         self.assertEqual(expected, actual)
@@ -201,9 +334,8 @@ collapse_pre_releases: false
 
 
 class TestConfigProperties(base.TestCase):
-
     def setUp(self):
-        super(TestConfigProperties, self).setUp()
+        super().setUp()
         # Temporary directory to store our config
         self.tempdir = self.useFixture(fixtures.TempDir())
         self.c = config.Config('releasenotes')
@@ -235,7 +367,9 @@ class TestConfigProperties(base.TestCase):
     def test_prelude_and_template_override(self):
         template = defaults.TEMPLATE.format(defaults.PRELUDE_SECTION_NAME)
         self.assertEqual(template, self.c.template)
-        self.c.override(prelude_section_name='fake_prelude_name',
-                        template='i-am-a-template')
+        self.c.override(
+            prelude_section_name='fake_prelude_name',
+            template='i-am-a-template',
+        )
         self.assertEqual('fake_prelude_name', self.c.prelude_section_name)
         self.assertEqual('i-am-a-template', self.c.template)

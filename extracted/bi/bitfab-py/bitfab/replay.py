@@ -3089,6 +3089,7 @@ async def _process_item_async(
         tree_root: dict[str, Any] | None = None
         mock_tree_has_variants = False
         fetch_span_output: Callable[[str], Any] | None = None
+        fetch_span_input: Callable[[str], Any] | None = None
         if selective is None and (mock == "all" or mock == "marked" or has_overrides):
             try:
                 tree = await asyncio.to_thread(
@@ -3112,8 +3113,10 @@ async def _process_item_async(
             # fetched inline: its presence signals the mock path to fetch each
             # mocked span's recorded output on demand. Nodes that still carried
             # an inline output (older servers) are used directly, no fetch.
+            fetchers = _make_span_fetchers(client)
+            fetch_span_input = fetchers.first_input
             if mock_tree is not None and not include_outputs:
-                fetch_span_output = _make_span_output_fetcher(client)
+                fetch_span_output = fetchers.output
 
         adapt_ctx = _adapt_context(server_item)
 
@@ -3137,6 +3140,7 @@ async def _process_item_async(
             dict_input_as_positional=dict_input_as_positional,
             mock_overrides=mock_overrides,
             fetch_span_output=fetch_span_output,
+            fetch_span_input=fetch_span_input,
             replayed_trace_id=replayed_trace_id,
             dry_run=dry_run,
             attempt=attempt,
@@ -3375,23 +3379,37 @@ def _deserialize_span_output(span: dict[str, Any]) -> Any:
     return span_data.get("output")
 
 
-def _make_span_output_fetcher(client: Bitfab) -> Callable[[str], Any]:
-    """Build a per-item memoized fetcher: ``span_id -> deserialized
-    output``. Blocking (Python replay already does blocking HTTP). Memoized so a
-    span read twice (a marked mock plus an override's ``get_original_output``)
-    fetches once.
-    """
-    cache: dict[str, Any] = {}
+def _first_recorded_input(span: dict[str, Any]) -> Any:
+    inputs, kwargs = _deserialize_inputs(
+        _extract_span_data(span), dict_input_as_positional=True
+    )
+    return inputs[0] if inputs else kwargs or None
 
-    def fetch_span_output(span_id: str) -> Any:
-        if span_id in cache:
-            return cache[span_id]
-        span = client.http_client.get_span_raw(span_id, replay_view=True)
-        value = _deserialize_span_output(span)
-        cache[span_id] = value
-        return value
 
-    return fetch_span_output
+@dataclass(frozen=True)
+class SpanFetchers:
+    output: Callable[[str], Any]
+    first_input: Callable[[str], Any]
+
+
+def _make_span_fetchers(client: Bitfab) -> SpanFetchers:
+    spans: dict[str, dict[str, Any]] = {}
+    outputs: dict[str, Any] = {}
+
+    def fetch_span(span_id: str) -> dict[str, Any]:
+        if span_id not in spans:
+            spans[span_id] = client.http_client.get_span_raw(span_id, replay_view=True)
+        return spans[span_id]
+
+    def fetch_output(span_id: str) -> Any:
+        if span_id not in outputs:
+            outputs[span_id] = _deserialize_span_output(fetch_span(span_id))
+        return outputs[span_id]
+
+    def fetch_first_input(span_id: str) -> Any:
+        return _first_recorded_input(fetch_span(span_id))
+
+    return SpanFetchers(output=fetch_output, first_input=fetch_first_input)
 
 
 FAILED_ITEMS_SHOWN = 5
@@ -3634,6 +3652,7 @@ async def _execute_item_async(
     dict_input_as_positional: bool = False,
     mock_overrides: list[MockOverride] | None = None,
     fetch_span_output: Callable[[str], Any] | None = None,
+    fetch_span_input: Callable[[str], Any] | None = None,
     replayed_trace_id: str | None = None,
     dry_run: bool = False,
     attempt: int = 0,
@@ -3702,6 +3721,8 @@ async def _execute_item_async(
         # output on demand; absent under eager mock="all".
         if fetch_span_output is not None:
             replay_ctx["fetch_span_output"] = fetch_span_output
+        if fetch_span_input is not None:
+            replay_ctx["fetch_span_input"] = fetch_span_input
     # The per-trace DB branch (resolved server-side) and the Bitfab trace ID it
     # belongs to ride on the context so ReplayBranch can read them inside fn.
     # ReplayBranch sets "db_snapshot_accessed" on this context the first time

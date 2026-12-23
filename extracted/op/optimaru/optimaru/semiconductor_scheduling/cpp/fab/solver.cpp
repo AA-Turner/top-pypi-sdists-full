@@ -9,10 +9,10 @@
 #include <utility>
 #include <vector>
 
+#include "fab/constraints.hpp"
 #include "fab/model/decoder.hpp"
-#include "fab/score/incremental_calculator.hpp"
-#include "fab/search/moves/priority_swap.hpp"
-#include "fab/score/score_calculator.hpp"
+#include "fab/move/custom/priority_swap.hpp"
+#include "fab/score/calculation/score_calculator.hpp"
 #include "optimaru/solver.hpp"
 #include "optimaru/settings.hpp"
 #include "optimaru/accept/acceptors.hpp"
@@ -75,7 +75,7 @@ namespace {
 // Leaves search mode without touching the assignment list, for a solve that
 // failed after beginSearch() (for example the decoder giving up). Otherwise
 // the schedule would stay in search mode, and the plugin path would re-decode
-// the decision values while the monolithic calculator scores `assignments`.
+// the decision values while the full recompute scores `assignments`.
 void abandonSearch(SemiconductorSchedule& schedule) {
     schedule.searching = false;
     schedule.seedComplete = false;
@@ -121,8 +121,8 @@ std::function<int(std::mt19937_64&, int)> value_hint(const SemiconductorSchedule
 
 // The use case's own moves (in Python: config.custom_moves), each an entry of the
 // step's move table beside the small moves and the built-in strategies
-// (core/optimaru/search/move_table.hpp). To add a move:
-// write it in search/moves/ and register it here, behind a switch of the Config.
+// (core/optimaru/move/move_table.hpp). To add a move:
+// write it in move/custom/ and register it here, behind a switch of the Config.
 static void registerMoves(optimaru::Solver<SemiconductorSchedule>& engine,
                           const Solver::Config& config) {
     if (config.priority_swap_moves) engine.add_move_operator(std::make_unique<PrioritySwapMove>());
@@ -177,12 +177,14 @@ void Solver::searchFromBegun(SemiconductorSchedule& schedule) {
         // in candidate.score; endSearch() below stores the data-mode score.
         optimaru::solve_parallel_starts(
                 config_, schedule, [](const Config& config, SemiconductorSchedule& candidate, int) {
-                    SemiconductorIncrementalScoreCalculator calculator;
+                    DecomposedCalculator calculator;
+                    addDefaultConstraints(calculator);
                     Solver(config).runSingle(candidate, calculator);
                     candidate.score = ScoreCalculator::searchStateScore(candidate);
                 });
     } else {
-        SemiconductorIncrementalScoreCalculator calculator;
+        DecomposedCalculator calculator;
+        addDefaultConstraints(calculator);
         runSingle(schedule, calculator);
     }
     endSearch(schedule);

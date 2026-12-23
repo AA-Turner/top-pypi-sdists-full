@@ -1,12 +1,12 @@
 """Tracker models for killtracker."""
 
 from datetime import timedelta
-from typing import List, Optional, Tuple
 
 from django.contrib.auth.models import Group, User
 from django.db import models
 from django.db.models import Q
 from django.utils.timezone import now
+from esi.exceptions import ESIBucketLimitException, ESIErrorLimitException
 from eveuniverse.helpers import meters_to_ly
 from eveuniverse.models import (
     EveConstellation,
@@ -108,7 +108,7 @@ class Tracker(models.Model):
 
         NONE = "PN", "(none)"
         HERE = "PH", "@here"
-        EVERYBODY = "PE", "@everybody"
+        EVERYONE = "PE", "@everybody"
 
     name = models.CharField(
         max_length=100,
@@ -297,8 +297,7 @@ class Tracker(models.Model):
         default=None,
         blank=True,
         help_text=(
-            "Only include killmails where the victim belongs "
-            "to one of these factions. "
+            "Only include killmails where the victim belongs to one of these factions. "
         ),
     )
     exclude_victim_factions = models.ManyToManyField(
@@ -492,7 +491,7 @@ class Tracker(models.Model):
     def __str__(self) -> str:
         return self.name
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, **kwargs):  # noqa: D102
         if self.color == "#000000":
             self.color = ""
         super().save(*args, **kwargs)
@@ -526,7 +525,7 @@ class Tracker(models.Model):
 
     def process_killmail(
         self, km: Killmail, ignore_max_age: bool = False
-    ) -> Optional[Killmail]:
+    ) -> Killmail | None:
         """Run tracker on a killmail and see if it matches
 
         Args:
@@ -542,11 +541,23 @@ class Tracker(models.Model):
         if not ignore_max_age and km.time < threshold_date:
             return None
 
+        type_ids: set[int] = set()
+
         # Make sure all ship types are in the local database
         if self.has_type_clause:
-            EveType.objects.bulk_get_or_create_esi(  # type: ignore
-                ids=km.ship_type_distinct_ids()
-            )
+            type_ids.update(km.ship_type_distinct_ids())
+
+        # Weapons can only be matched to a group when their type is known
+        if self.require_attackers_weapon_groups.exists():
+            type_ids.update(km.attackers_weapon_type_ids())
+
+        if type_ids:
+            try:
+                EveType.objects.bulk_get_or_create_esi(ids=type_ids)  # type: ignore
+            except (ESIBucketLimitException, ESIErrorLimitException):
+                raise  # the task will retry
+            except Exception as ex:  # noqa: BLE001 - known types can still match
+                logger.warning("%s: Failed to load types from ESI: %s", self, ex)
 
         # match against clauses
         is_matching = True
@@ -579,7 +590,7 @@ class Tracker(models.Model):
             tracker_pk=self.pk,
             jumps=jumps,
             distance=distance,
-            matching_ship_type_ids=matching_ship_type_ids,
+            matching_ship_type_ids=sorted(set(matching_ship_type_ids)),
         )
         return killmail_new
 
@@ -610,19 +621,15 @@ class Tracker(models.Model):
 
     def _match_geography(
         self, km: Killmail, is_matching: bool
-    ) -> Tuple[bool, Optional[int], Optional[float]]:
-        if (
-            not km.solar_system_id
-            or not self.origin_solar_system
-            and not self.has_localization_clause
+    ) -> tuple[bool, int | None, float | None]:
+        if not km.solar_system_id or (
+            not self.origin_solar_system and not self.has_localization_clause
         ):
             return is_matching, None, None
 
         solar_system: EveSolarSystem = EveSolarSystem.objects.get_or_create_esi(  # type: ignore
             id=km.solar_system_id
-        )[
-            0
-        ]
+        )[0]
 
         jumps, distance = self._calc_distances(solar_system)
 
@@ -638,12 +645,12 @@ class Tracker(models.Model):
         if is_matching and self.exclude_w_space:
             is_matching = not solar_system.is_w_space
 
-        if is_matching and self.require_max_distance:
+        if is_matching and self.require_max_distance is not None:
             is_matching = distance is not None and (
                 distance <= self.require_max_distance
             )
 
-        if is_matching and self.require_max_jumps:
+        if is_matching and self.require_max_jumps is not None:
             is_matching = jumps is not None and (jumps <= self.require_max_jumps)
 
         if is_matching and self.require_regions.exists():
@@ -672,15 +679,19 @@ class Tracker(models.Model):
 
     def _calc_distances(
         self, solar_system: EveSolarSystem
-    ) -> Tuple[Optional[int], Optional[float]]:
+    ) -> tuple[int | None, float | None]:
         if not self.origin_solar_system:
             return None, None
+
+        # Can not be calculated for all systems, e.g. in wormhole space
+        if solar_system.id == self.origin_solar_system.id:
+            return 0, 0.0
 
         distance_raw = self.origin_solar_system.distance_to(solar_system)
         distance = meters_to_ly(distance_raw) if distance_raw is not None else None
         try:
             jumps = self.origin_solar_system.jumps_to(solar_system)
-        except Exception as ex:  # pylint: disable=W0718
+        except Exception as ex:  # noqa: BLE001
             # This is necessary to catch ESI error (e.g. rate limited) from both
             # Swagger and OpenAPI client
             # Should be restricted to specific OpenAPI errors
@@ -703,12 +714,12 @@ class Tracker(models.Model):
             is_matching = len(km.attackers) <= self.require_max_attackers
 
         if is_matching and self.exclude_attacker_alliances.exists():
-            is_matching = self.exclude_attacker_alliances.exclude(
+            is_matching = not self.exclude_attacker_alliances.filter(
                 alliance_id__in=km.attackers_distinct_alliance_ids()
             ).exists()
 
         if is_matching and self.exclude_attacker_corporations.exists():
-            is_matching = self.exclude_attacker_corporations.exclude(
+            is_matching = not self.exclude_attacker_corporations.filter(
                 corporation_id__in=km.attackers_distinct_corporation_ids()
             ).exists()
 
@@ -718,7 +729,7 @@ class Tracker(models.Model):
             ).exists()
 
         if is_matching and self.exclude_attacker_factions.exists():
-            is_matching = self.exclude_attacker_factions.exclude(
+            is_matching = not self.exclude_attacker_factions.filter(
                 faction_id__in=km.attackers_distinct_faction_ids()
             ).exists()
 
@@ -769,12 +780,22 @@ class Tracker(models.Model):
             ).exists()
 
         if is_matching and self.require_victim_states.exists():
-            is_matching = User.objects.filter(
-                profile__state__in=list(self.require_victim_states.all()),
-                character_ownerships__character__character_id=(km.victim.character_id),
-            ).exists()
+            # a missing character ID would match users without characters
+            is_matching = (
+                bool(km.victim.character_id)
+                and User.objects.filter(
+                    profile__state__in=list(self.require_victim_states.all()),
+                    character_ownerships__character__character_id=(
+                        km.victim.character_id
+                    ),
+                ).exists()
+            )
 
-        if is_matching and self.exclude_victim_states.exists():
+        if (
+            is_matching
+            and km.victim.character_id
+            and self.exclude_victim_states.exists()
+        ):
             is_matching = not User.objects.filter(
                 profile__state__in=list(self.exclude_victim_states.all()),
                 character_ownerships__character__character_id=(km.victim.character_id),
@@ -783,8 +804,8 @@ class Tracker(models.Model):
         return is_matching
 
     def _match_attacker_ships(
-        self, km: Killmail, is_matching: bool, matching_ship_type_ids: List[int]
-    ) -> Tuple[bool, List[int]]:
+        self, km: Killmail, is_matching: bool, matching_ship_type_ids: list[int]
+    ) -> tuple[bool, list[int]]:
         if is_matching and self.require_attackers_ship_groups.exists():
             ship_types_matching_qs = EveType.objects.filter(
                 id__in=set(km.attackers_ship_type_ids())
@@ -795,8 +816,8 @@ class Tracker(models.Model):
             )
             is_matching = ship_types_matching_qs.exists()
             if is_matching:
-                matching_ship_type_ids = list(
-                    ship_types_matching_qs.values_list("id", flat=True)
+                matching_ship_type_ids += ship_types_matching_qs.values_list(
+                    "id", flat=True
                 )
 
         if is_matching and self.require_attackers_ship_types.exists():
@@ -809,15 +830,15 @@ class Tracker(models.Model):
             )
             is_matching = ship_types_matching_qs.exists()
             if is_matching:
-                matching_ship_type_ids = list(
-                    ship_types_matching_qs.values_list("id", flat=True)
+                matching_ship_type_ids += ship_types_matching_qs.values_list(
+                    "id", flat=True
                 )
 
         return is_matching, matching_ship_type_ids
 
     def _match_attacker_weapons(
         self, km: Killmail, is_matching: bool
-    ) -> Tuple[bool, List[int]]:
+    ) -> tuple[bool, list[int]]:
         if is_matching and self.require_attackers_weapon_groups.exists():
             weapon_types_matching_qs = EveType.objects.filter(
                 id__in=set(km.attackers_weapon_type_ids())
@@ -847,7 +868,7 @@ class Tracker(models.Model):
             ).exists()
 
         if is_matching and self.exclude_victim_alliances.exists():
-            is_matching = self.exclude_victim_alliances.exclude(
+            is_matching = not self.exclude_victim_alliances.filter(
                 alliance_id=km.victim.alliance_id
             ).exists()
 
@@ -857,7 +878,7 @@ class Tracker(models.Model):
             ).exists()
 
         if is_matching and self.exclude_victim_corporations.exists():
-            is_matching = self.exclude_victim_corporations.exclude(
+            is_matching = not self.exclude_victim_corporations.filter(
                 corporation_id=km.victim.corporation_id
             ).exists()
 
@@ -867,15 +888,15 @@ class Tracker(models.Model):
             ).exists()
 
         if is_matching and self.exclude_victim_factions.exists():
-            is_matching = self.exclude_victim_factions.exclude(
+            is_matching = not self.exclude_victim_factions.filter(
                 faction_id=km.victim.faction_id
             ).exists()
 
         return is_matching
 
     def _match_victim_ship(
-        self, km: Killmail, is_matching: bool, matching_ship_type_ids: List[int]
-    ) -> Tuple[bool, List[int]]:
+        self, km: Killmail, is_matching: bool, matching_ship_type_ids: list[int]
+    ) -> tuple[bool, list[int]]:
         if is_matching and self.require_victim_ship_groups.exists():
             ship_types_matching_qs = EveType.objects.filter(
                 eve_group_id__in=list(
@@ -885,8 +906,8 @@ class Tracker(models.Model):
             )
             is_matching = ship_types_matching_qs.exists()
             if is_matching:
-                matching_ship_type_ids = list(
-                    ship_types_matching_qs.values_list("id", flat=True)
+                matching_ship_type_ids += ship_types_matching_qs.values_list(
+                    "id", flat=True
                 )
 
         if is_matching and self.require_victim_ship_types.exists():
@@ -898,14 +919,14 @@ class Tracker(models.Model):
             )
             is_matching = ship_types_matching_qs.exists()
             if is_matching:
-                matching_ship_type_ids = list(
-                    ship_types_matching_qs.values_list("id", flat=True)
+                matching_ship_type_ids += ship_types_matching_qs.values_list(
+                    "id", flat=True
                 )
 
         return is_matching, matching_ship_type_ids
 
     def generate_killmail_message(
-        self, km: Killmail, intro_text: Optional[str] = None
+        self, km: Killmail, intro_text: str | None = None
     ) -> int:
         """Generate a message from given killmail and enqueue for later sending.
 

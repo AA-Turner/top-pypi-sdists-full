@@ -1,0 +1,33 @@
+name: test
+channels:
+  - conda-forge
+dependencies:
+  - python=3.15
+
+  # core
+  - geopandas
+  - joblib
+  - libpysal
+  - numpy
+  - pandas
+  - pip
+  - rasterio
+  - rasterstats
+  - scipy
+  - statsmodels
+  - tqdm
+
+  # plus
+  - astropy
+  - dask
+  - dask-geopandas
+  - h3-py
+  - pointpats
+
+  # testing
+  - codecov
+  - coverage
+  - pytest
+  - pytest-cov
+  - pytest-mpl
+  - pytest-xdist

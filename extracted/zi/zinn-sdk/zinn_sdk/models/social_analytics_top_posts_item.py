@@ -24,6 +24,7 @@ class SocialAnalyticsTopPostsItem:
         channel (str):
         text (str):
         remote_url (str):
+        link (str): The post's own target URL, empty when it has none.
         posted_at (datetime.datetime | None):
         clicks (int):
         score (int):
@@ -38,6 +39,7 @@ class SocialAnalyticsTopPostsItem:
     channel: str
     text: str
     remote_url: str
+    link: str
     posted_at: datetime.datetime | None
     clicks: int
     score: int
@@ -67,6 +69,8 @@ class SocialAnalyticsTopPostsItem:
 
         remote_url = self.remote_url
 
+        link = self.link
+
         posted_at: None | str
         if isinstance(self.posted_at, datetime.datetime):
             posted_at = self.posted_at.isoformat()
@@ -90,6 +94,7 @@ class SocialAnalyticsTopPostsItem:
                 "channel": channel,
                 "text": text,
                 "remote_url": remote_url,
+                "link": link,
                 "posted_at": posted_at,
                 "clicks": clicks,
                 "score": score,
@@ -145,6 +150,8 @@ class SocialAnalyticsTopPostsItem:
 
         remote_url = d.pop("remote_url")
 
+        link = d.pop("link")
+
         def _parse_posted_at(data: object) -> datetime.datetime | None:
             if data is None:
                 return data
@@ -174,6 +181,7 @@ class SocialAnalyticsTopPostsItem:
             channel=channel,
             text=text,
             remote_url=remote_url,
+            link=link,
             posted_at=posted_at,
             clicks=clicks,
             score=score,

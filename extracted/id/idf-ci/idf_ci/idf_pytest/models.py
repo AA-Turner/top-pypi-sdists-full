@@ -126,6 +126,9 @@ class PytestCase:
                 'No "target" defined in `@pytest.mark.parametrize` for test function "%s" in file "%s. Skipping...',
                 item.name,
                 item.path,
+                extra={'collection_key': f'{item.parent.nodeid}::{item.originalname}:missing-target'}
+                if item.parent is not None
+                else None,
             )
             return None
 
@@ -253,25 +256,6 @@ class PytestCase:
             raise pytest.UsageError(f'{self.item.nodeid}: `disable_test` marker is invalid, {e}') from e
 
         return rule.report_reason if matched else None
-
-    def skipped_targets(self) -> t.Dict[str, str]:
-        """Get targets that are marked with skip markers for current test case.
-
-        :returns: Dictionary of targets with skip reason
-        """
-        skip_markers = ['temp_skip_ci', 'temp_skip']
-        targets: t.Dict[str, str] = {}
-
-        for _m in self.item.own_markers:
-            if _m.name in skip_markers:
-                # if no targets or reason provided, ignore, there must be something wrong
-                if not _m.kwargs.get('targets') or not _m.kwargs.get('reason'):
-                    continue
-
-                for t_name in to_list(_m.kwargs['targets']):
-                    targets[t_name] = _m.kwargs['reason']
-
-        return targets
 
     def get_skip_reason_if_not_built(self, app_dirs: t.Optional[t.List[str]] = None) -> t.Optional[str]:
         """Check if all binaries of the test case are built in the app lists.

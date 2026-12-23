@@ -129,10 +129,12 @@ def get_api_parser(exit_on_error: bool = True) -> ArgumentParser:
         choices=["auto", "on", "off"],
         default=None,
         help=(
-            "Safe mode of the /mcp server: 'on' forces it, 'off' disables it "
-            "(module allowlist can be overridden, workspace root can be listed), "
-            "'auto' (default) disables it only inside a detected sandbox or "
-            "container. Demo mode always keeps safe mode on. "
+            "Safe mode of the /mcp server: 'on' forces it (and disables "
+            "shell_execute), 'off' disables it (module allowlist can be "
+            "overridden, workspace root can be listed), 'auto' (default) "
+            "keeps it on; container detection never disables it. "
+            "shell_execute additionally needs the G4F_MCP_SHELL=1 opt-in. "
+            "Demo mode always keeps safe mode on. "
             "Env: G4F_MCP_SAFE_MODE=1|0."
         ),
     )
@@ -343,10 +345,10 @@ def get_mcp_parser(exit_on_error: bool = True) -> ArgumentParser:
         "--safe",
         action="store_true",
         help=(
-            "Force safe mode: module allowlist cannot be overridden and workspace "
-            "root cannot be listed. Safe mode is auto-disabled when a sandbox or "
-            "container is detected; the shell/terminal execution tool is only "
-            "activated inside sandboxes by default."
+            "Force safe mode: module allowlist cannot be overridden, workspace "
+            "root cannot be listed, and shell_execute stays disabled. Safe "
+            "mode is on by default in every environment; the shell tool "
+            "needs the explicit G4F_MCP_SHELL=1 opt-in."
         ),
     )
     return mcp_parser
@@ -581,7 +583,7 @@ def main() -> None:
     mode_parser.add_argument(
         "mode",
         nargs="?",
-        choices=["api", "gui", "client", "mcp", "auth", "dev", "systray", "tray", "pa", "harness", "test", "version"],
+        choices=["api", "gui", "client", "mcp", "auth", "dev", "systray", "tray", "pa", "harness", "test", "version", "cmd"],
         default="api",
         help="Mode to run g4f in (default: api).",
     )
@@ -642,6 +644,10 @@ def main() -> None:
         elif mode == "pa":
             parser = get_pa_parser()
             parser.parse_args(remaining)
+        elif mode == "cmd":
+            from .cmd import get_cmd_parser, run_cmd_args
+
+            sys.exit(run_cmd_args(get_cmd_parser().parse_args(remaining)))
         elif mode == "harness":
             from ..harness import parse_harness_args, run_harness_args
 
@@ -681,7 +687,7 @@ def main() -> None:
 
 def generate_autocomplete() -> None:
     # Top-level commands and their subcommands/options
-    commands = ["api", "gui", "client", "mcp", "auth", "pa", "harness", "version"]
+    commands = ["api", "gui", "client", "mcp", "auth", "pa", "harness", "version", "cmd"]
     auth_providers = ["gemini-cli", "antigravity", "qwencode", "github-copilot"]
     auth_subcommands = ["status", "login"]
     # Options for each command

@@ -13,7 +13,7 @@ use crate::{
     IdListsAdapter, StatsigHttpIdListsAdapter, StatsigOptions, log_error_to_statsig_and_console,
 };
 use std::collections::HashMap;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use tokio::task::JoinSet;
 
@@ -81,6 +81,7 @@ impl LocalIdLists {
         missing: Vec<String>,
         runtime: &Arc<StatsigRuntime>,
         ops_stats: &Arc<OpsStatsForInstance>,
+        revisions: Option<Arc<OnceLock<LocalListRevisions>>>,
         complete: impl FnOnce(Result<(), StatsigErr>) + Send + 'static,
     ) -> Result<Option<bool>, StatsigErr> {
         let Self::Worker(adapter) = self else {
@@ -91,6 +92,11 @@ impl LocalIdLists {
         let record_wait = adapter.load_timings_enabled;
         let timing = record_wait.then(|| (Instant::now(), Arc::clone(ops_stats)));
         runtime.spawn(LAZY_ID_LIST_LOAD_TAG, move |_| async move {
+            if let Some(revisions) = revisions {
+                // Publish the observed versions before any body can be installed.
+                // A sync waiter can time out before this worker even starts.
+                let _ = revisions.set(adapter.lazy_id_list_revisions(&missing).await);
+            }
             // Each adapter coalesces loads for the same list and limits
             // concurrent body downloads.
             let mut loads = JoinSet::new();
@@ -132,13 +138,24 @@ impl LocalIdLists {
         missing: Vec<String>,
         runtime: &Arc<StatsigRuntime>,
         ops_stats: &Arc<OpsStatsForInstance>,
-        remaining_wait: &mut Duration,
+        wait: &mut LocalIdListWait,
         waited: &mut Duration,
     ) -> LazyIdListLoadStatus {
         let (sender, receiver) = mpsc::sync_channel(1);
-        let record_wait = match self.start_missing(missing, runtime, ops_stats, move |result| {
-            let _ = sender.send(result);
-        }) {
+        let observation = wait
+            .retain_observations
+            .then(|| (missing.clone(), Arc::new(OnceLock::new())));
+        let record_wait = match self.start_missing(
+            missing,
+            runtime,
+            ops_stats,
+            observation
+                .as_ref()
+                .map(|(_, revisions)| Arc::clone(revisions)),
+            move |result| {
+                let _ = sender.send(result);
+            },
+        ) {
             Ok(Some(record_wait)) => record_wait,
             Ok(None) => return LazyIdListLoadStatus::Failed,
             Err(error) => {
@@ -148,9 +165,9 @@ impl LocalIdLists {
         };
 
         let wait_started = Instant::now();
-        let result = receiver.recv_timeout(*remaining_wait);
+        let result = receiver.recv_timeout(wait.remaining);
         let elapsed = wait_started.elapsed();
-        *remaining_wait = remaining_wait.saturating_sub(elapsed);
+        wait.remaining = wait.remaining.saturating_sub(elapsed);
         if record_wait {
             *waited += elapsed;
         }
@@ -161,7 +178,12 @@ impl LocalIdLists {
                 log_error_to_statsig_and_console!(ops_stats, TAG, error);
                 LazyIdListLoadStatus::Failed
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => LazyIdListLoadStatus::Timeout,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Some((names, revisions)) = observation {
+                    wait.remember_timeouts(names, revisions.get());
+                }
+                LazyIdListLoadStatus::Timeout
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => LazyIdListLoadStatus::Failed,
         }
     }
@@ -175,16 +197,17 @@ impl LocalIdLists {
         waited: &mut Duration,
     ) -> LazyIdListLoadStatus {
         let (sender, receiver) = tokio::sync::oneshot::channel();
-        let record_wait = match self.start_missing(missing, runtime, ops_stats, move |result| {
-            let _ = sender.send(result);
-        }) {
-            Ok(Some(record_wait)) => record_wait,
-            Ok(None) => return LazyIdListLoadStatus::Failed,
-            Err(error) => {
-                log_error_to_statsig_and_console!(ops_stats, TAG, error);
-                return LazyIdListLoadStatus::Failed;
-            }
-        };
+        let record_wait =
+            match self.start_missing(missing, runtime, ops_stats, None, move |result| {
+                let _ = sender.send(result);
+            }) {
+                Ok(Some(record_wait)) => record_wait,
+                Ok(None) => return LazyIdListLoadStatus::Failed,
+                Err(error) => {
+                    log_error_to_statsig_and_console!(ops_stats, TAG, error);
+                    return LazyIdListLoadStatus::Failed;
+                }
+            };
         let started = Instant::now();
         // Yield the SDK worker so its queued download can run, even with one worker.
         // Timing out or cancelling this waiter leaves the shared download running.
@@ -207,7 +230,22 @@ impl LocalIdLists {
 }
 
 const LAZY_ID_LIST_LOAD_TAG: &str = "LAZY_ID_LIST_LOAD";
-const LAZY_ID_LIST_LOAD_TIMEOUT: Duration = Duration::from_millis(30);
+const DEFAULT_LAZY_ID_LIST_LOAD_TIMEOUT: Duration = Duration::from_millis(120);
+const LAZY_ID_LIST_LOAD_TIMEOUT_ENV: &str = "STATSIG_LAZY_ID_LIST_LOAD_TIMEOUT_MS";
+
+/// Read once at SDK construction, never on the evaluation path. This changes
+/// only the local list wait budget; it does not enable lazy loading.
+pub(super) fn lazy_id_list_load_timeout(options: &StatsigOptions) -> Duration {
+    if options.lazy_load_id_lists != Some(true) {
+        return DEFAULT_LAZY_ID_LIST_LOAD_TIMEOUT;
+    }
+    std::env::var(LAZY_ID_LIST_LOAD_TIMEOUT_ENV)
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|value| *value > 0)
+        .map(|value| Duration::from_millis(u64::from(value)))
+        .unwrap_or(DEFAULT_LAZY_ID_LIST_LOAD_TIMEOUT)
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum LazyIdListLoadStatus {
@@ -245,30 +283,63 @@ pub(super) struct LazyIdListLoadOutcome {
     pub(super) data: Arc<SpecStoreData>,
 }
 
+type LocalListRevisions = HashMap<String, Option<[u8; 32]>>;
+
+enum TimedOutLocalRevision {
+    Observed(Option<[u8; 32]>),
+    // If no worker observation exists at the deadline, freeze the miss by name.
+    // A later worker cannot retroactively identify the revision we timed out on.
+    Unknown,
+}
+
 /// One getter's local wait budget and missing-list observations survive config hydration.
 pub(super) struct LocalIdListWait {
     remaining: Duration,
-    timed_out: HashMap<String, Option<[u8; 32]>>,
-}
-
-impl Default for LocalIdListWait {
-    fn default() -> Self {
-        Self {
-            remaining: LAZY_ID_LIST_LOAD_TIMEOUT,
-            timed_out: HashMap::new(),
-        }
-    }
+    retain_observations: bool,
+    timed_out: HashMap<String, TimedOutLocalRevision>,
 }
 
 impl LocalIdListWait {
+    pub(super) fn new(timeout: Duration) -> Self {
+        Self {
+            remaining: timeout,
+            retain_observations: false,
+            timed_out: HashMap::new(),
+        }
+    }
+
+    pub(super) fn for_hydration(timeout: Duration) -> Self {
+        Self {
+            retain_observations: true,
+            ..Self::new(timeout)
+        }
+    }
+
+    fn remember_timeouts(&mut self, names: Vec<String>, revisions: Option<&LocalListRevisions>) {
+        if !self.retain_observations {
+            return;
+        }
+        for name in names {
+            let revision = revisions
+                .and_then(|rows| rows.get(&name))
+                .map_or(TimedOutLocalRevision::Unknown, |revision| {
+                    TimedOutLocalRevision::Observed(*revision)
+                });
+            // Keep the first observation, including an unknown revision. A later
+            // attempt must not make a timed-out membership visible to this getter.
+            self.timed_out.entry(name).or_insert(revision);
+        }
+    }
+
     fn retain_timeouts(&self, data: Arc<SpecStoreData>) -> Arc<SpecStoreData> {
         let mut filtered = None;
         for (name, revision) in &self.timed_out {
-            if data
-                .id_lists
-                .get(name)
-                .is_some_and(|list| list.metadata.file_version().membership_revision() == *revision)
-            {
+            if data.id_lists.get(name).is_some_and(|list| match revision {
+                TimedOutLocalRevision::Unknown => true,
+                TimedOutLocalRevision::Observed(revision) => {
+                    list.metadata.file_version().membership_revision() == *revision
+                }
+            }) {
                 filtered
                     .get_or_insert_with(|| data.id_lists.as_ref().clone())
                     .remove(name);
@@ -276,7 +347,8 @@ impl LocalIdListWait {
         }
         if let Some(lists) = filtered {
             // Mask late publications only in this evaluation's snapshot. Shared
-            // storage remains warm for the next getter; new revisions stay visible.
+            // storage remains warm for the next getter. Known newer revisions
+            // stay visible; an unknown revision remains missing for this call.
             let mut snapshot = data.as_ref().clone();
             snapshot.id_lists = Arc::new(lists);
             Arc::new(snapshot)
@@ -327,7 +399,20 @@ impl Statsig {
         spec_name: &str,
         spec_type: &SpecType,
     ) -> LazyIdListLoadOutcome {
-        let mut data = self.spec_store.load_data();
+        self.ensure_spec_id_lists_with_wait(
+            spec_name,
+            spec_type,
+            &mut LocalIdListWait::new(self.lazy_id_list_load_timeout),
+        )
+    }
+
+    pub(super) fn ensure_spec_id_lists_with_wait(
+        &self,
+        spec_name: &str,
+        spec_type: &SpecType,
+        wait: &mut LocalIdListWait,
+    ) -> LazyIdListLoadOutcome {
+        let mut data = wait.retain_timeouts(self.spec_store.load_data());
         if self.options.lazy_load_id_lists != Some(true) {
             return LazyIdListLoadOutcome {
                 status: LazyIdListLoadStatus::Ready,
@@ -335,9 +420,8 @@ impl Statsig {
             };
         }
 
-        // The 30 ms budget applies only to waiting for asynchronous body loads.
+        // The configured budget applies only to waiting for asynchronous body loads.
         // Dependency walking and snapshot validation do not consume it.
-        let mut remaining_wait = LAZY_ID_LIST_LOAD_TIMEOUT;
         let mut waited = Duration::ZERO;
         let status = loop {
             let required = data.id_list_dependencies(spec_name, spec_type);
@@ -350,22 +434,30 @@ impl Statsig {
                 break LazyIdListLoadStatus::Ready;
             }
 
-            let status = self.id_lists_adapter.load_missing(
-                missing,
-                &self.statsig_runtime,
-                &self.ops_stats,
-                &mut remaining_wait,
-                &mut waited,
-            );
+            if wait.remaining.is_zero() {
+                wait.remember_timeouts(missing, None);
+                break LazyIdListLoadStatus::Timeout;
+            }
+            let mut status = LazyIdListLoadStatus::Failed;
+            let mut missing = Some(missing);
+            self.spec_store.with_lazy_dynamic_config_wait(&mut || {
+                status = self.id_lists_adapter.load_missing(
+                    missing.take().expect("wait callback runs once"),
+                    &self.statsig_runtime,
+                    &self.ops_stats,
+                    wait,
+                    &mut waited,
+                );
+            });
             if status.has_unresolved_lists() {
                 break status;
             }
-            let current = self.spec_store.load_data();
+            let current = wait.retain_timeouts(self.spec_store.load_data());
             if !Arc::ptr_eq(&data.snapshot, &current.snapshot) {
                 // The spec graph changed while loading. Recompute from
                 // the new snapshot and use only the remaining wait budget.
                 data = current;
-                if remaining_wait.is_zero() {
+                if wait.remaining.is_zero() {
                     break LazyIdListLoadStatus::Timeout;
                 }
                 continue;
@@ -400,7 +492,7 @@ impl Statsig {
             };
         }
 
-        // The 30 ms budget applies only to waiting for asynchronous body loads.
+        // The configured budget applies only to waiting for asynchronous body loads.
         // Dependency walking and snapshot validation do not consume it.
         let mut waited = Duration::ZERO;
         let status = loop {
@@ -415,11 +507,19 @@ impl Statsig {
             }
 
             if wait.remaining.is_zero() {
+                wait.remember_timeouts(missing, None);
                 break LazyIdListLoadStatus::Timeout;
             }
-            let revisions = match &self.id_lists_adapter {
-                LocalIdLists::Worker(adapter) => adapter.lazy_id_list_revisions(&missing).await,
-                _ => HashMap::new(),
+            let names = wait.retain_observations.then(|| missing.clone());
+            let revisions = if wait.retain_observations {
+                match &self.id_lists_adapter {
+                    LocalIdLists::Worker(adapter) => {
+                        Some(adapter.lazy_id_list_revisions(&missing).await)
+                    }
+                    _ => None,
+                }
+            } else {
+                None
             };
             let status = self
                 .id_lists_adapter
@@ -433,7 +533,9 @@ impl Statsig {
                 .await;
             if status.has_unresolved_lists() {
                 if matches!(status, LazyIdListLoadStatus::Timeout) {
-                    wait.timed_out.extend(revisions);
+                    if let Some(names) = names {
+                        wait.remember_timeouts(names, revisions.as_ref());
+                    }
                 }
                 break status;
             }

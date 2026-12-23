@@ -15,11 +15,9 @@ import pytest
 from numpy_groupies import npg_numba, npg_numpy
 from numpy_groupies.registry import function_names
 from numpy_groupies.temporal import build_temporal_op
-from numpy_groupies.tests.helpers import impl_name
+from numpy_groupies.tests.helpers import not_purepy, numpy_only
 
-# the pure python backend knows no temporal types - the same reason the
-# other temporal modules of the suite leave it out, and the same fixture
-pytestmark = pytest.mark.usefixtures("skip_purepy")
+pytestmark = not_purepy("the pure python backend knows no datetime64 or timedelta64 values")
 
 
 def test_every_function_has_temporal_operation(impl):
@@ -37,8 +35,6 @@ def test_temporal_operations_are_not_aliases(impl):
     are the other half of the operation of a function, and they are reached
     by their name."""
     dispatch = impl.dispatch
-    if dispatch is None:
-        pytest.skip("the pure python backend knows no temporal types")
     for name in function_names():
         temporal_op = dispatch[name].temporal_op
         assert temporal_op is not dispatch[name].op, name
@@ -56,7 +52,7 @@ def test_backend_carrying_nat_policy_hands_rows_over():
         seen.append(np.asarray(a))
         return np.zeros(size, dtype=np.int64)
 
-    def call(op, group_idx, values, size, fill_value, dtype, order, axis, **kwargs):
+    def call(op, group_idx, values, size, fill_value, dtype, order, **kwargs):
         return op(group_idx, values, size, fill_value=fill_value, dtype=dtype, **kwargs)
 
     a = np.array([1, "NaT", 3], dtype="m8[s]")
@@ -88,9 +84,9 @@ def test_operations_on_ticks_are_operations_of_backend():
     # it answers the ticks of a group
     group_idx = np.array([0, 0, 1])
     ticks = np.array([10, 20, 30], dtype=np.int64)
-    res = tick_ops["mean"](group_idx, ticks, 2)
-    assert res.dtype == np.int64
-    np.testing.assert_array_equal(res, np.array([15, 30], dtype=np.int64))
+    actual = tick_ops["mean"](group_idx, ticks, 2)
+    assert actual.dtype == np.int64
+    np.testing.assert_array_equal(actual, np.array([15, 30], dtype=np.int64))
 
 
 def test_temporal_operation_built_from_function(impl):
@@ -100,7 +96,7 @@ def test_temporal_operation_built_from_function(impl):
     def op(group_idx, a, size, fill_value=None, dtype=None, **kwargs):
         return np.zeros(size, dtype=np.int64)
 
-    def call(op, group_idx, values, size, fill_value, dtype, order, axis, **kwargs):
+    def call(op, group_idx, values, size, fill_value, dtype, order, **kwargs):
         return op(group_idx, values, size, fill_value=fill_value, dtype=dtype, **kwargs)
 
     temporal_op = build_temporal_op("mean", op, call)
@@ -111,13 +107,12 @@ def test_temporal_operation_built_from_function(impl):
         temporal_op(np.array([0]), np.array([1], dtype="m8[s]"), 1)
 
 
-def test_numpy_backend_answers_temporal_input_on_ticks(impl):
+@numpy_only("the numpy backend alone computes every function on the ticks")
+def test_numpy_backend_computes_temporal_input_on_ticks(impl):
     """The numpy backend has no kernel that takes the temporal values as
     they are - every function of it is answered on the int64 ticks."""
-    if impl_name(impl) != "numpy":
-        pytest.skip("the numpy backend is the one without a native kernel")
     group_idx = np.array([0, 0])
     a = np.array(["2011-01-01", "2011-01-03"], dtype="M8[s]")
-    res = npg_numpy.aggregate(group_idx, a, func="mean", size=1)
-    assert res.dtype == a.dtype
-    assert res[0] == np.datetime64("2011-01-02", "s")
+    actual = npg_numpy.aggregate(group_idx, a, func="mean", size=1)
+    assert actual.dtype == a.dtype
+    assert actual[0] == np.datetime64("2011-01-02", "s")

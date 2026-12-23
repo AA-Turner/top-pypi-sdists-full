@@ -282,7 +282,7 @@ class UploadsMixin:
         Synchronous, always, when: the caller said so, `strict` demands a loud
         failure and a real row, the client is not async at all, or the file is
         not a regular file (a FIFO would block the snapshot forever, the guard
-        `probe artifact log --async` already carries).
+        `probe artifact add --async` already carries).
         """
         client = self._client
         if sync is True or not getattr(client, "async_writes", False):

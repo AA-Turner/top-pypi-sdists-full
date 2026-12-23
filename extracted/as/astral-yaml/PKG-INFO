@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: astral-yaml
-Version: 0.0.10
+Version: 0.0.11
 License-File: LICENSE-APACHE
 License-File: LICENSE-MIT
 Summary: Read and write YAML 1.2 in Python

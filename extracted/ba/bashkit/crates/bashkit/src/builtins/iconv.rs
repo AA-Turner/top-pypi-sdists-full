@@ -622,7 +622,12 @@ const USAGE: &str = "Usage: iconv [OPTION...] [FILE...]\nConvert encoding of giv
 #[async_trait]
 impl Builtin for Iconv {
     async fn execute(&self, ctx: Context<'_>) -> Result<ExecResult> {
-        if let Some(r) = Self::check_help(ctx.args, USAGE, Some("iconv (bashkit) 0.2")) {
+        if let Some(r) = super::check_help_version_permuted(
+            ctx.args,
+            USAGE,
+            Some("iconv (bashkit) 0.2"),
+            &["-f", "-t", "-o", "--from-code", "--to-code", "--output"],
+        ) {
             return Ok(r);
         }
         let mut from_enc: Option<String> = None;
@@ -695,7 +700,25 @@ impl Builtin for Iconv {
                     omit_invalid |= arg.contains('c');
                     list |= arg.contains('l');
                 }
-                _ => return Ok(Self::err(format!("unknown option '{arg}'"), 1)),
+                // glibc argp's usage error: EX_USAGE (64).
+                _ => {
+                    let what = match arg.strip_prefix("--") {
+                        Some(_) => format!("unrecognized option '{arg}'"),
+                        None => {
+                            let bad = arg[1..]
+                                .chars()
+                                .find(|c| !matches!(c, 'c' | 's' | 'l'))
+                                .unwrap_or('-');
+                            format!("invalid option -- '{bad}'")
+                        }
+                    };
+                    return Ok(Self::err(
+                        format!(
+                            "{what}\nTry `iconv --help' or `iconv --usage' for more information."
+                        ),
+                        64,
+                    ));
+                }
             }
         }
 
@@ -756,6 +779,7 @@ impl Builtin for Iconv {
         };
 
         let mut failure: Option<String> = None;
+        let mut unreadable = super::OperandErrors::default();
         for file in &files {
             let input: Vec<u8> = if file == "-" {
                 ctx.stdin_bytes().unwrap_or_default().to_vec()
@@ -763,12 +787,13 @@ impl Builtin for Iconv {
                 let path = resolve_path(ctx.cwd, file);
                 match ctx.fs.read_file(&path).await {
                     Ok(bytes) => bytes,
+                    // Reported; the other operands are still converted (#3158).
                     Err(e) => {
-                        failure = Some(format!(
-                            "iconv: {file}: {}\n",
+                        unreadable.note(format!(
+                            "iconv: cannot open input file `{file}': {}",
                             crate::error::io_error_reason(&e)
                         ));
-                        break;
+                        continue;
                     }
                 }
             };
@@ -798,7 +823,7 @@ impl Builtin for Iconv {
                     1,
                 ));
             }
-            return Ok(ExecResult::with_code(String::new(), exit_code));
+            return Ok(unreadable.finish(ExecResult::with_code(String::new(), exit_code)));
         }
 
         let mut result = ExecResult::ok_bytes(bytes);
@@ -806,7 +831,7 @@ impl Builtin for Iconv {
         if let Some(msg) = failure {
             result.stderr = msg.into();
         }
-        Ok(result)
+        Ok(unreadable.finish(result))
     }
 }
 
@@ -1240,8 +1265,8 @@ mod tests {
     #[tokio::test]
     async fn unknown_option() {
         let r = run(&["-f", "utf-8", "-t", "ascii", "-x"], Some("hi")).await;
-        assert_eq!(r.exit_code, 1);
-        assert!(r.stderr.contains("unknown option '-x'"));
+        assert_eq!(r.exit_code, 64);
+        assert!(r.stderr.contains("invalid option -- 'x'"));
     }
 
     #[tokio::test]

@@ -1,8 +1,8 @@
-import subprocess as subp
-from pathlib import PurePath
-import sys
 import ast
 import re
+import subprocess as subp
+import sys
+from pathlib import PurePath
 
 doc_path = PurePath(__file__).parent
 
@@ -33,7 +33,7 @@ def get_root_version() -> str:
 
     for item in git_submodule.strip().split("\n"):
         parts = item.split()
-        if PurePath(parts[1]) != PurePath("extern") / "root":
+        if PurePath(parts[1]) != PurePath("extern") / "Minuit2":
             continue
         if len(parts) != 3:
             raise RuntimeError("module is not checked out")
@@ -43,7 +43,7 @@ def get_root_version() -> str:
     # we must use git describe --tags
     root_version = (
         subp.check_output(
-            ["git", "describe", "--tags"], cwd=project_dir / "extern" / "root"
+            ["git", "describe", "--tags"], cwd=project_dir / "extern" / "Minuit2"
         )
         .decode()
         .strip()
@@ -59,11 +59,13 @@ def get_root_version_from_conf() -> str:
         # Look for: root_version = "something"
         if isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == "root_version":
-                    if isinstance(node.value, ast.Constant) and isinstance(
-                        node.value.value, str
-                    ):
-                        return node.value.value
+                if (
+                    isinstance(target, ast.Name)
+                    and target.id == "root_version"
+                    and isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, str)
+                ):
+                    return node.value.value
 
     return "UNKNOWN"
 

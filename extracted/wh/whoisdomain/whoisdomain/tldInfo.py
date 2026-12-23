@@ -1,4 +1,3 @@
-# import re
 import logging
 from typing import (
     Any,
@@ -55,6 +54,10 @@ class TldInfo:
         if tld == tld2:
             return
 
+        # the punycode key's own ZZ entry wins, whatever the key order; an explicit override still wins (S31)
+        if not override and (tld2 in self.zzDictRef or tld2 in self.tldRegexDb):
+            return
+
         if self.withStore:
             self.tldRegexDb[tld2] = what
 
@@ -105,9 +108,10 @@ class TldInfo:
     ) -> str | None:
         # we have max 2 levels so first check if the last 2 are in our list
         # tldRegexDb also holds the punycode form of non-ASCII keys (lookups are always punycode)
-        tld = f"{dList[-2]}.{dList[-1]}"
-        if tld in self.zzDictRef or tld in self.tldRegexDb:
-            return tld
+        if len(dList) > 1:
+            tld = f"{dList[-2]}.{dList[-1]}"
+            if tld in self.zzDictRef or tld in self.tldRegexDb:
+                return tld
 
         # if not check if the last item  we have
         tld = f"{dList[-1]}"

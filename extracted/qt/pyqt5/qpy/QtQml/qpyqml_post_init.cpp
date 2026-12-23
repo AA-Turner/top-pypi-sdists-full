@@ -1,6 +1,6 @@
 // This is the initialisation support code for the QtQml module.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -24,6 +24,7 @@
 #include "qpyqmllistproperty.h"
 #include "qpyqmllistpropertywrapper.h"
 #include "qpyqmlobject.h"
+#include "qpyqml_state.h"
 
 #include "sipAPIQtQml.h"
 
@@ -35,6 +36,8 @@ pyqt5_qtqml_err_print_t pyqt5_qtqml_err_print;
 // Perform any required initialisation.
 void qpyqml_post_init(PyObject *module_dict)
 {
+    QtQmlState *ms = get_qtqml_state();
+
     // QtCore imports.
     pyqt5_qtqml_err_print = (pyqt5_qtqml_err_print_t)sipImportSymbol(
             "pyqt5_err_print");
@@ -45,9 +48,8 @@ void qpyqml_post_init(PyObject *module_dict)
         Py_FatalError("PyQt5.QtQml: Failed to initialise QQmlListProperty type");
 
     // Create the only instance and add it to the module dictionary.
-    PyObject *inst = PyObject_CallFunction(
-            (PyObject *)qpyqml_QQmlListProperty_TypeObject,
-            const_cast<char *>("s"), "QQmlListProperty<QObject>");
+    PyObject *inst = PyObject_CallFunction((PyObject *)ms->listproperty_type,
+            "s", "QQmlListProperty<QObject>");
 
     if (!inst)
         Py_FatalError("PyQt5.QtQml: Failed to create QQmlListProperty instance");
@@ -60,6 +62,7 @@ void qpyqml_post_init(PyObject *module_dict)
         Py_FatalError("PyQt5.QtQml: Failed to initialise QQmlListPropertyWrapper type");
 
     // Register the proxy resolver.
+    // TODO ABI v14: Deregistration
     if (sipRegisterProxyResolver(sipType_QObject, QPyQmlObjectProxy::resolveProxy) < 0)
         Py_FatalError("PyQt5.QtQml: Failed to register proxy resolver");
 }

@@ -34,6 +34,7 @@ from ...providers.helper import format_media_prompt
 from ...providers.response import *
 from ...providers.any_model_map import model_map
 from ...providers.any_provider import AnyProvider
+from ...providers.provider_info import provider_info, with_any_provider
 from ...providers.cache import FileStorage
 from ...config import AppConfig
 from ...version import utils as version_utils
@@ -151,32 +152,11 @@ class Api:
 
         return []
 
-    @staticmethod
-    def _provider_info(provider: Any) -> dict[str, Any]:
-        return {
-            "name": provider.__name__,
-            "label": getattr(provider, "label", provider.__name__),
-            "parent": getattr(provider, "parent", None),
-            "image": len(getattr(provider, "image_models", [])),
-            "audio": len(getattr(provider, "audio_models", [])),
-            "video": len(getattr(provider, "video_models", [])),
-            "vision": getattr(provider, "default_vision_model", None) is not None,
-            "nodriver": getattr(provider, "use_nodriver", False),
-            "hf_space": getattr(provider, "hf_space", False),
-            "active_by_default": False
-            if provider.active_by_default is None
-            else provider.active_by_default,
-            "auth": provider.needs_auth,
-            "login_url": getattr(provider, "login_url", None),
-            "live": provider.live,
-            "login": hasattr(provider, "login"),
-        }
-
-    @staticmethod
-    def _with_any_provider(providers: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if any(provider.get("name") == AnyProvider.__name__ for provider in providers):
-            return providers
-        return [Api._provider_info(AnyProvider), *providers]
+    # The provider-info build lives in g4f.providers.provider_info so
+    # etc/tool/generate_registry.py can regenerate providers.json
+    # without importing flask; these keep the Api surface unchanged.
+    _provider_info = staticmethod(provider_info)
+    _with_any_provider = staticmethod(with_any_provider)
 
     @staticmethod
     def get_providers() -> list[dict[str, Any]]:
@@ -210,7 +190,7 @@ class Api:
                     return result
                 if not _providers_cache_writable:
                     saved = storage.get(f"{version_utils.current_version}/providers")
-                    if saved is not None:
+                    if saved is not None and Api._providers_cache_is_current(saved):
                         result = Api._with_any_provider(saved)
                         Api._providers_memory_cache = result
                         Api._providers_memory_key = cache_key
@@ -249,6 +229,32 @@ class Api:
             return False
 
     @staticmethod
+    def _providers_cache_is_current(providers: Any) -> bool:
+        """True when a cached provider list matches the live registry.
+
+        The packaged providers.json went stale unnoticed because the only
+        staleness check was an mtime TTL in dev mode. Comparing names is
+        cheap and unconditional: it also covers demo/Android/read-only
+        installs, where the file mtime is meaningless and a rebuild is
+        served from memory/storage when the file cannot be rewritten.
+        """
+        if not isinstance(providers, list):
+            return False
+        names = {
+            provider.get("name")
+            for provider in providers
+            if isinstance(provider, dict)
+        }
+        if len(names) != len(providers):
+            return False
+        expected = {AnyProvider.__name__} | {
+            provider.__name__
+            for provider in Provider.__providers__
+            if provider.working
+        }
+        return names == expected
+
+    @staticmethod
     def _read_providers_cache() -> list[Any] | None:
         """Read the packaged provider list, returning None when missing or stale."""
         try:
@@ -259,7 +265,11 @@ class Api:
                 if time.time() - cache_file.stat().st_mtime > PROVIDERS_CACHE_TTL:
                     return None
             with open(cache_file, "r", encoding="utf-8") as f:
-                return cast("list[Any] | None", json.load(f))
+                providers = cast("list[Any] | None", json.load(f))
+            if not Api._providers_cache_is_current(providers):
+                logger.info("providers.json is stale; rebuilding provider list")
+                return None
+            return providers
         except (OSError, json.JSONDecodeError) as e:
             logger.warning(f"Failed to read providers cache: {e}")
             return None

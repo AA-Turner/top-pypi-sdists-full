@@ -190,7 +190,7 @@ def update_openshift_etc_hosts(cluster, domain, host_ip, ingress_ip=None):
         if not correct:
             entries = [f"api.{cluster}.{domain}"]
             ingress_entries = [f"{x}.{cluster}.{domain}" for x in ['console-openshift-console.apps',
-                               'oauth-openshift.apps', 'prometheus-k8s-openshift-monitoring.apps', 'rh-ai']]
+                               'oauth-openshift.apps', 'prometheus-k8s-openshift-monitoring.apps', 'rh-ai', 'maas']]
             if ingress_ip is None:
                 entries.extend(ingress_entries)
             entries = ' '.join(entries)
@@ -201,7 +201,7 @@ def update_openshift_etc_hosts(cluster, domain, host_ip, ingress_ip=None):
     else:
         entries = [f"api.{cluster}.{domain}"]
         ingress_entries = [f"{x}.{cluster}.{domain}" for x in ['console-openshift-console.apps',
-                                                               'oauth-openshift.apps', 'rh-ai',
+                                                               'oauth-openshift.apps', 'rh-ai', 'maas',
                                                                'prometheus-k8s-openshift-monitoring.apps']]
         if ingress_ip is None:
             entries.extend(ingress_entries)
@@ -1114,7 +1114,7 @@ def create(config, plandir, cluster, overrides, dnsconfig=None):
         disconnected_overrides['kube'] = f"{cluster}-reuse" if disconnected_reuse else cluster
         disconnected_overrides['openshift_version'] = INSTALLER_VERSION
         disconnected_overrides['disconnected_operators_version'] = f"v4.{INSTALLER_VERSION.split('.')[1]}"
-        x_apps = ['users', 'autolabeller', 'metal3', 'nfs']
+        x_apps = ['users', 'autolabeller', 'metal3', 'nfs', 'ocpai']
         disconnected_operators_2 = [o['name'] for o in disconnected_operators if isinstance(o, dict) and 'name' in o]
         for app in apps:
             if app not in x_apps and app not in disconnected_operators and app not in disconnected_operators_2:
@@ -1554,7 +1554,7 @@ def create(config, plandir, cluster, overrides, dnsconfig=None):
         elif sno_dns:
             warning("Add the following entry in /etc/hosts if needed")
             dnsentries = ['api', 'console-openshift-console.apps', 'oauth-openshift.apps',
-                          'prometheus-k8s-openshift-monitoring.apps', 'rh-ai']
+                          'prometheus-k8s-openshift-monitoring.apps', 'rh-ai', 'maas']
             dnsentry = ' '.join([f"{entry}.{cluster}.{domain}" for entry in dnsentries])
             warning(f"$your_node_ip {dnsentry}")
         if baremetal_hosts:

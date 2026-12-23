@@ -55,6 +55,10 @@ dev = [
     "mkdocs-material>=9.7.6,<10.0.0",
     "pudb>=2025.1.5,<2027.0.0",
     "pylint>=4.0.5,<5.0.0",
+    # renders MuPDF rows in `make viewers`; 2.x needs onnxruntime, which has no Python 3.15 wheels
+    "PyMuPDF>=1.28.2,<2.0.0",
+    # renders PDFium rows in `make viewers`
+    "pypdfium2>=5.15.2,<6.0.0",
     "pyright>=1.1.409,<2.0.0",
     "pytest>=9.0.3,<10.0.0",
     "pytest-xdist>=3.8.0,<4.0.0",
@@ -71,21 +75,24 @@ include = ["PyPDFForm/*"]
 # so run `coverage combine` before reporting
 patch = ["subprocess"]
 
-[tool.pylint."MESSAGES CONTROL"]
-disable = [
-    "C0103",
-    "R0913",
-    "R0902",
-    "R0903",
-    "R0914",
-    "C0209",
-    "C0123",
-    "R0917",
-    "C2801",
-    "C0301",
-    "W0511",
-    "C0302",
-]
+[tool.pylint.basic]
+# Preserve the public package name while checking names in its initializer.
+good-names-rgxs = ["^PyPDFForm$"]
+
+[tool.pylint.design]
+# Keep existing drawing and CLI signatures, including positional arguments.
+max-args = 8
+max-positional-arguments = 8
+# Field traversal and layout track intermediate PDF objects and coordinates.
+max-locals = 20
+# Clone plans and resource indexes track several sets of related objects.
+max-attributes = 15
+# A helper can expose a single operation.
+min-public-methods = 1
+
+[tool.pylint.format]
+# Allow documented backend and field operations to stay with their helpers.
+max-module-lines = 1500
 
 [tool.ruff.lint]
 select = [
@@ -121,15 +128,25 @@ select = [
     "W",
     "UP007",
 ]
-ignore = ["B009", "E501", "N999", "Q000", "TC006", "N816"]
+
+[tool.ruff.lint.pycodestyle]
+# Match Pylint while keeping the formatter at 88 columns.
+max-line-length = 100
+
+[tool.ruff.lint.per-file-ignores]
+# The public package name is PyPDFForm.
+"PyPDFForm/**/__init__.py" = ["N999"]
 
 [tool.pyright]
 typeCheckingMode = "basic"
+# CLI option defaults and some CLI, script and test arguments need more precise types.
 reportArgumentType = "none"
-reportAttributeAccessIssue = "none"
+# Tests index nested dictionaries and arrays that pypdf types as PdfObject.
 reportIndexIssue = "none"
-reportOperatorIssue = "none"
-reportGeneralTypeIssues = "none"
+# Tests access widget-specific properties and the CLI writes a merged page slice.
+reportAttributeAccessIssue = "none"
+reportOperatorIssue = "error"
+reportGeneralTypeIssues = "error"
 reportOptionalMemberAccess = "error"
 reportPossiblyUnboundVariable = "error"
 reportUnusedImport = "error"
@@ -140,6 +157,9 @@ reportSelfClsParameterName = "error"
 reportReturnType = "error"
 reportAssignmentType = "error"
 reportOptionalSubscript = "error"
+executionEnvironments = [
+    { root = "PyPDFForm/lib", extraPaths = ["."], reportArgumentType = "error", reportIndexIssue = "error", reportAttributeAccessIssue = "error" },
+]
 
 [tool.setuptools.dynamic]
 version = { attr = "PyPDFForm.__version__" }

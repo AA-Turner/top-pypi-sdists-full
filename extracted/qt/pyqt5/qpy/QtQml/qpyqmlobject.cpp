@@ -1,6 +1,6 @@
 // This is the implementation of the QPyQmlObject classes.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -19,6 +19,7 @@
 
 
 #include "qpyqmlobject.h"
+#include "qpyqml_state.h"
 
 #include "sipAPIQtQml.h"
 
@@ -26,32 +27,36 @@
 // Forward declarations.
 static void bad_result(PyObject *res, const char *context);
 
-// The list of registered Python types.
-QList<PyTypeObject *> QPyQmlObjectProxy::pyqt_types;
-
-// The set of proxies in existence.
-QSet<QObject *> QPyQmlObjectProxy::proxies;
-
 
 // The ctor.
 QPyQmlObjectProxy::QPyQmlObjectProxy(QObject *parent) : QAbstractItemModel(parent),
         proxied_model(0), py_proxied(0)
 {
-    proxies.insert(this);
+    SIP_BLOCK_THREADS
+
+    QtQmlState *ms = get_qtqml_state();
+
+    ms->object_proxies.insert(this);
+
+    SIP_UNBLOCK_THREADS
 }
 
 
 // The dtor.
 QPyQmlObjectProxy::~QPyQmlObjectProxy()
 {
-    proxies.remove(this);
-
     SIP_BLOCK_THREADS
+
+    QtQmlState *ms = get_qtqml_state();
+
+    ms->object_proxies.remove(this);
+
     Py_XDECREF(py_proxied);
-    SIP_UNBLOCK_THREADS
 
     if (!proxied.isNull())
         delete proxied.data();
+
+    SIP_UNBLOCK_THREADS
 }
 
 
@@ -130,9 +135,19 @@ int QPyQmlObjectProxy::qt_metacall(QMetaObject::Call call, int idx, void **args)
 // Add a new Python type and return its number.
 int QPyQmlObjectProxy::addType(PyTypeObject *type)
 {
-    pyqt_types.append(type);
+    int nr_proxy_types;
 
-    return pyqt_types.size() - 1;
+    SIP_BLOCK_THREADS
+
+    QtQmlState *ms = get_qtqml_state();
+
+    ms->py_object_proxy_types.append(type);
+
+    nr_proxy_types = ms->py_object_proxy_types.size();
+
+    SIP_UNBLOCK_THREADS
+
+    return nr_proxy_types - 1;
 }
 
 
@@ -141,8 +156,11 @@ void QPyQmlObjectProxy::createPyObject(QObject *parent)
 {
     SIP_BLOCK_THREADS
 
-    py_proxied = sipCallMethod(NULL, (PyObject *)pyqt_types.at(typeNr()), "D",
-            parent, sipType_QObject, NULL);
+    QtQmlState *ms = get_qtqml_state();
+
+    py_proxied = sipCallMethod(NULL,
+            (PyObject *)ms->py_object_proxy_types.at(typeNr()), "D", parent,
+            sipType_QObject, NULL);
 
     if (py_proxied)
     {
@@ -163,14 +181,19 @@ void QPyQmlObjectProxy::createPyObject(QObject *parent)
 // Resolve any proxy.
 void *QPyQmlObjectProxy::resolveProxy(void *proxy)
 {
+    SIP_BLOCK_THREADS
+
+    QtQmlState *ms = get_qtqml_state();
+
     QObject *qobj = reinterpret_cast<QObject *>(proxy);
 
     // We have to search for proxy instances because we have subverted the
     // usual sub-class detection mechanism.
-    if (proxies.contains(qobj))
-        return static_cast<QPyQmlObjectProxy *>(qobj)->proxied.data();
+    if (ms->object_proxies.contains(qobj))
+        proxy = static_cast<QPyQmlObjectProxy *>(qobj)->proxied.data();
 
-    // It's not a proxy.
+    SIP_UNBLOCK_THREADS
+
     return proxy;
 }
 
@@ -216,14 +239,7 @@ void QPyQmlObjectProxy::pyClassBegin()
 
     bool ok = false;
 
-    static PyObject *method_name = 0;
-
-    if (!method_name)
-#if PY_MAJOR_VERSION >= 3
-        method_name = PyUnicode_FromString("classBegin");
-#else
-        method_name = PyString_FromString("classBegin");
-#endif
+    PyObject *method_name = PyUnicode_InternFromString("classBegin");
 
     if (method_name)
     {
@@ -239,6 +255,8 @@ void QPyQmlObjectProxy::pyClassBegin()
 
             Py_DECREF(res);
         }
+
+        Py_DECREF(method_name);
     }
 
     if (!ok)
@@ -258,14 +276,7 @@ void QPyQmlObjectProxy::pyComponentComplete()
 
     bool ok = false;
 
-    static PyObject *method_name = 0;
-
-    if (!method_name)
-#if PY_MAJOR_VERSION >= 3
-        method_name = PyUnicode_FromString("componentComplete");
-#else
-        method_name = PyString_FromString("componentComplete");
-#endif
+    PyObject *method_name = PyUnicode_InternFromString("componentComplete");
 
     if (method_name)
     {
@@ -281,6 +292,8 @@ void QPyQmlObjectProxy::pyComponentComplete()
 
             Py_DECREF(res);
         }
+
+        Py_DECREF(method_name);
     }
 
     if (!ok)
@@ -300,14 +313,7 @@ void QPyQmlObjectProxy::pySetTarget(const QQmlProperty &target)
 
     bool ok = false;
 
-    static PyObject *method_name = 0;
-
-    if (!method_name)
-#if PY_MAJOR_VERSION >= 3
-        method_name = PyUnicode_FromString("setTarget");
-#else
-        method_name = PyString_FromString("setTarget");
-#endif
+    PyObject *method_name = PyUnicode_InternFromString("setTarget");
 
     if (method_name)
     {
@@ -337,6 +343,8 @@ void QPyQmlObjectProxy::pySetTarget(const QQmlProperty &target)
                 Py_DECREF(res);
             }
         }
+
+        Py_DECREF(method_name);
     }
 
     if (!ok)
@@ -349,20 +357,8 @@ void QPyQmlObjectProxy::pySetTarget(const QQmlProperty &target)
 // Raise an exception for an unexpected result.
 static void bad_result(PyObject *res, const char *context)
 {
-#if PY_MAJOR_VERSION >= 3
     PyErr_Format(PyExc_TypeError, "unexpected result from %s: %S", context,
             res);
-#else
-    PyObject *res_s = PyObject_Str(res);
-
-    if (res_s != NULL)
-    {
-        PyErr_Format(PyExc_TypeError, "unexpected result from %s: %s", context,
-                PyString_AsString(res_s));
-
-        Py_DECREF(res_s);
-    }
-#endif
 }
 
 

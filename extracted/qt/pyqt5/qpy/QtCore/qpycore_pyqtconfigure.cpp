@@ -1,6 +1,6 @@
 // This implements the helper for QObject.pyqtConfigure().
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -28,6 +28,7 @@
 #include "qpycore_api.h"
 #include "qpycore_chimera.h"
 #include "qpycore_pyqtboundsignal.h"
+#include "qpycore_state.h"
 
 #include "sipAPIQtCore.h"
 
@@ -75,22 +76,9 @@ PyObject *qpycore_pyqtconfigure(PyObject *self, PyObject *args, PyObject *kwds)
 
         if (as == AsUnknown)
         {
-#if PY_MAJOR_VERSION >= 3
             PyErr_Format(PyExc_AttributeError,
                     "'%S' is not the name of a Qt property or signal",
                     name_obj);
-#else   
-            PyObject *name_s = PyObject_Str(name_obj);
-    
-            if (name_s != NULL)
-            {   
-                PyErr_Format(PyExc_AttributeError,
-                        "'%s' is not the name of a Qt property or signal", 
-                        PyString_AsString(name_s));
-
-                Py_DECREF(name_s);
-            }   
-#endif
 
             return 0;
         }
@@ -221,28 +209,22 @@ static ArgStatus handle_argument(PyObject *self, QObject *qobj,
 
         if (sig)
         {
-            if (PyObject_TypeCheck(sig, qpycore_pyqtBoundSignal_TypeObject))
-            {
-                static PyObject *connect_obj = NULL;
+            QtCoreState *ms = get_qtcore_state();
 
+            if (PyObject_TypeCheck(sig, ms->pyqtBoundSignal_Type))
+            {
+                PyObject *connect_obj = PyUnicode_InternFromString("connect");
                 if (!connect_obj)
                 {
-#if PY_MAJOR_VERSION >= 3
-                    connect_obj = PyUnicode_FromString("connect");
-#else
-                    connect_obj = PyString_FromString("connect");
-#endif
-
-                    if (!connect_obj)
-                    {
-                        Py_DECREF(sig);
-                        return AsError;
-                    }
+                    Py_DECREF(sig);
+                    return AsError;
                 }
 
                 // Connect the slot.
                 PyObject *res = PyObject_CallMethodObjArgs(sig, connect_obj,
                         value_obj, 0);
+
+                Py_DECREF(connect_obj);
 
                 if (!res)
                 {

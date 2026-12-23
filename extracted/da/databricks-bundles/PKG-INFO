@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: databricks-bundles
-Version: 1.32.0
+Version: 1.33.0
 Summary: Python support for Declarative Automation Bundles
 Author-email: Gleb Kanterov <gleb.kanterov@databricks.com>
 Requires-Python: >=3.10
@@ -24,7 +24,7 @@ The redesigned reference and guides are published separately as a
 
 To use `databricks-bundles`, you must first:
 
-1. Install the [Databricks CLI](https://github.com/databricks/cli), version 1.32.0 or above
+1. Install the [Databricks CLI](https://github.com/databricks/cli), version 1.33.0 or above
 2. Authenticate to your Databricks workspace if you have not done so already:
 
    ```bash

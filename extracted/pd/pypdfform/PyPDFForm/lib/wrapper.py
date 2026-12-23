@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-# pyright: reportArgumentType=error, reportIndexIssue=error, reportOperatorIssue=error
-# pyright: reportGeneralTypeIssues=error
+# Public operations stay with their shared state and rollback logic.
+# pylint: disable=too-many-lines
 """
 A module for wrapping PDF form operations, providing a high-level interface
 for filling, creating, and manipulating PDF forms.
@@ -68,7 +68,6 @@ from .constants import (
     FULL_NAME_RENAME_MESSAGE,
     JAVASCRIPT_HOOKS,
     PDF_VERSIONS,
-    ScriptHook,
 )
 from .coordinate import check_coordinate_grid, generate_coordinate_grid
 from .deprecation import reject_unsupported_kwargs
@@ -121,6 +120,7 @@ from .middleware.rules import (
     String,
     check_placements,
 )
+from .middleware.text import Text
 from .patterns import get_widget_key, is_unchanged, record_pdf_value
 from .pypdf_adapter import field_writer
 from .raw import RawText, RawTypes
@@ -171,6 +171,7 @@ if TYPE_CHECKING:
     from pypdf import PdfWriter
 
     from .assets.blank import BlankPage
+    from .constants import ScriptHook
 
 _PENDING_WRITE: ContextVar[tuple[PdfWrapper, ExitStack] | None] = ContextVar(
     "_PENDING_WRITE", default=None
@@ -199,7 +200,8 @@ class _FillArguments(TypedDict, total=False):
     readonly: bool
 
 
-class PdfWrapper:
+# The document, font registrations and queued changes stay together for rollback.
+class PdfWrapper:  # pylint: disable=too-many-instance-attributes
     """
     A class to wrap PDF form operations, providing a simplified interface
     for common tasks such as filling, creating, and manipulating PDF forms.
@@ -213,10 +215,14 @@ class PdfWrapper:
         USER_PARAMS (list): A list of user-configurable parameters and their default values.
             These parameters can be set during initialization using keyword arguments.
             Current parameters include:
-                - `use_full_widget_name` (bool): Whether to use the full widget name when filling the form.
-                - `need_appearances` (bool): Whether to set the `NeedAppearances` flag in the PDF's AcroForm dictionary.
-                - `generate_appearance_streams` (bool): Whether to explicitly generate appearance streams for form fields using pikepdf,
-                  except for text fields and dropdowns it can't draw, which PDF viewers draw instead.
+                - `use_full_widget_name` (bool): Whether to use the full widget name when
+                  filling the form.
+                - `need_appearances` (bool): Whether to set the `NeedAppearances` flag in the
+                  PDF's AcroForm dictionary.
+                - `generate_appearance_streams` (bool): Whether to generate appearance streams
+                  with pikepdf for the text fields and dropdowns that need one, such as the ones
+                  filled, except for those it can't draw, which PDF viewers draw instead. Other
+                  fields keep their appearance streams.
                 - `title` (str | None): The title stored in the PDF's document
                   metadata. A non-None value replaces the existing title; None
                   preserves it.
@@ -225,6 +231,9 @@ class PdfWrapper:
 
     """
 
+    use_full_widget_name: bool
+    need_appearances: bool
+    generate_appearance_streams: bool
     _last_output: CachedOutput | None = None
 
     USER_PARAMS = [
@@ -248,8 +257,9 @@ class PdfWrapper:
         """
         Constructor method for the `PdfWrapper` class.
 
-        Initializes a new `PdfWrapper` object with the given template PDF and optional keyword arguments.
-        The template is normalized to bytes and existing widgets are loaded immediately.
+        Initializes a new `PdfWrapper` object with the given template PDF and optional keyword
+        arguments. The template is normalized to bytes and existing widgets are loaded
+        immediately.
         Widgets and their parent fields stored inline, as earlier versions of PyPDFForm
         could save them, are first shared with the form's field tree, so that later
         operations change one object. Before that, a font of the form whose name
@@ -270,21 +280,24 @@ class PdfWrapper:
         `generate_appearance_streams` also enables `need_appearances`.
 
         Args:
-            template (bytes | str | PathLike | BinaryIO | BlankPage): The template PDF, provided as either:
+            template (bytes | str | PathLike | BinaryIO | BlankPage): The template PDF, provided
+                as either:
                 - bytes: The raw PDF data as a byte string.
                 - str | PathLike: The file path to the PDF.
                 - BinaryIO: An open file-like object containing the PDF data.
                 - BlankPage: A blank page object.
                 Defaults to an empty byte string (b"").
             **kwargs: Additional keyword arguments to configure the `PdfWrapper`.
-                These arguments are used to set the user-configurable parameters defined in `USER_PARAMS`.
+                These arguments are used to set the user-configurable parameters defined in
+                `USER_PARAMS`.
                 For example: `use_full_widget_name=True` or `need_appearances=False`.
 
         Raises:
-            InvalidInputError: If a keyword argument is not in `USER_PARAMS`, its value is of the wrong
-                type, such as `need_appearances="no"`, or the template type is unsupported, which is
-                also a `TypeError`. If the template path cannot be opened, it is also the `OSError`
-                that opening it raised, such as `FileNotFoundError`, which is its cause.
+            InvalidInputError: If a keyword argument is not in `USER_PARAMS`, its value is of
+                the wrong type, such as `need_appearances="no"`, or the template type is
+                unsupported, which is also a `TypeError`. If the template path cannot be opened,
+                it is also the `OSError` that opening it raised, such as `FileNotFoundError`,
+                which is its cause.
             UnsupportedFeatureError: If the PDF reader reports damage or requires a password to open
                 the template. You can catch the original exception type, such as pypdf's
                 `PdfStreamError` for a truncated PDF. The original exception is the cause.
@@ -331,7 +344,7 @@ class PdfWrapper:
         for attr, default in self.USER_PARAMS:
             setattr(self, attr, kwargs.get(attr, default))
 
-        if getattr(self, "generate_appearance_streams") is True:
+        if self.generate_appearance_streams is True:
             self.need_appearances = True
 
         self._init_helper()
@@ -506,7 +519,7 @@ class PdfWrapper:
             kept_versions = get_kept_versions(
                 self._egress(self._stream),
                 streams,
-                getattr(self, "need_appearances"),
+                self.need_appearances,
             )
             versions = []
             baselines = []
@@ -654,9 +667,7 @@ class PdfWrapper:
                     if readable(value):
                         if id(value) not in positions:
                             positions[id(value)] = (value, get_position(value))
-                        text = fp_or_f_obj_or_f_content_to_content(
-                            cast(Readable[object], value)
-                        )
+                        text = fp_or_f_obj_or_f_content_to_content(value)
                         result.append((key, index, text))
         finally:
             kept = {
@@ -668,7 +679,7 @@ class PdfWrapper:
                 hooks = self.widgets[key].hooks_to_trigger
                 hook, value = hooks[index]
                 if id(value) not in kept:
-                    hooks[index] = (cast(ScriptHook, hook), StringIO(text))
+                    hooks[index] = (cast("ScriptHook", hook), StringIO(text))
 
         return result
 
@@ -681,7 +692,7 @@ class PdfWrapper:
                 widget.hooks_to_trigger = list(widget.hooks_to_trigger)
                 copied.add(key)
             hook, _ = widget.hooks_to_trigger[index]
-            widget.hooks_to_trigger[index] = (cast(ScriptHook, hook), StringIO(text))
+            widget.hooks_to_trigger[index] = (cast("ScriptHook", hook), StringIO(text))
 
     def _init_helper(self, repointed: Collection[str | None] = ()) -> None:
         """
@@ -706,7 +717,7 @@ class PdfWrapper:
 
         self._available_fonts_loaded = False
         stream = self._read()
-        full_widget_keys = getattr(self, "use_full_widget_name")
+        full_widget_keys = self.use_full_widget_name
         new_widgets = build_widgets(stream, full_widget_keys) if stream else {}
         for k, v in new_widgets.items():
             if k in self.widgets and k not in repointed:
@@ -733,10 +744,7 @@ class PdfWrapper:
         Returns:
             bool: True if appearance streams are generated.
         """
-        return bool(
-            getattr(self, "need_appearances")
-            and getattr(self, "generate_appearance_streams")
-        )
+        return bool(self.need_appearances and self.generate_appearance_streams)
 
     @contextmanager
     def _restore_on_failure(
@@ -856,9 +864,11 @@ class PdfWrapper:
     @property
     def schema(self) -> dict:
         """
-        Returns the JSON schema of the PDF form, describing the structure and data types of the form fields.
+        Returns the JSON schema of the PDF form, describing the structure and data types of the
+        form fields.
 
-        This schema can be used to generate user interfaces or validate data before filling the form.
+        This schema can be used to generate user interfaces or validate data before filling the
+        form.
 
         Returns:
             dict: A dictionary representing the JSON schema of the PDF form.
@@ -1030,7 +1040,7 @@ class PdfWrapper:
         # it is read
         own_title = page_class.title is PdfWrapper.title
         params = cast(
-            _WrapperArguments,
+            "_WrapperArguments",
             {
                 param: (
                     read_title(splitter.reader)
@@ -1106,8 +1116,7 @@ class PdfWrapper:
         JavaScript `/OpenAction` in the input template.
 
         Returns:
-            str | None: The current document-open JavaScript, or None when the PDF
-                does not contain a JavaScript document-open action.
+            str | None: The document-open script, or None if absent or unreadable.
         """
 
         with self._staged_read() as source:
@@ -1283,8 +1292,8 @@ class PdfWrapper:
         return (
             self._version,
             self._baseline_version,
-            getattr(self, "need_appearances"),
-            getattr(self, "generate_appearance_streams"),
+            self.need_appearances,
+            self.generate_appearance_streams,
             tuple(self._fonts_without_metrics.items()),
         )
 
@@ -1359,7 +1368,7 @@ class PdfWrapper:
         """
 
         result = stream
-        if getattr(self, "need_appearances") and result:
+        if self.need_appearances and result:
             if self._fonts_without_metrics:
                 result = add_font_metrics(
                     result, tuple(self._fonts_without_metrics.items())
@@ -1367,7 +1376,7 @@ class PdfWrapper:
             if self._generates_appearances:
                 result = sync_acroform_fields(result)
             result = appearance_streams_handler(
-                result, getattr(self, "generate_appearance_streams")
+                result, self.generate_appearance_streams
             )
 
         if not result:
@@ -1450,9 +1459,7 @@ class PdfWrapper:
             return stream
 
         try:
-            return trigger_widget_hooks(
-                stream, pending, getattr(self, "use_full_widget_name")
-            )
+            return trigger_widget_hooks(stream, pending, self.use_full_widget_name)
         # any error a hook raises is left for read(), which reverts the queue
         except Exception:  # noqa: BLE001 # pylint: disable=W0718
             return stream
@@ -1516,7 +1523,7 @@ class PdfWrapper:
             # the changed PDF and what is read back from it are committed
             # only when both succeed
             try:
-                full_names = getattr(self, "use_full_widget_name")
+                full_names = self.use_full_widget_name
                 if for_fill and all(
                     hook in DEFAULT_APPEARANCE_HOOKS
                     for widget in widgets_with_hooks
@@ -1614,13 +1621,8 @@ class PdfWrapper:
         resources = None
         for widget in font_widgets.values():
             for hook, change in widget.hooks_to_trigger:
-                font = change.name if hook == FONT_HOOK else None
-                if (
-                    font is None
-                    or not font.startswith("/")
-                    or change.resource is not None
-                    or font == widget.committed_value("font")
-                ):
+                font = _get_unresolved_font(widget, hook, change)
+                if font is None:
                     continue
                 if resources is None:
                     resources = get_font_resource_names(self._stream)
@@ -1686,14 +1688,14 @@ class PdfWrapper:
         if not font_widgets and not chosen:
             return {}
 
-        written = build_widgets(stream, getattr(self, "use_full_widget_name"))
+        written = build_widgets(stream, self.use_full_widget_name)
         result = {}
         for key, widget in self.widgets.items():
             # a key the PDF no longer has keeps the widget's attributes
             new = written.get(key, widget)
-            if id(widget) in font_widgets:
-                result.setdefault(id(widget), {})["font"] = getattr(
-                    new, "font", widget.font
+            if id(widget) in font_widgets and isinstance(widget, (Text, Dropdown)):
+                result.setdefault(id(widget), {})["font"] = (
+                    new.font if isinstance(new, (Text, Dropdown)) else widget.font
                 )
             if id(widget) in chosen:
                 result.setdefault(id(widget), {})["value"] = new.value
@@ -1730,10 +1732,11 @@ class PdfWrapper:
         """
         Call `read()`, then write its result to a path or an open binary stream.
 
-        Paths use atomic replacement after a sibling temporary file closes; failures preserve existing bytes.
-        Symlinks are followed and permission bits preserved; new files are private (0600 on POSIX).
-        Other metadata and hard links are not preserved. Stream write failures can leave partial output.
-        Streams may return None when they do not report a byte count.
+        Paths use atomic replacement after a sibling temporary file closes; failures preserve
+        existing bytes. Symlinks are followed and permission bits preserved; new files are
+        private (0600 on POSIX). Other metadata and hard links are not preserved. Stream write
+        failures can leave partial output. Streams may return None when they do not report a
+        byte count.
         If output fails after applying the hooks, the edits stay queued for retry.
 
         Args:
@@ -1829,7 +1832,8 @@ class PdfWrapper:
         stay in the AcroForm resources and are not embedded again.
 
         Args:
-            color (Tuple[float, float, float]): The color of the grid lines, specified as an RGB tuple (default: red).
+            color (Tuple[float, float, float]): The color of the grid lines, specified as an RGB
+                tuple (default: red).
             margin (float): The margin around the grid, in points (default: 100).
 
         Returns:
@@ -1874,8 +1878,9 @@ class PdfWrapper:
         written loses its appearance, so PDF viewers draw the new value, and so
         does a checkbox whose normal appearance has no on state. When
         `read()` generates appearance streams, which needs both
-        `need_appearances` and `generate_appearance_streams`, it keeps its
-        appearance instead, which the generator draws the new value in.
+        `need_appearances` and `generate_appearance_streams`, it keeps the
+        border and background of its appearance instead, which the generator
+        draws the new value in.
         Filling delegates to the
         lower-level filler, which draws image/signature values onto the page
         and removes only the consumed widgets. Other annotations and unfilled
@@ -1890,31 +1895,34 @@ class PdfWrapper:
         image, widget values and the PDF are restored before the error propagates.
 
         Args:
-            data (Mapping[str, _FillValue] | Mapping[str | None, _FillValue]): A dictionary where keys
-                are form field names and values are the data to fill the fields with: a string,
-                integer, or float for a text field, True or False for a checkbox, an option index
-                for a radio group, an option index or a string for a dropdown, and a path, bytes,
-                or a file-like object for an image or signature. None leaves a field as it is.
+            data (Mapping[str, _FillValue] | Mapping[str | None, _FillValue]): A dictionary
+                where keys are form field names and values are the data to fill the fields with:
+                a string, integer, or float for a text field, True or False for a checkbox, an
+                option index for a radio group, an option index or a string for a dropdown, and
+                a path, bytes, or a file-like object for an image or signature. None leaves a
+                field as it is.
             **kwargs: Additional keyword arguments:
-                - `readonly` (bool): Whether to make form fields read-only when filling (default: False).
-                  False does not make existing read-only fields editable.
+                - `readonly` (bool): Whether to make form fields read-only when filling
+                  (default: False). False does not make existing read-only fields editable.
 
         Returns:
             PdfWrapper: The `PdfWrapper` object, allowing for method chaining.
 
         Raises:
-            InvalidInputError: If `data` isn't a mapping, a keyword argument other than `readonly` is
-                passed, `readonly` isn't True or False, or a value is of the wrong type for its field,
-                as the field's `value_rule` describes, such as `"yes"` for a checkbox, which is also a
-                `TypeError`; or a text value is longer than its field's maximum length, an integer
-                dropdown or radio index is out of range, or a dropdown string matches options that
-                differ, which is also a `ValueError`. Nothing is changed. If an image or signature
-                can't be read, such as a path that doesn't exist or data that isn't an image, the error
-                is also the `OSError` that reading it raised, which is its cause, and names the
-                field. The widget values and the PDF are restored.
-            UnsupportedFeatureError: If `readonly` is True and the parent fields of a field form a
-                cycle, or the radio option to select has no on state in its normal appearance (`/N`).
-                The error names the field and is also a `ValueError`. Nothing is changed.
+            InvalidInputError: If `data` isn't a mapping, a keyword argument other than
+                `readonly` is passed, `readonly` isn't True or False, or a value is of the wrong
+                type for its field, as the field's `value_rule` describes, such as `"yes"` for a
+                checkbox, which is also a `TypeError`; or a text value is longer than its
+                field's maximum length, an integer dropdown or radio index is out of range, or a
+                dropdown string matches options that differ, which is also a `ValueError`.
+                Nothing is changed. If an image or signature can't be read, such as a path that
+                doesn't exist or data that isn't an image, the error is also the `OSError` that
+                reading it raised, which is its cause, and names the field. The widget values
+                and the PDF are restored.
+            UnsupportedFeatureError: If `readonly` is True and the parent fields of a field form
+                a cycle, or the radio option to select has no on state in its normal appearance
+                (`/N`). The error names the field and is also a `ValueError`. Nothing is
+                changed.
         """
 
         reject_unsupported_kwargs(self, "fill", kwargs, ["readonly"])
@@ -1958,7 +1966,7 @@ class PdfWrapper:
                 self._read() if writer is None else writer,
                 self.widgets,
                 generate_appearance_streams=self._generates_appearances,
-                use_full_widget_name=getattr(self, "use_full_widget_name"),
+                use_full_widget_name=self.use_full_widget_name,
                 supplied=set(data) | replaced,
                 readonly=readonly,
             )
@@ -2127,9 +2135,7 @@ class PdfWrapper:
         for i, field in enumerate(fields):
             if types is None:
                 # a field to create is on a page, so the PDF isn't empty
-                types = get_key_types(
-                    self._stream, getattr(self, "use_full_widget_name")
-                )
+                types = get_key_types(self._stream, self.use_full_widget_name)
             kinds = types.setdefault(field.name, {})
             other = next((each for each in kinds if each is not field.MIDDLEWARE), None)
             if other is not None:
@@ -2165,14 +2171,12 @@ class PdfWrapper:
         resources = None
         for widget in widgets:
             for name, font in widget.hook_params:
-                if name != "font" or not font.startswith("/"):
-                    continue
-                created = self.widgets[widget.name]
-                if font == created.font or self._font_resource(font) is not None:
+                if not self._is_unresolved_font(widget, name, font):
                     continue
                 if resources is None:
                     resources = get_font_resource_names(self._stream)
                 if font not in resources:
+                    created = self.widgets[widget.name]
                     msg = (
                         f"{field_label(widget.name, created)} argument 'font' must "
                         "be a registered font, a font of the PDF, or the resource "
@@ -2180,9 +2184,32 @@ class PdfWrapper:
                     )
                     raise InvalidInputValueError(msg)
 
+    def _is_unresolved_font(self, widget: Any, name: str, font: Any) -> bool:
+        """
+        Checks whether a created field's font must be a font resource of the PDF.
+
+        Args:
+            widget (Any): The creation widget of the created field.
+            name (str): The name of one of its hook parameters.
+            font (Any): The parameter's value.
+
+        Returns:
+            bool: True for a font starting with a slash that the created field
+                doesn't already use, and that isn't found as `_font_resource`
+                describes.
+        """
+        if name != "font" or not font.startswith("/"):
+            return False
+        created = self.widgets[widget.name]
+        return not (
+            (isinstance(created, (Text, Dropdown)) and font == created.font)
+            or self._font_resource(font) is not None
+        )
+
     def _bulk_create_fields(self, fields: Sequence[FieldTypes]) -> PdfWrapper:
         """
-        Internal method to create multiple new form fields (widgets) on the PDF in a single operation.
+        Internal method to create multiple new form fields (widgets) on the PDF in a single
+        operation.
 
         This method takes a list of field definition objects (`FieldTypes`),
         converts them into widget objects, creates page-aligned watermark PDFs for
@@ -2199,10 +2226,9 @@ class PdfWrapper:
         """
 
         widgets = []
-        widget_class = None
         for field in fields:
             field_dict = asdict(field)
-            widget_class = getattr(field, "_widget_class")
+            widget_class = field_dict["_widget_class"]
             name = field_dict.pop("name")
             page_number = field_dict.pop("page_number")
             x = field_dict.pop("x")
@@ -2217,7 +2243,7 @@ class PdfWrapper:
                 )
             )
 
-        watermarks = getattr(widget_class, "bulk_watermarks")(widgets, self._read())
+        watermarks = widgets[-1].bulk_watermarks(widgets, self._read())
         # Case: List of watermark PDFs, each corresponding to an output page.
         self._stream = copy_watermark_widgets(
             self._read(),
@@ -2230,7 +2256,7 @@ class PdfWrapper:
 
         for widget in widgets:
             for k, v in widget.hook_params:
-                self.widgets[widget.name].__setattr__(k, v)
+                setattr(self.widgets[widget.name], k, v)
 
         return self
 
@@ -2267,7 +2293,7 @@ class PdfWrapper:
         keys = _check_keys(keys, "remove_fields argument 'keys'")
         with self._restore_on_failure(defer=True):
             self._stream = remove_widgets_by_keys(
-                self._stream, keys, getattr(self, "use_full_widget_name")
+                self._stream, keys, self.use_full_widget_name
             )
             self._init_helper()
 
@@ -2287,24 +2313,25 @@ class PdfWrapper:
         Args:
             old_key (str): The old key of the widget that you want to rename.
             new_key (str): The new key to assign to the widget.
-            index (int): The index of the widget if there are multiple widgets with the same name (default: 0).
+            index (int): The index of the widget if there are multiple widgets with the same
+                name (default: 0).
 
         Returns:
             PdfWrapper: The PdfWrapper object.
 
         Raises:
-            InvalidInputError: Raised when `old_key` is neither a string nor None, the key of a field
-                without a name, `new_key` isn't a string, or `index` isn't an integer, which is also
-                a `TypeError`, or `new_key` is empty or `index` is negative, which is also a
-                `ValueError`. Nothing is queued. Whether the key and index name a widget,
-                whether `new_key` is the key of a field of another type, and whether another
-                widget of the same field is given another key are checked by
+            InvalidInputError: Raised when `old_key` is neither a string nor None, the key of a
+                field without a name, `new_key` isn't a string, or `index` isn't an integer,
+                which is also a `TypeError`, or `new_key` is empty or `index` is negative, which
+                is also a `ValueError`. Nothing is queued. Whether the key and index name a
+                widget, whether `new_key` is the key of a field of another type, and whether
+                another widget of the same field is given another key are checked by
                 `commit_widget_key_updates`.
             InvalidOperationError: Raised when full widget names are used for
                 lookup. It is also a `NotImplementedError`.
         """
 
-        if getattr(self, "use_full_widget_name"):
+        if self.use_full_widget_name:
             raise InvalidOperationNotImplementedError(FULL_NAME_RENAME_MESSAGE)
 
         if old_key is not None:
@@ -2320,16 +2347,17 @@ class PdfWrapper:
         """
         Commits deferred widget key updates, applying all queued key renames to the PDF.
 
-        This method applies all widget key updates queued by the `update_widget_key` method. It updates
-        the underlying PDF stream with the new key names, rebuilds the widget cache, and clears the queue.
-        Renamed widgets are read from the PDF. A renamed field keeps the state of the widget its old key
-        gave access to that the PDF doesn't hold, such as a value not filled yet or JavaScript, without
-        queuing hooks again, when it is that widget's field. A key that gives access to another field
-        after the rename, such as one whose field was renamed by index, gets a widget read from the PDF,
-        so that state stays with the field it was set on. Each widget of a key can be renamed by its
-        index, and a later rename of the same key and index replaces an earlier one. Widgets of one
-        field, such as the kids of a named field, share its name, so they must be given the same new
-        key. Once every queued rename is made, a new key must not be the key of fields of different
+        This method applies all widget key updates queued by the `update_widget_key` method. It
+        updates the underlying PDF stream with the new key names, rebuilds the widget cache, and
+        clears the queue. Renamed widgets are read from the PDF. A renamed field keeps the state
+        of the widget its old key gave access to that the PDF doesn't hold, such as a value not
+        filled yet or JavaScript, without queuing hooks again, when it is that widget's field. A
+        key that gives access to another field after the rename, such as one whose field was
+        renamed by index, gets a widget read from the PDF, so that state stays with the field it
+        was set on. Each widget of a key can be renamed by its index, and a later rename of the
+        same key and index replaces an earlier one. Widgets of one field, such as the kids of a
+        named field, share its name, so they must be given the same new key. Once every queued
+        rename is made, a new key must not be the key of fields of different
         types, since a key gives access only to the field that comes last; fields of one type can
         share a key, and fields can swap their keys. Form actions that name a renamed field get its
         new name, but JavaScript doesn't. If committing raises, the PDF, widgets, and queue are
@@ -2349,7 +2377,7 @@ class PdfWrapper:
                 lookup. It is also a `NotImplementedError`.
         """
 
-        if getattr(self, "use_full_widget_name"):
+        if self.use_full_widget_name:
             raise InvalidOperationNotImplementedError(FULL_NAME_RENAME_MESSAGE)
 
         with self._restore_on_failure():
@@ -2466,7 +2494,8 @@ class PdfWrapper:
         changes are restored before the error is raised.
 
         Args:
-            elements (Sequence[RawTypes]): A list of raw elements to draw (e.g., [RawText(...), RawImage(...)]).
+            elements (Sequence[RawTypes]): A list of raw elements to draw (e.g., [RawText(...),
+                RawImage(...)]).
 
         Returns:
             PdfWrapper: The `PdfWrapper` object, allowing for method chaining.
@@ -2525,7 +2554,8 @@ class PdfWrapper:
         but a missing font path raises.
 
         Args:
-            font_name (str): The name of the font. This name will be used to reference the font when drawing text.
+            font_name (str): The name of the font. This name will be used to reference the font
+                when drawing text.
             ttf_file (bytes | str | PathLike | BinaryIO): The TTF file data, provided as either:
                 - bytes: The raw TTF file data as a byte string.
                 - str | PathLike: The file path to the TTF file.
@@ -2557,9 +2587,9 @@ class PdfWrapper:
                 new_font_name = replay_name or self._font_resources.get(registration)
                 if new_font_name is None:
                     self._stream, new_font_name = register_font_acroform(
-                        self._stream, ttf_file, getattr(self, "need_appearances")
+                        self._stream, ttf_file, self.need_appearances
                     )
-                    if not getattr(self, "need_appearances"):
+                    if not self.need_appearances:
                         self._fonts_without_metrics[new_font_name] = ttf_file
                 self._available_fonts[font_name] = new_font_name
                 events = self._font_register_events
@@ -2927,6 +2957,18 @@ class PdfArray(list):
         )
         return self._merge(fail_on_duplicate_names=fail_on_duplicate_names)
 
+    def _check_items(self) -> None:
+        """
+        Checks that every item is a `PdfWrapper`.
+
+        Raises:
+            InvalidInputError: If an item isn't. It is also a `TypeError`.
+        """
+        for i, each in enumerate(self):
+            if not isinstance(each, PdfWrapper):
+                msg = f"PdfArray item {i} must be a PdfWrapper, not {type(each).__name__}."
+                raise InvalidInputTypeError(msg)
+
     def _merge(
         self, *, fail_on_duplicate_names: bool = False, widgets_only: bool = False
     ) -> MergeResult:
@@ -2943,19 +2985,19 @@ class PdfArray(list):
             MergeResult: The merged PDF and the keys in it.
         """
 
-        for i, each in enumerate(self):
-            if not isinstance(each, PdfWrapper):
-                msg = f"PdfArray item {i} must be a PdfWrapper, not {type(each).__name__}."
-                raise InvalidInputTypeError(msg)
+        self._check_items()
         if not self:
             return MergeResult(PdfWrapper(), [])
 
         # pylint: disable=W0212
         filled = [i for i, each in enumerate(self) if each._stream]  # noqa: SLF001
-        first = self[filled[0]] if filled else self[0]
-        use_full_widget_name = getattr(first, "use_full_widget_name")
+        # Every item was validated above. We only use integer indexes here,
+        # so PdfArray's special behavior for slices doesn't apply.
+        wrappers = cast("Sequence[PdfWrapper]", self)
+        first = wrappers[filled[0] if filled else 0]
+        use_full_widget_name = first.use_full_widget_name
         for i in filled:
-            if getattr(self[i], "use_full_widget_name") != use_full_widget_name:
+            if wrappers[i].use_full_widget_name != use_full_widget_name:
                 msg = (
                     f"PdfArray.merge needs one use_full_widget_name, but "
                     f"item {filled[0]} has {use_full_widget_name} and item {i} "
@@ -2991,8 +3033,8 @@ class PdfArray(list):
             raise UnsupportedFeatureValueError(msg)
 
         if len(filled) > 1:
-            fonts_without_metrics = {
-                fonts.get(name, name): ttf_stream
+            fonts_without_metrics: dict[str, bytes] = {
+                fonts.get(name, cast("str", name)): ttf_stream
                 for each, fonts in zip(read, renamed.fonts, strict=True)
                 for name, ttf_stream in each._fonts_without_metrics.items()  # noqa: SLF001
             }
@@ -3006,7 +3048,8 @@ class PdfArray(list):
                 ),
                 None,
             )
-            pdf = first._from_merged(  # noqa: SLF001
+            # Private, so merging keeps wrapper state without a public method.
+            pdf = first._from_merged(  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
                 merge_pdfs(renamed.streams),
                 fonts_without_metrics,
                 encryption,
@@ -3016,8 +3059,33 @@ class PdfArray(list):
         elif filled and read[filled[0]] is not first:
             pdf = read[filled[0]]  # the copy, already independent
         else:
-            pdf = first._copy()  # noqa: SLF001
+            pdf = first._copy()  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
         return MergeResult(pdf, renamed.names)
+
+
+def _get_unresolved_font(widget: Any, hook: str, change: Any) -> str | None:
+    """
+    Gets the font of a queued font change that must be a font resource of the PDF.
+
+    Args:
+        widget (Any): The widget whose change is queued.
+        hook (str): The change's hook.
+        change (Any): The change's value, a `FontChange` for the font hook.
+
+    Returns:
+        str | None: The font, for a font change to a font starting with a
+            slash that no font has as its resource name and that the field
+            doesn't already use, or else None.
+    """
+    font = change.name if hook == FONT_HOOK else None
+    if (
+        font is None
+        or not font.startswith("/")
+        or change.resource is not None
+        or font == widget.committed_value("font")
+    ):
+        return None
+    return font
 
 
 def _describe_by_input(names: List[List[str]]) -> str:

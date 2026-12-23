@@ -37,13 +37,65 @@ fn adjacent_members<const GROUPS: usize>(bits: u64) -> (u64, usize) {
 }
 
 impl Ef {
+    /// Visits the 48-bit ranks of a snapshot in increasing order, checking
+    /// restart offsets, bucket occupancy and member order along the way.
+    ///
+    /// Returns `Ok(true)` after visiting every rank. If the visitor returns
+    /// false, returns `Ok(false)` without validating the remaining ranks.
+    pub fn walk(self, m: &[u8], mut visit: impl FnMut(u64) -> bool) -> io::Result<bool> {
+        let mut ordinal = 0;
+        for first_bucket in (0..self.buckets()).step_by(RESTART_BUCKETS) {
+            let (start, end) = self.restart_span(m, first_bucket);
+            if start != first_bucket + ordinal
+                || end
+                    .checked_sub(start)
+                    .is_none_or(|span| span > MAX_SPAN_BITS)
+            {
+                return Err(invalid("bad EF restart or density"));
+            }
+
+            let next_bucket = (first_bucket + RESTART_BUCKETS).min(self.buckets());
+            let mut previous = None;
+            let mut cursor = start;
+            // A bit position minus the preceding members counts zero separators.
+            // Walk until the block's last separator, then verify the next restart.
+            while cursor < next_bucket + ordinal {
+                let mut word = self.word(m, cursor);
+                while word != 0 {
+                    let bucket = cursor + word.trailing_zeros() as usize - ordinal;
+                    if bucket >= next_bucket {
+                        break;
+                    }
+                    if ordinal == self.count {
+                        return Err(invalid("bad EF occupancy"));
+                    }
+                    let rank = ((bucket as u64) << self.low_bits) | self.low(m, ordinal);
+                    if previous.is_some_and(|p| p >= rank) {
+                        return Err(invalid("bad EF member"));
+                    }
+                    if !visit(rank) {
+                        return Ok(false);
+                    }
+                    previous = Some(rank);
+                    ordinal += 1;
+                    word &= word - 1;
+                }
+                cursor += 64 - cursor % 8;
+            }
+        }
+        if ordinal != self.count {
+            return Err(invalid("bad EF count"));
+        }
+        Ok(true)
+    }
+
     pub(crate) fn validate_blocks(self, image: &[u8]) -> io::Result<()> {
         if read_u32(image, self.directory) != 0 {
             return Err(invalid("bad EF restart or density"));
         }
         // With fewer than 24 members per block on average, six groups
         // usually cover the span. Use seven for denser images.
-        if self.count * 4 < self.buckets * 3 {
+        if self.count * 4 < self.buckets() * 3 {
             self.validate_spans::<3>(image)
         } else {
             self.validate_spans::<4>(image)
@@ -52,14 +104,14 @@ impl Ef {
 
     fn validate_spans<const RIGHT: usize>(self, image: &[u8]) -> io::Result<()> {
         const SPLIT: usize = 3 * GROUP;
-        let separators = RESTART_BUCKETS.min(self.buckets);
+        let separators = RESTART_BUCKETS.min(self.buckets());
         let lows = &image[self.lows..self.highs];
         // An unaligned word covers at least 57 bits. Read the leading
         // bits of both lows together, then resolve ties at full width.
         let width = self.low_bits.min(57 - self.low_bits);
         let masks: [u64; 8] = std::array::from_fn(|i| ((1 << width) - 1) << i);
 
-        for first in (0..self.buckets).step_by(RESTART_BUCKETS) {
+        for first in (0..self.buckets()).step_by(RESTART_BUCKETS) {
             let (start, end) = self.restart_span(image, first);
             if end <= start || end - start > MAX_SPAN_BITS || end > self.count + first + separators
             {

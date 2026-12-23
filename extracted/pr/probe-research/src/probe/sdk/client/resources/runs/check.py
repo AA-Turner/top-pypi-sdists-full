@@ -167,6 +167,8 @@ class RunCheckMixin:
             # Files the snapshot held back as possible keys (D14 b), and the held files let through and how.
             "withheld": withheld,
             "allowed": allowed,
+            # The SDK the run's own process recorded with; None when the server does not know (or is older).
+            "sdk_version": run.get("sdk_version"),
         }
 
     def _list_kind(self, run_id: str, kind: str | None) -> list[dict] | None:

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-VERSION = (6, 2, 1)
+VERSION = (6, 2, 2)
 __version__ = ".".join([str(s) for s in VERSION])
 
 __title__ = "pioarduino"
@@ -35,4 +35,5 @@ __pioremote_endpoint__ = "ssl:host=remote.platformio.org:port=4413"
 __check_internet_hosts__ = [
     "185.199.110.153",  # Github.com
     "github.com",
-]
+    # only asked when GitHub is not reachable, e.g. blocked by a firewall
+] + __registry_mirror_hosts__

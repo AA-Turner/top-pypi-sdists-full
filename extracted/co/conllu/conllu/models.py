@@ -1,6 +1,6 @@
 import typing as T
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 
 from conllu.exceptions import ParseException
 from conllu.serializer import serialize
@@ -66,7 +66,8 @@ class TokenList(T.List[Token]):
         super(TokenList, self).__init__(tokens)
 
         self.metadata = metadata or Metadata()
-        self.default_fields = default_fields
+        # Both token insertion and serialization need to iterate over the same fields.
+        self.default_fields = tuple(default_fields) if isinstance(default_fields, Iterator) else default_fields
 
     def __repr__(self) -> str:
         tokens = ', '.join(str(token) for token in self)
@@ -92,7 +93,7 @@ class TokenList(T.List[Token]):
 
     def copy(self) -> 'TokenList':
         tokens_copy = super().copy()
-        return TokenList(tokens_copy, self.metadata, self.default_fields)
+        return TokenList(tokens_copy, Metadata(self.metadata), self.default_fields)
 
     def extend(self, iterable: T.Union['TokenList', T.Iterable[Token]]) -> None:
         if not hasattr(self, "metadata"):
@@ -102,14 +103,23 @@ class TokenList(T.List[Token]):
         super(TokenList, self).extend(iterable)
         self.metadata.update(iterable.metadata)
 
+    def _field_keys(self, token: Token) -> T.Iterator[str]:
+        fields = self.default_fields or ()
+        for field in fields:
+            alias = Token.MAPPING.get(field, field)
+            # A schema that declares both spellings gives them separate columns.
+            if field not in token and alias in token and alias not in fields:
+                yield alias
+            else:
+                yield field
+
     def _dict_to_token_and_set_defaults(self, token: T.Union[dict, Token]) -> Token:
         if not isinstance(token, Token):
             token = Token(token)
 
-        if self.default_fields:
-            for field in self.default_fields:
-                if field not in token:
-                    token[field] = "_"
+        for field in self._field_keys(token):
+            if field not in token:
+                token[field] = "_"
 
         return token
 
@@ -173,68 +183,62 @@ class TokenList(T.List[Token]):
         return head_indexed
 
     def to_tree(self) -> 'TokenTree':
-        def _create_tree(
-            head_to_token_mapping: T.Dict[int, T.List[Token]], id_: int = 0,
-            seen: T.FrozenSet[int] = frozenset(),
-        ) -> T.List['TokenTree']:
-            trees = []
-            for child in head_to_token_mapping[id_]:
-                child_id = child["id"]
-                # A token whose ID already appears on the path from the root is
-                # its own ancestor (possible with duplicate IDs), so the walk
-                # would re-enter its own subtree forever.
-                if child_id in seen:
-                    raise ParseException("Found cyclic dependency, can't build tree")
-                trees.append(TokenTree(child, _create_tree(head_to_token_mapping, child_id, seen | {child_id})))
-            return trees
-
         head_indexed = self.head_to_token(self)
         if len(head_indexed[0]) > 1:
             # Introduce fake root node that multiple root nodes can have a single parent
             head_indexed[-1] = [Token(
                 [("id", 0), ("form", "_"), ("deprel", "root")]
             )]
-            root = _create_tree(head_indexed, -1)[0]
+            root_id = -1
         else:
-            root = _create_tree(head_indexed, 0)[0]
+            root_id = 0
+
+        # Build the tree depth-first with an explicit stack, so that input
+        # with a very deep (but non-cyclic) chain of heads does not recurse
+        # once per tree level and hit the interpreter recursion limit.
+        root_children: T.List[TokenTree] = []
+        stack: T.List[T.Tuple[int, T.FrozenSet[int], T.List[TokenTree]]] = [(root_id, frozenset(), root_children)]
+        while stack:
+            id_, seen, target = stack.pop()
+            for child in head_indexed[id_]:
+                child_id = child["id"]
+                # A token whose ID already appears on the path from the root is
+                # its own ancestor (possible with duplicate IDs), so the walk
+                # would re-enter its own subtree forever.
+                if child_id in seen:
+                    raise ParseException("Found cyclic dependency, can't build tree")
+                node = TokenTree(child, [])
+                target.append(node)
+                stack.append((child_id, seen | {child_id}, node.children))
+
+        root = root_children[0]
 
         root.set_metadata(self.metadata)
         return root
 
     def filter(self, **kwargs: T.Any) -> 'TokenList':
-        tokens = self.copy()
+        tokens = list(self)
 
         for query, value in kwargs.items():
             filtered_tokens = []
             for token in tokens:
-                if callable(value) and value(traverse_dict(token, query)) is True:
+                field = traverse_dict(token, query)
+                if (callable(value) and value(field) is True) or field == value:
                     filtered_tokens.append(token)
-                else:
-                    if traverse_dict(token, query) == value:
-                        filtered_tokens.append(token)
 
-            tokens[:] = filtered_tokens
+            tokens = filtered_tokens
 
-        return tokens
+        return TokenList(tokens, Metadata(self.metadata), self.default_fields)
 
 
-_T = T.TypeVar("_T")
-def traverse_dict(obj: T.Mapping[str, _T], query: str) -> T.Optional[_T]:
-    """
-        Get elements inside a nested dict, based on a dict query. The query is defined by a
-        string separated by '__'. traverse_dict(foo, 'a__b__c') is roughly equivalent to foo[a][b][c] but
-        will short circuit to return None if something on the query is None.
-    """
-    query_split = query.split('__')
-
-    cur_obj: T.Optional[T.Union[_T, T.Mapping[str, _T]]] = obj
-    for name in query_split:
-        assert isinstance(cur_obj, Mapping)  # help mypy
-        cur_obj = cur_obj.get(name, None)
-        if cur_obj is None:
+def traverse_dict(obj: T.Mapping[str, T.Any], query: str) -> T.Any:
+    """Follow a __-separated path, returning None for missing keys or non-mapping parents."""
+    current: T.Any = obj
+    for name in query.split("__"):
+        if not isinstance(current, Mapping):
             return None
-    assert not isinstance(cur_obj, Mapping)  # help mypy
-    return cur_obj
+        current = current.get(name)
+    return current
 
 
 class TokenTree(object):
@@ -263,18 +267,10 @@ class TokenTree(object):
         return False
 
     def to_list(self):
-        def _to_list(root_token: TokenTree, token_list: T.List[Token] = []) -> T.List[Token]:
-            token_list.append(root_token.token)
-
-            for child_token in root_token.children:
-                _to_list(child_token, token_list)
-
-            return token_list
-
         if not self.token or "id" not in self.token:
             raise ParseException("Could not flatten tree; missing 'id' field.")
 
-        token_list = _to_list(self)
+        token_list = [node.token for node, _ in self._walk()]
         token_list = sorted(token_list, key=lambda t: t['id'])
         token_list = TokenList(token_list, self.metadata)
 
@@ -285,29 +281,35 @@ class TokenTree(object):
 
     def print_tree(self, depth: int = 0, indent: int = 4,
                    exclude_fields: T.Sequence[str] = DEFAULT_EXCLUDE_FIELDS) -> None:
-        if not self.token:
-            raise ParseException("Can't print, token is None.")
+        for node, node_depth in self._walk(depth):
+            if not node.token:
+                raise ParseException("Can't print, token is None.")
 
-        if "deprel" not in self.token or "id" not in self.token:
-            raise ParseException("Can't print, token is missing either the id or deprel fields.")
+            if "deprel" not in node.token or "id" not in node.token:
+                raise ParseException("Can't print, token is missing either the id or deprel fields.")
 
-        relevant_data = self.token.copy()
-        for key in exclude_fields:
-            if key in relevant_data:
-                del relevant_data[key]
+            relevant_data = node.token.copy()
+            for key in exclude_fields:
+                if key in relevant_data:
+                    del relevant_data[key]
 
-        node_repr = ' '.join([
-            '{key}:{value}'.format(key=key, value=value)
-            for key, value in relevant_data.items()
-        ])
+            node_repr = ' '.join([
+                '{key}:{value}'.format(key=key, value=value)
+                for key, value in relevant_data.items()
+            ])
 
-        print(' ' * indent * depth + '(deprel:{deprel}) {node_repr} [{idx}]'.format(
-            deprel=self.token['deprel'],
-            node_repr=node_repr,
-            idx=self.token['id'],
-        ))
-        for child in self.children:
-            child.print_tree(depth=depth + 1, indent=indent, exclude_fields=exclude_fields)
+            print(' ' * indent * node_depth + '(deprel:{deprel}) {node_repr} [{idx}]'.format(
+                deprel=node.token['deprel'],
+                node_repr=node_repr,
+                idx=node.token['id'],
+            ))
+
+    def _walk(self, depth: int = 0) -> T.Iterator[T.Tuple['TokenTree', int]]:
+        stack: T.List[T.Tuple[TokenTree, int]] = [(self, depth)]
+        while stack:
+            node, node_depth = stack.pop()
+            yield node, node_depth
+            stack.extend((child, node_depth + 1) for child in reversed(node.children))
 
 class SentenceList(T.List[TokenList]):
     def __init__(
@@ -354,7 +356,7 @@ class SentenceList(T.List[TokenList]):
         if isinstance(key, slice):
             return SentenceList(
                 sentences=super(SentenceList, self).__getitem__(key),
-                metadata=self.metadata
+                metadata=Metadata(self.metadata)
             )
         else:
             return super(SentenceList, self).__getitem__(key)
@@ -365,7 +367,7 @@ class SentenceList(T.List[TokenList]):
 
     def copy(self) -> 'SentenceList':
         sentences_copy = super().copy()
-        return SentenceList(sentences_copy, self.metadata)
+        return SentenceList(sentences_copy, Metadata(self.metadata))
 
     def extend(self, iterable: T.Union['SentenceList', T.Iterable[TokenList]]) -> None:
         if not hasattr(self, "metadata"):

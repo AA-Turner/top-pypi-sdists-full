@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15...4.0)
+cmake_minimum_required(VERSION 3.15...4.4)
 
 project(iminuit LANGUAGES CXX)
 
@@ -22,84 +22,59 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON) # optional, ensure standard is supported
 set(CMAKE_CXX_EXTENSIONS OFF) # optional, keep compiler extensions off
 find_package(pybind11 CONFIG REQUIRED)
 
-file(GLOB SOURCES_A CONFIGURE_DEPENDS "src/*.cpp")
-# Keep in sync with tool.scikit-build.sdist.include in pyproject.toml
-set(SOURCES_B
-    extern/root/math/mathcore/src/Util.cxx
-    extern/root/math/minuit2/src/AnalyticalGradientCalculator.cxx
-    extern/root/math/minuit2/src/BFGSErrorUpdator.cxx
-    extern/root/math/minuit2/src/DavidonErrorUpdator.cxx
-    extern/root/math/minuit2/src/HessianGradientCalculator.cxx
-    extern/root/math/minuit2/src/ExternalInternalGradientCalculator.cxx
-    extern/root/math/minuit2/src/InitialGradientCalculator.cxx
-    extern/root/math/minuit2/src/MPIProcess.cxx
-    extern/root/math/minuit2/src/MinimumBuilder.cxx
-    extern/root/math/minuit2/src/MnApplication.cxx
-    extern/root/math/minuit2/src/MnContours.cxx
-    extern/root/math/minuit2/src/MnCovarianceSqueeze.cxx
-    extern/root/math/minuit2/src/MnFcn.cxx
-    extern/root/math/minuit2/src/MnFunctionCross.cxx
-    extern/root/math/minuit2/src/MnGlobalCorrelationCoeff.cxx
-    extern/root/math/minuit2/src/MnHesse.cxx
-    extern/root/math/minuit2/src/MnLineSearch.cxx
-    extern/root/math/minuit2/src/MnMachinePrecision.cxx
-    extern/root/math/minuit2/src/MnMatrix.cxx
-    extern/root/math/minuit2/src/MnMinos.cxx
-    extern/root/math/minuit2/src/MnParabolaFactory.cxx
-    extern/root/math/minuit2/src/MnParameterScan.cxx
-    extern/root/math/minuit2/src/MnParameterTransformation.cxx
-    extern/root/math/minuit2/src/MnPlot.cxx
-    extern/root/math/minuit2/src/MnPosDef.cxx
-    extern/root/math/minuit2/src/MnPrint.cxx
-    extern/root/math/minuit2/src/MnSeedGenerator.cxx
-    extern/root/math/minuit2/src/MnStrategy.cxx
-    extern/root/math/minuit2/src/MnScan.cxx
-    extern/root/math/minuit2/src/MnTraceObject.cxx
-    extern/root/math/minuit2/src/MnUserParameterState.cxx
-    extern/root/math/minuit2/src/MnUserParameters.cxx
-    extern/root/math/minuit2/src/MnUserTransformation.cxx
-    extern/root/math/minuit2/src/ModularFunctionMinimizer.cxx
-    extern/root/math/minuit2/src/NegativeG2LineSearch.cxx
-    extern/root/math/minuit2/src/Numerical2PGradientCalculator.cxx
-    extern/root/math/minuit2/src/SimplexSeedGenerator.cxx
-    extern/root/math/minuit2/src/SimplexBuilder.cxx
-    extern/root/math/minuit2/src/SimplexParameters.cxx
-    extern/root/math/minuit2/src/ScanBuilder.cxx
-    extern/root/math/minuit2/src/VariableMetricBuilder.cxx
-    extern/root/math/minuit2/src/VariableMetricEDMEstimator.cxx
-    extern/root/math/minuit2/src/mnbins.cxx
-    extern/root/math/minuit2/src/mntplot.cxx)
-pybind11_add_module(_core MODULE ${SOURCES_A} ${SOURCES_B})
+# Minuit2 is linked statically into a Python module
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+# ROOT's Minuit2 sources never get warnings as errors; unset restores the cache
+# value
+set(CMAKE_COMPILE_WARNING_AS_ERROR OFF)
+# SYSTEM hides warnings from Minuit2 headers
+if(CMAKE_VERSION VERSION_LESS 3.25)
+  add_subdirectory(extern/Minuit2 EXCLUDE_FROM_ALL)
+else()
+  add_subdirectory(extern/Minuit2 EXCLUDE_FROM_ALL SYSTEM)
+endif()
+unset(CMAKE_COMPILE_WARNING_AS_ERROR)
 
-# Keep in sync with tool.scikit-build.sdist.include in pyproject.toml
-target_include_directories(
-  _core PRIVATE src extern/root/math/minuit2/inc extern/root/math/mathcore/inc
-                extern/root/core/foundation/inc)
-
+file(GLOB SOURCES CONFIGURE_DEPENDS "src/*.cpp")
+# Apple's app stores require a dylib on mobile platforms, MODULE makes a bundle
+if(SKBUILD_SOABI MATCHES "(iphone|appletv|watch|xr)(os|simulator)$")
+  set(core_type SHARED)
+else()
+  set(core_type MODULE)
+endif()
+pybind11_add_module(_core ${core_type} ${SOURCES})
+target_include_directories(_core PRIVATE src)
+target_link_libraries(_core PRIVATE Minuit2::Minuit2)
 target_compile_definitions(_core PRIVATE PYBIND11_DETAILED_ERROR_MESSAGES=1)
-set_target_properties(_core PROPERTIES VISIBILITY_INLINES_HIDDEN ON)
 
-# Add compiler-specific extra warnings
+# Warnings are not errors by default, so new compilers do not break user builds.
+# CI turns them on with -DCMAKE_COMPILE_WARNING_AS_ERROR=ON (CMake 3.24+).
 if(MSVC)
-  target_compile_options(_core PRIVATE /Y-)
+  target_compile_options(_core PRIVATE /Y- /W4)
 elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-  # lots of warnings from gcc, including odr violations
   target_compile_options(
     _core
     PRIVATE -Wall
             -Wextra
-            -Werror
-            -Werror=odr
-            -Werror=lto-type-mismatch
-            -Werror=strict-aliasing
+            -Wodr
+            -Wlto-type-mismatch
+            -Wstrict-aliasing
             -pedantic
             -fstrict-aliasing)
-  target_link_options(_core PRIVATE -Werror -Wodr -Wlto-type-mismatch)
+  # ODR and LTO type mismatches are found at link time
+  target_link_options(_core PRIVATE -Wodr -Wlto-type-mismatch)
 else()
-  # lots of warnings from clang
-  target_compile_options(_core PRIVATE -Wall -Wextra -pedantic -Werror
-                                       -Werror=odr -fstrict-aliasing)
-  target_link_options(_core PRIVATE -Werror -Wodr)
+  target_compile_options(_core PRIVATE -Wall -Wextra -Wodr -pedantic
+                                       -fstrict-aliasing)
+  target_link_options(_core PRIVATE -Wodr)
+endif()
+if(CMAKE_COMPILE_WARNING_AS_ERROR AND NOT MSVC)
+  target_link_options(_core PRIVATE -Werror)
 endif()
 
-install(TARGETS _core DESTINATION iminuit)
+install(
+  TARGETS _core
+  DESTINATION iminuit
+  COMPONENT python)

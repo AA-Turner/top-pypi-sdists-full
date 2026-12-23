@@ -28,7 +28,7 @@ gen_type_alias_from_python!(
     from typing import TypeAlias
 
     ValidPrimitives: TypeAlias = builtins.str | builtins.int | builtins.float | builtins.bool
-    ValidNestedPrimitives: TypeAlias = ValidPrimitives | typing.List[ValidPrimitives] | typing.Mapping[builtins.str, ValidPrimitives]
+    ValidNestedPrimitives: TypeAlias = ValidPrimitives | typing.List[ValidPrimitives] | typing.Tuple[ValidPrimitives, ...] | typing.Mapping[builtins.str, ValidPrimitives]
 
     CustomIdsDict: TypeAlias = typing.Mapping[builtins.str, builtins.str | builtins.int | builtins.float]
     EnvironmentDict: TypeAlias = typing.Mapping[builtins.str, builtins.str]
@@ -97,6 +97,15 @@ impl StatsigUserPy {
         let user = FastStatsigUser::new(user_data);
         let instance = Self { inner: user };
         Ok(instance)
+    }
+
+    /// Snapshot this user's targeting metadata for the existing with_context getters.
+    /// Pass user_id explicitly on each read. Subsequent edits to this user do not
+    /// change the snapshot, and per-read custom fields do not modify this user.
+    fn as_context(&self) -> crate::statsig_user_context_py::StatsigUserContextPy {
+        crate::statsig_user_context_py::StatsigUserContextPy {
+            inner: self.inner.data.clone(),
+        }
     }
 
     // ---------------------------------------- [UserID]

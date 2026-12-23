@@ -423,7 +423,33 @@ def _event_payload(event):
     return result
 
 
-def test_automatic_exposures_match_full_users_and_keep_each_identity(make_sdk):
+def test_user_as_context_is_a_snapshot_and_takes_the_read_identity(make_sdk):
+    sdk, _, _ = make_sdk()
+    metadata = {
+        "country": "CA",
+        "custom": {"marker": "base", "tags": ["one", "two"]},
+        "custom_ids": {"companyID": "123", "stableID": "device"},
+        "private_attributes": {"secret_field": "private"},
+        "statsig_environment": {"tier": "staging"},
+    }
+    source = StatsigUser("original", **metadata)
+    context = source.as_context()
+    _compare(sdk, context, metadata, user_id="original", custom={"marker": "read"})
+    assert source.custom == metadata["custom"]
+
+    source.country = "US"
+    source.custom = {"marker": "edited"}
+    source.custom_ids = {"companyID": "changed"}
+    source.user_id = "edited"
+    del source
+    gc.collect()
+
+    for user_id in ("replacement", None):
+        _compare(sdk, context, metadata, user_id=user_id)
+
+
+@pytest.mark.parametrize("from_user", [False, True])
+def test_automatic_exposures_match_full_users_and_keep_each_identity(make_sdk, from_user):
     old, old_logs, _ = make_sdk()
     new, new_logs, _ = make_sdk()
     metadata = {
@@ -431,7 +457,11 @@ def test_automatic_exposures_match_full_users_and_keep_each_identity(make_sdk):
         "custom": {"marker": "base"},
         "private_attributes": {"do_not_log": "private"},
     }
-    context = StatsigUserContext(**metadata)
+    context = (
+        StatsigUser("original", **metadata).as_context()
+        if from_user
+        else StatsigUserContext(**metadata)
+    )
     for index in range(24):
         user_id = str(uuid.UUID(int=index + 1, version=4))
         overlay = {"request_number": index, "nested": {"index": index}}

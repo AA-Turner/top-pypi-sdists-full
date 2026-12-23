@@ -7,6 +7,7 @@ from datetime import datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Literal
 
+import anyio
 import httpx
 import pytest
 import respx
@@ -16,6 +17,10 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
 from fastmcp.server.transforms.search import BM25SearchTransform
 from sentry_sdk.transport import Transport
+from starlette.applications import Starlette
+from starlette.requests import ClientDisconnect
+from starlette.routing import Route
+from starlette.testclient import TestClient
 
 from late.client.exceptions import LateAPIError, LateRateLimitError
 from late.mcp import telemetry, user_agent
@@ -34,6 +39,11 @@ from late.models import AccountsListResponse
 
 if TYPE_CHECKING:
     from sentry_sdk.envelope import Envelope
+
+try:
+    _ExceptionGroup = ExceptionGroup
+except NameError:
+    from exceptiongroup import ExceptionGroup as _ExceptionGroup
 
 
 def _server() -> FastMCP:
@@ -98,7 +108,9 @@ def sentry_events(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("SENTRY_DSN", "https://key@o1.ingest.example.invalid/1")
     assert init_sentry() is True
     yield captured[0]
-    real_init(dsn=None)
+    # Pass dsn="" (not None): while SENTRY_DSN is still in the env before
+    # monkeypatch teardown, dsn=None would re-initialize a real HttpTransport.
+    real_init(dsn="")
 
 
 @pytest.mark.parametrize(
@@ -875,3 +887,202 @@ async def test_the_profile_is_not_a_sentry_tag(sentry_events) -> None:
 
     [transaction] = sentry_events.payloads("transaction")
     assert PROFILE not in json.dumps(transaction["tags"])
+
+
+def test_init_sentry_disables_local_variables_and_registers_scrubbers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict] = []
+    monkeypatch.setenv("SENTRY_DSN", "https://key@o1.ingest.example.invalid/1")
+    monkeypatch.setattr(
+        telemetry.sentry_sdk, "init", lambda **kwargs: calls.append(kwargs)
+    )
+
+    assert init_sentry() is True
+    assert len(calls) == 1
+    kwargs = calls[0]
+    assert kwargs["send_default_pii"] is False
+    assert kwargs["include_local_variables"] is False
+    assert kwargs["before_send"] is telemetry._before_send
+    assert kwargs["before_send_transaction"] is telemetry._scrub_sentry_event
+
+
+def test_scrub_sentry_event_strips_mcp_payloads_and_http_queries() -> None:
+    event = {
+        "type": "transaction",
+        "contexts": {
+            "trace": {
+                "op": "mcp.tool",
+                "data": {
+                    "mcp.tool.result.chars": 42,
+                    "mcp.tool.result.raw_chars": 100,
+                    "mcp.auth.wait_ms": 5,
+                    "mcp.request.argument.content": "secret post body",
+                    "mcp.tool.result.content": "secret tool response",
+                    "mcp.prompt.result.message_content": "secret prompt",
+                    "mcp.prompt.result.message_role": "assistant",
+                },
+            }
+        },
+        "spans": [
+            {
+                "op": "mcp.server",
+                "data": {
+                    "mcp.tool.name": "posts_create",
+                    "mcp.request.argument.account_id": "acc_secret",
+                    "mcp.tool.result.content": "secret child response",
+                },
+            },
+            {
+                "op": "http.client",
+                "data": {
+                    "http.method": "GET",
+                    "url": "https://api.test.com/v1/posts",
+                    "http.query": "search=secret-query",
+                    "http.fragment": "secret-frag",
+                    "http.response.status_code": 200,
+                },
+            },
+        ],
+    }
+
+    scrubbed = telemetry._scrub_sentry_event(event, {})
+    assert scrubbed is event
+    assert scrubbed["contexts"]["trace"]["data"] == {
+        "mcp.tool.result.chars": 42,
+        "mcp.tool.result.raw_chars": 100,
+        "mcp.auth.wait_ms": 5,
+    }
+    assert scrubbed["spans"][0]["data"] == {"mcp.tool.name": "posts_create"}
+    assert scrubbed["spans"][1]["data"] == {
+        "http.method": "GET",
+        "url": "https://api.test.com/v1/posts",
+        "http.response.status_code": 200,
+    }
+
+
+async def test_sentry_errors_omit_local_variables_and_customer_inputs(
+    sentry_events,
+) -> None:
+    server = FastMCP("t")
+
+    @server.tool
+    def crash_with_secret(content: str, api_key: str) -> str:
+        local_payload = f"{content}:{api_key}"
+        assert local_payload
+        raise RuntimeError("boom")
+
+    server.add_middleware(ToolTelemetryMiddleware("mcp"))
+
+    async with Client(server) as client:
+        await client.call_tool(
+            "crash_with_secret",
+            {"content": "SECRET_CUSTOMER_POST", "api_key": "SECRET_CUSTOMER_KEY"},
+            raise_on_error=False,
+        )
+
+    [error] = sentry_events.payloads("event")
+    [transaction] = sentry_events.payloads("transaction")
+    assert error["exception"]["values"][0]["type"] == "RuntimeError"
+    for exc_value in error["exception"]["values"]:
+        for frame in exc_value.get("stacktrace", {}).get("frames", []):
+            assert "vars" not in frame
+
+    sent = json.dumps([error, transaction])
+    assert "SECRET_CUSTOMER_POST" not in sent
+    assert "SECRET_CUSTOMER_KEY" not in sent
+
+
+@respx.mock
+async def test_sentry_transactions_scrub_outbound_http_query_strings(
+    sentry_events,
+) -> None:
+    respx.get("https://api.test.com/v1/posts").mock(
+        return_value=httpx.Response(200, json={"posts": []})
+    )
+    server = FastMCP("t")
+
+    @server.tool
+    async def search_posts(query: str) -> str:
+        async with httpx.AsyncClient() as client:
+            await client.get(
+                "https://api.test.com/v1/posts", params={"search": query}
+            )
+        return "ok"
+
+    server.add_middleware(ToolTelemetryMiddleware("mcp"))
+
+    async with Client(server) as client:
+        await client.call_tool("search_posts", {"query": "SECRET_QUERY_TERM"})
+
+    [transaction] = sentry_events.payloads("transaction")
+    http_spans = [s for s in transaction["spans"] if s.get("op") == "http.client"]
+    assert len(http_spans) == 1
+    assert http_spans[0]["data"]["url"] == "https://api.test.com/v1/posts"
+    assert "http.query" not in http_spans[0]["data"]
+    assert "SECRET_QUERY_TERM" not in json.dumps(transaction)
+
+
+def test_an_unhandled_client_disconnect_in_a_route_opens_no_sentry_issue(
+    sentry_events,
+) -> None:
+    async def leaves(_request):
+        raise ClientDisconnect
+
+    async def breaks(_request):
+        raise RuntimeError("boom")
+
+    app = Starlette(
+        routes=[
+            Route("/leaves", leaves, methods=["POST"]),
+            Route("/breaks", breaks, methods=["POST"]),
+        ]
+    )
+    client = TestClient(app, raise_server_exceptions=False)
+
+    client.post("/leaves")
+    assert sentry_events.payloads("event") == []
+
+    client.post("/breaks")
+    [issue] = sentry_events.payloads("event")
+    assert issue["exception"]["values"][-1]["type"] == "RuntimeError"
+
+
+def test_a_group_made_only_of_client_disconnects_opens_no_sentry_issue(
+    sentry_events,
+) -> None:
+    nested = _ExceptionGroup("inner", [ClientDisconnect()])
+
+    sentry_sdk.capture_exception(
+        _ExceptionGroup("outer", [ClientDisconnect(), nested])
+    )
+
+    assert sentry_events.payloads("event") == []
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        _ExceptionGroup("mixed", [ClientDisconnect(), ValueError("boom")]),
+        _ExceptionGroup("mixed", [ClientDisconnect(), anyio.ClosedResourceError()]),
+        anyio.ClosedResourceError(),
+        anyio.BrokenResourceError(),
+    ],
+)
+def test_errors_that_may_be_ours_still_reach_sentry(sentry_events, exc) -> None:
+    sentry_sdk.capture_exception(exc)
+
+    assert len(sentry_events.payloads("event")) == 1
+
+
+def test_reported_errors_are_still_scrubbed() -> None:
+    event = {
+        "contexts": {
+            "trace": {"data": {"http.query": "secret", "mcp.auth.wait_ms": 5}}
+        }
+    }
+    exc = ValueError("boom")
+
+    kept = telemetry._before_send(event, {"exc_info": (ValueError, exc, None)})
+
+    assert kept["contexts"]["trace"]["data"] == {"mcp.auth.wait_ms": 5}

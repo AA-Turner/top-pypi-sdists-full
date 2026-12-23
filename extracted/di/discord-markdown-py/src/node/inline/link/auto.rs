@@ -15,7 +15,7 @@ use crate::{
 	syntax::Syntax,
 };
 
-use super::{Link, ParsedLink, shown_url, verify_url};
+use super::{Link, LinkKind, ParsedLink, shown_url, verify_url};
 
 /// The sequence that opens an auto-link.
 pub const OPEN_DELIMITER: &str = "<";
@@ -72,6 +72,8 @@ pub fn link<'data, S: Span>(
 		Ok(((url, text), syntax))
 	})?;
 	let link = Link {
+		kind: LinkKind::Auto,
+		bracketed: true,
 		text,
 		url,
 		title: None,
@@ -83,7 +85,7 @@ pub fn link<'data, S: Span>(
 mod test {
 	use crate::{Context, node::Element, spanned_vec, test_utils::run};
 
-	use super::{Link, auto, link};
+	use super::{Link, LinkKind, auto, link};
 
 	#[test]
 	fn simple_link() {
@@ -118,6 +120,8 @@ mod test {
 		assert_eq!(
 			res,
 			Link {
+				kind: LinkKind::Auto,
+				bracketed: true,
 				text: Some(spanned_vec![Element::Text("discord.gg/abc".into())]),
 				url: "https://discord.gg/abc".parse().unwrap(),
 				title: None,

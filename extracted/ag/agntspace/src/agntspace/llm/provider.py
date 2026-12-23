@@ -1037,8 +1037,10 @@ class UniversalProvider(LLMProvider):
     #
     # The fix is a GLOBAL floor: every local call ≤ the floor uses the SAME
     # num_ctx, so chat + voice + short background tasks share one resident
-    # context and never evict each other. Only a genuinely large prompt (long-
-    # document ingest) bumps to a higher bucket — a rare, transient window.
+    # context and never evict each other. A larger prompt bumps to a higher
+    # bucket. That is not rare: a local chat turn with its tools passes the
+    # floor (9,269 prompt tokens, measured 2026-12-22), so smaller calls then
+    # use the larger context already loaded (llm/ollama_readiness.py).
     # Floor is 8192 (qwen2.5:14b @ 8192 ≈ 10GB; co-resident with bge-m3 on a
     # 16GB GPU with headroom). Buckets round UP only, never starving the prompt.
     _OLLAMA_NUM_CTX_FLOOR = 8192  # arch:deterministic — shared resident ctx for chat/voice/short tasks
@@ -1261,7 +1263,7 @@ class UniversalProvider(LLMProvider):
             return out
         bare = effective_model.removeprefix("ollama/")
         try:
-            await ollama_readiness.ensure_loaded(
+            ready = await ollama_readiness.ensure_loaded(
                 bare,
                 api_base=self._effective_api_base(effective_model) or OLLAMA_BASE,
                 num_ctx=num_ctx,
@@ -1277,6 +1279,9 @@ class UniversalProvider(LLMProvider):
                 original=exc,
                 retryable=True,
             ) from exc
+        # A larger context may already be loaded; asking for the smaller one
+        # would make Ollama reload the whole model.
+        num_ctx = out["num_ctx"] = ready.num_ctx
         if stream:
             out["timeout"] = ollama_readiness.first_response_timeout(
                 self._ollama_prompt_tokens(msgs, tools, policy),
@@ -1400,9 +1405,9 @@ class UniversalProvider(LLMProvider):
         the configured ``keep_alive`` (``-1`` = indefinite by default). Ollama
         DOES honour the param on its native API (verified). Called periodically
         from the lifespan keep-warm loop (interval < 5min) so a chat turn's
-        timer-reset never gets a chance to unload the model. ``num_ctx`` matches
-        the chat floor so the ping never reloads the model into a different
-        resident context.
+        timer-reset never gets a chance to unload the model. ``num_ctx`` is
+        the chat floor, or the larger context a chat turn already loaded, so
+        the ping never reloads the model into a different resident context.
 
         ``model`` overrides which model to pin (e.g. the agent's capable-tier
         chat model resolved via ModelRouter — the one the voice path actually
@@ -1420,7 +1425,7 @@ class UniversalProvider(LLMProvider):
             return {"status": "skipped", "reason": "provider_known_unreachable"}
         bare = target.split("/", 1)[-1]
         base = self._effective_api_base(target) or OLLAMA_BASE
-        payload = {
+        payload: dict = {
             "model": bare,
             "prompt": "ok",
             "stream": False,
@@ -1434,6 +1439,13 @@ class UniversalProvider(LLMProvider):
         }
         try:
             import httpx
+
+            if getattr(self, "_ollama_readiness", DEFAULT_READINESS).enabled:
+                ready = await ollama_readiness.ensure_loaded(
+                    bare, api_base=base, num_ctx=payload["options"]["num_ctx"],
+                    keep_alive=self._keep_alive, timeout_s=timeout,
+                )
+                payload["options"]["num_ctx"] = ready.num_ctx
 
             async with httpx.AsyncClient(timeout=timeout) as client:
                 resp = await client.post(f"{base}/api/generate", json=payload)

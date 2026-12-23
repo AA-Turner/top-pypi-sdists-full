@@ -4,7 +4,7 @@
 // ---------------------------------------------------------------------------
 // Constraint plugins — umbrella header
 // ---------------------------------------------------------------------------
-// One component per file under constraints/; common.hpp holds what all of them
+// One component per file under score/constraint/; common.hpp holds what all of them
 // need (the calculator aliases, the chain walk and the priority-family base)
 // and carries the pattern's documentation.
 //
@@ -14,13 +14,13 @@
 
 #include <cstdint>
 
-#include "ta/constraints/common.hpp"
-#include "ta/constraints/critical_priority_task_end_time_cost.hpp"
-#include "ta/constraints/major_priority_task_end_time_cost.hpp"
-#include "ta/constraints/minor_priority_task_end_time_cost.hpp"
-#include "ta/constraints/required_skill_cost.hpp"
-#include "ta/constraints/squared_makespan_cost.hpp"
-#include "ta/constraints/unassigned_tasks_cost.hpp"
+#include "ta/score/constraint/common.hpp"
+#include "ta/score/constraint/critical_priority_task_end_time_cost.hpp"
+#include "ta/score/constraint/major_priority_task_end_time_cost.hpp"
+#include "ta/score/constraint/minor_priority_task_end_time_cost.hpp"
+#include "ta/score/constraint/required_skill_cost.hpp"
+#include "ta/score/constraint/squared_makespan_cost.hpp"
+#include "ta/score/constraint/unassigned_tasks_cost.hpp"
 
 namespace ta {
 
@@ -29,8 +29,8 @@ namespace ta {
 // ---------------------------------------------------------------------------
 // The full set at the components' default weights and levels (each
 // component's kDefaultWeight / kDefaultLevel; constraint_info() reads them off
-// this assembly). It scores bit-for-bit like ScoreCalculator::score
-// and the monolithic incremental calculator. The calculator scores the unit
+// this assembly). It scores bit-for-bit like ScoreCalculator::score, the
+// full recompute. The calculator scores the unit
 // constraints first and the global unassignedTasksCost after them, which is
 // the list_constraints() order.
 //
@@ -60,9 +60,9 @@ inline void addDefaultConstraints(DecomposedCalculator& calculator) {
     defaultConstraints().into(calculator);
 }
 
-// The soft[2] end-time weight of each priority in the monolithic calculators:
-// the three priority components' kDefaultWeight (x 4 / x 2 / x 1), read here
-// so the monoliths never re-type them.
+// The soft[2] end-time weight of each priority in the full recompute
+// (ScoreCalculator): the three priority components' kDefaultWeight (x 4 / x 2
+// / x 1), read here so it never re-types them.
 inline std::int64_t priorityWeight(Priority priority) {
     constexpr auto kCritical =
             static_cast<std::int64_t>(CriticalPriorityTaskEndTimeCost::kDefaultWeight);
@@ -71,7 +71,7 @@ inline std::int64_t priorityWeight(Priority priority) {
     static_assert(kCritical == CriticalPriorityTaskEndTimeCost::kDefaultWeight &&
                           kMajor == MajorPriorityTaskEndTimeCost::kDefaultWeight &&
                           kMinor == MinorPriorityTaskEndTimeCost::kDefaultWeight,
-                  "the monolithic calculators assume integral priority weights");
+                  "the full recompute assumes integral priority weights");
     switch (priority) {
         case Priority::CRITICAL:
             return kCritical;

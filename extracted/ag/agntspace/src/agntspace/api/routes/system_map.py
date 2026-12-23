@@ -57,11 +57,15 @@ def _core_block(reader: Any) -> dict:
     return {"available": True, "items": items, "total": len(items)}
 
 
-def _agents_block(orchestrator: Any) -> tuple[dict, list[dict]]:
+def _agents_block(orchestrator: Any) -> tuple[dict, dict[str, set[str]]]:
     if orchestrator is None:
-        return _unavailable("orchestrator not initialized"), []
+        return _unavailable("orchestrator not initialized"), {}
     agents = []
+    # Reuse the roster's tool sets for the connection links. Keep them out
+    # of the public map and never ask the dispatch path to authorize a read.
+    allowed = {}
     for a in orchestrator.list_agents():
+        allowed[a["key"]] = set(a["effective_tools"])
         agents.append({
             "id": a.get("key", ""),
             "name": a.get("name") or a.get("key", ""),
@@ -71,7 +75,7 @@ def _agents_block(orchestrator: Any) -> tuple[dict, list[dict]]:
             "skills": list(a.get("skills") or []),
             "modules": list(a.get("modules") or []),
         })
-    return {"available": True, "items": agents, "total": len(agents)}, agents
+    return {"available": True, "items": agents, "total": len(agents)}, allowed
 
 
 def _skills_block(skill_loader: Any, recorder: Any, agents: list[dict]) -> dict:
@@ -130,20 +134,13 @@ async def _routines_block(cron: Any, orchestrator: Any) -> dict:
     return {"available": True, "items": items, "total": len(items)}
 
 
-def _connections_block(registry: Any, channels: Any, mcp: Any, orchestrator: Any) -> dict:
+def _connections_block(registry: Any, channels: Any, mcp: Any, allowed: dict[str, set[str]]) -> dict:
     """The apps the agent can reach outside the chat: the integrations marked
     ``external`` (the same set /connections lists; internal subsystems are not
     apps), message channels, and external MCP servers. Each names the agents
     whose allowed tools include one of its tools."""
     if registry is None and channels is None and mcp is None:
         return _unavailable("no integration registry, channel manager or MCP client")
-    allowed: dict[str, set[str]] = {}
-    if orchestrator is not None:
-        for key in (getattr(orchestrator, "agents", None) or {}):
-            try:
-                allowed[key] = set(orchestrator.get_allowed_tools(key))
-            except Exception:  # noqa: BLE001 — an unreadable agent links nothing; the app itself still lists
-                allowed[key] = set()
     items = []
     for integration in (registry.list_integrations() if registry is not None else []):
         if not integration.get("external"):
@@ -223,15 +220,15 @@ async def get_system_map(request: Request) -> dict:
     except Exception as exc:  # noqa: BLE001 — each block reports its own failure (module docstring)
         core = _unavailable(exc)
 
-    agents: list[dict] = []
     try:
-        agents_block, agents = _agents_block(orchestrator)
+        agents_block, allowed = _agents_block(orchestrator)
     except Exception as exc:  # noqa: BLE001
-        agents_block = _unavailable(exc)
+        agents_block, allowed = _unavailable(exc), {}
 
     try:
         skills = await asyncio.to_thread(
-            _skills_block, getattr(state, "skills", None), getattr(state, "skill_usage_recorder", None), agents,
+            _skills_block, getattr(state, "skills", None), getattr(state, "skill_usage_recorder", None),
+            agents_block["items"],
         )
     except Exception as exc:  # noqa: BLE001
         skills = _unavailable(exc)
@@ -251,7 +248,7 @@ async def get_system_map(request: Request) -> dict:
             getattr(state, "registry", None),
             getattr(state, "channel_manager", None),
             getattr(state, "mcp_client", None),
-            orchestrator,
+            allowed,
         )
     except Exception as exc:  # noqa: BLE001
         connections = _unavailable(exc)
@@ -387,7 +384,7 @@ async def get_timeline(request: Request, days: int = Query(_TIMELINE_DAYS, ge=1,
 
     try:
         mcp = getattr(state, "mcp_client", None)
-        apps = _connections_block(getattr(state, "registry", None), getattr(state, "channel_manager", None), mcp, orchestrator)
+        apps = _connections_block(getattr(state, "registry", None), getattr(state, "channel_manager", None), mcp, {})
         if not apps.get("available"):
             raise RuntimeError(apps.get("error") or "apps unavailable")
         servers = {f"mcp:{s.get('name', '')}": s for s in (mcp.list_servers() if mcp is not None else [])}

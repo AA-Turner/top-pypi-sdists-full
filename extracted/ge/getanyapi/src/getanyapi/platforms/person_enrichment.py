@@ -3065,7 +3065,7 @@ class PersonEnrichmentNamespace:
         Only a matched contact is billable.
 
         Example:
-            res = client.person_enrichment.bettercontact(companyDomain="stripe.com", firstName="Patrick", lastName="Collison", linkedinUrl="https://www.linkedin.com/in/patrickcollison")
+            res = client.person_enrichment.bettercontact(companyDomain="example.com", firstName="Alex", lastName="Example", linkedinUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.bettercontact", dict(input), options
@@ -3108,7 +3108,7 @@ class PersonEnrichmentNamespace:
         certifications, skills and social profiles.
 
         Example:
-            res = client.person_enrichment.datalegion(socialUrl="https://www.linkedin.com/in/dharmesh")
+            res = client.person_enrichment.datalegion(socialUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.datalegion", dict(input), options
@@ -3130,7 +3130,7 @@ class PersonEnrichmentNamespace:
         are billed.
 
         Example:
-            res = client.person_enrichment.fullenrich_bulk(contacts=[{"custom": {"row": "1"}, "domain": "stripe.com", "enrich_fields": ["contact.emails", "contact.personal_emails"], "first_name": "Patrick", "last_name": "Collison"}, {"company_name": "Figma", "custom": {"row": "2"}, "enrich_fields": ["contact.emails"], "first_name": "Dylan", "last_name": "Field", "linkedin_url": "https://www.linkedin.com/in/dylanfield"}])
+            res = client.person_enrichment.fullenrich_bulk(contacts=[{"custom": {"row": "1"}, "domain": "example.com", "enrich_fields": ["contact.emails", "contact.personal_emails"], "first_name": "Alex", "last_name": "Example"}, {"company_name": "Example Inc.", "custom": {"row": "2"}, "enrich_fields": ["contact.emails"], "first_name": "Robin", "last_name": "Sample", "linkedin_url": "https://www.linkedin.com/in/your-contacts-profile"}])
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.fullenrich_bulk", dict(input), options
@@ -3171,7 +3171,7 @@ class PersonEnrichmentNamespace:
         Data Labs can match on.
 
         Example:
-            res = client.person_enrichment.peopledatalabs(profile="https://www.linkedin.com/in/dharmesh")
+            res = client.person_enrichment.peopledatalabs(profile="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.peopledatalabs", dict(input), options
@@ -3194,7 +3194,7 @@ class PersonEnrichmentNamespace:
         number is found.
 
         Example:
-            res = client.person_enrichment.prospeo(linkedinUrl="https://www.linkedin.com/in/dharmesh")
+            res = client.person_enrichment.prospeo(linkedinUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.prospeo", dict(input), options
@@ -3214,7 +3214,7 @@ class PersonEnrichmentNamespace:
         businesses.
 
         Example:
-            res = client.person_enrichment.quickenrich(email="wprice@southmemphisfence.com")
+            res = client.person_enrichment.quickenrich(email="satyan@microsoft.com")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.quickenrich", dict(input), options
@@ -3263,7 +3263,7 @@ class AsyncPersonEnrichmentNamespace:
         Only a matched contact is billable.
 
         Example:
-            res = client.person_enrichment.bettercontact(companyDomain="stripe.com", firstName="Patrick", lastName="Collison", linkedinUrl="https://www.linkedin.com/in/patrickcollison")
+            res = client.person_enrichment.bettercontact(companyDomain="example.com", firstName="Alex", lastName="Example", linkedinUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.bettercontact", dict(input), options
@@ -3306,7 +3306,7 @@ class AsyncPersonEnrichmentNamespace:
         certifications, skills and social profiles.
 
         Example:
-            res = client.person_enrichment.datalegion(socialUrl="https://www.linkedin.com/in/dharmesh")
+            res = client.person_enrichment.datalegion(socialUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.datalegion", dict(input), options
@@ -3328,7 +3328,7 @@ class AsyncPersonEnrichmentNamespace:
         are billed.
 
         Example:
-            res = client.person_enrichment.fullenrich_bulk(contacts=[{"custom": {"row": "1"}, "domain": "stripe.com", "enrich_fields": ["contact.emails", "contact.personal_emails"], "first_name": "Patrick", "last_name": "Collison"}, {"company_name": "Figma", "custom": {"row": "2"}, "enrich_fields": ["contact.emails"], "first_name": "Dylan", "last_name": "Field", "linkedin_url": "https://www.linkedin.com/in/dylanfield"}])
+            res = client.person_enrichment.fullenrich_bulk(contacts=[{"custom": {"row": "1"}, "domain": "example.com", "enrich_fields": ["contact.emails", "contact.personal_emails"], "first_name": "Alex", "last_name": "Example"}, {"company_name": "Example Inc.", "custom": {"row": "2"}, "enrich_fields": ["contact.emails"], "first_name": "Robin", "last_name": "Sample", "linkedin_url": "https://www.linkedin.com/in/your-contacts-profile"}])
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.fullenrich_bulk", dict(input), options
@@ -3369,7 +3369,7 @@ class AsyncPersonEnrichmentNamespace:
         Data Labs can match on.
 
         Example:
-            res = client.person_enrichment.peopledatalabs(profile="https://www.linkedin.com/in/dharmesh")
+            res = client.person_enrichment.peopledatalabs(profile="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.peopledatalabs", dict(input), options
@@ -3392,7 +3392,7 @@ class AsyncPersonEnrichmentNamespace:
         number is found.
 
         Example:
-            res = client.person_enrichment.prospeo(linkedinUrl="https://www.linkedin.com/in/dharmesh")
+            res = client.person_enrichment.prospeo(linkedinUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.prospeo", dict(input), options
@@ -3412,7 +3412,7 @@ class AsyncPersonEnrichmentNamespace:
         businesses.
 
         Example:
-            res = client.person_enrichment.quickenrich(email="wprice@southmemphisfence.com")
+            res = client.person_enrichment.quickenrich(email="satyan@microsoft.com")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "person_enrichment.quickenrich", dict(input), options

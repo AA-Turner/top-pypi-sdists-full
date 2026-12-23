@@ -39,6 +39,7 @@ from ...resource import Resource
 from ..charts import to_key_metrics
 
 from .... import errors
+from ....guard import JoinAdvice, drop_attach_arguments, refuse_attach_arguments
 from ....delivery.transport.deadlines import pause_patience, without_patience
 
 
@@ -271,6 +272,8 @@ class RunsMixin:
         capture, but not its code snapshot, taken before the child started:
         put those in ``.probeignore`` or ``PROBE_IGNORE`` (it warns).
         """
+        refuse_attach_arguments("client.run", {**run_kw, "on_conflict": on_conflict}, JoinAdvice.CLIENT)
+        drop_attach_arguments("client.run", run_kw)
         self._mark_run_process()
         # This process is doing a researcher's run: the scrubber may cache
         # (plan (k); off in every multi-tenant process, see redaction.py).

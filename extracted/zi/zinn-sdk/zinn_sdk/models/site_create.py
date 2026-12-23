@@ -228,6 +228,10 @@ class SiteCreate:
         wp_version (str | Unset): WordPress install option. The release to install: `latest`, or one of `GET
             /v1/sites/provider-options` `wordpress_install.versions`. Omitted means the release current when the site is
             built. WordPress stacks only. Example: 6.9.4.
+        drupal_major (int | None | Unset): Staff and test accounts only. The Drupal major version to install and keep
+            the site on (for example `12` before it becomes the default). Omitted means the current default major. A Drupal
+            site only; anyone else, any other application or a major with no install path gets a 422 naming `drupal_major`.
+            Example: 12.
         footprint_acknowledged (bool | Unset): Omitted means `false`. The customer accepted the shared-footprint warning
             for their own CDN account on a platform-managed line (Footprint-Free). With it, `cdn_tier: byo` plus a named
             `cdn_account_id` is accepted at create on that line; without it, refused (`422`).
@@ -311,6 +315,7 @@ class SiteCreate:
     wp_admin_email: str | Unset = UNSET
     wp_table_prefix: str | Unset = UNSET
     wp_version: str | Unset = UNSET
+    drupal_major: int | None | Unset = UNSET
     footprint_acknowledged: bool | Unset = UNSET
     deploy_target: str | Unset = UNSET
     panel_connection_id: None | Unset | UUID = UNSET
@@ -459,6 +464,12 @@ class SiteCreate:
 
         wp_version = self.wp_version
 
+        drupal_major: int | None | Unset
+        if isinstance(self.drupal_major, Unset):
+            drupal_major = UNSET
+        else:
+            drupal_major = self.drupal_major
+
         footprint_acknowledged = self.footprint_acknowledged
 
         deploy_target = self.deploy_target
@@ -554,6 +565,8 @@ class SiteCreate:
             field_dict["wp_table_prefix"] = wp_table_prefix
         if wp_version is not UNSET:
             field_dict["wp_version"] = wp_version
+        if drupal_major is not UNSET:
+            field_dict["drupal_major"] = drupal_major
         if footprint_acknowledged is not UNSET:
             field_dict["footprint_acknowledged"] = footprint_acknowledged
         if deploy_target is not UNSET:
@@ -796,6 +809,15 @@ class SiteCreate:
 
         wp_version = d.pop("wp_version", UNSET)
 
+        def _parse_drupal_major(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        drupal_major = _parse_drupal_major(d.pop("drupal_major", UNSET))
+
         footprint_acknowledged = d.pop("footprint_acknowledged", UNSET)
 
         deploy_target = d.pop("deploy_target", UNSET)
@@ -857,6 +879,7 @@ class SiteCreate:
             wp_admin_email=wp_admin_email,
             wp_table_prefix=wp_table_prefix,
             wp_version=wp_version,
+            drupal_major=drupal_major,
             footprint_acknowledged=footprint_acknowledged,
             deploy_target=deploy_target,
             panel_connection_id=panel_connection_id,

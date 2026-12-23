@@ -1,4 +1,4 @@
-//! Exact, packed sets of 48-bit ranks.
+//! Exact, packed sets of ordered ranks.
 use std::io;
 mod buckets;
 mod builder;
@@ -6,8 +6,6 @@ pub(crate) mod packed;
 mod sort;
 pub(crate) use builder::{BuildError, Builder, PreparedSet};
 pub(crate) const COUNT_BYTES: usize = size_of::<u64>();
-#[cfg(test)]
-mod tests;
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)

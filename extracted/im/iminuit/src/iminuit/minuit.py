@@ -2,13 +2,41 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = {
+    "collections.abc",
+    "copy",
+    "iminuit",
+    "iminuit._core",
+    "iminuit._optional_dependencies",
+    "iminuit.typing",
+    "iminuit.util",
+    "iminuit.warnings",
+    "itertools",
+    "numpy",
+    "numpy.typing",
+    "operator",
+    "typing",
+    "warnings",
+}
+
 import copy
+import itertools
 import operator
 import warnings
+from collections.abc import Callable, Collection, Iterable
+from typing import (
+    Any,
+    SupportsIndex,
+    cast,
+)
+
+import numpy as np
+from numpy.typing import ArrayLike
+
 from iminuit import util as mutil
-from iminuit.util import _replace_none as replace_none
 from iminuit._core import (
     FCN,
+    FunctionMinimum,
     MnContours,
     MnHesse,
     MnMachinePrecision,
@@ -18,29 +46,11 @@ from iminuit._core import (
     MnSimplex,
     MnStrategy,
     MnUserParameterState,
-    FunctionMinimum,
 )
-from iminuit.warnings import ErrordefAlreadySetWarning, IMinuitWarning
-import numpy as np
-from typing import (
-    Union,
-    Optional,
-    Callable,
-    Tuple,
-    List,
-    Dict,
-    Iterable,
-    Any,
-    Collection,
-    Set,
-    Sized,
-    SupportsIndex,
-)
-from iminuit.typing import UserBound, Cost, CostVector
 from iminuit._optional_dependencies import optional_module_for
-from numpy.typing import ArrayLike
-
-MnPrint.global_level = 0
+from iminuit.typing import Cost, CostVector
+from iminuit.util import _replace_none as replace_none
+from iminuit.warnings import ErrordefAlreadySetWarning
 
 __all__ = ["Minuit"]
 
@@ -49,25 +59,26 @@ class Minuit:
     """Function minimizer and error computer."""
 
     __slots__ = (
-        "_fcn",
-        "_strategy",
-        "_tolerance",
-        "_precision",
-        "_values",
-        "_errors",
-        "_merrors",
-        "_fixed",
-        "_limits",
-        "_fmin",
         "_covariance",
-        "_var2pos",
-        "_pos2var",
+        "_errors",
+        "_fcn",
+        "_fixed",
+        "_fmin",
         "_init_state",
         "_last_state",
+        "_limits",
+        "_merrors",
+        "_pos2var",
+        "_precision",
+        "_print_level",
+        "_strategy",
+        "_tolerance",
+        "_values",
+        "_var2pos",
     )
 
-    _fmin: Optional[mutil.FMin]
-    _covariance: Optional[mutil.Matrix]
+    _fmin: mutil.FMin | None
+    _covariance: mutil.Matrix | None
 
     # Set errordef to this for a least-squares cost function.
     LEAST_SQUARES = 1.0
@@ -83,30 +94,30 @@ class Minuit:
     @property
     def grad(self) -> Callable[[np.ndarray], np.ndarray]:
         """Get gradient function of the cost function."""
-        return self._fcn.gradient  # type:ignore
+        return self._fcn.gradient
 
     @property
-    def g2(self) -> Optional[Callable[[np.ndarray], np.ndarray]]:
+    def g2(self) -> Callable[[np.ndarray], np.ndarray] | None:
         """Get user-provided second derivative function, or None if not set."""
-        return self._fcn._g2  # type:ignore
+        return self._fcn._g2
 
     @property
-    def hessian(self) -> Optional[Callable[[np.ndarray], np.ndarray]]:
+    def hessian(self) -> Callable[[np.ndarray], np.ndarray] | None:
         """Get user-provided Hessian function, or None if not set."""
-        return self._fcn._hessian  # type:ignore
+        return self._fcn._hessian
 
     @property
-    def pos2var(self) -> Tuple[str, ...]:
+    def pos2var(self) -> tuple[str, ...]:
         """Map variable index to name."""
         return self._pos2var
 
     @property
-    def var2pos(self) -> Dict[str, int]:
+    def var2pos(self) -> dict[str, int]:
         """Map variable name to index."""
         return self._var2pos
 
     @property
-    def parameters(self) -> Tuple[str, ...]:
+    def parameters(self) -> tuple[str, ...]:
         """
         Get tuple of parameter names.
 
@@ -139,7 +150,7 @@ class Minuit:
             m_nll = Minuit(a_likelihood_function)
             m_nll.errordef = Minuit.LIKELIHOOD     # == 0.5
         """
-        return self._fcn._errordef  # type: ignore
+        return self._fcn._errordef
 
     @errordef.setter
     def errordef(self, value: float) -> None:
@@ -152,6 +163,9 @@ class Minuit:
             warnings.warn(msg, ErrordefAlreadySetWarning, stacklevel=2)
         if value <= 0:
             raise ValueError(f"errordef={value} must be a positive number")
+        if value != self._fcn._errordef:
+            # unlike the errors from HESSE, those from MINOS cannot be rescaled
+            self._merrors = mutil.MErrors()
         self._fcn._errordef = value
         if self._fmin:
             self._fmin._src.errordef = value
@@ -161,7 +175,7 @@ class Minuit:
                 self._make_covariance()
 
     @property
-    def precision(self) -> Optional[float]:
+    def precision(self) -> float | None:
         """
         Access estimated precision of the cost function.
 
@@ -173,7 +187,7 @@ class Minuit:
         return self._precision
 
     @precision.setter
-    def precision(self, value: Optional[float]) -> None:
+    def precision(self, value: float | None) -> None:
         if value is not None and not (value > 0):
             raise ValueError("precision must be a positive number or None")
         self._precision = value
@@ -212,7 +226,7 @@ class Minuit:
         return self._tolerance
 
     @tol.setter
-    def tol(self, value: Optional[float]) -> None:
+    def tol(self, value: float | None) -> None:
         if value is None:  # used to reset tolerance
             value = 0.1
         elif value < 0:
@@ -257,16 +271,13 @@ class Minuit:
         - 2: print more debug messages to terminal
         - 3: print even more debug messages to terminal
 
-        Warnings
-        --------
-        Setting print_level has the unwanted side-effect of setting the level
-        globally for all Minuit instances in the current Python session.
+        The level applies only to this instance.
         """
-        return MnPrint.global_level  # type: ignore
+        return self._print_level
 
     @print_level.setter
     def print_level(self, level: int) -> None:
-        MnPrint.global_level = level
+        self._print_level = operator.index(level)
 
     @property
     def throw_nan(self) -> bool:
@@ -276,7 +287,7 @@ class Minuit:
         If you set this to True, an error is raised whenever the function evaluates
         to NaN.
         """
-        return self._fcn._throw_nan  # type: ignore
+        return self._fcn._throw_nan
 
     @throw_nan.setter
     def throw_nan(self, value: bool) -> None:
@@ -299,7 +310,7 @@ class Minuit:
         return self._values
 
     @values.setter
-    def values(self, args: Iterable) -> None:
+    def values(self, args: float | Iterable) -> None:
         self._values[:] = args
 
     @property
@@ -318,7 +329,7 @@ class Minuit:
         return self._errors
 
     @errors.setter
-    def errors(self, args: Iterable) -> None:
+    def errors(self, args: float | Iterable) -> None:
         self._errors[:] = args
 
     @property
@@ -341,7 +352,7 @@ class Minuit:
         return self._fixed
 
     @fixed.setter
-    def fixed(self, args: Iterable) -> None:
+    def fixed(self, args: bool | Iterable) -> None:
         self._fixed[:] = args
 
     @property
@@ -385,7 +396,7 @@ class Minuit:
         return self._merrors
 
     @property
-    def covariance(self) -> Optional[mutil.Matrix]:
+    def covariance(self) -> mutil.Matrix | None:
         r"""
         Return covariance matrix.
 
@@ -424,7 +435,7 @@ class Minuit:
         return self.npar - sum(self.fixed)
 
     @property
-    def ndof(self) -> int:
+    def ndof(self) -> float:
         """
         Get number of degrees of freedom if cost function supports this.
 
@@ -432,10 +443,10 @@ class Minuit:
         points with a property called ``ndata``. Unbinned cost functions should return
         infinity.
         """
-        return self._fcn._ndata() - self.nfit  # type: ignore
+        return self._fcn._ndata() - self.nfit
 
     @property
-    def fmin(self) -> Optional[mutil.FMin]:
+    def fmin(self) -> mutil.FMin | None:
         """
         Get function minimum data object.
 
@@ -446,7 +457,7 @@ class Minuit:
         return self._fmin
 
     @property
-    def fval(self) -> Optional[float]:
+    def fval(self) -> float | None:
         """
         Get function value at minimum.
 
@@ -510,31 +521,31 @@ class Minuit:
     @property
     def nfcn(self) -> int:
         """Get total number of function calls."""
-        return self._fcn._nfcn  # type:ignore
+        return self._fcn._nfcn
 
     @property
     def ngrad(self) -> int:
         """Get total number of gradient calls."""
-        return self._fcn._ngrad  # type:ignore
+        return self._fcn._ngrad
 
     @property
     def ng2(self) -> int:
         """Get total number of G2 calls."""
-        return self._fcn._ng2  # type:ignore
+        return self._fcn._ng2
 
     @property
     def nhessian(self) -> int:
         """Get total number of Hessian calls."""
-        return self._fcn._nhessian  # type:ignore
+        return self._fcn._nhessian
 
     def __init__(
         self,
         fcn: Cost,
-        *args: Union[float, ArrayLike],
-        grad: Union[CostVector, bool, None] = None,
-        g2: Union[CostVector, bool, None] = None,
-        hessian: Union[CostVector, bool, None] = None,
-        name: Optional[Collection[str]] = None,
+        *args: float | ArrayLike,
+        grad: CostVector | bool | None = None,
+        g2: CostVector | bool | None = None,
+        hessian: CostVector | bool | None = None,
+        name: Collection[str] | None = None,
         **kwds: float,
     ):
         """
@@ -565,6 +576,9 @@ class Minuit:
         g2 : callable, bool, or None, optional
             Analog to grad, but computes G2, the diagonal of the hessian matrix. If None
             (default), Minuit will call the function :func:`iminuit.util.g2` on `fcn`.
+            If both `g2` and `hessian` are available, MIGRAD uses the Hessian to
+            initialize curvature and may still call `g2` during a line search for
+            negative curvature.
         hessian : callable, bool, or None, optional
             Analog to grad, but computes the Hessian matrix. The Hessian matrix must be
             a square symmetric matrix. Returning numpy arrays is the most efficient
@@ -671,6 +685,10 @@ class Minuit:
             start = np.array(args[0])
         else:
             start = np.array(args)
+        if start.dtype.kind in "SU":
+            # numpy turned all values into strings, keep them as given so that
+            # the error names the parameter which got the string
+            start = np.array(args[0] if array_call else args, dtype=object)
         del args
 
         annotated = mutil.describe(fcn, annotations=True)
@@ -678,8 +696,14 @@ class Minuit:
             name = list(annotated)
             if len(name) == 0 or (array_call and len(name) == 1):
                 name = tuple(f"x{i}" for i in range(len(start)))
-        elif len(name) == len(annotated):
-            annotated = {new: annotated[old] for (old, new) in zip(annotated, name)}
+        if len(name) == len(annotated):
+            annotated = dict(zip(name, annotated.values(), strict=True))
+        elif any(annotated.values()):
+            raise ValueError(
+                f"cannot apply annotated limits, fcn has {len(annotated)} parameter(s), "
+                f"but the fit has {len(name)}; if the number of parameters is right, "
+                "remove the annotation and set Minuit.limits instead"
+            )
 
         if len(start) == 0 and len(kwds) == 0:
             raise RuntimeError(
@@ -693,61 +717,15 @@ class Minuit:
         self._var2pos = {k: i for i, k in enumerate(name)}
 
         # set self.tol to default value
-        self.tol = None  # type:ignore
+        self.tol = None
         self._strategy = MnStrategy(1)
-
-        if grad is None:
-            grad = mutil.gradient(fcn)
-        elif grad is True:
-            grad = mutil.gradient(fcn)
-            if grad is None:
-                raise ValueError(
-                    "gradient enforced, but iminuit.util.gradient returned None"
-                )
-        elif grad is False:
-            grad = None
-
-        if grad is not None and not isinstance(grad, CostVector):
-            raise ValueError("provided gradient function is not a CostVector")
-
-        if g2 is None:
-            g2 = mutil.g2(fcn)
-        elif g2 is True:
-            g2 = mutil.g2(fcn)
-            if g2 is None:
-                raise ValueError("g2 enforced, but iminuit.util.g2 returned None")
-        elif g2 is False:
-            g2 = None
-
-        if g2 is not None and not isinstance(g2, CostVector):
-            raise ValueError("provided g2 function is not a CostVector")
-
-        if hessian is None:
-            hessian = mutil.hessian(fcn)
-        elif hessian is True:
-            hessian = mutil.hessian(fcn)
-            if hessian is None:
-                raise ValueError(
-                    "hessian enforced, but iminuit.util.hessian returned None"
-                )
-        elif hessian is False:
-            hessian = None
-
-        if hessian is not None and not isinstance(hessian, CostVector):
-            raise ValueError("provided hessian function is not a CostVector")
-
-        if hessian is not None and g2 is not None:
-            warnings.warn(
-                "hessian overrides g2, passing g2 has no effect",
-                IMinuitWarning,
-                stacklevel=2,
-            )
+        self._print_level = 0
 
         self._fcn = FCN(
             fcn,
-            grad,
-            g2,
-            hessian,
+            _resolve_derivative(fcn, grad, "gradient"),
+            _resolve_derivative(fcn, g2, "g2"),
+            _resolve_derivative(fcn, hessian, "hessian"),
             array_call,
             getattr(fcn, "errordef", 1.0),
         )
@@ -766,7 +744,7 @@ class Minuit:
             if lim is not None:
                 self.limits[k] = lim
 
-    def fixto(self, key: mutil.Key, value: Union[float, Iterable[float]]) -> "Minuit":
+    def fixto(self, key: mutil.Key, value: float | Iterable[float]) -> Minuit:
         """
         Fix parameter and set it to value.
 
@@ -786,23 +764,22 @@ class Minuit:
         """
         index = mutil._key2index(self._var2pos, key)
         if isinstance(index, list):
-            if mutil._ndim(value) == 0:  # support basic broadcasting
+            if isinstance(value, Iterable):
+                values = list(value)  # also accepts an iterator
+                if len(values) != len(index):
+                    raise ValueError("length of argument does not match slice")
+                for i, v in zip(index, values, strict=True):
+                    self.fixto(i, v)
+            else:  # support basic broadcasting
                 for i in index:
                     self.fixto(i, value)
-            else:
-                assert isinstance(value, Iterable)
-                assert isinstance(value, Sized)
-                if len(value) != len(index):
-                    raise ValueError("length of argument does not match slice")
-                for i, v in zip(index, value):
-                    self.fixto(i, v)
         else:
             self._copy_state_if_needed()
             self._last_state.fix(index)
-            self._last_state.set_value(index, value)
+            self._last_state.set_value(index, cast(float, value))
         return self  # return self for method chaining
 
-    def reset(self) -> "Minuit":
+    def reset(self) -> Minuit:
         """
         Reset minimization state to initial state.
 
@@ -816,15 +793,15 @@ class Minuit:
         self._fcn._ng2 = 0
         self._fcn._nhessian = 0
         self._merrors = mutil.MErrors()
-        self._covariance: mutil.Matrix = None
+        self._covariance = None
         return self  # return self for method chaining and to autodisplay current state
 
     def migrad(
         self,
-        ncall: Optional[int] = None,
+        ncall: int | None = None,
         iterate: int = 5,
         use_simplex: bool = True,
-    ) -> "Minuit":
+    ) -> Minuit:
         """
         Run Migrad minimization.
 
@@ -833,6 +810,10 @@ class Minuit:
         How Migrad works is described in the `Minuit paper`_. It uses first and
         approximate second derivatives to achieve quadratic convergence near the
         minimum.
+
+        Migrad is a local minimizer. If the cost function has multiple minima, run
+        separate fits from different starting points and compare the objective values
+        of the valid fits. Even with several starts, the global minimum is not guaranteed.
 
         Parameters
         ----------
@@ -843,14 +824,12 @@ class Minuit:
             condition is checked only after a full iteration of the algorithm, which
             usually performs several function calls.
         iterate : int, optional
-            Automatically call Migrad up to N times if convergence was not reached
-            (Default: 5). This simple heuristic makes Migrad converge more often even if
-            the numerical precision of the cost function is low. Setting this to 1
-            disables the feature.
-        use_simplex: bool, optional
-            If we have to iterate, set this to True to call the Simplex algorithm before
-            each call to Migrad (Default: True). This may improve convergence in
-            pathological cases (which we are in when we have to iterate).
+            Maximum number of Migrad attempts, including the first one (Default: 5).
+            Retry if the minimum is invalid and the call limit was not reached. Set
+            this to 1 to run a single Migrad attempt.
+        use_simplex : bool, optional
+            Run Simplex before each Migrad retry (Default: True). The first attempt
+            always starts with Migrad. Set this to False to retry without Simplex.
 
         See Also
         --------
@@ -860,7 +839,7 @@ class Minuit:
             raise ValueError("iterate must be at least 1")
 
         t = mutil._Timer(self._fmin)
-        with t:
+        with t, _TemporaryPrintLevel(self._print_level):
             fm = _robust_low_level_fit(
                 self._fcn,
                 self._last_state,
@@ -871,8 +850,7 @@ class Minuit:
                 iterate,
                 use_simplex,
             )
-
-        self._last_state = fm.state
+            self._last_state = fm.state
 
         self._fmin = mutil.FMin(
             fm,
@@ -890,7 +868,7 @@ class Minuit:
 
         return self  # return self for method chaining and to autodisplay current state
 
-    def simplex(self, ncall: Optional[int] = None) -> "Minuit":
+    def simplex(self, ncall: int | None = None) -> Minuit:
         """
         Run Simplex minimization.
 
@@ -924,15 +902,14 @@ class Minuit:
         minimization. Early stopping can be avoided by setting Minuit.tol to an
         accordingly smaller value, however.
         """
-        simplex = MnSimplex(self._fcn, self._last_state, self.strategy)
-        if self._precision is not None:
-            simplex.precision = self._precision
-
         t = mutil._Timer(self._fmin)
-        with t:
+        with t, _TemporaryPrintLevel(self._print_level):
+            simplex = MnSimplex(self._fcn, self._last_state, self.strategy)
+            if self._precision is not None:
+                simplex.precision = self._precision
             # ncall = 0 tells C++ Minuit to use its internal heuristic
             fm = simplex(replace_none(ncall, 0), self._tolerance)
-        self._last_state = fm.state
+            self._last_state = fm.state
 
         self._fmin = mutil.FMin(
             fm,
@@ -950,7 +927,7 @@ class Minuit:
 
         return self  # return self for method chaining and to autodisplay current state
 
-    def scan(self, ncall: Optional[int] = None) -> "Minuit":
+    def scan(self, ncall: int | None = None) -> Minuit:
         """
         Brute-force minimization.
 
@@ -991,21 +968,6 @@ class Minuit:
         best value of the first and so on. This fails easily when the parameters are
         correlated.
         """
-        # Implementation notes:
-        # Returning a valid FunctionMinimum object was a major challenge, because C++
-        # Minuit2 does not allow one to initialize data objects with data, it forces one
-        # to go through algorithm objects. Because of that design, the Minuit2 C++
-        # interface forces one to compute the gradient and second derivatives for the
-        # starting values, even though these are not used in a scan. We turn a
-        # disadvantage into an advantage here by tricking Minuit2 into computing updates
-        # of the step sizes and to estimate the EDM value.
-
-        # Running MnScan would look like this:
-        #  scan = MnScan(self._fcn, self._last_state, self.strategy)
-        #  fm = scan(0, 0)  # args are ignored
-        #  self._last_state = fm.state
-        #  self._fmin = mutil.FMin(fm, self._fcn.nfcn, self._fcn.ngrad, self._tolerance)
-
         n = self.nfit
         if n == 0:
             raise RuntimeError("all parameters are fixed")
@@ -1017,43 +979,32 @@ class Minuit:
             # avoid overriding initial state
             self._last_state = MnUserParameterState(self._last_state)
 
-        x = np.empty(self.npar + 1)
-        x[self.npar] = np.inf
-        lims = list(self.limits)
-        for i, (low, up) in enumerate(lims):
-            v = self.values[i]
-            e = self.errors[i]
-            if self.fixed[i]:
-                lims[i] = v, v
+        grid = []
+        for v, e, fixed, (low, up) in zip(
+            self.values, self.errors, self.fixed, self.limits, strict=True
+        ):
+            if fixed:
+                low = up = v
             else:
-                lims[i] = (
-                    v - e if low == -np.inf else low,
-                    v + e if up == np.inf else up,
-                )
-
-        def run(ipar: int) -> None:
-            if ipar == self.npar:
-                r = self._fcn(x[: self.npar])
-                if r < x[self.npar]:
-                    x[self.npar] = r
-                    self.values[:] = x[: self.npar]
-                return
-            low, up = lims[ipar]
-            if low == up:
-                x[ipar] = low
-                run(ipar + 1)
-            else:
-                for xi in np.linspace(low, up, nstep):
-                    x[ipar] = xi
-                    run(ipar + 1)
+                low = v - e if low == -np.inf else low
+                up = v + e if up == np.inf else up
+            grid.append(np.linspace(low, up, 1 if low == up else nstep).tolist())
 
         t = mutil._Timer(self._fmin)
-        with t:
-            run(0)
+        with t, _TemporaryPrintLevel(self._print_level):
+            best = np.inf
+            for x in itertools.product(*grid):
+                r = self._fcn(x)
+                if r < best:
+                    best = r
+                    self.values[:] = x
 
+        # this computes the gradient and second derivatives at the best point, which are
+        # needed to update the step sizes and to estimate the EDM
         edm_goal = self._edm_goal()
-        fm = FunctionMinimum(self._fcn, self._last_state, self.strategy, edm_goal)
-        self._last_state = fm.state
+        with _TemporaryPrintLevel(self._print_level):
+            fm = FunctionMinimum(self._fcn, self._last_state, self.strategy, edm_goal)
+            self._last_state = fm.state
         self._fmin = mutil.FMin(
             fm,
             "Scan",
@@ -1072,13 +1023,13 @@ class Minuit:
 
     def scipy(
         self,
-        method: Union[str, Callable] = None,
-        ncall: Optional[int] = None,
+        method: str | Callable | None = None,
+        ncall: int | None = None,
         hess: Any = None,
         hessp: Any = None,
-        constraints: Iterable = None,
-        options: Optional[Dict[str, Any]] = None,
-    ) -> "Minuit":
+        constraints: Iterable | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> Minuit:
         """
         Minimize with SciPy algorithms.
 
@@ -1122,6 +1073,9 @@ class Minuit:
         criterion is evaluated only after the original algorithm already stopped. This
         means that usually SciPy minimizers will use more iterations than Migrad and
         the tolerance :attr:`tol` has no effect on SciPy minimizers.
+        If the solver returns no gradient, iminuit estimates it for the EDM with
+        one additional function call per free parameter. These calls respect the
+        parameter limits and are included in :attr:`nfcn`.
 
         You can specify convergence tolerance and other options for the SciPy minimizers
         through the `options` parameter. Note that providing the SciPy options
@@ -1132,11 +1086,10 @@ class Minuit:
         """
         try:
             from scipy.optimize import (
-                minimize,
                 Bounds,
-                NonlinearConstraint,
                 LinearConstraint,
-                approx_fprime,
+                NonlinearConstraint,
+                minimize,
             )
         except ModuleNotFoundError as exc:
             exc.msg += "\n\nPlease install scipy to use scipy minimizers in iminuit."
@@ -1188,7 +1141,7 @@ class Minuit:
 
         else:
 
-            class Wrapped:  # type:ignore
+            class Wrapped:  # type: ignore[no-redef]
                 __slots__ = ("fcn", "free", "par")
 
                 def __init__(self, fcn):
@@ -1208,12 +1161,12 @@ class Minuit:
                         self.par[self.free] = par
                         return self.fcn(*self.par)
 
-            class WrappedGrad(Wrapped):  # type:ignore
+            class WrappedGrad(Wrapped):  # type: ignore[no-redef]
                 def __call__(self, par):
                     g = super().__call__(par)
                     return np.atleast_1d(g)[self.free]
 
-            class WrappedHess(Wrapped):  # type:ignore
+            class WrappedHess(Wrapped):  # type: ignore[no-redef]
                 def __init__(self, fcn):
                     super().__init__(fcn)
                     self.freem = np.outer(self.free, self.free)
@@ -1224,7 +1177,7 @@ class Minuit:
                     h = super().__call__(par)
                     return np.atleast_2d(h)[self.freem].reshape(self.shape)
 
-            class WrappedHessp:  # type:ignore
+            class WrappedHessp:  # type: ignore[no-redef]
                 __slots__ = ("fcn", "free", "par", "vec")
 
                 def __init__(self, fcn):
@@ -1262,10 +1215,13 @@ class Minuit:
             if isinstance(constraints, dict):
                 raise ValueError("setting constraints with dicts is not supported")
 
-            if not isinstance(constraints, Iterable):
-                constraints = [constraints]
-            else:
-                constraints = list(constraints)
+            # a single constraint or several, copied so that we can replace items
+            constraints = cast(
+                list[Any],
+                list(constraints)
+                if isinstance(constraints, Iterable)
+                else [constraints],
+            )
 
             for i, c in enumerate(constraints):
                 if isinstance(c, NonlinearConstraint):
@@ -1404,17 +1360,16 @@ class Minuit:
         accurate_covar = bool(hess) or bool(hessp)
 
         # Newton-CG neither returns hessian nor inverted hessian
-        if matrix is None:
-            if accurate_covar:
-                if hessp:
-                    matrix = [hessp(r.x, ei) for ei in np.eye(self.nfit)]
-                else:
-                    assert hess is not None
-                    matrix = hess(r.x)
-                needs_invert = True
+        if matrix is None and accurate_covar:
+            if hessp:
+                matrix = [hessp(r.x, ei) for ei in np.eye(self.nfit)]
+            else:
+                assert hess is not None
+                matrix = hess(r.x)
+            needs_invert = True
 
         if needs_invert:
-            matrix = np.linalg.inv(matrix)  # type:ignore
+            matrix = np.linalg.inv(matrix)  # type: ignore
 
         # Last resort: use parameter step sizes as "errors"
         if matrix is None:
@@ -1432,23 +1387,39 @@ class Minuit:
             jac = r.jac
         else:
             dx = np.sqrt(np.diag(matrix) * 1e-10)
-            jac = approx_fprime(r.x, fcn, epsilon=dx)
+            # Methods without a Jacobian need one extra call per free parameter.
+            # Use FCN for the counters and reuse the cost at the returned point.
+            par = cpar.copy()
+            par[cfree] = r.x
+            jac = np.empty(self.nfit)
+            for i, j in enumerate(np.flatnonzero(cfree)):
+                x = par[j]
+                lo, hi = lower_bound[i], upper_bound[i]
+                d = dx[i]
+                if x + d == x or x - d == x:
+                    d = np.sqrt(np.finfo(float).eps) * max(1.0, abs(x))
+                if x + d > hi and hi - x < x - lo:
+                    d = -d
+                par[j] = np.clip(x + d, lo, hi)
+                with _TemporaryPrintLevel(self._print_level):
+                    jac[i] = (self._fcn(par) - r.fun) / (par[j] - x)
+                par[j] = x
 
         edm_goal = self._edm_goal(migrad_factor=True)
-        fm = FunctionMinimum(
-            self._last_state.trafo,
-            r.x,
-            matrix,
-            jac,
-            r.fun,
-            self.errordef,
-            edm_goal,
-            r["nfev"],
-            ncall,
-            accurate_covar,
-        )
-
-        self._last_state = fm.state
+        with _TemporaryPrintLevel(self._print_level):
+            fm = FunctionMinimum(
+                self._last_state.trafo,
+                r.x,
+                matrix,
+                jac,
+                r.fun,
+                self.errordef,
+                edm_goal,
+                r["nfev"],
+                ncall,
+                accurate_covar,
+            )
+            self._last_state = fm.state
         self._fmin = mutil.FMin(
             fm,
             f"SciPy[{method}]",
@@ -1464,13 +1435,14 @@ class Minuit:
         self._merrors = mutil.MErrors()
 
         if not accurate_covar and self.strategy.strategy > 0:
-            self.hesse()
+            with _TemporaryPrintLevel(self._print_level):
+                self._hesse(None)
         else:
             self._make_covariance()
 
         return self
 
-    def visualize(self, plot: Callable = None, **kwargs):
+    def visualize(self, plot: Callable | None = None, **kwargs) -> Any:
         """
         Visualize agreement of current model with data (requires matplotlib).
 
@@ -1496,7 +1468,7 @@ class Minuit:
         """
         return self._visualize(plot)(self.values, **kwargs)
 
-    def hesse(self, ncall: Optional[int] = None) -> "Minuit":
+    def hesse(self, ncall: int | None = None) -> Minuit:
         """
         Run Hesse algorithm to compute asymptotic errors.
 
@@ -1515,6 +1487,15 @@ class Minuit:
 
         Notes
         -----
+        Check :attr:`Minuit.valid` again after calling Hesse. An initially valid minimum
+        may become invalid if Hesse fails to compute a covariance matrix or revises the
+        estimated distance to minimum (EDM) above the fit's target. This transition
+        emits an :class:`~iminuit.warnings.IMinuitWarning` when Hesse runs on an
+        unchanged minimum. Check :attr:`iminuit.util.FMin.hesse_failed` on
+        :attr:`Minuit.fmin`. For example, an unused parameter produces a flat direction
+        and can make the Hessian singular. If that parameter is redundant, remove it
+        from the fit or fix it before fitting again.
+
         The covariance matrix is asymptotically (in large samples) valid. By valid we
         mean that confidence intervals constructed from the errors contain the true
         value with a well-known coverage probability (68 % for each interval). In finite
@@ -1529,15 +1510,29 @@ class Minuit:
         --------
         minos
         """
+        was_valid = (
+            self.valid and not self._fmin_does_not_exist_or_last_state_was_modified()
+        )
+        with _TemporaryPrintLevel(self._print_level):
+            self._hesse(ncall)
+        if was_valid and not self.valid:
+            warnings.warn(
+                "Hesse invalidated the previous minimum. Check Minuit.fmin for details.",
+                mutil.IMinuitWarning,
+                stacklevel=2,
+            )
+        return self
+
+    def _hesse(self, ncall: int | None) -> None:
         # Should be fixed upstream: workaround for segfault in MnHesse when all
         # parameters are fixed
         if self.nfit == 0:
             warnings.warn(
                 "Hesse called with all parameters fixed",
                 mutil.IMinuitWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
-            return self
+            return
 
         if self._fmin_does_not_exist_or_last_state_was_modified():
             # create a seed minimum
@@ -1566,11 +1561,19 @@ class Minuit:
 
         # update _fmin with Hesse
         hesse = MnHesse(self.strategy)
+        if self._precision is not None:
+            # a FunctionMinimum does not store the precision, so set it here
+            fm.state.precision = self._precision
+
+        # tol and errordef may have changed since the minimum was found
+        edm_goal = self._edm_goal(
+            migrad_factor=self._fmin.algorithm not in ("Simplex", "Scan")
+        )
 
         t = mutil._Timer(self._fmin)
         with t:
             # ncall = 0 tells C++ Minuit to use its internal heuristic
-            hesse(self._fcn, fm, replace_none(ncall, 0), self._fmin.edm_goal)
+            hesse(self._fcn, fm, replace_none(ncall, 0), edm_goal)
 
         self._last_state = fm.state
         self._fmin = mutil.FMin(
@@ -1581,20 +1584,18 @@ class Minuit:
             self.ng2,
             self.nhessian,
             self.ndof,
-            self._fmin.edm_goal,
+            edm_goal,
             t.value,
         )
 
         self._make_covariance()
 
-        return self  # return self for method chaining and to autodisplay current state
-
     def minos(
         self,
-        *parameters: Union[int, str],
-        cl: float = None,
-        ncall: Optional[int] = None,
-    ) -> "Minuit":
+        *parameters: int | str,
+        cl: float | None = None,
+        ncall: int | None = None,
+    ) -> Minuit:
         """
         Run Minos algorithm to compute confidence intervals.
 
@@ -1617,7 +1618,7 @@ class Minuit:
             For convenience, values cl >= 1 are interpreted as the probability
             content of a central symmetric interval covering that many standard
             deviations of a normal distribution. For example, cl=1 is
-            interpreted as about 68.3 %, and cl=2 as 84.3 %, and so on. Using
+            interpreted as about 68.3 %, and cl=2 as 95.4 %, and so on. Using
             values other than 0.68, 0.9, 0.95, 0.99, 1, 2, 3, 4, 5 require the
             scipy module.
         ncall : int or None, optional
@@ -1643,14 +1644,27 @@ class Minuit:
         """
         factor = _cl_to_errordef(cl, 1, 1.0)
 
-        if self._fmin_does_not_exist_or_last_state_was_modified():
+        if self.nfit == 0:
+            warnings.warn(
+                "Minos called with all parameters fixed",
+                mutil.IMinuitWarning,
+                stacklevel=2,
+            )
+            return self
+
+        # MnMinos starts from the covariance matrix, which simplex() and scan() do not
+        # compute
+        if (
+            self._fmin_does_not_exist_or_last_state_was_modified()
+            or self.covariance is None
+        ):
             self.hesse()  # creates self._fmin
 
         assert self._fmin is not None
         fm = self._fmin._src
 
         if not self.valid:
-            raise RuntimeError(f"Function minimum is not valid: {repr(self._fmin)}")
+            raise RuntimeError(f"Function minimum is not valid: {self._fmin!r}")
 
         if len(parameters) == 0:
             ipars = [ipar for ipar in range(self.npar) if not self.fixed[ipar]]
@@ -1668,49 +1682,54 @@ class Minuit:
                     ipars.append(ip)
 
         t = mutil._Timer(self._fmin)
-        with t:
-            with _TemporaryErrordef(self._fcn, factor):
-                minos = MnMinos(self._fcn, fm, self.strategy)
-                for ipar in ipars:
-                    par = self._pos2var[ipar]
-                    me = minos(ipar, replace_none(ncall, 0), self._tolerance)
-                    self._merrors[par] = mutil.MError(
-                        me.number,
-                        par,
-                        me.lower,
-                        me.upper,
-                        me.is_valid,
-                        me.lower_valid,
-                        me.upper_valid,
-                        me.at_lower_limit,
-                        me.at_upper_limit,
-                        me.at_lower_max_fcn,
-                        me.at_upper_max_fcn,
-                        me.lower_new_min,
-                        me.upper_new_min,
-                        me.nfcn,
-                        me.min,
-                    )
+        with (
+            t,
+            _TemporaryErrordef(self._fcn, factor),
+            _TemporaryPrintLevel(self._print_level),
+        ):
+            minos = MnMinos(self._fcn, fm, self.strategy)
+            for ipar in ipars:
+                par = self._pos2var[ipar]
+                me = minos(ipar, replace_none(ncall, 0), self._tolerance)
+                self._merrors[par] = mutil.MError(
+                    me.number,
+                    par,
+                    me.lower,
+                    me.upper,
+                    me.is_valid,
+                    me.lower_valid,
+                    me.upper_valid,
+                    me.at_lower_limit,
+                    me.at_upper_limit,
+                    me.at_lower_max_fcn,
+                    me.at_upper_max_fcn,
+                    me.lower_new_min,
+                    me.upper_new_min,
+                    me.nfcn,
+                    me.min,
+                )
 
         if self._fmin:
             self._fmin._nfcn = self.nfcn
             self._fmin._ngrad = self.ngrad
+            self._fmin._ng2 = self.ng2
+            self._fmin._nhessian = self.nhessian
             self._fmin._time = t.value
 
         return self  # return self for method chaining and to autodisplay current state
 
     def mnprofile(
         self,
-        vname: Union[int, str],
+        vname: int | str,
         *,
         size: int = 30,
-        bound: Union[float, UserBound] = 2,
-        grid: ArrayLike = None,
+        bound: float | tuple[float, float] = 2,
+        grid: ArrayLike | None = None,
         subtract_min: bool = False,
         ncall: int = 0,
         iterate: int = 5,
         use_simplex: bool = True,
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         r"""
         Get Minos profile over a specified interval.
 
@@ -1781,16 +1800,17 @@ class Minuit:
         strategy = MnStrategy(0)
         for i, v in enumerate(x):
             state.set_value(ipar, v)
-            fm = _robust_low_level_fit(
-                self._fcn,
-                state,
-                ncall,
-                strategy,
-                self._tolerance,
-                self._precision,
-                iterate,
-                use_simplex,
-            )
+            with _TemporaryPrintLevel(self._print_level):
+                fm = _robust_low_level_fit(
+                    self._fcn,
+                    state,
+                    ncall,
+                    strategy,
+                    self._tolerance,
+                    self._precision,
+                    iterate,
+                    use_simplex,
+                )
             if not fm.is_valid:
                 warnings.warn(
                     f"MIGRAD fails to converge for {pname}={v}",
@@ -1806,8 +1826,8 @@ class Minuit:
         return x, y, status
 
     def draw_mnprofile(
-        self, vname: Union[int, str], *, band: bool = True, text: bool = True, **kwargs
-    ) -> Tuple[np.ndarray, np.ndarray]:
+        self, vname: int | str, *, band: bool = True, text: bool = True, **kwargs
+    ) -> tuple[np.ndarray, np.ndarray]:
         r"""
         Draw Minos profile over a specified interval (requires matplotlib).
 
@@ -1835,7 +1855,7 @@ class Minuit:
         --------
         mnprofile, draw_profile, draw_contour, draw_mnmatrix
         """
-        ipar, pname = self._normalize_key(vname)
+        ipar, _pname = self._normalize_key(vname)
         del vname
         if "subtract_min" not in kwargs:
             kwargs["subtract_min"] = True
@@ -1844,13 +1864,13 @@ class Minuit:
 
     def profile(
         self,
-        vname: Union[int, str],
+        vname: int | str,
         *,
         size: int = 100,
-        bound: Union[float, UserBound] = 2,
-        grid: ArrayLike = None,
+        bound: float | tuple[float, float] = 2,
+        grid: ArrayLike | None = None,
         subtract_min: bool = False,
-    ) -> Tuple[np.ndarray, np.ndarray]:
+    ) -> tuple[np.ndarray, np.ndarray]:
         r"""
         Calculate 1D cost function profile over a range.
 
@@ -1898,9 +1918,10 @@ class Minuit:
 
         y = np.empty_like(x)
         values = np.array(self.values)
-        for i, vi in enumerate(x):
-            values[ipar] = vi
-            y[i] = self._fcn(values)
+        with _TemporaryPrintLevel(self._print_level):
+            for i, vi in enumerate(x):
+                values[ipar] = vi
+                y[i] = self._fcn(values)
 
         if subtract_min:
             y -= np.min(y)
@@ -1908,8 +1929,8 @@ class Minuit:
         return x, y
 
     def draw_profile(
-        self, vname: Union[int, str], *, band: bool = True, text: bool = True, **kwargs
-    ) -> Tuple[np.ndarray, np.ndarray]:
+        self, vname: int | str, *, band: bool = True, text: bool = True, **kwargs
+    ) -> tuple[np.ndarray, np.ndarray]:
         """
         Draw 1D cost function profile over a range (requires matplotlib).
 
@@ -1929,7 +1950,7 @@ class Minuit:
         --------
         profile, draw_mnprofile, draw_contour, draw_mncontourprofile
         """
-        ipar, pname = self._normalize_key(vname)
+        ipar, _pname = self._normalize_key(vname)
         del vname
 
         if "subtract_min" not in kwargs:
@@ -1944,7 +1965,7 @@ class Minuit:
         y: np.ndarray,
         band: bool,
         text: bool,
-    ) -> Tuple[np.ndarray, np.ndarray]:
+    ) -> tuple[np.ndarray, np.ndarray]:
         from matplotlib import pyplot as plt
 
         pname = self._pos2var[ipar]
@@ -1955,8 +1976,6 @@ class Minuit:
         v = self.values[ipar]
         plt.axvline(v, color="k", linestyle="--")
 
-        vmin = None
-        vmax = None
         if pname in self.merrors:
             vmin = v + self.merrors[pname].lower
             vmax = v + self.merrors[pname].upper
@@ -1964,20 +1983,12 @@ class Minuit:
             vmin = v - self.errors[ipar]
             vmax = v + self.errors[ipar]
 
-        if vmin is not None and band:
+        if band:
             plt.axvspan(vmin, vmax, facecolor="0.8")
 
         if text:
             plt.title(
-                (
-                    (f"{pname} = {v:.3g}")
-                    if vmin is None
-                    else (
-                        "{} = {:.3g} - {:.3g} + {:.3g}".format(
-                            pname, v, v - vmin, vmax - v
-                        )
-                    )
-                ),
+                f"{pname} = {v:.3g} - {v - vmin:.3g} + {vmax - v:.3g}",
                 fontsize="large",
             )
 
@@ -1985,14 +1996,14 @@ class Minuit:
 
     def contour(
         self,
-        x: Union[int, str],
-        y: Union[int, str],
+        x: int | str,
+        y: int | str,
         *,
         size: int = 50,
-        bound: Union[float, Iterable[Tuple[float, float]]] = 2,
-        grid: Tuple[ArrayLike, ArrayLike] = None,
+        bound: float | Iterable[tuple[float, float]] = 2,
+        grid: tuple[ArrayLike, ArrayLike] | None = None,
         subtract_min: bool = False,
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         r"""
         Get a 2D contour of the function around the minimum.
 
@@ -2069,11 +2080,12 @@ class Minuit:
         zv = np.empty((len(xv), len(yv)), dtype=float)
 
         values = np.array(self.values)
-        for i, xi in enumerate(xv):
-            values[ix] = xi
-            for j, yi in enumerate(yv):
-                values[iy] = yi
-                zv[i, j] = self._fcn(values)
+        with _TemporaryPrintLevel(self._print_level):
+            for i, xi in enumerate(xv):
+                values[ix] = xi
+                for j, yi in enumerate(yv):
+                    values[iy] = yi
+                    zv[i, j] = self._fcn(values)
 
         if subtract_min:
             zv -= np.min(zv)
@@ -2082,10 +2094,10 @@ class Minuit:
 
     def draw_contour(
         self,
-        x: Union[int, str],
-        y: Union[int, str],
+        x: int | str,
+        y: int | str,
         **kwargs,
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
         Draw 2D contour around minimum (requires matplotlib).
 
@@ -2119,10 +2131,10 @@ class Minuit:
 
     def mncontour(
         self,
-        x: Union[int, str],
-        y: Union[int, str],
+        x: int | str,
+        y: int | str,
         *,
-        cl: float = None,
+        cl: float | None = None,
         size: int = 100,
         interpolated: int = 0,
         experimental: bool = False,
@@ -2158,7 +2170,7 @@ class Minuit:
             confidence level (a probability). For convenience, values cl >= 1 are
             interpreted as the probability content of a central symmetric interval
             covering that many standard deviations of a normal distribution. For
-            example, cl=1 is interpreted as 68.3 %, and cl=2 is 84.3 %, and so on. Using
+            example, cl=1 is interpreted as 68.3 %, and cl=2 is 95.4 %, and so on. Using
             values other than 0.68, 0.9, 0.95, 0.99, 1, 2, 3, 4, 5 require the scipy
             module.
         size : int, optional
@@ -2169,7 +2181,9 @@ class Minuit:
             to a value larger than size, cubic spline interpolation is used to generate
             a smoother curve and the interpolated coordinates are returned. Values
             smaller than size are ignored. Good results can be obtained with size=20,
-            interpolated=200. This requires scipy.
+            interpolated=200. This requires scipy. If the spline samples exceed the
+            parameter limits, a warning is issued and linear interpolation is used.
+            The original points must be within the limits for interpolation.
         experimental : bool, optional
             If true, use experimental implementation to compute contour, otherwise use
             MnContour from the Minuit2 library. The experimental implementation was
@@ -2210,11 +2224,16 @@ class Minuit:
 
         factor = _cl_to_errordef(cl, 2, 0.68)
 
-        if self._fmin_does_not_exist_or_last_state_was_modified():
+        # both algorithms start from the covariance matrix, which simplex() and
+        # scan() do not compute
+        if (
+            self._fmin_does_not_exist_or_last_state_was_modified()
+            or self.covariance is None
+        ):
             self.hesse()  # creates self._fmin
 
         if not self.valid:
-            raise RuntimeError(f"Function minimum is not valid: {repr(self._fmin)}")
+            raise RuntimeError(f"Function minimum is not valid: {self._fmin!r}")
 
         pars = {xname, yname} - self._free_parameters()
         if pars:
@@ -2223,11 +2242,15 @@ class Minuit:
             )
 
         if experimental:
-            ce = self._experimental_mncontour(
-                factor, ix, iy, size, ncall, iterate, use_simplex
-            )
+            with _TemporaryPrintLevel(self._print_level):
+                ce = self._experimental_mncontour(
+                    factor, ix, iy, size, ncall, iterate, use_simplex
+                )
         else:
-            with _TemporaryErrordef(self._fcn, factor):
+            with (
+                _TemporaryErrordef(self._fcn, factor),
+                _TemporaryPrintLevel(self._print_level),
+            ):
                 assert self._fmin is not None
                 mnc = MnContours(self._fcn, self._fmin._src, self.strategy)
                 ce = mnc(ix, iy, size)[2]
@@ -2240,17 +2263,32 @@ class Minuit:
             with optional_module_for("interpolation"):
                 from scipy.interpolate import CubicSpline
 
+                lower, upper = np.asarray(self.limits[[ix, iy]]).T
+                if np.any((pts < lower) | (pts > upper)):
+                    raise RuntimeError(
+                        "Cannot interpolate points outside parameter limits"
+                    )
+
                 xg = np.linspace(0, 1, len(pts))
-                spl = CubicSpline(xg, pts, bc_type="periodic")
-                pts = spl(np.linspace(0, 1, interpolated))
+                t = np.linspace(0, 1, interpolated)
+                smooth = CubicSpline(xg, pts, bc_type="periodic")(t)
+                if np.any((smooth < lower) | (smooth > upper)):
+                    warnings.warn(
+                        "Contour spline exceeds parameter limits, "
+                        "using linear interpolation",
+                        mutil.IMinuitWarning,
+                        stacklevel=2,
+                    )
+                    smooth = np.column_stack([np.interp(t, xg, p) for p in pts.T])
+                pts = smooth
         return pts
 
     def draw_mncontour(
         self,
-        x: Union[int, str],
-        y: Union[int, str],
+        x: int | str,
+        y: int | str,
         *,
-        cl: Union[float, ArrayLike] = None,
+        cl: float | ArrayLike | None = None,
         size: int = 100,
         interpolated: int = 0,
         experimental: bool = False,
@@ -2275,35 +2313,29 @@ class Minuit:
         --------
         mncontour, draw_contour, draw_mnmatrix, draw_profile
         """
-        from matplotlib import __version__ as mpl_version_string
         from matplotlib import pyplot as plt
-        from matplotlib.path import Path
         from matplotlib.contour import ContourSet
-        from ._parse_version import parse_version
+        from matplotlib.path import Path
 
         ix, xname = self._normalize_key(x)
         iy, yname = self._normalize_key(y)
-
-        mpl_version = parse_version(mpl_version_string)
 
         cls = [replace_none(x, 0.68) for x in mutil._iterate(cl)]
 
         c_val = []
         c_pts = []
         codes = []
-        for cl in cls:
+        for cli in cls:
             pts = self.mncontour(
                 ix,
                 iy,
-                cl=cl,
+                cl=cli,
                 size=size,
                 interpolated=interpolated,
                 experimental=experimental,
             )
             n_lineto = len(pts) - 2
-            if mpl_version < (3, 5):
-                n_lineto -= 1  # pragma: no cover
-            c_val.append(cl)
+            c_val.append(cli)
             c_pts.append([pts])  # level can have more than one contour in mpl
             codes.append([[Path.MOVETO] + [Path.LINETO] * n_lineto + [Path.CLOSEPOLY]])
         assert len(c_val) == len(codes), f"{len(c_val)} {len(codes)}"
@@ -2317,7 +2349,7 @@ class Minuit:
     def draw_mnmatrix(
         self,
         *,
-        cl: Union[float, ArrayLike] = None,
+        cl: float | ArrayLike | None = None,
         size: int = 100,
         experimental: bool = False,
         figsize=None,
@@ -2361,7 +2393,7 @@ class Minuit:
         mncontour, mnprofile, draw_mncontour, draw_contour, draw_profile
         """
         if not self.valid:
-            raise RuntimeError(f"Function minimum is not valid: {repr(self._fmin)}")
+            raise RuntimeError(f"Function minimum is not valid: {self._fmin!r}")
 
         pars = [p for p in self.parameters if not self.fixed[p]]
         npar = len(pars)
@@ -2391,8 +2423,8 @@ class Minuit:
             for i, par1 in enumerate(pars):
                 plt.sca(ax[i, i])
                 fmax = 0
-                for k, cl in enumerate(cls):
-                    f = _cl_to_errordef(cl, 1, 0.68)
+                for k, cli in enumerate(cls):
+                    f = _cl_to_errordef(cli, 1, 0.68)
                     fmax = max(fmax, f)
                     plt.axhline(f, color=f"C{k}")
                 bound = fmax**0.5 + 1
@@ -2407,7 +2439,7 @@ class Minuit:
                 plt.plot(x, y, "k")
                 a, b = prange[par1]
                 extremes = []
-                for k, (xk, yk) in enumerate(zip(x, y)):
+                for k, (xk, yk) in enumerate(zip(x, y, strict=False)):
                     if k == 0:
                         # y[k - 1] would wrap around to the last point
                         continue
@@ -2453,10 +2485,10 @@ class Minuit:
 
     def interactive(
         self,
-        plot: Callable = None,
+        plot: Callable | None = None,
         raise_on_exception=False,
         **kwargs,
-    ):
+    ) -> Any:
         """
         Interactive GUI for fitting.
 
@@ -2485,8 +2517,8 @@ class Minuit:
 
         Examples
         --------
-        .. plot:: plots/interactive.py
-            :include-source:
+        .. literalinclude:: /plots/interactive.py
+            :language: python
 
         See Also
         --------
@@ -2502,8 +2534,8 @@ class Minuit:
 
         return make_widget(self, plot, kwargs, raise_on_exception)
 
-    def _free_parameters(self) -> Set[str]:
-        return set(mp.name for mp in self._last_state if not mp.is_fixed)
+    def _free_parameters(self) -> set[str]:
+        return {mp.name for mp in self._last_state if not mp.is_fixed}
 
     def _mnprecision(self) -> MnMachinePrecision:
         pr = MnMachinePrecision()
@@ -2511,27 +2543,24 @@ class Minuit:
             pr.eps = self._precision
         return pr
 
-    def _normalize_key(self, key: Union[SupportsIndex, str]) -> Tuple[int, str]:
-        if not isinstance(key, str):
-            # accept Python int, numpy integers, and other SupportsIndex types
-            try:
-                i = operator.index(key)
-            except TypeError:
-                raise ValueError(f"unknown parameter {key!r}") from None
-            if i < 0:
-                i += self.npar
-            if i < 0 or i >= self.npar:
-                raise ValueError(
-                    f"parameter {key} is out of range (max: {self.npar - 1})"
-                )
-            return i, self._pos2var[i]
-        if key not in self._var2pos:
-            raise ValueError(f"unknown parameter {key!r}")
-        return self._var2pos[key], key
+    def _normalize_key(self, key: SupportsIndex | str) -> tuple[int, str]:
+        try:
+            # operator.index accepts Python int, numpy integers, and other
+            # SupportsIndex types
+            i = mutil._key2index_item(
+                self._var2pos, key if isinstance(key, str) else operator.index(key)
+            )
+        except (KeyError, TypeError):
+            raise ValueError(f"unknown parameter {key!r}") from None
+        except IndexError:
+            raise ValueError(
+                f"parameter {key} is out of range (max: {self.npar - 1})"
+            ) from None
+        return i, self._pos2var[i]
 
     def _normalize_bound(
-        self, vname: str, bound: Union[float, UserBound, Tuple[float, float]]
-    ) -> Tuple[float, float]:
+        self, vname: str, bound: float | tuple[float, float]
+    ) -> tuple[float, float]:
         if isinstance(bound, Iterable):
             return mutil._normalize_limit(bound)
 
@@ -2559,24 +2588,15 @@ class Minuit:
 
     def _make_covariance(self) -> None:
         if self._last_state.has_covariance:
-            cov = self._last_state.covariance
+            cov = self._last_state.covariance.to_numpy()
             m = mutil.Matrix(self._var2pos)
-            if cov.nrow < self.npar:
-                ext2int = {}
-                k = 0
-                for mp in self._last_state:
-                    if not mp.is_fixed:
-                        ext2int[mp.number] = k
-                        k += 1
+            if len(cov) < self.npar:
+                # Minuit2 leaves out fixed parameters
+                free = [mp.number for mp in self._last_state if not mp.is_fixed]
                 m.fill(0)
-                for e, i in ext2int.items():
-                    for f, j in ext2int.items():
-                        m[e, f] = cov[i, j]
+                m[np.ix_(free, free)] = cov
             else:
-                n = len(m)
-                for i in range(n):
-                    for j in range(n):
-                        m[i, j] = cov[i, j]
+                m[:] = cov
             self._covariance = m
         else:
             self._covariance = None
@@ -2589,7 +2609,7 @@ class Minuit:
         #   see VariableMetricBuilder.cxx:425
         edm_goal = max(
             self.tol * self.errordef,
-            self._mnprecision().eps2,  # type:ignore
+            self._mnprecision().eps2,
         )
         if migrad_factor:
             edm_goal *= 2e-3
@@ -2602,8 +2622,9 @@ class Minuit:
     def _fmin_does_not_exist_or_last_state_was_modified(self) -> bool:
         return not self._fmin or self._fmin._src.state is not self._last_state
 
-    def __setstate__(self, state: Tuple[Any, Dict[str, Any]]) -> None:
+    def __setstate__(self, state: tuple[Any, dict[str, Any]]) -> None:
         """Restore a pickled or copied instance."""
+        self._print_level = 0  # missing in pickles from iminuit <= 2.33
         for k, v in state[1].items():
             setattr(self, k, v)
         # Copying breaks the identity of _last_state and the state inside the
@@ -2612,50 +2633,38 @@ class Minuit:
         if self._fmin and self._fmin._src.state == self._last_state:
             self._last_state = self._fmin._src.state
 
+    def _repr_parts(self) -> list[Any]:
+        parts: list[Any] = []
+        if self.fmin is not None:
+            parts.append(self.fmin)
+        parts.append(self.params)
+        if self.merrors:
+            parts.append(self.merrors)
+        if self.covariance is not None:
+            parts.append(self.covariance)
+        return parts
+
     def __repr__(self):
         """Get detailed text representation."""
-        s = []
-        if self.fmin is not None:
-            s.append(repr(self.fmin))
-        s.append(repr(self.params))
-        if self.merrors:
-            s.append(repr(self.merrors))
-        if self.covariance is not None:
-            s.append(repr(self.covariance))
-        return "\n".join(s)
+        return "\n".join(repr(x) for x in self._repr_parts())
 
     def __str__(self):
         """Get user-friendly text representation."""
-        s = []
-        if self.fmin is not None:
-            s.append(str(self.fmin))
-        s.append(str(self.params))
-        if self.merrors:
-            s.append(str(self.merrors))
-        if self.covariance is not None:
-            s.append(str(self.covariance))
-        return "\n".join(s)
+        return "\n".join(str(x) for x in self._repr_parts())
 
     def _repr_html_(self):
-        s = ""
-        if self.fmin is not None:
-            s += self.fmin._repr_html_()
-        s += self.params._repr_html_()
-        if self.merrors:
-            s += self.merrors._repr_html_()
-        if self.covariance is not None:
-            s += self.covariance._repr_html_()
+        s = "".join(x._repr_html_() for x in self._repr_parts())
         if self.fmin is not None:
             try:
-                import matplotlib.pyplot as plt
                 import io
+
+                import matplotlib.pyplot as plt
 
                 with _TemporaryFigure(5, 4):
                     self.visualize()
-                    with io.StringIO() as io:
-                        plt.savefig(io, format="svg", dpi=10)
-                        io.seek(0)
-                        s += io.read()
+                    with io.StringIO() as buf:
+                        plt.savefig(buf, format="svg", dpi=10)
+                        s += buf.getvalue()
             except (ModuleNotFoundError, AttributeError, ValueError):
                 pass
         return s
@@ -2666,7 +2675,7 @@ class Minuit:
         else:
             p.text(str(self))
 
-    def _visualize(self, plot):
+    def _visualize(self, plot: Callable[..., None] | None) -> Callable[..., None]:
         pyfcn = self._fcn._fcn
         if plot is None:
             if hasattr(pyfcn, "visualize"):
@@ -2688,11 +2697,13 @@ class Minuit:
         ncall: int,
         iterate: int,
         use_simplex: bool,
-    ) -> List[Tuple[float, float]]:
+    ) -> list[tuple[float, float]]:
         from scipy.optimize import root_scalar
 
         center = self.values[[ix, iy]]
         assert self.covariance is not None
+        fval = self.fval
+        assert fval is not None
         # the covariance block is symmetric, so eigh gives real eigenvalues;
         # eig would return complex128 even for real symmetric input (numpy >= 2.5).
         # eigh sorts ascending, reverse to descending to keep the phase of the
@@ -2743,7 +2754,7 @@ class Minuit:
                     iterate,
                     use_simplex,
                 )
-                return fm.fval - self.fval - factor * self._fcn._errordef
+                return fm.fval - fval - factor * self._fcn._errordef
 
             # find bracket
             a = 0.5
@@ -2768,8 +2779,30 @@ class Minuit:
         return ce
 
 
+def _resolve_derivative(
+    fcn: Cost,
+    derivative: CostVector | bool | None,
+    kind: str,
+) -> CostVector | None:
+    # None: use detected derivative if there is one, True: require it, False: ignore it
+    if derivative is False:
+        return None
+    if derivative is None or derivative is True:
+        enforced = derivative is True
+        derivative = getattr(mutil, kind)(fcn)
+        if derivative is None:
+            if enforced:
+                raise ValueError(
+                    f"{kind} enforced, but iminuit.util.{kind} returned None"
+                )
+            return None
+    if not isinstance(derivative, CostVector):
+        raise ValueError(f"provided {kind} function is not a CostVector")
+    return derivative
+
+
 def _make_init_state(
-    pos2var: Tuple[str, ...], args: np.ndarray, kwds: Dict[str, float]
+    pos2var: tuple[str, ...], args: np.ndarray, kwds: dict[str, float]
 ) -> MnUserParameterState:
     nargs = len(args)
     # check kwds
@@ -2795,13 +2828,18 @@ def _make_init_state(
     state = MnUserParameterState()
     for i, x in enumerate(pos2var):
         val = kwds[x] if kwds else args[i]
-        err = mutil._guess_initial_step(val)
+        try:
+            err = mutil._guess_initial_step(val)
+        except TypeError:
+            raise TypeError(
+                f"start value of parameter {x!r} is not a number: {val!r}"
+            ) from None
         state.add(x, val, err)
     return state
 
 
 def _get_params(mps: MnUserParameterState, merrors: mutil.MErrors) -> mutil.Params:
-    def get_me(name: str) -> Optional[Tuple[float, float]]:
+    def get_me(name: str) -> tuple[float, float] | None:
         if name in merrors:
             me = merrors[name]
             return me.lower, me.upper
@@ -2836,6 +2874,20 @@ class _TemporaryErrordef:
 
     def __exit__(self, *args: object) -> None:
         self.fcn._errordef = self.saved
+
+
+class _TemporaryPrintLevel:
+    # The C++ print level is thread-local, so set it in the thread that runs the
+    # algorithm. C++ objects read it when they are constructed.
+    def __init__(self, level: int):
+        self.level = level
+
+    def __enter__(self) -> None:
+        self.saved = MnPrint.global_level
+        MnPrint.global_level = self.level
+
+    def __exit__(self, *args: object) -> None:
+        MnPrint.global_level = self.saved
 
 
 class _TemporaryFigure:
@@ -2906,7 +2958,7 @@ def _robust_low_level_fit(
     ncall: int,
     strategy: MnStrategy,
     tolerance: float,
-    precision: Optional[float],
+    precision: float | None,
     iterate: int,
     use_simplex: bool,
 ) -> FunctionMinimum:

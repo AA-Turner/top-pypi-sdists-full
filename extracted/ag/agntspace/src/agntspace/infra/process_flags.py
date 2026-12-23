@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 
 # ``CREATE_NO_WINDOW`` (0x08000000) only exists on the Windows build of the
 # stdlib ``subprocess`` module. ``getattr`` keeps this import-safe on POSIX,
@@ -57,3 +58,25 @@ def no_window_kwargs(extra: int = 0) -> dict[str, int]:
     """
     flags = no_window_creationflags(extra)
     return {"creationflags": flags} if flags else {}
+
+
+def console_python(executable: str | None = None) -> str:
+    """Return the console ``python.exe`` beside a windowless ``pythonw.exe``.
+
+    Use it for a subprocess that WRITES launchers, above all ``pip install``.
+    pip records the interpreter that runs it in every console-script launcher
+    it writes. The owner server runs under ``pythonw.exe``, so a pip started
+    with ``sys.executable`` rewrote ``agntspace.exe`` to start ``pythonw.exe``.
+    From then on every ``agntspace`` command, the git hooks included, ran
+    without a console, and each console program it started (git, powershell)
+    opened its own window (2026-12-22).
+
+    Returns ``executable`` unchanged when it is not ``pythonw.exe`` or when no
+    ``python.exe`` sits beside it. ``executable`` defaults to ``sys.executable``.
+    """
+    exe = executable if executable is not None else sys.executable
+    path = Path(exe)
+    if path.name.lower() != "pythonw.exe":
+        return exe
+    candidate = path.with_name("python.exe")
+    return str(candidate) if candidate.exists() else exe

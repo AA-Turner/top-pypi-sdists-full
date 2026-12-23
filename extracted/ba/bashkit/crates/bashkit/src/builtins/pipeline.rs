@@ -714,12 +714,12 @@ impl Builtin for Xargs {
         let input = xargs_input(ctx, &opts).await;
         let plan = build_xargs_plan(&opts, &input);
         let commands = opts.subcommands(plan.commands);
-        if !opts.verbose && plan.error.is_none() {
-            if commands.is_empty() {
-                return Ok(None);
-            }
-            return Ok(Some(ExecutionPlan::Batch { commands }));
+        if !opts.verbose && plan.error.is_none() && commands.is_empty() {
+            return Ok(None);
         }
+        // Always the driver: it gives xargs's own status (123 when a
+        // command failed, 124 and stop on 255), which a batch's
+        // last-status would lose.
         Ok(Some(ExecutionPlan::Driver(Box::new(XargsRun {
             commands: commands.into(),
             verbose: opts.verbose,
@@ -764,17 +764,7 @@ impl Builtin for Tee {
 
         let matches = match tee_cmd().try_get_matches_from(argv) {
             Ok(m) => m,
-            Err(e) => {
-                let kind = e.kind();
-                let rendered = e.render().to_string();
-                if matches!(
-                    kind,
-                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-                ) {
-                    return Ok(ExecResult::ok(rendered));
-                }
-                return Ok(ExecResult::err(rendered, 2));
-            }
+            Err(e) => return Ok(super::coreutils_usage_error("tee", e, 1)),
         };
 
         let append = matches.get_flag("append");
@@ -935,6 +925,7 @@ impl Builtin for Watch {
         };
         Ok(Some(ExecutionPlan::Driver(Box::new(WatchRun {
             tty,
+            timer: ctx.timer(),
             args: parsed,
             first: None,
             on_screen: false,
@@ -947,6 +938,8 @@ impl Builtin for Watch {
 #[cfg(feature = "terminal")]
 struct WatchRun {
     tty: crate::terminal::Tty,
+    /// The timer the interval waits on.
+    timer: crate::time_compat::InstanceTimer,
     args: WatchArgs,
     /// Output of the first run, for `-g`.
     first: Option<String>,
@@ -1054,7 +1047,9 @@ impl super::PlanDriver for WatchRun {
                 Some(_) => {}
             }
         }
-        crate::time_compat::sleep(std::time::Duration::from_secs_f64(self.args.interval)).await;
+        self.timer
+            .sleep(std::time::Duration::from_secs_f64(self.args.interval))
+            .await;
         Ok(self.command())
     }
 }
@@ -1064,6 +1059,25 @@ mod tests {
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::Arc;
+
+    /// The commands xargs plans to run, via its driver (#3158: always a
+    /// driver so failures give 123/124).
+    async fn planned_commands(ctx: &Context<'_>) -> Vec<SubCommand> {
+        match Xargs.execution_plan(ctx).await.unwrap() {
+            Some(ExecutionPlan::Driver(mut driver)) => {
+                let mut commands = Vec::new();
+                let mut last = None;
+                while let crate::builtins::PlanStep::Run { command, .. } =
+                    driver.next(last.take()).await.unwrap()
+                {
+                    commands.push(command);
+                    last = Some(ExecResult::ok(String::new()));
+                }
+                commands
+            }
+            _ => panic!("expected the xargs driver"),
+        }
+    }
 
     use crate::fs::{FileSystem, InMemoryFs};
 
@@ -1390,14 +1404,13 @@ mod tests {
             shell: None,
         };
 
-        let plan = Xargs.execution_plan(&ctx).await.unwrap();
-        match plan {
-            Some(ExecutionPlan::Batch { commands }) => {
+        let commands = planned_commands(&ctx).await;
+        {
+            {
                 assert_eq!(commands.len(), 1);
                 assert_eq!(commands[0].name, "rm");
                 assert_eq!(commands[0].args, vec!["file1", "file2"]);
             }
-            _ => panic!("expected Batch plan"),
         }
     }
 
@@ -1423,16 +1436,15 @@ mod tests {
             shell: None,
         };
 
-        let plan = Xargs.execution_plan(&ctx).await.unwrap();
-        match plan {
-            Some(ExecutionPlan::Batch { commands }) => {
+        let commands = planned_commands(&ctx).await;
+        {
+            {
                 assert_eq!(commands.len(), 3);
                 assert_eq!(commands[0].name, "echo");
                 assert_eq!(commands[0].args, vec!["a"]);
                 assert_eq!(commands[1].args, vec!["b"]);
                 assert_eq!(commands[2].args, vec!["c"]);
             }
-            _ => panic!("expected Batch plan"),
         }
     }
 
@@ -1606,9 +1618,9 @@ mod tests {
             shell: None,
         };
 
-        let plan = Xargs.execution_plan(&ctx).await.unwrap();
-        match plan {
-            Some(ExecutionPlan::Batch { commands }) => {
+        let commands = planned_commands(&ctx).await;
+        {
+            {
                 assert_eq!(commands.len(), 3);
                 assert_eq!(
                     commands[0].assignments,
@@ -1623,7 +1635,6 @@ mod tests {
                     vec![("SLOT".to_string(), "0".to_string())]
                 );
             }
-            _ => panic!("expected Batch plan"),
         }
     }
 
@@ -1811,15 +1822,9 @@ mod tests {
         };
 
         let result = Tee.execute(ctx).await.unwrap();
-        // Unknown flag: clap returns exit code 2 with its own
-        // "unexpected argument" diagnostic. GNU coreutils' tee exits
-        // 1 with "invalid option". The clap-vs-GNU divergence is
-        // documented in `tests/spec_cases/bash/tee.test.sh`.
-        assert_eq!(result.exit_code, 2);
-        assert!(
-            result.stderr.contains("unexpected argument")
-                || result.stderr.contains("invalid option")
-        );
+        // Unknown flag: GNU usage error, status 1.
+        assert_eq!(result.exit_code, 1);
+        assert!(result.stderr.contains("invalid option -- 'z'"));
     }
 
     // ==================== watch tests ====================

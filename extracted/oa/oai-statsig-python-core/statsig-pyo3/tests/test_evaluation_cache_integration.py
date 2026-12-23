@@ -643,46 +643,6 @@ def test_layer_cache_hit_preserves_each_users_exposure_data(
         assert event["metadata"]["ruleID"] == "override"
 
 
-def test_cached_dynamic_config_values_are_deeply_immutable(cached_statsig):
-    statsig, _ = cached_statsig
-    user = StatsigUser("cache-user")
-
-    first = statsig.get_dynamic_config(user, "big_number")
-    second = statsig.get_dynamic_config(user, "big_number")
-
-    assert first.value is second.value
-    assert first.details is not second.details
-
-    statsig.override_dynamic_config(
-        "big_number",
-        {
-            "nested": {"value": "cached"},
-            "items": [1, {"value": "cached"}],
-        },
-        "cache-user",
-    )
-
-    overridden = statsig.get_dynamic_config(user, "big_number")
-    overridden_again = statsig.get_dynamic_config(user, "big_number")
-
-    assert overridden.value is overridden_again.value
-    assert overridden.value is not first.value
-    assert overridden.get_object("nested", {}) == {"value": "cached"}
-    assert overridden.get_array("items", []) == [1, {"value": "cached"}]
-    assert json.loads(json.dumps(overridden.value)) == overridden.value
-
-    with pytest.raises(TypeError, match="immutable"):
-        overridden.value["nested"]["value"] = "changed"
-    with pytest.raises(TypeError, match="immutable"):
-        overridden.value["items"].append(2)
-    with pytest.raises(TypeError, match="immutable"):
-        overridden.value["items"][1]["value"] = "changed"
-
-    statsig.remove_dynamic_config_override("big_number", "cache-user")
-    restored = statsig.get_dynamic_config(user, "big_number")
-    assert restored.value is first.value
-
-
 def test_bulk_evaluate_uses_cache_without_reusing_per_call_state(cached_statsig):
     statsig, cache = cached_statsig
     user = StatsigUser("my_user")
@@ -737,7 +697,11 @@ def test_cache_keys_track_override_transitions(cached_statsig):
     original_experiment = statsig.get_experiment(user, "experiment_with_many_params")
     original_layer = statsig.get_layer(user, "layer_with_many_params")
 
-    statsig.override_dynamic_config("big_number", {"marker": "config"}, user_id)
+    warm_config = statsig.get_dynamic_config(user, "big_number")
+    assert warm_config.value is original_config.value
+    assert warm_config.details is not original_config.details
+
+    statsig.override_dynamic_config("big_number", _nested_evaluation_value(), user_id)
     statsig.override_experiment(
         "experiment_with_many_params", {"marker": "experiment"}, user_id
     )
@@ -747,8 +711,11 @@ def test_cache_keys_track_override_transitions(cached_statsig):
     overridden_experiment = statsig.get_experiment(user, "experiment_with_many_params")
     overridden_layer = statsig.get_layer(user, "layer_with_many_params")
 
-    assert overridden_config.value == {"marker": "config"}
+    assert overridden_config.value == _nested_evaluation_value()
     assert overridden_config.value is not original_config.value
+    warm_override = statsig.get_dynamic_config(user, "big_number")
+    assert warm_override.value is overridden_config.value
+    _assert_value_tree_is_deeply_immutable(overridden_config.value)
     assert overridden_experiment.value == {"marker": "experiment"}
     assert overridden_experiment.value is not original_experiment.value
     assert overridden_layer.get_value() == {"marker": "layer"}

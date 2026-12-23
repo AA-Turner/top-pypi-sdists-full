@@ -75,8 +75,9 @@ def _refuse(name: str, category: TaskCategory, why: str) -> ConversionRefusedErr
     return ConversionRefusedError(
         RefusalCause.NO_TASK_CLASS,
         f"{name}'s class head for a {category.value} use case cannot be "
-        f"identified ({why}); give its constructor a num_classes argument and "
-        "upload weights trained for the use case's classes, or none",
+        f"identified ({why}); give its constructor an argument that sets the "
+        "out_features of the Linear layer forward returns (any name, such as "
+        "num_classes), and upload weights trained for the use case's classes, or none",
     )
 
 
@@ -116,7 +117,12 @@ def plan(
         )
     path = path or last_head(weights, known)
     if path is None:
-        raise _refuse(name, category, "no linear layer has a row per class")
+        given = ""
+        if trained is not None and trained.value == known:
+            given = f", as {trained.provenance.detail} says"
+        raise _refuse(
+            name, category, f"no linear layer has a row per class for {known} classes{given}"
+        )
     dropped = tuple(k for k in (f"{path}.weight", f"{path}.bias") if k in weights)
     return Head(
         resize=path if class_count is None else None,

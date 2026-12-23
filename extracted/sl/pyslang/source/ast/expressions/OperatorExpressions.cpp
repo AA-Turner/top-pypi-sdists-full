@@ -523,10 +523,37 @@ Expression& BinaryExpression::fromSyntax(Compilation& compilation,
     auto& syntaxRight = *syntax.right;
 
     auto op = OpInfo::getBinary(syntax.kind);
-    if (op == BinaryOperator::Equality || op == BinaryOperator::Inequality ||
-        op == BinaryOperator::CaseEquality || op == BinaryOperator::CaseInequality) {
+    const bool isEquality = op == BinaryOperator::Equality || op == BinaryOperator::Inequality ||
+                            op == BinaryOperator::CaseEquality ||
+                            op == BinaryOperator::CaseInequality;
+    if (isEquality)
         flags |= ASTFlags::AllowTypeReferences;
 
+    auto isUntypedPattern = [](const ExpressionSyntax& expr) {
+        return expr.kind == SyntaxKind::AssignmentPatternExpression &&
+               !expr.as<AssignmentPatternExpressionSyntax>().type;
+    };
+
+    if (isEquality && isUntypedPattern(syntaxLeft) != isUntypedPattern(syntaxRight)) {
+        // An assignment pattern without an explicit type has no context here, but
+        // other tools infer its type from the other operand. Support that with a
+        // diagnostic that is an error by default but can be downgraded.
+        const bool leftIsPattern = isUntypedPattern(syntaxLeft);
+        auto& patternSyntax = leftIsPattern ? syntaxLeft : syntaxRight;
+        auto& other = create(compilation, leftIsPattern ? syntaxRight : syntaxLeft, context, flags);
+
+        // If the other operand is bad its error type will suppress further
+        // errors from binding the pattern.
+        auto& pattern = create(compilation, patternSyntax, context, flags, other.type);
+        if (!other.bad() && !pattern.bad()) {
+            context.addDiag(diag::ComparisonPatternInferredType, patternSyntax.sourceRange())
+                << *other.type;
+        }
+
+        lhs = leftIsPattern ? &pattern : &other;
+        rhs = leftIsPattern ? &other : &pattern;
+    }
+    else if (isEquality) {
         // Special case to handle comparing a virtual interface with an
         // actual instance. We can't normally bind to an instance from
         // an expression so we need to explicitly try that separately here.
@@ -1968,6 +1995,7 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
     bool errored = false;
     bool unsizedWarned = false;
     bool anyStrings = false;
+    size_t numInterconnects = 0;
     bitmask<IntegralFlags> flags;
     bitwidth_t totalWidth = 0;
     SmallVector<Expression*> buffer;
@@ -1997,6 +2025,13 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
             continue;
         }
 
+        // Interconnect nets can be concatenated in a net port connection, as long as
+        // everything in the concatenation is an interconnect [6.6.8].
+        if (type.isUntypedType() && context.flags.has(ASTFlags::AllowInterconnect)) {
+            numInterconnects++;
+            continue;
+        }
+
         if (!type.isIntegral()) {
             errored = true;
             if (!context.flags.has(ASTFlags::UnknownPortConn))
@@ -2019,6 +2054,25 @@ Expression& ConcatenationExpression::fromSyntax(Compilation& comp,
 
         if (type.isFourState())
             flags |= IntegralFlags::FourState;
+    }
+
+    if (!errored && numInterconnects) {
+        if (numInterconnects == buffer.size()) {
+            for (auto arg : buffer)
+                selfDetermined(context, arg);
+
+            // The result is untyped too; its type comes from what it connects to.
+            return *comp.emplace<ConcatenationExpression>(*buffer[0]->type, buffer.copy(comp),
+                                                          syntax.sourceRange());
+        }
+
+        for (auto arg : buffer) {
+            if (arg->type->isUntypedType()) {
+                context.addDiag(diag::BadConcatExpression, arg->sourceRange) << *arg->type;
+                break;
+            }
+        }
+        errored = true;
     }
 
     if (!errored) {
@@ -2441,13 +2495,16 @@ Expression& StreamingConcatenationExpression::fromSyntax(
                     argType = &uu.fields[0]->getType();
             }
 
-            if (!argType->isBitstreamType(isDestination)) {
+            if (isDestination ? !argType->isBitstreamUnpackTarget() : !argType->isBitstreamType()) {
                 context.addDiag(diag::BadStreamExprType, arg.sourceRange) << *arg.type;
                 return badResult();
             }
 
-            if (!Bitstream::checkClassAccess(*argType, context, arg.sourceRange))
+            // The current instance `this` is always allowed as a source [6.24.3].
+            if (!arg.isThisHandle() &&
+                !Bitstream::checkClassAccess(*argType, context, arg.sourceRange)) {
                 return badResult();
+            }
         }
 
         uint64_t argWidth = 0;

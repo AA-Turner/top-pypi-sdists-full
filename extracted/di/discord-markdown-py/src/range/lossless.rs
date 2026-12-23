@@ -14,7 +14,7 @@ use crate::{
 use super::{
 	Content, PieceInfo, SeqInfo, Unmatched,
 	delim::Offset,
-	pair::{Matches, RangeId, RangeTree},
+	pair::{MatchCursor, Matches, RangeId, RangeTree},
 	place,
 };
 
@@ -108,7 +108,7 @@ fn cover(children: &[Child<'_>]) -> TrackedSpan {
 type Item<'data> = (Child<'data>, Vec<RangeId>);
 
 struct Builder<'a, 'data> {
-	matches: &'a Matches,
+	matches: MatchCursor<'a>,
 	ranges: &'a RangeTree,
 	allowed: SyntaxSet,
 	/// The id of range zero; range `n` has its `n`th.
@@ -127,7 +127,7 @@ impl<'a, 'data> Builder<'a, 'data> {
 	) -> Self {
 		let base = ids.reserve(ranges.len());
 		Self {
-			matches,
+			matches: matches.cursor(),
 			ranges,
 			allowed,
 			base,
@@ -212,7 +212,7 @@ impl<'a, 'data> Builder<'a, 'data> {
 			| Element::Emoji(_)
 			| Element::Timestamp(_)
 			| Element::Mention(_)
-			| Element::Link(_, _)
+			| Element::Link(_)
 			| Element::Code(_)
 			| Element::CodeBlock(_)
 			| Element::Text(_)) => {
@@ -279,7 +279,7 @@ impl<'a, 'data> Builder<'a, 'data> {
 			return vec![(self.leaf(value, &span), self.around(wrap, applied))];
 		};
 
-		let matched = self.matches.of(&delim);
+		let matched = self.matches.take(&delim);
 		let mut items = Vec::new();
 		let mut at = span.start;
 		let delimiter = |range: RangeId, side, at: &mut usize| {
@@ -325,13 +325,14 @@ impl<'a, 'data> Builder<'a, 'data> {
 			Element::Emoji(emoji) => NodeKind::Emoji(emoji),
 			Element::Mention(mention) => NodeKind::Mention(mention),
 			Element::Timestamp(timestamp) => NodeKind::Timestamp(timestamp),
-			Element::Link(kind, link) => {
+			Element::Link(link) => {
 				// link text is a scope of its own
 				if let Some(text) = link.text {
 					children.extend(resolve_inline(text, self.allowed, self.ids, self.source));
 				}
 				NodeKind::Link {
-					kind,
+					kind: link.kind,
+					bracketed: link.bracketed,
 					url: link.url,
 					title: link.title,
 				}
@@ -393,7 +394,10 @@ fn resolve_inline<'data>(
 ) -> Vec<Child<'data>> {
 	let (matches, ranges, info) = place(&nodes.value, allowed, Content::Inline, Unmatched::Text)
 		.unwrap_or_else(|_| unreachable!("only a rejecting resolve fails"));
-	Builder::new(&matches, &ranges, allowed, ids, source).inlines(nodes, info, 0)
+	let mut builder = Builder::new(&matches, &ranges, allowed, ids, source);
+	let children = builder.inlines(nodes, info, 0);
+	builder.matches.assert_finished();
+	children
 }
 
 /// Build the lossless tree of a parsed message from `source`, pairing its delimiters as
@@ -409,7 +413,9 @@ pub fn resolve<'data>(
 	ids: &mut Ids,
 ) -> Result<Node<'data>, Vec<Offset>> {
 	let (matches, ranges, info) = place(&nodes.value, allowed, Content::Blocks, unmatched)?;
-	let children = Builder::new(&matches, &ranges, allowed, ids, source).blocks(nodes, info, 0);
+	let mut builder = Builder::new(&matches, &ranges, allowed, ids, source);
+	let children = builder.blocks(nodes, info, 0);
+	builder.matches.assert_finished();
 	let span = TrackedSpan::new(source.start, source.start + source.text.len());
 	Ok(source.node(NodeKind::Document, span, children))
 }

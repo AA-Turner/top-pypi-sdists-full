@@ -196,14 +196,19 @@ impl StatsigGrpcSpecsAdapter {
         let grpc_source_url = config.specs_url.clone().unwrap_or("INVALID".to_owned());
         let default_options = StatsigOptions::default();
         let options_ref = options.unwrap_or(&default_options);
+        let fallback_url = options_ref
+            .specs_url
+            .as_deref()
+            .unwrap_or(DEFAULT_CDN_SPECS_URL);
         let hydration_source_url = config_specs_url(
             options_ref
                 .remote_config_value_source_url
                 .as_deref()
-                .or(options_ref.specs_url.as_deref())
-                .unwrap_or(DEFAULT_CDN_SPECS_URL),
+                .unwrap_or(fallback_url),
         );
-        let fallback_adapter = StatsigHttpSpecsAdapter::new(sdk_key, options, None);
+        // An explicit URL keeps protobuf capability hints even for the default CDN.
+        let fallback_adapter =
+            StatsigHttpSpecsAdapter::new(sdk_key, options, Some(fallback_url.to_owned()));
         let sdk_instance_id = options_ref.get_sdk_instance_id(sdk_key);
         let (init_tx, _) = broadcast::channel(1);
         Self {

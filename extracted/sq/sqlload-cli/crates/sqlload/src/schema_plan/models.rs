@@ -9,8 +9,10 @@ pub enum ColumnOrigin {
     Pinned,
     /// Mapped from the source's own type (catalog or file schema).
     Source,
-    /// Inferred from sampled values.
+    /// Inferred from sampled values, which give an integer no declared width.
     Inferred,
+    /// Typed by the query a caller's session reads the table by (`sql`), such as a model's rows: widening it needs `auto_widen`, as for an inferred column, but its integers keep their declared width.
+    Queried,
     /// A `_sqlload_*` column SQLLoad adds.
     Metadata,
     /// A `constant_columns` entry: the same value in every row of this load.
@@ -32,6 +34,8 @@ pub struct LiveColumn {
     pub column_type: ColumnType,
     /// Digits after the second a live time or timestamp column holds, where the warehouse reports them.
     pub fraction_digits: Option<i64>,
+    /// What in the table holds the column's type, which the warehouse can't then change in place: on ClickHouse, [`KEY_HOLDER`](crate::schema_plan::constants::KEY_HOLDER) for a sorting, primary, partition or sampling key, or the skip index or aggregating projection using it; `None` when nothing does.
+    pub held_by: Option<String>,
 }
 
 /// The rules for one table.
@@ -53,6 +57,8 @@ pub struct SchemaRules {
     pub cdc: bool,
     /// The target's `keep_existing_tables = true`: a table SQLLoad didn't create is kept as it is, as on a warehouse that keeps tables.
     pub keep_existing: bool,
+    /// The source can read a column as a `native("...")` pin: a files, Python or sheet source, read by name; a warehouse or Postgres source reads only portable types.
+    pub native_pins: bool,
 }
 
 /// One change to an existing table.
@@ -135,12 +141,25 @@ pub struct Blocked {
     pub fix_flag: Option<&'static str>,
 }
 
+impl Blocked {
+    /// The reasons as one error, naming the flag that allows the table rebuild where one does.
+    pub fn message(&self) -> String {
+        let reasons = self.reasons.join("; ");
+        match self.fix_flag {
+            Some(flag) => format!("{reasons}; pass {flag} to allow the table rebuild"),
+            None => reasons,
+        }
+    }
+}
+
 /// The decision for one table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaPlan {
     pub action: TableAction,
     /// The columns each loaded row carries, in table order.
     pub write_columns: Vec<DesiredColumn>,
+    /// Each written column of 64-bit integers the plan lets load as they are into its narrower live column (integers inferred from sampled values into a `smallint` or `int32`, an `int` pin into an `int32`), with that column and whether `auto_widen` would widen it (an inferred column of a table SQLLoad may alter): SQLLoad checks their values at insert.
+    pub narrowed: Vec<(String, LiveColumn, bool)>,
     pub warnings: Vec<String>,
     pub blocked: Option<Blocked>,
 }

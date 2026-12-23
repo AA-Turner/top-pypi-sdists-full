@@ -211,7 +211,19 @@ fn gcir_process_plan_impl<T: GCIRHashable, const WITH_CHECKSUM: bool, const WITH
     let mut results = HashMap::with_capacity(plan.len());
     let mut hashes = Vec::with_capacity(if WITH_CHECKSUM { plan.len() } else { 0 });
     let hash_algorithm = options.get_hash_algorithm();
+    let app_version = if WITH_FILTERS && plan_options.should_filter_for_app {
+        super::app_version::AppVersion::for_request(context, options)
+    } else {
+        None
+    };
     for planned in plan {
+        if WITH_FILTERS
+            && app_version
+                .zip(planned.max_version.as_deref())
+                .is_some_and(|(version, max)| version.exceeds(max))
+        {
+            continue;
+        }
         if WITH_FILTERS && should_filter_planned_evaluation(context, options, plan_options, planned)
         {
             continue;

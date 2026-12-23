@@ -54,8 +54,18 @@ def serialize(tokenlist: 'TokenList') -> str:
                 line = f"# {key}"
             lines.append(line)
 
+    fields = tuple(tokenlist.default_fields or ())
     for token_data in tokenlist:
-        line = '\t'.join(serialize_field(val) for val in token_data.values())
+        values = token_data.values()
+        if fields and tuple(token_data) != fields:
+            # Fill gaps before populated columns, but preserve short rows.
+            keys = list(tokenlist._field_keys(token_data))
+            while keys and keys[-1] not in token_data:
+                keys.pop()
+            ordered = {key: token_data[key] if key in token_data else "_" for key in keys}
+            ordered.update(token_data)
+            values = ordered.values()
+        line = '\t'.join(serialize_field(val) for val in values)
         lines.append(line)
 
     return '\n'.join(lines) + "\n\n"

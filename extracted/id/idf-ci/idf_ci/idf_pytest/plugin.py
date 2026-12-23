@@ -228,7 +228,11 @@ class IdfPytestPlugin:
                 match = _MODULE_NOT_FOUND_REGEX.search(e.msg)
                 if match:
                     pkg = match.group(1)
-                    logger.warning('Mocking missing package during collection: %s', pkg)
+                    logger.warning(
+                        'Mocking missing package during collection: %s',
+                        pkg,
+                        extra={'collection_key': f'missing-package:{pkg.partition(".")[0]}'},
+                    )
                     sys.modules[pkg] = MagicMock()
                     continue
 
@@ -261,6 +265,11 @@ class IdfPytestPlugin:
         # Filter by `disable_test` marker
         # While collecting (`--collect-only`), the disabled items are kept.
         collect_only = bool(config.getoption('collectonly', False))
+        ignore_disable_test = (
+            bool(config.getoption('ignore_disable_test', False))
+            or bool(get_env_vars().IDF_CI_IGNORE_DISABLE_TEST)
+            or get_ci_settings().ignore_disable_test
+        )
         filtered_items = []
         for item in items:
             case = self.get_case_by_item(item)
@@ -268,7 +277,7 @@ class IdfPytestPlugin:
                 continue
 
             is_disabled = case.is_disabled
-            if is_disabled is None or collect_only:
+            if is_disabled is None or collect_only or ignore_disable_test:
                 filtered_items.append(item)
                 continue
 
@@ -377,6 +386,14 @@ def pytest_addoption(parser: pytest.Parser):
         '--sdkconfig',
         help='Run only tests whose apps are built with this sdkconfig name',
     )
+    idf_ci_group.addoption(
+        '--ignore-disable-test',
+        action='store_true',
+        default=False,
+        help='Keep test cases disabled by the `disable_test` marker, even in CI. '
+        'Can also be enabled by setting `IDF_CI_IGNORE_DISABLE_TEST=1`, '
+        'or `ignore_disable_test = true` in `.idf_ci.toml`',
+    )
 
     # INI values
     parser.addini(
@@ -392,7 +409,23 @@ def pytest_configure(config: pytest.Config):
 
     :param config: Pytest configuration object
     """
-    setup_logging(config.getoption('log_cli_level'))
+    log_level = config.getoption('log_cli_level') or config.getini('log_cli_level') or logging.INFO
+    if isinstance(log_level, str):
+        named_level = logging.getLevelName(log_level.strip().upper())
+        try:
+            log_level = named_level if isinstance(named_level, int) else int(log_level)
+        except ValueError:
+            raise pytest.UsageError(f'Invalid log_cli_level: {log_level}') from None
+
+    if any(isinstance(plugin, IdfPytestPlugin) for plugin in config.pluginmanager.get_plugins()):
+        package_logger = logging.getLogger('idf_ci')
+        # get_pytest_cases owns the temporary stderr handler and the CLI debug level.
+        if logging.NOTSET < log_level < package_logger.level:
+            package_logger.setLevel(log_level)
+            for handler in package_logger.handlers:
+                handler.setLevel(min(handler.level, log_level))
+    else:
+        setup_logging(log_level)
 
     cli_target = config.getoption('target') or 'all'
     sdkconfig_name = config.getoption('sdkconfig')

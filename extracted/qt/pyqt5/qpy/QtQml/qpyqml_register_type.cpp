@@ -1,6 +1,6 @@
 // This contains the main implementation of qmlRegisterType.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -30,6 +30,7 @@
 #include "qpyqml_api.h"
 #include "qpyqmlobject.h"
 #include "qpyqmlvalidator.h"
+#include "qpyqml_state.h"
 
 #include "sipAPIQtQml.h"
 
@@ -299,12 +300,12 @@ static QQmlPrivate::RegisterType *init_type(PyTypeObject *py_type, bool ctor,
 
     // Initialise the specific type.
 
-    static const sipTypeDef *qvalidator_td = 0;
+    QtQmlState *ms = get_qtqml_state();
 
-    if (!qvalidator_td)
-        qvalidator_td = sipFindType("QValidator");
+    if (ms->qvalidator == sipType_Invalid)
+        ms->qvalidator = sipFindType("QValidator");
 
-    if (qvalidator_td && PyType_IsSubtype(py_type, sipTypeAsPyTypeObject(qvalidator_td)))
+    if (ms->qvalidator != sipType_Invalid && PyType_IsSubtype(py_type, sipTypeAsPyTypeObject(ms->qvalidator)))
     {
         int type_nr = QPyQmlValidatorProxy::addType(py_type);
 
@@ -449,7 +450,9 @@ static void complete_init(QQmlPrivate::RegisterType *rt, int revision)
 // Return the proxy that created an object.  This is called with the GIL.
 QObject *qpyqml_find_proxy_for(QObject *proxied)
 {
-    QSetIterator<QObject *> oit(QPyQmlObjectProxy::proxies);
+    QtQmlState *ms = get_qtqml_state();
+
+    QSetIterator<QObject *> oit(ms->object_proxies);
 
     while (oit.hasNext())
     {
@@ -459,7 +462,7 @@ QObject *qpyqml_find_proxy_for(QObject *proxied)
             return proxy;
     }
 
-    QSetIterator<QObject *> vit(QPyQmlValidatorProxy::proxies);
+    QSetIterator<QObject *> vit(ms->validator_proxies);
 
     while (vit.hasNext())
     {

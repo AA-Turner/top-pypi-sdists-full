@@ -67,10 +67,15 @@ fn test_sdk_instance_id_can_be_overridden() {
 fn test_lazy_id_list_options_are_built_and_serialized() {
     let options = StatsigOptions::builder()
         .lazy_load_id_lists(Some(true))
+        .id_lists_to_load_on_init(Some(vec!["members".into()]))
         .build();
 
     assert_eq!(options.lazy_load_id_lists, Some(true));
 
     let json = serde_json::to_value(&options).unwrap();
     assert_eq!(json["lazy_load_id_lists"], true);
+    assert_eq!(
+        json["id_lists_to_load_on_init"],
+        serde_json::json!(["members"])
+    );
 }

@@ -750,6 +750,8 @@ def handle_tag(client: api_client.ApiClient, args: Any) -> Any:
             ) from exc
         raise
     print(f"{args.program}:{moved['name']} -> {moved['deployment_id']}", file=sys.stderr)
+    if warning := moved.get("frontend_warning"):
+        print(f"Warning: {warning}", file=sys.stderr)
     return moved
 
 

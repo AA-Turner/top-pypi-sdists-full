@@ -5,6 +5,8 @@ use crate::adapters::dispatch::main::dialect::sql_adapter::sql_adapter;
 use crate::adapters::dispatch::main::session::live_columns::live_columns;
 use crate::adapters::dispatch::models::Destination;
 use crate::column_types::models::{ColumnType, Warehouse};
+use crate::cursor_bounds::main::date_flag::date_flag;
+use crate::cursor_bounds::main::utc_midnight_date::utc_midnight_date;
 use crate::files_source::models::{AfterLoad, OnEmpty};
 use crate::http_source::main::http_connection_line::http_connection_lines;
 use crate::load_cancel::main::interrupt_error::interrupt_error;
@@ -1488,7 +1490,7 @@ fn table_options(
     let named: Vec<&str> = given.iter().map(|(flag, _, _)| *flag).collect();
     let has = |family: CursorFamily| given.iter().any(|(_, _, given)| *given == family);
     let family = match cursor_type {
-        Some(ColumnType::Int | ColumnType::SmallInt) => CursorFamily::Integer,
+        Some(ColumnType::Int | ColumnType::Int32 | ColumnType::SmallInt) => CursorFamily::Integer,
         Some(ColumnType::Date | ColumnType::TimestampTz | ColumnType::TimestampNtz) => {
             CursorFamily::Time
         }
@@ -1528,7 +1530,9 @@ fn table_options(
     }
     if cursor_type == Some(&ColumnType::Date)
         && let Some((flag, value, _)) = given.iter().find(|(_, value, family)| {
-            *family == CursorFamily::Time && value.trim().len() > DATE_TEXT_LENGTH
+            *family == CursorFamily::Time
+                && value.trim().len() > DATE_TEXT_LENGTH
+                && utc_midnight_date(value).is_none()
         })
     {
         return Err(format!(
@@ -1556,8 +1560,8 @@ fn table_options(
         ),
     };
     Ok(PlanOptions {
-        start_cursor: start.clone(),
-        end_cursor: end.clone(),
+        start_cursor: date_flag(cursor_type, start),
+        end_cursor: date_flag(cursor_type, end),
         range_flags,
         ..options.clone()
     })
@@ -1583,7 +1587,7 @@ fn lookback_problem(
             ));
         }
         return match cursor_type? {
-            ColumnType::Int | ColumnType::SmallInt => None,
+            ColumnType::Int | ColumnType::Int32 | ColumnType::SmallInt => None,
             time @ (ColumnType::Date | ColumnType::TimestampTz | ColumnType::TimestampNtz) => {
                 Some(format!(
                     "lookback = {units} counts integer cursor units, but cursor {label} is {time}; use a duration, such as lookback = \"1d\""
@@ -1597,7 +1601,7 @@ fn lookback_problem(
     let duration = cursor.lookback?;
     match cursor_type? {
         ColumnType::Date | ColumnType::TimestampTz | ColumnType::TimestampNtz => None,
-        ColumnType::Int | ColumnType::SmallInt => Some(format!(
+        ColumnType::Int | ColumnType::Int32 | ColumnType::SmallInt => Some(format!(
             "lookback = \"{}\" is a duration, but cursor {label} is an integer; use a number of cursor units, such as lookback = 1",
             humantime::format_duration(duration)
         )),
@@ -1709,6 +1713,7 @@ pub(crate) async fn with_kept_names(
         destination: spec.destination.clone(),
         shared_destination: spec.shared_destination,
         source_end: spec.source_end.clone(),
+        source_newest: spec.source_newest.clone(),
         files: spec.files.clone(),
         python: spec.python.clone(),
         ..kept_spec

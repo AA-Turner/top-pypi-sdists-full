@@ -41,6 +41,8 @@ SMALL_COLUMN_NAMES = (
     "bytes",
     "objects",
     "strided",
+    "big-endian float64",
+    "big-endian unicode",
     "empty float",
     "empty unicode",
     "empty objects",
@@ -76,6 +78,9 @@ def compose_small_columns(rng: np.random.Generator) -> dict[str, np.ndarray]:
         "bytes": np.array([f"k{i}".encode() for i in rng.integers(0, 60, _ROWS)]),
         "objects": np.array([f"k{i}" for i in rng.integers(0, 60, _ROWS)], dtype=object),
         "strided": rng.integers(0, 50, 2 * _ROWS)[::2],
+        # labelled as the native column, the uniques native with it
+        "big-endian float64": np.round(rng.standard_normal(_ROWS), 1).astype(">f8"),
+        "big-endian unicode": np.array([f"k{i}" for i in rng.integers(0, 60, _ROWS)], dtype=">U3"),
         "empty float": np.array([]),
         "empty unicode": np.array([], dtype="U4"),
         "empty objects": np.array([], dtype=object),
@@ -84,7 +89,9 @@ def compose_small_columns(rng: np.random.Generator) -> dict[str, np.ndarray]:
 
 
 # the columns numba has no type for: jitted code cannot hold them
-NO_NUMBA_TYPE = frozenset({"float16", "longdouble", "objects", "empty objects"})
+NO_NUMBA_TYPE = frozenset(
+    {"float16", "longdouble", "objects", "empty objects", "big-endian float64", "big-endian unicode"}
+)
 
 
 def key_columns(rng: np.random.Generator, rows: int, groups: int | None) -> dict[str, np.ndarray]:
@@ -110,14 +117,11 @@ def key_columns(rng: np.random.Generator, rows: int, groups: int | None) -> dict
     }
 
 
-# The shapes of the big key columns, every one of them in two scales: the small
-# one stays below the floor of the threads of the numba backend
-# (``mt.LABEL_MT_MIN_VALUES``), the large one is at the floor or above it - so
-# the very same test asks the sequential pass and the parallel one.  A shape
-# names the rows and the groups of a scale; no number of groups makes every
-# value its own.  The collection marks the large scale of the numba backend
-# ``mt`` (see the conftest of this package).
+# the shapes of the big key columns, (rows, groups) in two scales: below and at
+# or above ``mt.LABEL_MT_MIN_VALUES``; no number of groups makes every value its own
 COLUMN_SCALES = ("small", "large")
+# the shape of no number of groups, which the test of the threads leaves out
+EVERY_VALUE_ONCE = "every value once"
 COLUMN_SHAPES: dict[str, dict[str, tuple[int, int | None]]] = {
     # the two sides of the floor itself
     "few groups": {"small": (mt.LABEL_MT_MIN_VALUES - 1, 7), "large": (mt.LABEL_MT_MIN_VALUES, 7)},
@@ -126,7 +130,7 @@ COLUMN_SHAPES: dict[str, dict[str, tuple[int, int | None]]] = {
     # so many new values that the chunks of the parallel path give up
     "few rows a group": {"small": (25_000, 6_000), "large": (250_000, 60_000)},
     # the growth of the table the values are kept in
-    "every value once": {"small": (70_000, None), "large": (700_000, None)},
+    EVERY_VALUE_ONCE: {"small": (70_000, None), "large": (700_000, None)},
 }
 
 
@@ -137,22 +141,22 @@ def shaped_key_columns(rng: np.random.Generator, shape: str, scale: str) -> dict
 
 
 def assert_same_labelling(
-    got: tuple[np.ndarray, np.ndarray], want: tuple[np.ndarray, np.ndarray], dtype: npt.DTypeLike = np.intp
+    actual: tuple[np.ndarray, np.ndarray], desired: tuple[np.ndarray, np.ndarray], dtype: npt.DTypeLike = np.intp
 ) -> None:
     """The two labellings are the same one: the labels in the dtype asked for,
     and the values of the labels with their dtype."""
-    labels, uniques = got
-    want_labels, want_uniques = want
+    labels, uniques = actual
+    desired_labels, desired_uniques = desired
     assert labels.dtype == np.dtype(dtype)
-    assert labels.tolist() == want_labels.tolist()
-    assert uniques.dtype == want_uniques.dtype
-    if want_uniques.dtype.kind == "O":
-        assert [(type(value), value) for value in uniques] == [(type(value), value) for value in want_uniques]
+    assert labels.tolist() == desired_labels.tolist()
+    assert uniques.dtype == desired_uniques.dtype
+    if desired_uniques.dtype.kind == "O":
+        assert [(type(value), value) for value in uniques] == [(type(value), value) for value in desired_uniques]
     else:
-        np.testing.assert_array_equal(uniques, want_uniques)
+        np.testing.assert_array_equal(uniques, desired_uniques)
 
 
-def assert_valid_labelling(values: np.ndarray, result: tuple[np.ndarray, np.ndarray], sort: bool) -> None:
+def assert_valid_labelling(values: np.ndarray, actual: tuple[np.ndarray, np.ndarray], sort: bool) -> None:
     """The answer is the labelling of the values - asked of the answer itself, so of a column of any size.
 
     Four things make a labelling, and there is one answer that has them all:
@@ -160,7 +164,7 @@ def assert_valid_labelling(values: np.ndarray, result: tuple[np.ndarray, np.ndar
     every label is used, and the labels count in the order their values appear
     first - or in the order of the sorted values.
     """
-    labels, uniques = result
+    labels, uniques = actual
     rows = values.shape[0]
     count = uniques.shape[0]
     assert labels.dtype == np.intp

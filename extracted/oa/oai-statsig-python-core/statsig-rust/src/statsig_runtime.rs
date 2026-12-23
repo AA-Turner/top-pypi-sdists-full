@@ -4,18 +4,50 @@ use crate::statsig_options::{
     DEFAULT_SDK_RUNTIME_THREAD_COUNT, RuntimeThreadStartCallback, SDK_RUNTIME_THREAD_COUNT_ENV_VAR,
 };
 use crate::{log_d, log_e};
+use arc_swap::ArcSwap;
 use futures::future::join_all;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::sync::Notify;
-use tokio::task::JoinHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 
 const TAG: &str = stringify!(StatsigRuntime);
+
+type OwnedRuntimeStarted = dyn Fn(&Handle, Instant) + Send + Sync;
+// Snapshot updates avoid inheriting a locked listener registry across fork.
+static OWNED_RUNTIME_LISTENERS: OnceLock<ArcSwap<Vec<OwnedRuntimeListener>>> = OnceLock::new();
+
+#[derive(Clone)]
+struct OwnedRuntimeListener {
+    pid: u32,
+    callback: Weak<OwnedRuntimeStarted>,
+}
+
+fn notify_owned_runtime_started(global: &Arc<StatsigGlobal>, runtime: &Handle, deadline: Instant) {
+    if !Arc::ptr_eq(global, &StatsigGlobal::get()) {
+        return;
+    }
+    let Some(listeners) = OWNED_RUNTIME_LISTENERS.get() else {
+        return;
+    };
+    // The runtime lock is released before restarting work. A snapshot holds only
+    // weak callbacks; one SDK cannot retain another SDK or its refresh state.
+    // A child inherits this snapshot after fork, but must never restart work
+    // registered by a parent SDK, even when an unrelated SDK creates its runtime.
+    let callbacks = listeners.load_full();
+    for callback in callbacks
+        .iter()
+        .filter(|listener| listener.pid == global.pid)
+        .filter_map(|listener| listener.callback.upgrade())
+    {
+        callback(runtime, deadline);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct TaskId {
@@ -32,6 +64,7 @@ pub struct StatsigRuntime {
     runtime_thread_start_callback: Option<RuntimeThreadStartCallback>,
     prefer_owned_runtime: bool,
     external_runtime: OnceLock<Handle>,
+    owned_runtime_started: OnceLock<Arc<OwnedRuntimeStarted>>,
 }
 
 impl StatsigRuntime {
@@ -87,7 +120,42 @@ impl StatsigRuntime {
             runtime_thread_start_callback,
             prefer_owned_runtime,
             external_runtime: OnceLock::new(),
+            owned_runtime_started: OnceLock::new(),
         })
+    }
+
+    pub(crate) fn on_owned_runtime_started(
+        &self,
+        callback: impl Fn(&Handle, Instant) + Send + Sync + 'static,
+    ) {
+        let output_policy = self.output_policy;
+        let callback: Arc<OwnedRuntimeStarted> = Arc::new(move |runtime, deadline| {
+            let _scope = output_policy.enter();
+            callback(runtime, deadline);
+        });
+        if self
+            .owned_runtime_started
+            .set(Arc::clone(&callback))
+            .is_ok()
+        {
+            let pid = StatsigGlobal::get().pid;
+            OWNED_RUNTIME_LISTENERS
+                .get_or_init(|| ArcSwap::from_pointee(Vec::new()))
+                .rcu(|previous| {
+                    let mut listeners = previous
+                        .iter()
+                        .filter(|listener| {
+                            listener.pid == pid && listener.callback.strong_count() != 0
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    listeners.push(OwnedRuntimeListener {
+                        pid,
+                        callback: Arc::downgrade(&callback),
+                    });
+                    listeners
+                });
+        }
     }
 
     pub(crate) fn bind_external_runtime(&self, handle: Handle) {
@@ -115,9 +183,15 @@ impl StatsigRuntime {
             .tokio_runtime
             .try_lock_for(Duration::from_secs(5))
             .ok_or_else(|| StatsigErr::LockFailure("Failed to lock tokio runtime".to_string()))?;
-        Ok(self
+        let created = rt.is_none();
+        let handle = self
             .get_or_create_owned_handle(&mut rt)
-            .expect("Failed to create a tokio Runtime"))
+            .expect("Failed to create a tokio Runtime");
+        drop(rt);
+        if created {
+            notify_owned_runtime_started(&global, &handle, Instant::now() + Duration::from_secs(5));
+        }
+        Ok(handle)
     }
 
     fn get_or_create_owned_handle(
@@ -152,7 +226,12 @@ impl StatsigRuntime {
                 if ready.is_closed() || Instant::now() >= deadline {
                     return None;
                 }
+                let created = slot.is_none();
                 let handle = self.get_or_create_owned_handle(&mut slot).ok()?;
+                drop(slot);
+                if created {
+                    notify_owned_runtime_started(&global, &handle, deadline);
+                }
                 ready.send(handle.id()).ok()
             })
             .ok()?;
@@ -168,6 +247,57 @@ impl StatsigRuntime {
         runtime.as_ref().map(|runtime| runtime.handle().clone())
     }
 
+    pub(crate) fn try_get_or_create_owned_runtime_handle(
+        self: &Arc<Self>,
+        deadline: Instant,
+    ) -> Option<Handle> {
+        self.try_get_or_create_owned_runtime_handle_in(StatsigGlobal::get(), deadline)
+    }
+
+    fn try_get_or_create_owned_runtime_handle_in(
+        self: &Arc<Self>,
+        global: Arc<StatsigGlobal>,
+        deadline: Instant,
+    ) -> Option<Handle> {
+        let slot = global.tokio_runtime.try_lock_until(deadline)?;
+        if let Some(runtime) = slot.as_ref() {
+            return Some(runtime.handle().clone());
+        }
+        drop(slot);
+        if Instant::now() >= deadline || self.is_shutdown.load(Ordering::Acquire) {
+            return None;
+        }
+
+        // Python's pre-fork hook clears the owned runtime in the parent too.
+        // Recreate it off the caller thread: construction may outlast the sync
+        // budget, but receiving the handle shares the original admission deadline.
+        let runtime = Arc::clone(self);
+        let output_policy = crate::output_policy::OutputPolicy::current();
+        let (ready, result) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("statsig-runtime-start".into())
+            .spawn(move || {
+                let _scope = output_policy.enter();
+                let mut slot = global.tokio_runtime.try_lock_until(deadline)?;
+                if Instant::now() >= deadline || runtime.is_shutdown.load(Ordering::Acquire) {
+                    return None;
+                }
+                // Concurrent callers may already have installed a replacement.
+                // Preserve the SDK's worker count and thread-start callback.
+                let created = slot.is_none();
+                let handle = runtime.get_or_create_owned_handle(&mut slot).ok()?;
+                drop(slot);
+                if created {
+                    notify_owned_runtime_started(&global, &handle, deadline);
+                }
+                ready.send(handle).ok()
+            })
+            .ok()?;
+        result
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok()
+    }
+
     /// Charge shutdown registration to the same deadline as the lookup.
     pub(crate) fn try_spawn_on<F>(
         &self,
@@ -179,23 +309,38 @@ impl StatsigRuntime {
     where
         F: Future<Output = ()> + Send + 'static,
     {
-        let Some(mut tasks) = self.spawned_tasks.try_lock_until(deadline) else {
-            return false;
-        };
+        self.try_spawn_on_with_abort_handle(runtime, deadline, tag, move |_| task)
+            .is_some()
+    }
+
+    pub(crate) fn try_spawn_on_with_abort_handle<F, Fut>(
+        &self,
+        runtime: &Handle,
+        deadline: Instant,
+        tag: &'static str,
+        task: F,
+    ) -> Option<AbortHandle>
+    where
+        F: FnOnce(Arc<Notify>) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let mut tasks = self.spawned_tasks.try_lock_until(deadline)?;
         if self.is_shutdown.load(Ordering::Acquire) {
-            return false;
+            return None;
         }
 
         let output_policy = crate::output_policy::OutputPolicy::current();
         let spawned_tasks = self.spawned_tasks.clone();
+        let shutdown = Arc::clone(&self.shutdown_notify);
         // Hold the registry until insertion so immediate completion cannot leave a stale handle.
         let handle = runtime.spawn(output_policy.scope(async move {
             let task_id = tokio::task::id();
             let _remove = scopeguard::guard((), move |()| {
                 remove_join_handle_with_id(spawned_tasks, tag.to_owned(), &task_id);
             });
-            task.await;
+            task(shutdown).await;
         }));
+        let abort_handle = handle.abort_handle();
         tasks.insert(
             TaskId {
                 tag: tag.to_owned(),
@@ -203,7 +348,13 @@ impl StatsigRuntime {
             },
             handle,
         );
-        true
+        Some(abort_handle)
+    }
+
+    #[cfg(all(test, not(feature = "custom_network_provider")))]
+    pub(crate) fn with_task_registry_locked_for_testing<T>(&self, run: impl FnOnce() -> T) -> T {
+        let _guard = self.spawned_tasks.lock();
+        run()
     }
 
     pub fn get_num_active_tasks(&self) -> usize {
@@ -460,8 +611,10 @@ fn create_runtime_if_required(
                 sdk_runtime_thread_count,
                 runtime_thread_start_callback,
             ));
-
+            let handle = rt.handle().clone();
             lock.replace(rt);
+            drop(lock);
+            notify_owned_runtime_started(&global, &handle, Instant::now() + Duration::from_secs(5));
         }
     };
 }

@@ -1,6 +1,6 @@
 // This contains the implementation of the pyqtBoundSignal type.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -27,28 +27,13 @@
 #include "qpycore_api.h"
 #include "qpycore_chimera.h"
 #include "qpycore_misc.h"
-#include "qpycore_objectified_strings.h"
 #include "qpycore_pyqtboundsignal.h"
 #include "qpycore_pyqtpyobject.h"
 #include "qpycore_pyqtsignal.h"
 #include "qpycore_pyqtslotproxy.h"
+#include "qpycore_state.h"
 
 #include "sipAPIQtCore.h"
-
-
-#if PY_VERSION_HEX >= 0x02050000
-#define CHAR_CAST(s)    (s)
-#else
-#define CHAR_CAST(s)    (const_cast<char *>(s))
-#endif
-
-#if PY_VERSION_HEX < 0x03020000
-typedef long Py_hash_t;
-#endif
-
-
-// The type object.
-PyTypeObject *qpycore_pyqtBoundSignal_TypeObject;
 
 
 // Forward declarations.
@@ -73,18 +58,18 @@ static PyObject *pyqtBoundSignal_mp_subscript(PyObject *self,
 static PyObject *disconnect(qpycore_pyqtBoundSignal *bs, QObject *qrx,
         const char *slot);
 static bool do_emit(QObject *qtx, int signal_index,
-        const Chimera::Signature *parsed_signature, const char *docstring,
+        const ChimeraSignature *parsed_signature, const char *docstring,
         PyObject *sigargs);
 static bool get_receiver(PyObject *slot,
-        const Chimera::Signature *signal_signature, QObject **receiver,
+        const ChimeraSignature *signal_signature, QObject **receiver,
         QByteArray &slot_signature);
 static void slot_signature_from_decorations(QByteArray &slot_signature,
-        const Chimera::Signature *signal_signature, PyObject *decorations);
+        const ChimeraSignature *signal_signature, PyObject *decorations);
 static QByteArray slot_signature_from_signal(
-        const Chimera::Signature *signal_signature,
+        const ChimeraSignature *signal_signature,
         const QByteArray &slot_name, int nr_args);
 static sipErrorState get_receiver_slot_signature(PyObject *slot,
-        QObject *transmitter, const Chimera::Signature *signal_signature,
+        QObject *transmitter, const ChimeraSignature *signal_signature,
         bool single_shot, QObject **receiver, QByteArray &slot_signature,
         bool unique_connection_check, int no_receiver_check);
 static void add_slot_prefix(QByteArray &slot_signature);
@@ -117,13 +102,13 @@ PyDoc_STRVAR(pyqtBoundSignal_signal_doc,
 
 // Define the methods.
 static PyMethodDef pyqtBoundSignal_methods[] = {
-    {CHAR_CAST("connect"), (PyCFunction)pyqtBoundSignal_connect,
+    {"connect", (PyCFunction)pyqtBoundSignal_connect,
             METH_VARARGS|METH_KEYWORDS,
-            CHAR_CAST(pyqtBoundSignal_connect_doc)},
-    {CHAR_CAST("disconnect"), pyqtBoundSignal_disconnect,
-            METH_VARARGS, CHAR_CAST(pyqtBoundSignal_disconnect_doc)},
-    {CHAR_CAST("emit"), pyqtBoundSignal_emit,
-            METH_VARARGS, CHAR_CAST(pyqtBoundSignal_emit_doc)},
+            pyqtBoundSignal_connect_doc},
+    {"disconnect", pyqtBoundSignal_disconnect,
+            METH_VARARGS, pyqtBoundSignal_disconnect_doc},
+    {"emit", pyqtBoundSignal_emit,
+            METH_VARARGS, pyqtBoundSignal_emit_doc},
     {0, 0, 0, 0}
 };
 
@@ -137,7 +122,6 @@ static PyGetSetDef pyqtBoundSignal_getset[] = {
 };
 
 
-#if PY_VERSION_HEX >= 0x03040000
 // Define the slots.
 static PyType_Slot qpycore_pyqtBoundSignal_Slots[] = {
     {Py_tp_new,         (void *)PyType_GenericNew},
@@ -161,69 +145,6 @@ static PyType_Spec qpycore_pyqtBoundSignal_Spec = {
     Py_TPFLAGS_DEFAULT,
     qpycore_pyqtBoundSignal_Slots
 };
-#else
-// Define the mapping methods.
-static PyMappingMethods pyqtBoundSignal_as_mapping = {
-    0,                      /* mp_length */
-    pyqtBoundSignal_mp_subscript,   /* mp_subscript */
-    0,                      /* mp_ass_subscript */
-};
-
-
-// Define the type.
-static PyTypeObject qpycore_pyqtBoundSignal_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    CHAR_CAST("PyQt5.QtCore.pyqtBoundSignal"),  /* tp_name */
-    sizeof (qpycore_pyqtBoundSignal),   /* tp_basicsize */
-    0,                      /* tp_itemsize */
-    pyqtBoundSignal_dealloc,    /* tp_dealloc */
-    0,                      /* tp_print */
-    0,                      /* tp_getattr */
-    0,                      /* tp_setattr */
-    0,                      /* tp_compare */
-    pyqtBoundSignal_repr,   /* tp_repr */
-    0,                      /* tp_as_number */
-    0,                      /* tp_as_sequence */
-    &pyqtBoundSignal_as_mapping,    /* tp_as_mapping */
-    pyqtBoundSignal_hash,   /* tp_hash */
-    pyqtBoundSignal_call,   /* tp_call */
-    0,                      /* tp_str */
-    0,                      /* tp_getattro */
-    0,                      /* tp_setattro */
-    0,                      /* tp_as_buffer */
-    Py_TPFLAGS_DEFAULT,     /* tp_flags */
-    0,                      /* tp_doc */
-    0,                      /* tp_traverse */
-    0,                      /* tp_clear */
-    pyqtBoundSignal_richcompare,    /* tp_richcompare */
-    0,                      /* tp_weaklistoffset */
-    0,                      /* tp_iter */
-    0,                      /* tp_iternext */
-    pyqtBoundSignal_methods,    /* tp_methods */
-    0,                      /* tp_members */
-    pyqtBoundSignal_getset,     /* tp_getset */
-    0,                      /* tp_base */
-    0,                      /* tp_dict */
-    0,                      /* tp_descr_get */
-    0,                      /* tp_descr_set */
-    0,                      /* tp_dictoffset */
-    0,                      /* tp_init */
-    0,                      /* tp_alloc */
-    PyType_GenericNew,      /* tp_new */
-    0,                      /* tp_free */
-    0,                      /* tp_is_gc */
-    0,                      /* tp_bases */
-    0,                      /* tp_mro */
-    0,                      /* tp_cache */
-    0,                      /* tp_subclasses */
-    0,                      /* tp_weaklist */
-    0,                      /* tp_del */
-    0,                      /* tp_version_tag */
-#if PY_VERSION_HEX >= 0x03040000
-    0,                      /* tp_finalize */
-#endif
-};
-#endif
 
 
 // The __doc__ getter.
@@ -242,13 +163,7 @@ static PyObject *pyqtBoundSignal_get_doc(PyObject *self, void *)
     if (*docstring == '\1')
         ++docstring;
 
-    return
-#if PY_MAJOR_VERSION >= 3
-        PyUnicode_FromString
-#else
-        PyString_FromString
-#endif
-            (docstring);
+    return PyUnicode_FromString(docstring);
 }
 
 
@@ -257,13 +172,8 @@ static PyObject *pyqtBoundSignal_get_signal(PyObject *self, void *)
 {
     qpycore_pyqtBoundSignal *bs = (qpycore_pyqtBoundSignal *)self;
 
-    return
-#if PY_MAJOR_VERSION >= 3
-        PyUnicode_FromString
-#else
-        PyString_FromString
-#endif
-            (bs->unbound_signal->parsed_signature->signature.constData());
+    return PyUnicode_FromString(
+            bs->unbound_signal->parsed_signature->signature.constData());
 }
 
 
@@ -274,15 +184,9 @@ static PyObject *pyqtBoundSignal_repr(PyObject *self)
 
     QByteArray name = bs->unbound_signal->parsed_signature->name();
 
-    return
-#if PY_MAJOR_VERSION >= 3
-        PyUnicode_FromFormat
-#else
-        PyString_FromFormat
-#endif
-            ("<bound PYQT_SIGNAL %s of %s object at %p>", name.constData() + 1,
-                    sipPyTypeName(Py_TYPE(bs->bound_pyobject)),
-                    bs->bound_pyobject);
+    return PyUnicode_FromFormat("<bound PYQT_SIGNAL %s of %s object at %p>",
+            name.constData() + 1, sipPyTypeName(Py_TYPE(bs->bound_pyobject)),
+            bs->bound_pyobject);
 }
 
 
@@ -290,7 +194,9 @@ static PyObject *pyqtBoundSignal_repr(PyObject *self)
 static PyObject *pyqtBoundSignal_richcompare(PyObject *self, PyObject *other,
         int op)
 {
-    if ((op != Py_EQ && op != Py_NE) || !PyObject_TypeCheck(other, qpycore_pyqtBoundSignal_TypeObject))
+    QtCoreState *ms = get_qtcore_state();
+
+    if ((op != Py_EQ && op != Py_NE) || !PyObject_TypeCheck(other, ms->pyqtBoundSignal_Type))
     {
         Py_INCREF(Py_NotImplemented);
         return Py_NotImplemented;
@@ -367,19 +273,12 @@ static void pyqtBoundSignal_dealloc(PyObject *self)
 // Initialise the type and return true if there was no error.
 bool qpycore_pyqtBoundSignal_init_type()
 {
-#if PY_VERSION_HEX >= 0x03040000
-    qpycore_pyqtBoundSignal_TypeObject = (PyTypeObject *)PyType_FromSpec(
+    QtCoreState *ms = get_qtcore_state();
+
+    ms->pyqtBoundSignal_Type = (PyTypeObject *)PyType_FromSpec(
             &qpycore_pyqtBoundSignal_Spec);
 
-    return qpycore_pyqtBoundSignal_TypeObject;
-#else
-    if (PyType_Ready(&qpycore_pyqtBoundSignal_Type) < 0)
-        return false;
-
-    qpycore_pyqtBoundSignal_TypeObject = &qpycore_pyqtBoundSignal_Type;
-
-    return true;
-#endif
+    return ms->pyqtBoundSignal_Type;
 }
 
 
@@ -387,8 +286,10 @@ bool qpycore_pyqtBoundSignal_init_type()
 PyObject *qpycore_pyqtBoundSignal_New(qpycore_pyqtSignal *unbound_signal,
         PyObject *bound_pyobject, QObject *bound_qobject)
 {
+    QtCoreState *ms = get_qtcore_state();
+
     qpycore_pyqtBoundSignal *bs = (qpycore_pyqtBoundSignal *)PyType_GenericNew(
-            qpycore_pyqtBoundSignal_TypeObject, 0, 0);
+            ms->pyqtBoundSignal_Type, 0, 0);
 
     if (bs)
     {
@@ -437,12 +338,7 @@ static PyObject *pyqtBoundSignal_connect(PyObject *self, PyObject *args,
     PyObject *py_slot, *py_type = 0;
     int no_receiver_check = 0;
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwd_args,
-#if PY_VERSION_HEX >= 0x03030000
-                "O|Op:connect",
-#else
-                "O|Oi:connect",
-#endif
+    if (!PyArg_ParseTupleAndKeywords(args, kwd_args, "O|Op:connect",
                 const_cast<char **>(kwds), &py_slot, &py_type, &no_receiver_check))
         return 0;
 
@@ -465,7 +361,7 @@ static PyObject *pyqtBoundSignal_connect(PyObject *self, PyObject *args,
     }
 
     QObject *q_tx = bs->bound_qobject, *q_rx;
-    Chimera::Signature *signal_signature = bs->unbound_signal->parsed_signature;
+    ChimeraSignature *signal_signature = bs->unbound_signal->parsed_signature;
     QByteArray slot_signature;
 
     sipErrorState estate = get_receiver_slot_signature(py_slot, q_tx,
@@ -493,7 +389,7 @@ static PyObject *pyqtBoundSignal_connect(PyObject *self, PyObject *args,
 
     if (!connection)
     {
-        QByteArray slot_name = Chimera::Signature::name(slot_signature);
+        QByteArray slot_name = ChimeraSignature::name(slot_signature);
 
         PyErr_Format(PyExc_TypeError, "connect() failed between %s and %s()",
                 signal_signature->py_signature.constData(),
@@ -513,7 +409,7 @@ static PyObject *pyqtBoundSignal_connect(PyObject *self, PyObject *args,
 
 // Get the receiver object and slot signature from a callable or signal.
 sipErrorState qpycore_get_receiver_slot_signature(PyObject *slot,
-        QObject *transmitter, const Chimera::Signature *signal_signature,
+        QObject *transmitter, const ChimeraSignature *signal_signature,
         bool single_shot, QObject **receiver, QByteArray &slot_signature)
 {
     return get_receiver_slot_signature(slot, transmitter, signal_signature,
@@ -524,12 +420,14 @@ sipErrorState qpycore_get_receiver_slot_signature(PyObject *slot,
 // Get the receiver object and slot signature from a callable or signal.
 // Optionally disable the receiver check.
 static sipErrorState get_receiver_slot_signature(PyObject *slot,
-        QObject *transmitter, const Chimera::Signature *signal_signature,
+        QObject *transmitter, const ChimeraSignature *signal_signature,
         bool single_shot, QObject **receiver, QByteArray &slot_signature,
         bool unique_connection_check, int no_receiver_check)
 {
+    QtCoreState *ms = get_qtcore_state();
+
     // See if the slot is a signal.
-    if (PyObject_TypeCheck(slot, qpycore_pyqtBoundSignal_TypeObject))
+    if (PyObject_TypeCheck(slot, ms->pyqtBoundSignal_Type))
     {
         qpycore_pyqtBoundSignal *bs = (qpycore_pyqtBoundSignal *)slot;
 
@@ -572,7 +470,7 @@ static sipErrorState get_receiver_slot_signature(PyObject *slot,
 
         Py_BEGIN_ALLOW_THREADS
 
-        proxy = new PyQtSlotProxy(slot, transmitter, signal_signature,
+        proxy = new PyQtSlotProxy(ms, slot, transmitter, signal_signature,
                 single_shot);
 
         if (no_receiver_check)
@@ -634,7 +532,7 @@ static PyObject *pyqtBoundSignal_disconnect(PyObject *self, PyObject *args)
     qpycore_pyqtBoundSignal *bs = (qpycore_pyqtBoundSignal *)self;
 
     PyObject *py_slot = 0, *res_obj;
-    Chimera::Signature *signal_signature = bs->unbound_signal->parsed_signature;
+    ChimeraSignature *signal_signature = bs->unbound_signal->parsed_signature;
 
     if (!PyArg_ParseTuple(args, "|O:disconnect", &py_slot))
         return 0;
@@ -675,7 +573,9 @@ static PyObject *pyqtBoundSignal_disconnect(PyObject *self, PyObject *args)
     }
 
     // See if the slot is a signal.
-    if (PyObject_TypeCheck(py_slot, qpycore_pyqtBoundSignal_TypeObject))
+    QtCoreState *ms = get_qtcore_state();
+
+    if (PyObject_TypeCheck(py_slot, ms->pyqtBoundSignal_Type))
     {
         qpycore_pyqtBoundSignal *slot_bs = (qpycore_pyqtBoundSignal *)py_slot;
 
@@ -724,7 +624,7 @@ static PyObject *pyqtBoundSignal_disconnect(PyObject *self, PyObject *args)
 static PyObject *disconnect(qpycore_pyqtBoundSignal *bs, QObject *qrx,
         const char *slot)
 {
-    Chimera::Signature *signature = bs->unbound_signal->parsed_signature;
+    ChimeraSignature *signature = bs->unbound_signal->parsed_signature;
     bool ok;
 
     Py_BEGIN_ALLOW_THREADS
@@ -738,7 +638,7 @@ static PyObject *disconnect(qpycore_pyqtBoundSignal *bs, QObject *qrx,
 
         if (slot)
         {
-            QByteArray rx_name = Chimera::Signature::name(slot);
+            QByteArray rx_name = ChimeraSignature::name(slot);
 
             PyErr_Format(PyExc_TypeError,
                     "disconnect() failed between '%s' and '%s'",
@@ -778,7 +678,7 @@ static PyObject *pyqtBoundSignal_emit(PyObject *self, PyObject *args)
         }
         else
         {
-            Chimera::Signature *signature = ps->parsed_signature;
+            ChimeraSignature *signature = ps->parsed_signature;
             int mo_index = bs->bound_qobject->metaObject()->indexOfSignal(
                     signature->signature.constData() + 1);
 
@@ -816,7 +716,7 @@ static PyObject *pyqtBoundSignal_emit(PyObject *self, PyObject *args)
 
 // Emit a signal based on a parsed signature.
 static bool do_emit(QObject *qtx, int signal_index,
-        const Chimera::Signature *parsed_signature, const char *docstring,
+        const ChimeraSignature *parsed_signature, const char *docstring,
         PyObject *sigargs)
 {
     const QList<const Chimera *> &args = parsed_signature->parsed_arguments;
@@ -876,7 +776,7 @@ static bool do_emit(QObject *qtx, int signal_index,
 // Get the receiver QObject from the slot (if there is one) and its signature
 // (if it wraps a Qt slot).  Return true if there was no error.
 static bool get_receiver(PyObject *slot,
-        const Chimera::Signature *signal_signature, QObject **receiver,
+        const ChimeraSignature *signal_signature, QObject **receiver,
         QByteArray &slot_signature)
 {
     bool try_qt_slot = false;
@@ -893,8 +793,15 @@ static bool get_receiver(PyObject *slot,
         rx_self = slot_m.pm_self;
 
         // The method may be any callable so don't assume it has a __name__.
+        PyObject *dunder_name = PyUnicode_InternFromString("__name__");
+        if (!dunder_name)
+            return false;
+
         PyObject *f_name_obj = PyObject_GetAttr(slot_m.pm_function,
-                qpycore_dunder_name);
+                dunder_name);
+
+        Py_DECREF(dunder_name);
+
         if (!f_name_obj)
             return false;
 
@@ -909,8 +816,15 @@ static bool get_receiver(PyObject *slot,
         Py_DECREF(f_name_owner_obj);
 
         // See if this has been decorated.
+        PyObject *dunder_pyqtsignature = PyUnicode_InternFromString(
+                "__pyqtSignature__");
+        if (!dunder_pyqtsignature)
+            return false;
+
         PyObject *decorations = PyObject_GetAttr(slot_m.pm_function,
-                qpycore_dunder_pyqtsignature);
+                dunder_pyqtsignature);
+
+        Py_DECREF(dunder_pyqtsignature);
 
         if (decorations)
         {
@@ -948,23 +862,23 @@ static bool get_receiver(PyObject *slot,
     }
     else
     {
-        static PyObject *partial = 0;
+        QtCoreState *ms = get_qtcore_state();
 
         // Get the functools.partial type object if we haven't already got it.
-        if (!partial)
+        if (!ms->partial)
         {
             PyObject *functools = PyImport_ImportModule("functools");
 
             if (functools)
             {
-                partial = PyObject_GetAttrString(functools, "partial");
+                ms->partial = PyObject_GetAttrString(functools, "partial");
                 Py_DECREF(functools);
             }
         }
 
         // If we know about functools.partial then remove the outer partials to
         // get to the original function.
-        if (partial && PyObject_IsInstance(slot, partial) > 0)
+        if (ms->partial && PyObject_IsInstance(slot, ms->partial) > 0)
         {
             PyObject *func = slot;
             sipMethodDef func_m;
@@ -984,7 +898,7 @@ static bool get_receiver(PyObject *slot,
 
                 func = subfunc;
             }
-            while (PyObject_IsInstance(func, partial) > 0);
+            while (PyObject_IsInstance(func, ms->partial) > 0);
 
             if (sipGetMethod(func, &func_m))
                 rx_self = func_m.pm_self;
@@ -1040,14 +954,14 @@ static bool get_receiver(PyObject *slot,
 // Return the full name and signature of a Qt slot that a signal can be
 // connected to, taking the slot decorators into account.
 static void slot_signature_from_decorations(QByteArray &slot_signature,
-        const Chimera::Signature *signal, PyObject *decorations)
+        const ChimeraSignature *signal, PyObject *decorations)
 {
-    Chimera::Signature *candidate = 0;
+    ChimeraSignature *candidate = 0;
     int signal_nr_args = signal->parsed_arguments.count();
 
     for (Py_ssize_t i = 0; i < PyList_Size(decorations); ++i)
     {
-        Chimera::Signature *slot = Chimera::Signature::fromPyObject(
+        ChimeraSignature *slot = ChimeraSignature::fromPyObject(
                 PyList_GetItem(decorations, i));
 
         int slot_nr_args = slot->parsed_arguments.count();
@@ -1091,7 +1005,7 @@ static void slot_signature_from_decorations(QByteArray &slot_signature,
 // Return the full name and signature of the Qt slot that a signal would be
 // connected to.
 static QByteArray slot_signature_from_signal(
-        const Chimera::Signature *signal_signature,
+        const ChimeraSignature *signal_signature,
         const QByteArray &slot_name, int nr_args)
 {
     QByteArray slot_sig = slot_name;

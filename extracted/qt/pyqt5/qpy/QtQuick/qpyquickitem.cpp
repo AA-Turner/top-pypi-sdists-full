@@ -1,6 +1,6 @@
 // This is the implementation of the QPyQuickItem classes.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -23,15 +23,13 @@
 #include <QQmlListProperty>
 
 #include "qpyquickitem.h"
+#include "qpyquick_state.h"
 
 #include "sipAPIQtQuick.h"
 
 
 // The maximum number of Python QQuickItem types.
 const int NrOfQuickItemTypes = 60;
-
-// The list of registered Python types.
-static QList<PyTypeObject *> pyqt_types;
 
 // The registration data for the canned types.
 static QQmlPrivate::RegisterType canned_types[NrOfQuickItemTypes];
@@ -80,9 +78,14 @@ QQmlPrivate::RegisterType *QPyQuickItem::addType(PyTypeObject *type,
         const QMetaObject *mo, const QByteArray &ptr_name,
         const QByteArray &list_name)
 {
-    int type_nr = pyqt_types.size();
+    QtQuickState *ms = get_qtquick_state();
+
+    int type_nr = ms->py_item_types.size();
 
     // Check we have a spare canned type.
+    // TODO ABI v14: We will have to look for an unused canned type and link it
+    // to the Python type.  There should also be a way to break the link when a
+    // module is freed so that the canned type can be re-used.
     if (type_nr >= NrOfQuickItemTypes)
     {
         PyErr_Format(PyExc_TypeError,
@@ -91,7 +94,7 @@ QQmlPrivate::RegisterType *QPyQuickItem::addType(PyTypeObject *type,
         return 0;
     }
 
-    pyqt_types.append(type);
+    ms->py_item_types.append(type);
 
     QQmlPrivate::RegisterType *rt = &canned_types[type_nr];
 
@@ -169,9 +172,12 @@ void QPyQuickItem::createPyObject(QQuickItem *parent)
 {
     SIP_BLOCK_THREADS
 
+    QtQuickState *ms = get_qtquick_state();
+
     // Assume C++ owns everything.
-    PyObject *obj = sipConvertFromNewPyType(this, pyqt_types.at(typeNr()),
-            NULL, &sipPySelf, "D", parent, sipType_QQuickItem, NULL);
+    PyObject *obj = sipConvertFromNewPyType(this,
+            ms->py_item_types.at(typeNr()), NULL, &sipPySelf, "D", parent,
+            sipType_QQuickItem, NULL);
 
     if (!obj)
         pyqt5_qtquick_err_print();

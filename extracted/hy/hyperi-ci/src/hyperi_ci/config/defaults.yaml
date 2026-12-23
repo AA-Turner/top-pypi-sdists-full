@@ -540,7 +540,7 @@ release:
   # this many days old, then a warning. 0 warns on any unreleased work.
   unreleased_warn_days: 7
 
-  # Destination mapping (OSS only). Was `destinations_oss`, which still works.
+  # Destination mapping (OSS only).
   #
   # Set any artefact to `false` in a project's .hyperi-ci.yaml to opt out
   # of publishing it while keeping the rest -- e.g. a private Python service
@@ -564,6 +564,10 @@ release:
   # are also copied into dist/ so the binary destinations carry them. A listed
   # file that is missing fails the release rather than shipping a broken pin.
   assets: []
+
+  # Release names by version, e.g. `0.5.10: sandline`. That GA's GitHub title
+  # becomes `<repo> v0.5.10 sandline`. An unlisted version keeps the plain title.
+  names: {}
 
   # For committed files that carry the version where hyperi-ci cannot see it,
   # such as a generated OpenAPI spec. `stamp-version` runs `stamp_cmd` from the

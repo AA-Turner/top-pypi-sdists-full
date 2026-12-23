@@ -37,11 +37,11 @@ from typing import TYPE_CHECKING, Any
 
 from .. import errors
 from ..client.client import Client
-from ..settings.settings import Mode, resolve_mode
+from ..settings.settings import Mode, env_run_id, resolve_mode
 from ..run.context.context import FailureContext
 from ..guard import (
-    SDK_GUARD, drop_bad_argument, drop_unknown_arguments, enter_guard, guard_function, leave_guard, mark_guarded,
-    stop_if_critical, stop_run,
+    ATTACH_ARGUMENTS, SDK_GUARD, JoinAdvice, drop_attach_arguments, drop_bad_argument, drop_unknown_arguments,
+    enter_guard, guard_function, leave_guard, mark_guarded, refuse_attach_arguments, stop_if_critical, stop_run,
 )
 from .config_args import RunConfigArgs
 from .capture_exclusions import settle_capture_exclusions
@@ -76,7 +76,8 @@ def init(
     NEVER STOPS THE JOB for a Probe problem below the bar (`probe.sdk.guard`, D31): a refusal records the run
     offline with a warning naming `probe sync`, and anything else warns and binds a run that records nothing.
     It stops, before training starts, only for a CRITICAL one: no key or a refused key, no access, no project or
-    one that does not exist, a client too old, or nowhere to save. ``PROBE_STRICT=1`` raises as before.
+    one that does not exist, ``run_id=``/``id=``/``resume=`` (it opens a new run, never attaches by an argument), a
+    client too old, or nowhere to save. ``PROBE_STRICT=1`` raises as before.
     ``require_recording=True`` raises instead of recording offline or nothing (a wrong API address,
     `InvalidEndpointError`, included, and ``PROBE_INIT_FALLBACK=offline`` too); a run that waits for an unreachable
     Probe still opens deferred. ``mode="offline"``/``"disabled"`` (or ``PROBE_MODE``) is asked for, so it wins (C3).
@@ -173,6 +174,9 @@ def init(
     token = enter_guard("probe.init")
     required = is_recording_required.set(bool(require_recording))
     try:
+        kept = None
+        if any(name in kw for name in ATTACH_ARGUMENTS) and resolve_mode(mode) is not Mode.DISABLED:
+            kept = _settle_attach_arguments(client, resolve_mode(mode), reinit, kw)
         if token is not None and resolve_mode(mode) is not Mode.DISABLED:
             # An argument Probe does not take is dropped with a warning naming it; the run records (Revision 5).
             dropped = drop_unknown_arguments("probe.init", kw, _get_init_arguments())
@@ -205,6 +209,7 @@ def init(
                         reinit_mode,
                         {**kw, "client": client},
                         lambda: _start_run_config(run_config, _init_offline(kw, reinit_mode=reinit_mode)),
+                        kept=kept,
                     )
                 if run_mode is Mode.DISABLED:
                     # Replacing an open run follows `reinit` too: a disabled run bound
@@ -250,6 +255,7 @@ def init(
                         run_config,
                         _open_and_bind(client, reinit_mode, kw, capture_reads, outputs, capture_outputs, ignore),
                     ),
+                    kept=kept,
                 )
             except errors.CannotJoinRun as exc:
                 # PROBE_RUN_ID names a run this machine cannot join: a new run, online else offline (Revision 5).
@@ -276,6 +282,26 @@ def init(
         leave_guard(token)
 
 
+def _settle_attach_arguments(client: Client | None, mode: Mode, reinit: Any, kw: dict) -> Any:
+    """Refuse the attach arguments in ``kw`` if this init is set to create a run, else drop them with a warning.
+    Decided once, before any request. The binding of the open run this init hands back, if it is one that does."""
+    try:
+        reinit_mode = _reinit_mode(reinit)
+    except errors.BadArgument:
+        reinit_mode = _reinit_mode("default")  # what init falls back to
+    previous = _previous_in_scope(should_retire=False)
+    if _is_previous_returned(previous, reinit_mode):
+        drop_attach_arguments("probe.init", kw)
+        return previous
+    # Offline, the opener reads the environment only: a client's own run token joins nothing there.
+    joins = bool(env_run_id()) if mode is Mode.OFFLINE else _has_run_to_join(client)
+    if not joins and not has_unjoined_run():
+        advice = JoinAdvice.OFFLINE if mode is Mode.OFFLINE else JoinAdvice.ONLINE
+        refuse_attach_arguments("probe.init", kw, advice)
+    drop_attach_arguments("probe.init", kw)
+    return None
+
+
 def _start_new_run_instead(exc: errors.CannotJoinRun) -> bool:
     """Whether init opens a new run in place of the one `PROBE_RUN_ID` names, which it could not join: the variable is
     unset for this process (its workers would fail the same join) with one warning saying so. False under
@@ -285,6 +311,7 @@ def _start_new_run_instead(exc: errors.CannotJoinRun) -> bool:
     named = os.environ.get("PROBE_RUN_ID", "").strip()
     if is_strict() or not named or not exc.can_open_another:
         return False
+    mark_unjoined_run()
     for name in ("PROBE_RUN_ID", "PROBE_RUN_EPOCH"):
         os.environ.pop(name, None)
     from ...foundation.safe_warn import safe_warn
@@ -493,11 +520,13 @@ def _make_disabled_span() -> Any:
 
 
 from probe.sdk.fluent import bindings as _bindings  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.fluent.bindings import _init_disabled, _open_binding, _release  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.fluent.attach import _has_run_to_join, has_unjoined_run, mark_unjoined_run  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.fluent.bindings import _init_disabled, _open_binding, _previous_in_scope, _release  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.fluent.reinit import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     _ReinitStillOpening,
     _binding,
     _drop_during_reinit,
+    _is_previous_returned,
     _reinit_mode,
     _replace_previous,
 )

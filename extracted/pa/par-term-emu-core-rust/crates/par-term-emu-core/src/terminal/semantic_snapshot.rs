@@ -5,6 +5,11 @@
 //! and working directory tracking. All types support serde serialization for
 //! JSON/YAML interchange.
 
+use crate::cursor::Cursor;
+use crate::grid::pen_sequence;
+use crate::grid::Grid;
+use crate::terminal::state::SavedCursorState;
+use crate::terminal::Charset;
 use serde::{Deserialize, Serialize};
 
 /// Scope of a semantic snapshot capture
@@ -48,10 +53,10 @@ pub struct SemanticSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scrollback_text: Option<String>,
     /// Shell integration zones included in the snapshot
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub zones: Vec<ZoneInfo>,
     /// Command history entries included in the snapshot
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub commands: Vec<CommandInfo>,
     /// Current working directory
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,7 +68,7 @@ pub struct SemanticSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
     /// Working directory change history
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub cwd_history: Vec<CwdChangeInfo>,
     /// Number of lines in the scrollback buffer
     pub scrollback_lines: usize,
@@ -285,15 +290,14 @@ mod tests {
 
         // None fields should be omitted
         assert!(!json.contains("scrollback_text"));
-        assert!(!json.contains("cwd"));
+        assert!(!json.contains("\"cwd\""));
         assert!(!json.contains("hostname"));
         assert!(!json.contains("username"));
 
-        // Empty vecs should be omitted (use quoted key format to avoid matching
-        // substrings like "total_zones" or "total_commands")
-        assert!(!json.contains("\"zones\""));
-        assert!(!json.contains("\"commands\""));
-        assert!(!json.contains("\"cwd_history\""));
+        // Empty vecs keep their documented keys.
+        assert!(json.contains("\"zones\":[]"));
+        assert!(json.contains("\"commands\":[]"));
+        assert!(json.contains("\"cwd_history\":[]"));
 
         // Required fields should always be present
         assert!(json.contains("timestamp"));
@@ -672,6 +676,11 @@ use crate::cursor::CursorStyle;
 use crate::mouse::{MouseEncoding, MouseMode};
 use crate::terminal::Terminal;
 
+/// CUP to a 0-based position.
+fn push_cup(out: &mut String, row: usize, col: usize) {
+    out.push_str(&format!("\x1b[{};{}H", row + 1, col + 1));
+}
+
 impl Terminal {
     // === Scrollback Operations ===
 
@@ -717,7 +726,7 @@ impl Terminal {
                 let mut output = String::from("<pre>\n");
                 for i in newest.rev() {
                     if let Some(line) = self.grid.scrollback_line(i) {
-                        let text = crate::text_utils::cells_to_text(line);
+                        let text = crate::text_utils::cells_to_plain_text(line);
                         output.push_str(&crate::text_utils::html_escape(&text));
                         output.push('\n');
                     }
@@ -733,22 +742,31 @@ impl Terminal {
 
     /// Encode the current terminal state as a VT byte stream that, replayed
     /// into a fresh `Terminal` of the same size, reproduces the visible
-    /// screen cell-for-cell plus the state a full-screen app depends on:
-    /// alt-screen, scroll region, cursor position/visibility/style, and the
+    /// screen cell-for-cell and leaves it behaving the same on later output:
+    /// the screen in use and the main screen's cursor under a full-screen
+    /// app, the position the alternate screen kept, both saved cursors, scroll
+    /// region and left/right margins, tab stops, cursor
+    /// position/visibility/style, pending wrap, auto-wrap, insert, newline,
+    /// origin and protection modes, character sets, the current pen and the
     /// input modes (DECCKM, application keypad, bracketed paste, focus
-    /// tracking, mouse tracking and encoding, origin mode).
+    /// tracking, mouse tracking and encoding). Only what differs from a
+    /// fresh terminal is emitted.
     ///
-    /// Content uses absolute cursor addressing, so origin mode is restored
-    /// last with a region-relative re-position (enabling it homes the
-    /// cursor). Pending-wrap state is not modeled as a replayable sequence
-    /// and is not encoded.
+    /// Not carried: colours set by OSC 4/10/11/12, the title, the kitty
+    /// keyboard flags, soft-wrap marks (so a later resize may reflow
+    /// differently), protected cells, an open hyperlink, a half-received
+    /// escape sequence, and a saved pending wrap whose cell is on the other
+    /// screen (the hidden alternate one) or at a right margin inside the screen.
+    ///
+    /// Content uses absolute cursor addressing, so the modes that confine or
+    /// home the cursor come after it.
     ///
     /// Cell borders ride along as `cell-border` pen commands in front of the
     /// cells that hold them, on screen and in the scrollback. A replay
     /// target with [`set_cell_borders`](Self::set_cell_borders) enabled
     /// rebuilds them; one without the protocol ignores the commands and shows
-    /// the text alone. The sequence ends with SGR 0, which clears the pen it
-    /// last set, so nothing the target prints afterwards picks it up.
+    /// the text alone. The sequence ends with the current pen, set from SGR
+    /// 0, so no border pen is left behind.
     pub fn export_screen_restore_sequence(&self) -> String {
         let mut out = String::new();
 
@@ -785,6 +803,7 @@ impl Terminal {
         // Buffer selection first, so the replayed content lands on the
         // screen the source is showing. Under a full-screen app the main
         // screen is written first, so quitting the app returns to it.
+        let [primary, alternate] = &self.saved_state;
         if self.alt_screen_active {
             out.push_str(
                 &self
@@ -794,7 +813,44 @@ impl Terminal {
                         &self.hyperlink_state.hyperlinks,
                     ),
             );
-            out.push_str("\x1b[?1049h");
+            // While the alternate screen shows, `alt_cursor` is the main
+            // screen's. 1049 saves what it finds, so it serves when the main
+            // screen's save is at that position; otherwise the save is planted
+            // first and 47 leaves it alone.
+            let main = self.alt_cursor;
+            let at_main = primary
+                .saved_cursor
+                .filter(|at| (at.col, at.row) == (main.col, main.row));
+            if let Some(at) = at_main {
+                self.push_saved_cursor(&mut out, primary, at, Some(&self.grid), "\x1b[?1049h");
+                out.push_str("\x1b[2J");
+            } else {
+                if let Some(at) = primary.saved_cursor {
+                    self.push_saved_cursor(&mut out, primary, at, Some(&self.grid), "\x1b7");
+                }
+                push_cup(&mut out, main.row, main.col);
+                out.push_str("\x1b[?47h\x1b[2J");
+            }
+        } else if alternate.saved_cursor.is_some()
+            || (self.alt_cursor.col, self.alt_cursor.row) != (0, 0)
+        {
+            // The alternate screen keeps its save and cursor for the next
+            // visit.
+            out.push_str("\x1b[?47h");
+            if let Some(at) = alternate.saved_cursor {
+                self.push_saved_cursor(&mut out, alternate, at, None, "\x1b7");
+            }
+            push_cup(&mut out, self.alt_cursor.row, self.alt_cursor.col);
+            out.push_str("\x1b[?47l");
+        }
+
+        // The save of the screen being written; the other one went above.
+        let slot = &self.saved_state[usize::from(self.alt_screen_active)];
+        // A save made under origin mode is planted before any margin is set,
+        // where its absolute position needs no translation.
+        let origin_slot = slot.saved_dec.origin_mode;
+        if let Some(at) = slot.saved_cursor.filter(|_| origin_slot) {
+            self.push_saved_cursor(&mut out, slot, at, Some(self.active_grid()), "\x1b7");
         }
 
         // Scroll region next: DECSTBM homes the cursor, and the content
@@ -814,6 +870,38 @@ impl Terminal {
                     &self.hyperlink_state.hyperlinks,
                 ),
         );
+
+        if self
+            .tab_stops
+            .iter()
+            .enumerate()
+            .any(|(col, &stop)| stop != (col % 8 == 0))
+        {
+            out.push_str("\x1b[3g");
+            for (col, _) in self.tab_stops.iter().enumerate().filter(|(_, &stop)| stop) {
+                out.push_str(&format!("\x1b[{}G\x1bH", col + 1));
+            }
+        }
+
+        // DECSLRM homes the cursor, so it precedes the cursor position.
+        let mut left = 0;
+        if self.margins.use_lr_margins {
+            left = self.margins.left_margin;
+            out.push_str("\x1b[?69h");
+            if (left, self.margins.right_margin) != (0, self.grid.cols().saturating_sub(1)) {
+                out.push_str(&format!(
+                    "\x1b[{};{}s",
+                    left + 1,
+                    self.margins.right_margin + 1
+                ));
+            }
+        }
+
+        // Planted after DECSLRM, which a host without margins reads as a
+        // cursor save.
+        if let Some(at) = slot.saved_cursor.filter(|_| !origin_slot) {
+            self.push_saved_cursor(&mut out, slot, at, Some(self.active_grid()), "\x1b7");
+        }
 
         // Cursor position is addressed absolutely while origin mode is off.
         out.push_str(&format!(
@@ -873,13 +961,131 @@ impl Terminal {
             out.push_str(&format!(
                 "\x1b[{};{}H",
                 self.cursor.row.saturating_sub(region_top) + 1,
-                self.cursor.col + 1
+                self.cursor.col.saturating_sub(left) + 1
             ));
         }
 
-        // Leave the replayed pen at defaults.
-        out.push_str("\x1b[0m");
+        if self.pending_wrap {
+            let origin = if self.modes.origin_mode {
+                (region_top, left)
+            } else {
+                (0, 0)
+            };
+            self.push_pending_wrap(&mut out, self.active_grid(), self.cursor, origin);
+        }
+
+        // Modes that change how text is written come after all of it.
+        if !self.modes.auto_wrap {
+            out.push_str("\x1b[?7l");
+        }
+        if self.modes.insert_mode {
+            out.push_str("\x1b[4h");
+        }
+        if self.modes.line_feed_new_line_mode {
+            out.push_str("\x1b[20h");
+        }
+        if self.modes.char_protected {
+            out.push_str("\x1b[1\"q");
+        }
+        if self.charset_state.g0_charset == Charset::DecLineDrawing {
+            out.push_str("\x1b(0");
+        }
+        if self.charset_state.g1_charset == Charset::DecLineDrawing {
+            out.push_str("\x1b)0");
+        }
+        if self.charset_state.active_g == 1 {
+            out.push('\x0e');
+        }
+
+        // The pen later output is printed with.
+        out.push_str(&pen_sequence(
+            &self.attrs.fg,
+            &self.attrs.bg,
+            self.attrs.underline_color,
+            &self.attrs.flags,
+        ));
         out
+    }
+
+    /// The SGR run for the pen held in a saved cursor slot.
+    fn saved_pen(saved: &SavedCursorState) -> String {
+        pen_sequence(
+            &saved.saved_fg,
+            &saved.saved_bg,
+            saved.saved_underline_color,
+            &saved.saved_flags,
+        )
+    }
+
+    /// Put the replay target in the saved slot's state, have `save` store it,
+    /// and put the defaults back. `grid` is the slot's screen when that is the
+    /// one being written, which lets a pending wrap be recreated.
+    fn push_saved_cursor(
+        &self,
+        out: &mut String,
+        slot: &SavedCursorState,
+        at: Cursor,
+        grid: Option<&Grid>,
+        save: &str,
+    ) {
+        let dec = slot.saved_dec;
+        if dec.origin_mode {
+            out.push_str("\x1b[?6h");
+        }
+        push_cup(out, at.row, at.col);
+        if let Some(grid) = grid.filter(|_| dec.pending_wrap) {
+            self.push_pending_wrap(out, grid, at, (0, 0));
+        }
+        let charsets = [
+            (
+                dec.g0_charset == Charset::DecLineDrawing,
+                "\x1b(0",
+                "\x1b(B",
+            ),
+            (
+                dec.g1_charset == Charset::DecLineDrawing,
+                "\x1b)0",
+                "\x1b)B",
+            ),
+            (dec.active_g == 1, "\x0e", "\x0f"),
+            (dec.char_protected, "\x1b[1\"q", "\x1b[0\"q"),
+        ];
+        for (_, set, _) in charsets.iter().filter(|c| c.0) {
+            out.push_str(set);
+        }
+        out.push_str(&Self::saved_pen(slot));
+        out.push_str(save);
+        for (_, _, unset) in charsets.iter().filter(|c| c.0) {
+            out.push_str(unset);
+        }
+        if dec.origin_mode {
+            out.push_str("\x1b[?6l");
+        }
+        out.push_str("\x1b[0m");
+    }
+
+    /// Leave a wrap pending at `at` by printing its cell again. `origin` is
+    /// the offset the target's cursor addressing is relative to.
+    fn push_pending_wrap(&self, out: &mut String, grid: &Grid, at: Cursor, origin: (usize, usize)) {
+        let Some(cells) = grid.row(at.row) else {
+            return;
+        };
+        let mut col = at.col.min(cells.len().saturating_sub(1));
+        if col > 0 && cells[col].flags.wide_char_spacer() {
+            col -= 1;
+        }
+        let (row, col_at) = (
+            at.row.saturating_sub(origin.0),
+            col.saturating_sub(origin.1),
+        );
+        push_cup(out, row, col_at);
+        let cell = grid.export_row_styled_with_borders_and_links(
+            &cells[col..=at.col.min(cells.len().saturating_sub(1))],
+            self.border_store(),
+            &self.hyperlink_state.hyperlinks,
+        );
+        // A default blank is not exported.
+        out.push_str(if cell.is_empty() { " " } else { &cell });
     }
 
     /// Get scrollback statistics
@@ -923,8 +1129,16 @@ impl Terminal {
                 .shell_integration
                 .cwd()
                 .map(|s| s.to_string()),
-            hostname: None, // Could be extracted from shell_integration
-            username: None, // Could be extracted from shell_integration
+            hostname: self
+                .shell_state
+                .shell_integration
+                .hostname()
+                .map(str::to_string),
+            username: self
+                .shell_state
+                .shell_integration
+                .username()
+                .map(str::to_string),
             cwd_history: Vec::new(),
             scrollback_lines: scrollback_len,
             total_zones: self.grid.zones().len(),
@@ -935,7 +1149,76 @@ impl Terminal {
             snapshot.scrollback_text = Some(self.export_scrollback(ExportFormat::Plain, None));
         }
 
+        let max_commands = match scope {
+            SnapshotScope::Visible => 0,
+            SnapshotScope::Recent(n) => n,
+            SnapshotScope::Full => usize::MAX,
+        };
+        if max_commands > 0 {
+            snapshot.zones = self.snapshot_zones(max_commands);
+            snapshot.commands = self.snapshot_commands(max_commands);
+            let changes = &self.command_history_state.cwd_changes;
+            snapshot.cwd_history = changes[changes.len().saturating_sub(max_commands)..]
+                .iter()
+                .map(|c| CwdChangeInfo {
+                    old_cwd: c.old_cwd.clone(),
+                    new_cwd: c.new_cwd.clone(),
+                    hostname: c.hostname.clone(),
+                    username: c.username.clone(),
+                    timestamp: c.timestamp,
+                })
+                .collect();
+        }
+
         snapshot
+    }
+
+    /// Zones from the `max_prompts`-th newest prompt onwards.
+    fn snapshot_zones(&self, max_prompts: usize) -> Vec<ZoneInfo> {
+        let zones = self.grid.zones();
+        let start = zones
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, z)| z.zone_type == crate::zone::ZoneType::Prompt)
+            .nth(max_prompts - 1)
+            .map_or(0, |(i, _)| i);
+        zones[start..]
+            .iter()
+            .map(|z| ZoneInfo {
+                id: z.id,
+                zone_type: z.zone_type.to_string(),
+                abs_row_start: z.abs_row_start,
+                abs_row_end: z.abs_row_end,
+                text: self
+                    .extract_text_from_row_range(z.abs_row_start, z.abs_row_end)
+                    .unwrap_or_default(),
+                command: z.command.clone(),
+                exit_code: z.exit_code,
+                timestamp: z.timestamp,
+            })
+            .collect()
+    }
+
+    /// The newest `max_commands` commands, oldest first.
+    fn snapshot_commands(&self, max_commands: usize) -> Vec<CommandInfo> {
+        let history = &self.command_history_state.command_history;
+        (0..history.len().min(max_commands))
+            .rev()
+            .map(|newest| {
+                let c = &history[history.len() - 1 - newest];
+                CommandInfo {
+                    command: c.command.clone(),
+                    cwd: c.cwd.clone(),
+                    start_time: c.start_time,
+                    end_time: c.end_time,
+                    exit_code: c.exit_code,
+                    duration_ms: c.duration_ms,
+                    success: c.success,
+                    output: self.get_command_output(newest).map(|o| o.output),
+                }
+            })
+            .collect()
     }
 
     /// Capture a semantic snapshot and return it as a JSON string
@@ -1017,9 +1300,7 @@ impl Terminal {
 
     /// Export entire buffer (scrollback + current screen) with ANSI styling
     pub fn export_styled(&self) -> String {
-        // For now, just return plain text as a placeholder
-        // In a full implementation, this would include ANSI sequences
-        self.export_text()
+        super::export_snapshot::export_styled(&self.grid, self.active_grid())
     }
 
     /// Export the current screen as HTML

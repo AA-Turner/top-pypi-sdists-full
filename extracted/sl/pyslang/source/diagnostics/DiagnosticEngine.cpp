@@ -209,6 +209,12 @@ void DiagnosticEngine::issue(const Diagnostic& diagnostic) {
     if (severity == DiagnosticSeverity::Ignored)
         return;
 
+    // A diagnostic suppressed by path or waived is never shown,
+    // so it must not count toward the error limit.
+    auto info = getReportedDiag(diagnostic);
+    if (!info)
+        return;
+
     const bool isError = severity == DiagnosticSeverity::Error ||
                          severity == DiagnosticSeverity::Fatal;
     if (isError && errorLimit && numErrors >= errorLimit) {
@@ -221,10 +227,6 @@ void DiagnosticEngine::issue(const Diagnostic& diagnostic) {
         issuedOverLimitErr = true;
         return;
     }
-
-    auto info = getReportedDiag(diagnostic);
-    if (!info)
-        return;
 
     ReportedDiagnostic report(std::move(*info), severity);
 
@@ -709,6 +711,19 @@ void DiagnosticEngine::setMappingsFromPragmasImpl(BufferID buffer,
             }
             mappingStack.pop_back();
         }
+        else if (name == "__reset__") {
+            // Every directive set so far, at any level of the stack,
+            // goes back to the default, and the stack is discarded.
+            flat_hash_set<DiagCode> codes;
+            for (auto& level : mappingStack) {
+                for (auto [code, _] : level) {
+                    if (codes.insert(code).second)
+                        diagMappings[code][buffer].emplace_back(directive.offset, std::nullopt);
+                }
+            }
+            mappingStack.clear();
+            mappingStack.emplace_back();
+        }
         else {
             if (name.starts_with("-W"sv))
                 name = name.substr(2);
@@ -744,8 +759,15 @@ Diagnostics DiagnosticEngine::setBufferWarningOptions(
     const flat_hash_map<BufferID, std::vector<std::string>>& options) {
     Diagnostics diags;
     for (auto& [buffer, opts] : options) {
+        // Per-unit options adjust the global ones, so a diagnostic the baseline
+        // sets starts from what the global options made of it.
         auto& bws = perBufferSeverity[buffer];
-        bws.overrides.insert(baselineSeverityTable.begin(), baselineSeverityTable.end());
+        for (auto& [code, severity] : baselineSeverityTable) {
+            if (auto it = severityTable.find(code); it != severityTable.end())
+                bws.overrides.emplace(code, it->second);
+            else
+                bws.overrides.emplace(code, severity);
+        }
         parseWarningOptions(opts, diags, /* includeDefault */ false, bws);
     }
     return diags;
@@ -787,10 +809,18 @@ std::optional<DiagnosticSeverity> DiagnosticEngine::findPerBufferSeverity(
     if (perBufferSeverity.empty())
         return std::nullopt;
 
-    auto fileLoc = sourceManager.getFullyExpandedLoc(location);
-    auto bwsIt = perBufferSeverity.find(fileLoc.buffer());
-    if (bwsIt == perBufferSeverity.end())
-        return std::nullopt;
+    // An included file's text is part of the unit that includes it, so a buffer
+    // without options of its own takes those of the buffer that included it.
+    auto buffer = sourceManager.getFullyExpandedLoc(location).buffer();
+    auto bwsIt = perBufferSeverity.find(buffer);
+    while (bwsIt == perBufferSeverity.end()) {
+        auto includedFrom = sourceManager.getIncludedFrom(buffer);
+        if (!includedFrom.buffer())
+            return std::nullopt;
+
+        buffer = sourceManager.getFullyExpandedLoc(includedFrom).buffer();
+        bwsIt = perBufferSeverity.find(buffer);
+    }
 
     const auto& bws = bwsIt->second;
     if (auto it = bws.overrides.find(code); it != bws.overrides.end())

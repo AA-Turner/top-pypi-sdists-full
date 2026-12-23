@@ -994,6 +994,22 @@ class TestUnitsAndZ:
 
         assert output.units_to_mm == 1.0
 
+    def test_no_header_defaults_to_millimetres(self):
+        """A drawing with no HEADER section states no unit either, and
+        laser-cutting files are conventionally in millimetres, so it is
+        read 1:1 instead of being blown up a thousandfold."""
+        text = (
+            "0\nSECTION\n2\nENTITIES\n"
+            "0\nLINE\n8\n0\n"
+            "10\n0.0\n20\n0.0\n11\n10.0\n21\n10.0\n"
+            "0\nENDSEC\n0\nEOF\n"
+        )
+
+        output = read(text)
+
+        assert output.units_to_mm == 1.0
+        assert output.bounds == (0.0, 0.0, 10.0, 10.0)
+
     def test_flat_drawing_has_no_z_variation(self):
         output = read(document([line(0, 0, 10, 0)]))
 

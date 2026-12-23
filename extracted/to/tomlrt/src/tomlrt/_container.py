@@ -1,8 +1,9 @@
 """Logical container layer.
 
-`Container(dict)` backs `Document` and `Table`. Dict storage follows
-doc-stream first-occurrence order; mutations update the slot stream
-through `_bindings`, `_header`, `_body_tail`, and `_dotted_kvs`.
+`Container(dict)` backs `Document` and `Table`. Dict storage is built in
+doc-stream first-occurrence order, from which later edits can depart.
+Mutations update the slot stream through `_bindings`, `_header`, and
+`_body_tail`.
 """
 
 from __future__ import annotations
@@ -64,11 +65,11 @@ from tomlrt._render import render
 from tomlrt._scalar import (
     CHECKED_SCALARS,
     PLAIN_SCALARS,
+    SCALAR_TYPES,
     coerce_scalar,
     is_scalar,
     validate_scalar,
 )
-from tomlrt._trivia import split_line
 from tomlrt._typecheck import (
     _mapping_items,
     _require_mapping,
@@ -84,7 +85,7 @@ from tomlrt._values import (
     make_keyparts,
     retarget_value_newlines,
 )
-from tomlrt._view import _View, is_inline_value
+from tomlrt._view import _View, is_inline_value, is_structural
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -114,21 +115,18 @@ class Container(_View, dict[str, Any]):
     """Dict-typed base for `Document` and `Table` views.
 
     Reads are pure dict operations. Section mutations use `_bindings`,
-    `_header`, `_body_tail` (for headed containers), and `_dotted_kvs`
-    (only for implicit tables holding outer-hosted dotted keys). Inline
-    tables mutate the backing `InlineTableValue` in `_value`.
+    `_header`, and, for headed containers, `_body_tail`. Inline tables
+    mutate the backing `InlineTableValue` in `_value`.
     """
 
     __slots__ = (
         "_bindings",
         "_body_tail",
-        "_dotted_kvs",
         "_header",
         "_host",
         "_inline",
         "_layout_root",
         "_name",
-        "_tail_header",
         "_value",
     )
 
@@ -150,10 +148,8 @@ class Container(_View, dict[str, Any]):
         self._inline = False
         self._host: Array | AoT | Container | None = None
         self._bindings: dict[str, KVSlot] = {}
-        self._dotted_kvs: list[KVSlot] | None = None
         self._header: StructuralHeaderSlot | None = None
         self._body_tail: Slot | None = None
-        self._tail_header: StructuralHeaderSlot | object | None = None
         self._value: InlineTableValue | None = None
 
     @property
@@ -386,7 +382,7 @@ class Container(_View, dict[str, Any]):
         if not implicit:
             yield _layout_ops.owned_slots(self), True
             return
-        yield _layout_ops.implicit_body_slots(self), False
+        yield _layout_ops.dotted_kvs(self), False
         pending: list[Container] = [self]
         while pending:
             for child in pending.pop().values():
@@ -582,12 +578,22 @@ class Container(_View, dict[str, Any]):
         """
         if key in self and self[key] is value:
             return
+        if capture is None and not isinstance(value, SCALAR_TYPES):
+            value = _independent_of(value, self)
         if self._needs_layout:
             dict.__setitem__(self, key, value)
             return
         if self._inline:
             self._inline_setitem(key, value)
             return
+        if is_structural(value):
+            if isinstance(value, AoT) and value._layout_root is None:  # noqa: SLF001
+                _layout_ops.attach_aot(self, key, value, capture)
+                return
+            if capture is None:
+                departing = dict.get(self, key)
+                capture = _layout_ops._SourceCapture((self,), departing=departing)  # noqa: SLF001
+                value = capture.capture(value)
         if key in self:
             self._overwrite_existing(key, value, capture)
             return
@@ -606,18 +612,14 @@ class Container(_View, dict[str, Any]):
         if is_scalar(current) and is_scalar(value):
             self._replace_scalar(key, value)
             return
-        if _is_inline_input(value):
+        if not is_structural(value):
             self._replace_with_inline(key, value)
-            return
-        if isinstance(value, AoT) and value._layout_root is None:  # noqa: SLF001
-            _layout_ops.attach_aot(self, key, value, capture)
             return
         # Structural overwrite keeps the doc-stream anchor but detaches
         # old user references from the live doc: every value
         # `_validate_input` accepts and the branches above declined is
         # structural.
         assert isinstance(value, (Container, AoT))
-        value = _snapshot_for_overlapping_install(self, key, value)
         with _layout_ops.reposition_install(self, key) as replacement:
             replacement.promotion = self._insert_new(key, value, capture)
 
@@ -633,32 +635,26 @@ class Container(_View, dict[str, Any]):
             promotion = _layout_ops.append_direct_kv(self, key, coerce_scalar(value))
             dict.__setitem__(self, key, value)
             return promotion
-        if _is_inline_input(value):
+        if not is_structural(value):
             return _layout_ops.append_synth_kv(self, key, value)
         if isinstance(value, AoT):
-            return self._attach_aot(key, value, capture)
+            return self._attach_aot(key, value)
         # `_validate_input` leaves only a section table for this branch.
         assert isinstance(value, Container)
         self._attach_section(key, value, capture)
         return None
 
-    def _attach_aot(
-        self, key: str, value: AoT, capture: _SourceCapture | None = None
-    ) -> _layout_ops.PromotedHeader | None:
-        """Install ``value`` (an AoT) under ``key``.
+    def _attach_aot(self, key: str, value: AoT) -> _layout_ops.PromotedHeader | None:
+        """Install ``value`` (an AoT with layout) under ``key``.
 
         Detached roots move with their live views; owned sources are copied.
         """
-        snapshot = _snapshot_for_overlapping_install(self, key, value)
-        if snapshot is not value:
-            assert isinstance(snapshot, AoT)
-            return _layout_ops.clone_headered_layout(self, key, snapshot)
         if not _can_adopt(value, self._attached_doc):
             return _layout_ops.clone_headered_layout(self, key, value)
-        if value._layout_root is not None and value:  # noqa: SLF001
+        if value:
             _layout_ops.adopt_private_block(self, key, value)
             return None
-        return _layout_ops.attach_aot(self, key, value, capture)
+        return _layout_ops.attach_aot(self, key, value, None)
 
     def _attach_section(
         self, key: str, source: Container, capture: _SourceCapture | None = None
@@ -666,24 +662,20 @@ class Container(_View, dict[str, Any]):
         """Install ``source`` (a section-flavoured Table) under ``key``.
 
         As with AoTs, synthesize factories, adopt private layout, and clone
-        public sources. Overlapping sources are snapshotted before moving.
+        public sources.
         """
-        snapshot = _snapshot_for_overlapping_install(self, key, source)
-        assert isinstance(snapshot, Container)
-        value: Container = snapshot
-        src_root = value._layout_root
-        if src_root is None:
-            assert isinstance(value, Table), "a section factory must be a Table"
-            _layout_ops.attach_section_at(self, (key,), value, capture=capture)
-        elif _can_adopt(value, self._attached_doc):
-            if value._header is not None:
-                _layout_ops.adopt_private_block(self, key, value)
+        if source._layout_root is None:
+            assert isinstance(source, Table), "a section factory must be a Table"
+            _layout_ops.attach_section_at(self, (key,), source, capture=capture)
+        elif _can_adopt(source, self._attached_doc):
+            if source._header is not None:
+                _layout_ops.adopt_private_block(self, key, source)
             else:
-                _layout_ops.adopt_private_implicit(self, key, value)
-        elif value._header is not None or isinstance(value, Document):
-            _layout_ops.clone_headered_layout(self, key, value)
+                _layout_ops.adopt_private_implicit(self, key, source)
+        elif source._header is not None or isinstance(source, Document):
+            _layout_ops.clone_headered_layout(self, key, source)
         else:
-            _layout_ops.clone_implicit_section(self, key, value)
+            _layout_ops.clone_implicit_section(self, key, source)
 
     def _replace_scalar(self, key: str, value: Scalar) -> None:
         """Replace a scalar while preserving its existing KV slot."""
@@ -699,7 +691,7 @@ class Container(_View, dict[str, Any]):
         """
         cst, decoded = self._synth_local_value(key, value)
         old = dict.__getitem__(self, key)
-        if not _is_inline_input(old):
+        if is_structural(old):
             with _layout_ops.reposition_install(self, key) as replacement:
                 replacement.promotion = _layout_ops.append_direct_kv(
                     self,
@@ -891,13 +883,14 @@ class Container(_View, dict[str, Any]):
             cur._inline  # noqa: SLF001
             and not self._inline
             and self._layout_root is not None
-            and (_is_section(value) or isinstance(value, AoT))
+            and is_structural(value)
         )
         _validate_input(
             value,
             inline_only=cur._inline and not promote,  # noqa: SLF001
             key=parts[-1],
         )
+        value = _independent_of(value, cur)
         capture = None
         if promote:
             prefix = parts[:i]
@@ -914,9 +907,7 @@ class Container(_View, dict[str, Any]):
             dict.__setitem__(host, parts[-1], value)
             cur._setitem_validated(parts[i], first)  # noqa: SLF001
             return host[parts[-1]]
-        elif self._layout_root is not None and (
-            _is_section(value) or isinstance(value, AoT)
-        ):
+        elif cur._layout_root is not None and is_structural(value):  # noqa: SLF001
             # Only the installed value needs an explicit header.
             host = _layout_ops.ensure_implicit_chain(cur, tuple(parts[i:-1]))
         else:
@@ -1001,6 +992,9 @@ class Container(_View, dict[str, Any]):
         assert new_header is not None
         _layout_ops.restore_promoted_leading(new_header, saved_leading)
         new_header.eol = saved_eol
+        if "#" in saved_eol:
+            new_header.synthetic = False
+        _layout_ops._terminate_unless_tail(new_header, self._attached_doc)  # noqa: SLF001
         return result
 
     def promote_array(self, key: str) -> AoT:
@@ -1047,7 +1041,7 @@ class Container(_View, dict[str, Any]):
         result = dict.__getitem__(self, key)
         assert isinstance(result, AoT)
         for body in entries:
-            entry = _layout_ops.add_aot_entry(result, None)
+            entry = _layout_ops.add_aot_entry(result, {})
             _layout_ops.populate_promoted_inline_entries(entry, body)
         # Apply saved leading to the first entry header and saved eol to
         # the last entry's last slot.
@@ -1056,9 +1050,9 @@ class Container(_View, dict[str, Any]):
         _layout_ops.restore_promoted_leading(first_header, saved_leading)
         last_slot = result[-1]._body_tail  # noqa: SLF001
         assert last_slot is not None
-        if "#" in saved_eol and "#" not in last_slot.eol:
-            pre, comment, _term = split_line(saved_eol)
-            last_slot.eol = f"{pre}{comment}{split_line(last_slot.eol)[2]}"
+        if "#" in saved_eol:
+            eol = saved_eol.rstrip("\r\n")
+            _layout_ops._merge_comments(last_slot, ("", eol), ("", ""))  # noqa: SLF001
         return result
 
 
@@ -1471,6 +1465,36 @@ def _copy_input(value: TomlInput, memo: dict[int, object] | None = None) -> Toml
     return [_copy_input(child, memo) for child in value]
 
 
+def _independent_of(value: TomlInput, site: Container | AoT | Array) -> TomlInput:
+    """``value``, or a copy if it holds ``site`` and ``site`` is detached.
+
+    A table has one place, so storing the original would take the table being
+    written to out of ``value``.
+    """
+    doc = site._layout_root  # noqa: SLF001
+    detached = doc is None or doc._detached_root is not None  # noqa: SLF001
+    return _copy_input(value) if detached and _holds(value, site) else value
+
+
+def _holds(value: TomlInput, site: Container | AoT | Array) -> bool:
+    """Whether validated ``value`` contains ``site``."""
+    if value is site:
+        return True
+    if isinstance(value, SCALAR_TYPES):
+        return False
+    if isinstance(value, _View) and value._layout_root is not None:  # noqa: SLF001
+        return _layout_ops.contains(value, site)
+    if isinstance(value, list):
+        for child in value:
+            if _holds(child, site):
+                return True
+    else:
+        for _, child in _mapping_items(value):
+            if _holds(child, site):
+                return True
+    return False
+
+
 def _to_python(v: object) -> object:
     """Export independent plain data from views and unmaterialized payloads."""
     return _to_python_value(v, {})
@@ -1498,36 +1522,6 @@ def _is_inline_table(v: object) -> TypeGuard[Container]:
     return isinstance(v, Container) and v._inline  # noqa: SLF001
 
 
-def _snapshot_for_overlapping_install(
-    parent: Container, key: str, value: Container | AoT
-) -> Container | AoT:
-    """Snapshot ``value`` if an overlapping install cannot safely read it.
-
-    A source the write site lives in would grow while it is read.
-    During overwrite, a headerless grandchild also depends on implicit
-    intermediates that deletion resets. Other descendants retain
-    independent slot anchors and use the trivia-preserving
-    private-orphan adopt path.
-
-    The snapshot is the same view in a byte-exact copy of the document,
-    so it is read exactly as the source would have been.
-    """
-    root = parent._layout_root  # noqa: SLF001
-    if root is None or value._layout_root is not root:  # noqa: SLF001
-        return value
-    dest_path = (*parent._path, key)  # noqa: SLF001
-    value_path = value._path  # noqa: SLF001
-    headerless_value = not isinstance(value, AoT) and value._header is None  # noqa: SLF001
-    descendant_overlap = (
-        headerless_value
-        and len(value_path) - len(dest_path) >= 2
-        and value_path[: len(dest_path)] == dest_path
-    )
-    if not (_layout_ops.hosts_site(value, parent) or descendant_overlap):
-        return value
-    return _layout_ops.stable_snapshot(value)
-
-
 def _collect_private_roots(value: object, found: dict[int, Document]) -> None:
     """Record private documents reachable through input wrappers and factories.
 
@@ -1550,11 +1544,15 @@ def _collect_private_roots(value: object, found: dict[int, Document]) -> None:
 
 
 def _can_adopt(value: Container | AoT, destination: Document | None = None) -> bool:
-    """Whether ``value`` is an unowned structural root available for attachment."""
+    """Whether ``value`` is an unowned structural root available for attachment.
+
+    A private root sharing the destination's document contains the destination,
+    so cannot move there.
+    """
     source = value._layout_root  # noqa: SLF001
     if source is None:
         return value._host is None  # noqa: SLF001
-    if source._detached_root is not value:  # noqa: SLF001
+    if source._detached_root is not value or source is destination:  # noqa: SLF001
         return False
     protected = (
         None if destination is None else destination._protected_source_roots  # noqa: SLF001
@@ -1644,11 +1642,6 @@ the value is assigned.
 # ---------------------------------------------------------------------------
 
 
-def _is_inline_input(v: TomlInput) -> bool:
-    """Classify already-validated input; only section and AoT views are structural."""
-    return not isinstance(v, _View) or v._inline  # noqa: SLF001
-
-
 def _validate_input(
     v: object,
     *,
@@ -1718,24 +1711,6 @@ def _validate_mapping_items(
         _validate_input(value, inline_only=inline_only, key=key)
 
 
-def _adoptable_inline_views(
-    view: Array | Container, site: Array | Container | None
-) -> Iterable[_View] | None:
-    """Views to rebind, or None if this materialized occurrence must be copied."""
-    if view._layout_root is not None or view._host is not None or view is site:  # noqa: SLF001
-        return None
-    views = _layout_ops._walk_views((view,))  # noqa: SLF001
-    if site is None or site._host is None:  # noqa: SLF001
-        return views
-    # Check stored children, not backlinks left by an unpublished conversion.
-    subtree = []
-    for node in views:
-        if node is site:
-            return None
-        subtree.append(node)
-    return subtree
-
-
 def _host_kv_slot(view: Array | Container) -> KVSlot | None:
     """The KV slot whose value subtree contains ``view``, or ``None``.
 
@@ -1760,7 +1735,6 @@ def _synth_value(
     layout_root: Document | None,
     host: Container | Array | None,
     name: str | None = None,
-    site: Container | Array | None = None,
 ) -> tuple[Value, DecodedValue]:
     """Synthesise validated input at a binding in the captured destination document.
 
@@ -1769,25 +1743,22 @@ def _synth_value(
     """
     if is_scalar(v):
         return coerce_scalar(v), v
-    if layout_root is None and site is None:
-        # New list/mapping wrappers are not the receiver of the original edit.
-        site = host
     parent = host if isinstance(host, Container) else None
     cst: Value
     view: Array | Container
     if is_inline_value(v) and not (
         isinstance(v, Container) and v._kind is _Kind.INLINE_FACTORY  # noqa: SLF001
     ):
-        views = _adoptable_inline_views(v, site)
-        value = v._value if views is not None else _detached_inline_value(v)  # noqa: SLF001
+        adoptable = v._layout_root is None and v._host is None  # noqa: SLF001
+        value = v._value if adoptable else _detached_inline_value(v)  # noqa: SLF001
         assert value is not None
         _retarget_to_doc(value, layout_root)
-        if views is None:
+        if not adoptable:
             from tomlrt._build import _decode_value  # noqa: PLC0415
 
             return value, _decode_value(value, layout_root, host, name)
         v._name = name or ""  # noqa: SLF001
-        _layout_ops.retarget_views(views, layout_root)
+        _layout_ops.retarget_views(v, layout_root)
         cst, view = value, v
     elif isinstance(v, (dict, Mapping)):
         cst, view = _populate_inline_table(
@@ -1796,13 +1767,12 @@ def _synth_value(
             layout_root=layout_root,
             parent=parent,
             name=name,
-            site=site,
         )
     else:
         assert isinstance(v, list), "validated inline value expected"
         val = ArrayValue()
         arr = Array._view(val, layout_root, name)  # noqa: SLF001
-        _fill_inline_array(arr, v, layout_root, site)
+        _fill_inline_array(arr, v, layout_root)
         cst, view = val, arr
     # An array occurrence is claimed only once its contents have been built.
     view._host = host  # noqa: SLF001
@@ -1828,7 +1798,6 @@ def _populate_inline_table(
     layout_root: Document | None,
     parent: Container | None,
     name: str | None,
-    site: Container | Array | None,
 ) -> tuple[InlineTableValue, Container]:
     """Wire ``table`` as an inline view and populate its entries.
 
@@ -1847,7 +1816,7 @@ def _populate_inline_table(
 
     last = len(items) - 1
     for i, (k, sub) in enumerate(items):
-        sub_cst, sub_dec = _synth_value(sub, layout_root, table, k, site)
+        sub_cst, sub_dec = _synth_value(sub, layout_root, table, k)
         key_path = (k,)
         entry = InlineTableEntry(
             sub_cst,
@@ -1856,10 +1825,7 @@ def _populate_inline_table(
             key_path,
             " ",
             " ",
-            "",
-            i != last,
-            "",
-            " ",
+            ", " if i != last else " ",
         )
         val.items.append(entry)
         val.record_entry(entry)
@@ -1873,7 +1839,6 @@ def _fill_inline_array(
     arr: Array,
     items: Sequence[TomlInput],
     layout_root: Document | None,
-    site: Container | Array | None = None,
 ) -> None:
     """Append ``items`` to ``arr`` and to the `ArrayValue` behind it.
 
@@ -1883,8 +1848,8 @@ def _fill_inline_array(
     val = arr._value  # noqa: SLF001
     last = len(items) - 1
     for i, sub in enumerate(items):
-        sub_cst, sub_dec = _synth_value(sub, layout_root, arr, None, site)
-        item = ArrayItem(sub_cst, "", i != last, "", " " if i != last else "")
+        sub_cst, sub_dec = _synth_value(sub, layout_root, arr)
+        item = ArrayItem(sub_cst, ", " if i != last else "")
         val.items.append(item)
         list.append(arr, sub_dec)
 

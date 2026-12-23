@@ -5,66 +5,73 @@ You can look up the interface of data classes that iminuit uses here.
 """
 
 from __future__ import annotations
-import inspect
-import operator
+
+__lazy_modules__ = {
+    "collections.abc",
+    "functools",
+    "iminuit",
+    "iminuit.typing",
+    "iminuit.warnings",
+    "importlib.util",
+    "inspect",
+    "itertools",
+    "numpy.typing",
+    "operator",
+    "warnings",
+}
+
+import abc
 import importlib.util
-from collections import OrderedDict
-from argparse import Namespace
-from iminuit import _repr_html, _repr_text, _deprecated
-from iminuit.typing import Key, UserBound, Cost, CostVector
-from iminuit.warnings import IMinuitWarning, HesseFailedWarning, PerformanceWarning
-import numpy as np
-from numpy.typing import NDArray, ArrayLike
+import inspect
+import itertools
+import operator
+import sys
+import warnings
+from collections.abc import Callable, Generator, Iterable, Sequence
+from dataclasses import asdict, dataclass
+from functools import partial
+from time import perf_counter
 from typing import (
-    overload,
-    Any,
-    List,
-    Union,
-    Dict,
-    Iterable,
-    Generator,
-    Tuple,
-    Optional,
-    Callable,
-    Collection,
-    Sequence,
-    TypeVar,
     Annotated,
+    Any,
     SupportsIndex,
+    TypeVar,
     get_args,
     get_origin,
+    overload,
 )
-import abc
-from time import perf_counter
-import warnings
-import sys
-from dataclasses import dataclass, asdict
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from iminuit import _repr_html, _repr_text
+from iminuit.typing import Cost, CostVector, Key, UserBound
+from iminuit.warnings import HesseFailedWarning, IMinuitWarning, PerformanceWarning
 
 T = TypeVar("T")
 
 __all__ = (
-    "IMinuitWarning",
-    "HesseFailedWarning",
-    "PerformanceWarning",
-    "ValueView",
-    "FixedView",
-    "LimitView",
-    "Matrix",
     "FMin",
-    "Param",
-    "Params",
+    "FixedView",
+    "HesseFailedWarning",
+    "IMinuitWarning",
+    "LimitView",
     "MError",
     "MErrors",
-    "make_func_code",
-    "make_with_signature",
-    "merge_signatures",
+    "Matrix",
+    "Param",
+    "Params",
+    "PerformanceWarning",
+    "ValueView",
     "describe",
-    "gradient",
     "g2",
+    "gradient",
     "hessian",
-    "is_positive_definite",
     "is_jupyter",
     "is_module_available",
+    "is_positive_definite",
+    "make_with_signature",
+    "merge_signatures",
 )
 
 
@@ -92,7 +99,7 @@ class BasicView(abc.ABC):
 
     def __len__(self) -> int:
         """Get number of paramters."""
-        return self._minuit.npar  # type: ignore
+        return self._minuit.npar
 
     @abc.abstractmethod
     def _get(self, idx: int) -> Any:
@@ -121,31 +128,32 @@ class BasicView(abc.ABC):
         self._minuit._copy_state_if_needed()
         index = _key2index(self._minuit._var2pos, key)
         if isinstance(index, list):
-            if _ndim(value) == self._ndim:  # support basic broadcasting
+            # support basic broadcasting; None is a scalar for every view
+            if value is None or _ndim(value) == self._ndim:
                 for i in index:
                     self._set(i, value)
             else:
                 if len(value) != len(index):
                     raise ValueError("length of argument does not match slice")
-                for i, v in zip(index, value):
+                for i, v in zip(index, value, strict=False):
                     self._set(i, v)
         else:
             self._set(index, value)
 
     def __eq__(self, other: object) -> bool:
         """Return true if all values are equal."""
-        a, b = np.broadcast_arrays(self, other)  # type:ignore
+        a, b = np.broadcast_arrays(self, other)  # type: ignore[arg-type]
         return bool(np.all(a == b))
 
     def __repr__(self) -> str:
         """Get detailed text representation."""
         s = f"<{self.__class__.__name__}"
-        for k, v in zip(self._minuit._pos2var, self):
+        for k, v in zip(self._minuit._pos2var, self, strict=False):
             s += f" {k}={v}"
         s += ">"
         return s
 
-    def to_dict(self) -> Dict[str, float]:
+    def to_dict(self) -> dict[str, float]:
         """Obtain dict representation."""
         return {k: self._get(i) for i, k in enumerate(self._minuit._pos2var)}
 
@@ -169,7 +177,7 @@ class ValueView(BasicView):
     """Array-like view of parameter values."""
 
     def _get(self, idx: int) -> float:
-        return self._minuit._last_state[idx].value  # type:ignore
+        return self._minuit._last_state[idx].value
 
     def _set(self, idx: int, value: float) -> None:
         self._minuit._last_state.set_value(idx, value)
@@ -179,7 +187,7 @@ class ErrorView(BasicView):
     """Array-like view of parameter errors."""
 
     def _get(self, idx: int) -> float:
-        return self._minuit._last_state[idx].error  # type:ignore
+        return self._minuit._last_state[idx].error
 
     def _set(self, idx: int, value: float) -> None:
         if value <= 0:
@@ -189,7 +197,8 @@ class ErrorView(BasicView):
                 IMinuitWarning,
                 stacklevel=2,
             )
-            value = _guess_initial_step(value)
+            # same heuristic as for the initial error, based on the parameter value
+            value = _guess_initial_step(self._minuit._last_state[idx].value)
         self._minuit._last_state.set_error(idx, value)
 
 
@@ -197,7 +206,7 @@ class FixedView(BasicView):
     """Array-like view of whether parameters are fixed."""
 
     def _get(self, idx: int) -> bool:
-        return self._minuit._last_state[idx].is_fixed  # type:ignore
+        return self._minuit._last_state[idx].is_fixed
 
     def _set(self, idx: int, value: bool) -> None:
         if value:
@@ -215,9 +224,9 @@ class LimitView(BasicView):
 
     def __init__(self, minuit: Any):
         # Users should not call this __init__, instances are created by the library
-        super(LimitView, self).__init__(minuit, 1)
+        super().__init__(minuit, 1)
 
-    def _get(self, idx: int) -> Tuple[float, float]:
+    def _get(self, idx: int) -> tuple[float, float]:
         p = self._minuit._last_state[idx]
         return (
             p.lower_limit if p.has_lower_limit else -np.inf,
@@ -225,12 +234,13 @@ class LimitView(BasicView):
         )
 
     def _set(self, idx: int, value: UserBound) -> None:
+        # validate first, so that a rejected value leaves the old limits in place
+        low, high = _normalize_limit(value)
         state = self._minuit._last_state
         val = state[idx].value
         err = state[idx].error
         # changing limits is a cheap operation, start from clean state
         state.remove_limits(idx)
-        low, high = _normalize_limit(value)
         if low != -np.inf and high != np.inf:  # both must be set
             if low == high:
                 state.fix(idx)
@@ -249,7 +259,7 @@ class LimitView(BasicView):
         state.set_error(idx, err)
 
 
-def _normalize_limit(lim: Optional[Iterable]) -> Tuple[float, float]:
+def _normalize_limit(lim: Iterable | None) -> tuple[float, float]:
     if lim is None:
         return (-np.inf, np.inf)
     a, b = lim
@@ -273,7 +283,7 @@ class Matrix(np.ndarray):
 
     __slots__ = ("_var2pos",)
 
-    def __new__(cls, parameters: Union[Dict, Tuple]) -> Any:  # noqa D102
+    def __new__(cls, parameters: dict | tuple) -> Any:  # noqa D102
         # Users should not call __new__, instances are created by the library
         if isinstance(parameters, dict):
             var2pos = parameters
@@ -289,14 +299,14 @@ class Matrix(np.ndarray):
     def __array_finalize__(self, obj: Any) -> None:
         """For internal use."""
         if obj is None:
-            self._var2pos: Dict[str, int] = {}
+            self._var2pos: dict[str, int] = {}
         else:
             self._var2pos = getattr(obj, "_var2pos", {})
 
     def _is_square(self) -> bool:
         return self.ndim == 2 and self.shape[0] == self.shape[1]
 
-    def _names(self) -> Tuple[str, ...]:
+    def _names(self) -> tuple[str, ...]:
         # Positional labels if names are unknown or stale, e.g. after numpy
         # fancy indexing produced a non-square matrix.
         if self._is_square() and self.shape[0] == len(self._var2pos):
@@ -305,8 +315,8 @@ class Matrix(np.ndarray):
 
     def __getitem__(  # type:ignore
         self,
-        key: Union[Key, Tuple[Key, Key], Iterable[Key], NDArray],
-    ) -> NDArray:
+        key: Key | tuple[Key, Key] | Iterable[Key] | NDArray,
+    ) -> Any:  # a number, vector, or matrix, depending on key
         """Get matrix element at key."""
         var2pos = self._var2pos
 
@@ -314,7 +324,7 @@ class Matrix(np.ndarray):
             if isinstance(key, str):
                 return var2pos[key]
             if isinstance(key, slice):
-                return slice(trafo(key.start), trafo(key.stop), key.step)  # type:ignore
+                return slice(trafo(key.start), trafo(key.stop), key.step)
             if isinstance(key, tuple):
                 return tuple(trafo(k) for k in key)
             return key
@@ -322,7 +332,7 @@ class Matrix(np.ndarray):
         if isinstance(key, slice):
             # slice returns square matrix
             sl = trafo(key)
-            sub = super().__getitem__((sl, sl))
+            sub: Any = super().__getitem__((sl, sl))
             positions = range(len(self))[sl]
         elif isinstance(key, Iterable) and not isinstance(
             key, (str, tuple, np.ndarray)
@@ -330,7 +340,7 @@ class Matrix(np.ndarray):
             # iterable returns square matrix
             key = list(key)
             if key and all(isinstance(k, (bool, np.bool_)) for k in key):
-                positions = list(np.flatnonzero(key))
+                positions = [i for i, k in enumerate(key) if k]
             else:
                 positions = [trafo(k) for k in key]
             sub = super().__getitem__(np.ix_(positions, positions))
@@ -342,7 +352,7 @@ class Matrix(np.ndarray):
         sub._var2pos = {names[p]: i for i, p in enumerate(positions)} if names else {}
         return sub
 
-    def to_dict(self) -> Dict[Tuple[str, str], float]:
+    def to_dict(self) -> dict[tuple[str, str], float]:
         """
         Convert matrix to dict.
 
@@ -350,14 +360,14 @@ class Matrix(np.ndarray):
         matrix.
         """
         names = self._names()
-        d = {}
-        for i, pi in enumerate(names):
-            for j in range(i, len(names)):
-                pj = names[j]
-                d[pi, pj] = float(self[i, j])
-        return d
+        rows = np.asarray(self, dtype=float).tolist()
+        return {
+            (pi, pj): rows[i][j]
+            for i, pi in enumerate(names)
+            for j, pj in enumerate(names[i:], i)
+        }
 
-    def to_table(self) -> Tuple[List[List[str]], Tuple[str, ...]]:
+    def to_table(self) -> tuple[list[list[str]], tuple[str, ...]]:
         """
         Convert matrix to tabular format.
 
@@ -383,21 +393,22 @@ class Matrix(np.ndarray):
             tab.append([name] + [nums[n * i + j] for j in range(n)])
         return tab, names
 
-    def correlation(self):
+    def correlation(self) -> Matrix:
         """
         Compute and return correlation matrix.
 
         If the matrix is already a correlation matrix, this effectively returns a copy
         of the original matrix.
         """
-        a = self.copy()
-        d = np.diag(a) ** 0.5
-        a /= np.outer(d, d) + 1e-100
-        return a
+        d = np.diag(self) ** 0.5
+        # Leave fixed parameters at zero without perturbing small variances.
+        d[d == 0] = 1
+        corr: Any = self / np.outer(d, d)
+        return corr
 
     def __repr__(self):
         """Get detailed text representation."""
-        return super(Matrix, self).__str__()
+        return super().__str__()
 
     def __str__(self):
         """Get user-friendly text representation."""
@@ -407,7 +418,7 @@ class Matrix(np.ndarray):
 
     def _repr_html_(self):
         if not self._is_square():
-            return f"<pre>{repr(self)}</pre>"
+            return f"<pre>{self!r}</pre>"
         return _repr_html.matrix(self)
 
     def _repr_pretty_(self, p, cycle):
@@ -451,15 +462,15 @@ class FMin:
     """
 
     __slots__ = (
-        "_src",
         "_algorithm",
-        "_has_parameters_at_limit",
-        "_nfcn",
-        "_ngrad",
-        "_ng2",
-        "_nhessian",
-        "_ndof",
         "_edm_goal",
+        "_has_parameters_at_limit",
+        "_ndof",
+        "_nfcn",
+        "_ng2",
+        "_ngrad",
+        "_nhessian",
+        "_src",
         "_time",
     )
 
@@ -471,7 +482,7 @@ class FMin:
         ngrad: int,
         ng2: int,
         nhessian: int,
-        ndof: int,
+        ndof: float,
         edm_goal: float,
         time: float,
     ):
@@ -512,7 +523,7 @@ class FMin:
         taking the difference between the predicted (based on gradient and Hessian)
         function value at the minimum and the actual value.
         """
-        return self._src.edm  # type:ignore
+        return self._src.edm
 
     @property
     def edm_goal(self) -> float:
@@ -526,7 +537,7 @@ class FMin:
     @property
     def fval(self) -> float:
         """Get cost function value at the minimum."""
-        return self._src.fval  # type:ignore
+        return self._src.fval
 
     @property
     def reduced_chi2(self) -> float:
@@ -609,7 +620,7 @@ class FMin:
         approximation has been returned instead of an accurate matrix computed by
         the Hesse method.
         """
-        return self._src.has_accurate_covar  # type:ignore
+        return self._src.has_accurate_covar
 
     @property
     def has_posdef_covar(self) -> bool:
@@ -637,7 +648,7 @@ class FMin:
                       else:
                           return value2
         """
-        return self._src.has_posdef_covar  # type:ignore
+        return self._src.has_posdef_covar
 
     @property
     def has_made_posdef_covar(self) -> bool:
@@ -653,12 +664,12 @@ class FMin:
         Minuit forced the matrix to be positive definite, the parameter uncertainties
         are false, see :attr:`has_posdef_covar` for more details.
         """
-        return self._src.has_made_posdef_covar  # type:ignore
+        return self._src.has_made_posdef_covar
 
     @property
     def hesse_failed(self) -> bool:
         """Return whether the last call to Hesse failed."""
-        return self._src.hesse_failed  # type:ignore
+        return self._src.hesse_failed
 
     @property
     def has_covariance(self) -> bool:
@@ -668,7 +679,7 @@ class FMin:
         This is false if the Simplex minimization algorithm was used instead of
         Migrad, in which no approximation to the Hessian is computed.
         """
-        return self._src.has_covariance  # type:ignore
+        return self._src.has_covariance
 
     @property
     def is_above_max_edm(self) -> bool:
@@ -677,7 +688,7 @@ class FMin:
 
         Returns True, if the fit did not converge; otherwise returns False.
         """
-        return self._src.is_above_max_edm  # type:ignore
+        return self._src.is_above_max_edm
 
     @property
     def has_reached_call_limit(self) -> bool:
@@ -687,12 +698,12 @@ class FMin:
         Returns True true, the fit was stopped before convergence was reached;
         otherwise returns False.
         """
-        return self._src.has_reached_call_limit  # type:ignore
+        return self._src.has_reached_call_limit
 
     @property
     def errordef(self) -> float:
         """Equal to the value of :attr:`iminuit.Minuit.errordef` when Migrad ran."""
-        return self._src.errordef  # type:ignore
+        return self._src.errordef
 
     @property
     def time(self) -> float:
@@ -708,8 +719,8 @@ class FMin:
             a = getattr(a, k)
             b = getattr(b, k)
             if isinstance(a, float) and np.isnan(a):
-                return np.isnan(b)  # type:ignore
-            return a == b  # type:ignore
+                return isinstance(b, float) and np.isnan(b)
+            return a == b
 
         return all(relaxed_equal(k, self, other) for k in self.__slots__)
 
@@ -726,10 +737,10 @@ class FMin:
 
     def __str__(self) -> str:
         """Get user-friendly text representation."""
-        return _repr_text.fmin(self)  # type:ignore
+        return _repr_text.fmin(self)
 
     def _repr_html_(self) -> str:
-        return _repr_html.fmin(self)  # type:ignore
+        return _repr_html.fmin(self)
 
     def _repr_pretty_(self, p: Any, cycle: bool) -> None:
         if cycle:
@@ -746,11 +757,11 @@ class Param:
     name: str
     value: float
     error: float
-    merror: Optional[Tuple[float, float]]
+    merror: tuple[float, float] | None
     is_const: bool
     is_fixed: bool
-    lower_limit: Optional[float]
-    upper_limit: Optional[float]
+    lower_limit: float | None
+    upper_limit: float | None
 
     def __repr__(self) -> str:
         """Get detailed text representation."""
@@ -760,23 +771,23 @@ class Param:
         return "Param(" + ", ".join(pairs) + ")"
 
     @property
-    def has_limits(self):
+    def has_limits(self) -> bool:
         """Query whether the parameter has an lower or upper limit."""
         return self.has_lower_limit or self.has_upper_limit
 
     @property
-    def has_lower_limit(self):
+    def has_lower_limit(self) -> bool:
         """Query whether parameter has a lower limit."""
         return self.lower_limit is not None
 
     @property
-    def has_upper_limit(self):
+    def has_upper_limit(self) -> bool:
         """Query whether parameter has an upper limit."""
         return self.upper_limit is not None
 
     def __str__(self) -> str:
         """Get user-friendly text representation."""
-        return _repr_text.params([self])  # type:ignore
+        return _repr_text.params([self])
 
     def _repr_pretty_(self, p: Any, cycle: bool) -> None:
         if cycle:
@@ -793,7 +804,7 @@ class Params(tuple):
     def _repr_html_(self) -> str:
         return _repr_html.params(self)
 
-    def to_table(self) -> Tuple[List[List[str]], List[str]]:
+    def to_table(self) -> tuple[list[list[int | str]], list[str]]:
         """
         Convert parameter data to a tabular format.
 
@@ -851,15 +862,15 @@ class Params(tuple):
     def __getitem__(self, key: SupportsIndex) -> Param: ...
 
     @overload
-    def __getitem__(self, key: slice) -> tuple[Param, ...]: ...
+    def __getitem__(self, key: slice) -> Params: ...
 
     @overload
     def __getitem__(self, key: str) -> Param: ...
 
-    def __getitem__(
-        self, key: str | SupportsIndex | slice
-    ) -> Param | tuple[Param, ...]:
-        """Get item at key, which can be an index or a parameter name."""
+    def __getitem__(self, key: str | SupportsIndex | slice) -> Param | Params:
+        """Get item at key, which can be an index, a slice or a parameter name."""
+        if isinstance(key, slice):
+            return Params(super().__getitem__(key))
         if isinstance(key, str):
             for i, p in enumerate(self):
                 if p.name == key:
@@ -867,7 +878,7 @@ class Params(tuple):
                     break
             else:
                 raise KeyError(key)
-        return super(Params, self).__getitem__(key)
+        return super().__getitem__(key)
 
     def __str__(self) -> str:
         """Get user-friendly text representation."""
@@ -945,10 +956,10 @@ class MError:
 
     def __str__(self) -> str:
         """Get user-friendly text representation."""
-        return _repr_text.merrors({None: self})  # type:ignore
+        return _repr_text.merrors({None: self})
 
     def _repr_html_(self) -> str:
-        return _repr_html.merrors({None: self})  # type:ignore
+        return _repr_html.merrors({None: self})
 
     def _repr_pretty_(self, p: Any, cycle: bool) -> None:
         if cycle:
@@ -957,7 +968,7 @@ class MError:
             p.text(str(self))
 
 
-class MErrors(OrderedDict):
+class MErrors(dict[str, MError]):
     """Dict-like map from parameter name to Minos result object."""
 
     __slots__ = ()
@@ -979,7 +990,7 @@ class MErrors(OrderedDict):
         else:
             p.text(str(self))
 
-    def __getitem__(self, key: Union[SupportsIndex, str]) -> MError:
+    def __getitem__(self, key: SupportsIndex | str) -> MError:
         """Get item at key, which can be an index or a parameter name."""
         if not isinstance(key, str):
             # Accept any integer-like key (including numpy integers) by
@@ -995,57 +1006,12 @@ class MErrors(OrderedDict):
                 index += len(self)
             if index < 0 or index >= len(self):
                 raise IndexError("index out of range")
-            for i, k in enumerate(self):
-                if i == index:
-                    key = k
-                    break
-        return OrderedDict.__getitem__(self, key)
+            key = next(itertools.islice(self, index, None))
+        return super().__getitem__(key)
 
-
-@_deprecated.deprecated("use jacobi.propagate instead from jacobi library")
-def propagate(
-    fn: Callable,
-    x: Collection[float],
-    cov: Collection[Collection[float]],
-) -> Tuple[NDArray, NDArray]:
-    """
-    Numerically propagates the covariance into a new space.
-
-    This function is deprecated and will be removed. Please use jacobi.propagate from
-    the jacobi library, which is more accurate. The signatures of the two functions are
-    compatible, so it is a drop-in replacement.
-
-    Parameters
-    ----------
-    fn: callable
-        Vectorized function that computes y = fn(x).
-    x: array-like with shape (N,)
-        Input vector.
-    cov: array-like with shape (N, N)
-        Covariance matrix of input vector.
-
-    Returns
-    -------
-    y, ycov
-        y is the result of fn(x)
-        ycov is the propagated covariance matrix.
-    """
-    from scipy.optimize import approx_fprime
-
-    vx = np.atleast_1d(x)  # type:ignore
-    if np.ndim(cov) != 2:  # type:ignore
-        raise ValueError("cov must be 2D array-like")
-    vcov = np.atleast_2d(cov)  # type:ignore
-    if vcov.shape[0] != vcov.shape[1]:
-        raise ValueError("cov must have shape (N, N)")
-    tol = 1e-10
-    dx = (np.diag(vcov) * tol) ** 0.5
-    if not np.all(dx >= 0):
-        raise ValueError("diagonal elements of covariance matrix must be non-negative")
-    y = fn(vx)
-    jac = np.atleast_2d(approx_fprime(vx, fn, dx))  # type:ignore
-    ycov = np.einsum("ij,kl,jl", jac, jac, vcov)
-    return y, np.squeeze(ycov) if np.ndim(y) == 0 else ycov
+    def copy(self) -> MErrors:
+        """Return a shallow copy."""
+        return MErrors(self)
 
 
 class _Timer:
@@ -1057,23 +1023,6 @@ class _Timer:
 
     def __exit__(self, *args):
         self.value += perf_counter()
-
-
-@_deprecated.deprecated(
-    "Use of ``func_code`` attribute to declare parameters is deprecated. "
-    "Use ``_parameters`` instead, which is a dict of parameter names to limits."
-)
-def make_func_code(params: Collection[str]) -> Namespace:
-    """
-    Make a func_code object to fake a function signature.
-
-    Example::
-
-        def f(a, b): ...
-
-        f.func_code = make_func_code(["x", "y"])
-    """
-    return Namespace(co_varnames=tuple(params), co_argcount=len(params))
 
 
 def make_with_signature(
@@ -1103,9 +1052,14 @@ def make_with_signature(
             raise ValueError("varnames longer than original signature")
         args[:n] = varnames
         for old, new in replacements.items():
+            if old not in args:
+                raise ValueError(
+                    f"cannot replace parameter {old!r}, it does not exist; "
+                    f"parameters are {args}"
+                )
             i = args.index(old)
             args[i] = new
-        pars = {new: pars[old] for (new, old) in zip(args, pars)}
+        pars = {new: pars[old] for (new, old) in zip(args, pars, strict=False)}
 
     class Caller:
         def __init__(self, parameters):
@@ -1119,7 +1073,7 @@ def make_with_signature(
 
 def merge_signatures(
     callables: Iterable[Callable], annotations: bool = False
-) -> Tuple[Any, List[List[int]]]:
+) -> tuple[Any, list[list[int]]]:
     """
     Merge signatures of callables with positional arguments.
 
@@ -1148,8 +1102,8 @@ def merge_signatures(
         mapping contains the mapping of parameters indices from the merged signature to
         the original signatures.
     """
-    args: List[str] = []
-    anns: List[Optional[Tuple[float, float]]] = []
+    args: list[str] = []
+    anns: list[tuple[float, float] | None] = []
     mapping = []
 
     for f in callables:
@@ -1168,18 +1122,18 @@ def merge_signatures(
         mapping.append(amap)
 
     if annotations:
-        return {k: a for (k, a) in zip(args, anns)}, mapping
+        return {k: a for (k, a) in zip(args, anns, strict=False)}, mapping
     return args, mapping
 
 
 @overload
-def describe(callable: Callable) -> List[str]: ...  # pragma: no cover
+def describe(callable: Callable) -> list[str]: ...  # pragma: no cover
 
 
 @overload
 def describe(
     callable: Callable, *, annotations: bool
-) -> Dict[str, Optional[Tuple[float, float]]]: ...  # pragma: no cover
+) -> dict[str, tuple[float, float] | None]: ...  # pragma: no cover
 
 
 def describe(callable, *, annotations=False):
@@ -1225,17 +1179,8 @@ def describe(callable, *, annotations=False):
         ``_parameters``. It is still supported for legacy code, but should not be used
         anymore in new code, since it does not support declaring parameter limits.
 
-        If an objects has a ``func_code`` attribute, it is used to detect the
-        parameters. Example::
-
-            from iminuit.util import make_func_code
-
-            def f(*args): # no signature
-                x, y = args
-                return (x - 2) ** 2 + (y - 3) ** 2
-
-            # deprecated, make_func_code will raise a warning
-            f.func_code = make_func_code(("x", "y"))
+        If an object has a ``func_code`` attribute with the fields ``co_varnames``
+        and ``co_argcount``, it is used to detect the parameters.
 
     2.  Using :func:`inspect.signature`. The :mod:`inspect` module provides a general
         function to extract the signature of a Python callable. It works on most
@@ -1311,6 +1256,8 @@ def _describe_impl_inspect(callable):
     except ValueError:  # raised when used on built-in function
         return {}
 
+    _check_partial_keywords(callable, signature)
+
     r = {}
     for name, par in signature.parameters.items():
         # stop when variable number of arguments is encountered
@@ -1324,6 +1271,47 @@ def _describe_impl_inspect(callable):
             break
         r[name] = _get_limit(par.annotation)
     return r
+
+
+def _check_partial_keywords(callable, signature):
+    # Binding an argument by keyword with functools.partial turns all following
+    # parameters into keyword-only parameters. iminuit calls the function with
+    # positional arguments and ignores keyword-only parameters, so these would
+    # silently disappear (or be fixed to their default values). See #1107.
+    if not isinstance(callable, partial):
+        return
+    bound = set()
+    func = callable
+    while isinstance(func, partial):
+        bound.update(func.keywords)
+        func = func.func
+    if not bound:
+        return
+    try:
+        original = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        # partial may carry its own __signature__ while the wrapped callable has none
+        return
+    hidden = [
+        name
+        for name, par in signature.parameters.items()
+        if par.kind is inspect.Parameter.KEYWORD_ONLY
+        and name not in bound
+        and name in original
+        and original[name].kind is not inspect.Parameter.KEYWORD_ONLY
+    ]
+    if hidden:
+        names = ", ".join(repr(x) for x in hidden)
+        bound_names = ", ".join(repr(x) for x in sorted(bound))
+        msg = (
+            f"functools.partial binds {bound_names} by keyword, which turns the "
+            f"following parameters into keyword-only parameters: {names}. iminuit "
+            "calls the function with positional arguments, so these parameters "
+            "cannot be fitted. Bind the arguments positionally (on Python 3.14+ with "
+            "functools.Placeholder), bind all parameters that follow them as well, "
+            "or use a lambda or a wrapper function instead."
+        )
+        raise ValueError(msg)
 
 
 def _describe_impl_docstring(callable):
@@ -1371,11 +1359,14 @@ def _describe_impl_docstring(callable):
     #   "int ncall_me =10000", "resume=True", "int nsplit=1"
     #   "ncall_me: int =10000"
 
-    try:
-        i = items.index("*args")
-        items = items[:i]
-    except ValueError:
-        pass
+    # *args, *vals, ... end the positional parameters; a bare "*" is kept
+    for i, x in enumerate(items):
+        if x.startswith("*") and not x.startswith("**") and x != "*":
+            items = items[:i]
+            break
+
+    # **kwargs is not a parameter
+    items = [x for x in items if not x.startswith("**")]
 
     #   "iterable", "*", "default=obj", "key=func"
     #   "arg1", "arg2", "*", "key=func"
@@ -1403,8 +1394,8 @@ def _describe_impl_docstring(callable):
 
 
 def _get_limit(
-    annotation: Union[type, Annotated[float, Any], str],
-) -> Optional[Tuple[float, float]]:
+    annotation: type | Annotated[float, Any] | str,
+) -> tuple[float, float] | None:
     from iminuit import typing
 
     if isinstance(annotation, str):
@@ -1412,7 +1403,7 @@ def _get_limit(
         # have a lot of problems, see https://peps.python.org/pep-0649.
         try:
             annotation = eval(annotation, None, typing.__dict__)
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             # We ignore annotations that cannot be evaluated to fix issue #846.
             # I cannot replicate here what inspect.signature(..., eval_str=True) does.
             # I need a dict with the global objects at the call site of describe, but
@@ -1464,14 +1455,14 @@ def _guess_initial_step(val: float) -> float:
     return 1e-2 * abs(val) if val != 0 else 1e-1  # heuristic
 
 
-def _key2index_from_slice(var2pos: Dict[str, int], key: slice) -> List[int]:
+def _key2index_from_slice(var2pos: dict[str, int], key: slice) -> list[int]:
     start = var2pos[key.start] if isinstance(key.start, str) else key.start
     stop = var2pos[key.stop] if isinstance(key.stop, str) else key.stop
     start, stop, step = slice(start, stop, key.step).indices(len(var2pos))
     return list(range(start, stop, step))
 
 
-def _key2index_item(var2pos: Dict[str, int], key: Union[str, int]) -> int:
+def _key2index_item(var2pos: dict[str, int], key: str | int) -> int:
     if isinstance(key, str):
         return var2pos[key]
     i = key
@@ -1483,9 +1474,9 @@ def _key2index_item(var2pos: Dict[str, int], key: Union[str, int]) -> int:
 
 
 def _key2index(
-    var2pos: Dict[str, int],
+    var2pos: dict[str, int],
     key: Key,
-) -> Union[int, List[int]]:
+) -> int | list[int]:
     if key is ...:
         return list(range(len(var2pos)))
     if isinstance(key, slice):
@@ -1498,6 +1489,11 @@ def _key2index(
         # subclass of bool, so we must check for it explicitly, otherwise
         # numpy booleans would be silently interpreted as integer indices
         if key and isinstance(key[0], (bool, np.bool_)):
+            if len(key) != len(var2pos):
+                raise IndexError(
+                    "boolean index did not match number of parameters; size is "
+                    f"{len(var2pos)} but corresponding boolean size is {len(key)}"
+                )
             key = [k for k in range(len(var2pos)) if key[k]]
         return [_key2index_item(var2pos, k) for k in key]
     return _key2index_item(var2pos, key)
@@ -1505,11 +1501,13 @@ def _key2index(
 
 def _address_of_cfunc(fcn: Any) -> int:
     from ctypes import (
-        c_void_p,
+        CFUNCTYPE,
+        POINTER,
         c_double,
         c_uint32,
-        POINTER,
-        CFUNCTYPE,
+        c_void_p,
+    )
+    from ctypes import (
         cast as ctypes_cast,
     )
 
@@ -1525,11 +1523,10 @@ def _iterate(x):
     if not isinstance(x, Iterable):
         yield x
     else:
-        for xi in x:
-            yield xi
+        yield from x
 
 
-def _replace_none(x: Optional[T], v: T) -> T:
+def _replace_none(x: T | None, v: T) -> T:
     if x is None:
         return v
     return x
@@ -1545,12 +1542,14 @@ class ProgressBar:
 
     value: int = 0
     max_value: int
+    _update: Callable[[float], object]
+    _finish: Callable[[], object]
 
-    def _update(self, fraction):
+    def _write_update(self, fraction: float) -> None:
         self._out.write(f"\r{100 * fraction:.0f} %")
         self._out.flush()
 
-    def _finish(self):
+    def _write_finish(self) -> None:
         self._out.write("\r     ")
         self._out.flush()
 
@@ -1565,6 +1564,8 @@ class ProgressBar:
         """
         self.max_value = max_value
         self._out = sys.stdout
+        self._update = self._write_update
+        self._finish = self._write_finish
 
         try:
             with warnings.catch_warnings():
@@ -1573,7 +1574,7 @@ class ProgressBar:
                 from ipykernel.iostream import OutStream
 
             if isinstance(self._out, OutStream):
-                from IPython.display import display, HTML
+                from IPython.display import HTML, display
 
                 self._update = lambda v: display(
                     HTML(
@@ -1603,37 +1604,13 @@ class ProgressBar:
         return self
 
 
-def _histogram_segments(mask, xe, masked):
-    assert masked.ndim == 1
-
-    if mask is None:
-        return [(masked, xe)]
-
-    segments = []
-    a = 0
-    b = 0
-    am = 0
-    n = len(mask)
-    while a < n:
-        if not mask[a]:
-            a += 1
-            continue
-        b = a + 1
-        while b < n and mask[b]:
-            b += 1
-        segments.append((masked[am : am + b - a], xe[a : b + 1]))
-        am += b - a
-        a = b + 1
-    return segments
-
-
 def _smart_sampling(f, xmin, xmax, start=20, tol=5e-3, maxiter=20, maxtime=10):
     t0 = perf_counter()
     x = np.linspace(xmin, xmax, start)
     ynew = f(x)
     ymin = np.min(ynew)
     ymax = np.max(ynew)
-    y = {xi: yi for (xi, yi) in zip(x, ynew)}
+    y = {xi: yi for (xi, yi) in zip(x, ynew, strict=False)}
     a = x[:-1]
     b = x[1:]
     niter = 0
@@ -1657,7 +1634,7 @@ def _smart_sampling(f, xmin, xmax, start=20, tol=5e-3, maxiter=20, maxtime=10):
         ynew = f(xnew)
         ymin = min(ymin, np.min(ynew))
         ymax = max(ymax, np.max(ynew))
-        for xi, yi in zip(xnew, ynew):
+        for xi, yi in zip(xnew, ynew, strict=False):
             y[xi] = yi
         yint = 0.5 * (
             np.fromiter((y[ai] for ai in a), float)
@@ -1683,7 +1660,8 @@ def _smart_sampling(f, xmin, xmax, start=20, tol=5e-3, maxiter=20, maxtime=10):
 def _detect_log_spacing(x: NDArray) -> bool:
     # x should never contain NaN
     x = np.sort(x)
-    if x[0] <= 0:
+    # need at least two intervals to compare their spread
+    if len(x) < 3 or x[0] <= 0:
         return False
     d_lin = np.diff(x)
     d_log = np.diff(np.log(x))
@@ -1692,7 +1670,7 @@ def _detect_log_spacing(x: NDArray) -> bool:
     return bool(log_rel_std < lin_rel_std)
 
 
-def gradient(fcn: Cost) -> Optional[CostVector]:
+def gradient(fcn: Cost) -> CostVector | None:
     """
     Return a callable which computes the gradient of fcn or None.
 
@@ -1717,7 +1695,7 @@ def gradient(fcn: Cost) -> Optional[CostVector]:
     return _cost_extra_impl(fcn, "grad")
 
 
-def g2(fcn: Cost) -> Optional[CostVector]:
+def g2(fcn: Cost) -> CostVector | None:
     """
     Return a callable which computes the diagonal of the Hessian of fcn or None.
 
@@ -1742,7 +1720,7 @@ def g2(fcn: Cost) -> Optional[CostVector]:
     return _cost_extra_impl(fcn, "g2")
 
 
-def hessian(fcn: Cost) -> Optional[CostVector]:
+def hessian(fcn: Cost) -> CostVector | None:
     """
     Return a callable which computes the Hessian matrix of fcn or None.
 
@@ -1767,7 +1745,7 @@ def hessian(fcn: Cost) -> Optional[CostVector]:
     return _cost_extra_impl(fcn, "hessian")
 
 
-def _cost_extra_impl(fcn: Cost, kind: str) -> Optional[CostVector]:
+def _cost_extra_impl(fcn: Cost, kind: str) -> CostVector | None:
     aux = getattr(fcn, kind, None)
     has_aux = getattr(fcn, f"has_{kind}", True)
     if aux and isinstance(aux, CostVector) and has_aux:
@@ -1837,4 +1815,5 @@ def _make_finite(x: float) -> float:
 def _widget_guess_initial_step(val: float, vmin: float, vmax: float) -> float:
     if np.isfinite(vmin) and np.isfinite(vmax):
         return 1e-2 * (vmax - vmin)
-    return 1e-2
+    # without a finite range, scale the step with the value
+    return 1e-2 * abs(val) if val != 0 else 1e-2

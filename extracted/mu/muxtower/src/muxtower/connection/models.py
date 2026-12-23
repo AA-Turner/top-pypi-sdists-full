@@ -4,6 +4,9 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
+from muxtower.offers.models import Offers
+from muxtower.offers.models import Reach as Reach  # what the path says too
+
 
 class PathKind(StrEnum):
     LOOPBACK = "loopback"
@@ -13,15 +16,6 @@ class PathKind(StrEnum):
     FUNNEL = "funnel"
     CLOUDFLARE = "cloudflare"
     PROXY = "proxy"  # something in between that does not say what it is
-
-
-class Reach(StrEnum):
-    """Who else could take this path. Never "private": only the app can say that (it knows the address it used)."""
-
-    LOCAL = "local"
-    NETWORK = "network"
-    PUBLIC = "public"
-    UNKNOWN = "unknown"
 
 
 class Listener(StrEnum):
@@ -47,6 +41,21 @@ class Tailnet(BaseModel):
 class Step(BaseModel):
     text: str
     command: str | None = None
+
+
+class LanReach(StrEnum):
+    APPROVED = "approved"  # networks known by their router, or by all that could be read of it
+    RANGES = "ranges"  # address ranges on any router among them
+    EVERY = "every"
+
+
+class LanShown(BaseModel):
+    """LAN mode on this machine, whichever way the request came. No network or router is named here; the addresses
+    LAN mode holds now are among `ConnectionPath.offers`."""
+
+    mode: LanReach
+    detail: str
+    steps: list[Step] = Field(description="how the owner limits it to one network; empty: it is limited")
 
 
 class TurnOffState(StrEnum):
@@ -84,6 +93,12 @@ class ConnectionPath(BaseModel):
         "muxtower command's token"
     )
     turn_off: TurnOff
+    lan: LanShown | None = Field(default=None, description="LAN mode as the config file has it; null: off")
+    offers: Offers | None = Field(
+        default=None,
+        description="every way this daemon answers, from its own settings and Tailscale, never from this request; "
+        "null from an older daemon. Its addresses are null for the muxtower command's token",
+    )
 
 
 class FunnelOff(BaseModel):

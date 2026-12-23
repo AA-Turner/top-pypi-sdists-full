@@ -41,6 +41,8 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+from collections import OrderedDict
 from typing import Iterator, Dict, List, Optional, Sequence, Tuple
 
 __all__ = ["expand", "iter_expand", "fold_double_braces",
@@ -49,6 +51,14 @@ __all__ = ["expand", "iter_expand", "fold_double_braces",
           "INPUT_DIRECTION_ROLES", "BARE_PIPE_ROLES", "bare_pipe_reason"]
 
 _log = logging.getLogger(__name__)
+
+
+class _WarningCount(threading.local):
+    """Per-thread count of the §3.6 warnings logged, so that ``expand`` can tell whether a template warned."""
+    count = 0
+
+
+_warnings = _WarningCount()
 
 #: The five input-direction roles (OVOS-INTENT-1 §2): these are held to §2's
 #: normalized form, which forbids the grammar metacharacters as literal input.
@@ -117,6 +127,9 @@ _DOUBLE_SLOT_TOKEN_RE = re.compile(r"\{\{([^{}]*)\}\}")
 # A well-formed `type:name` prefix. A malformed prefix (`number:`, `:x`,
 # `a:b:c`) does not match, and `_check_names` rejects it.
 _TYPE_PREFIX_RE = re.compile(r"\A([a-z][a-z0-9_]*):([a-z][a-z0-9_]*)\Z")
+# Any character the grammar gives a meaning to (§3). A template without one is
+# a plain sentence.
+_GRAMMAR_CHAR_RE = re.compile(r"[()\[\]{}<>|]")
 # Two named slots in a sample with only whitespace between them.
 _ADJACENT_SLOTS_RE = re.compile(r"\}\s*\{")
 # The two template directions of OVOS-INTENT-1 §2: `input` is a template an
@@ -168,7 +181,79 @@ def expand(template: str,
             malformed per OVOS-INTENT-1 §3.6.
         ValueError: if ``direction`` is neither ``"input"`` nor ``"output"``.
     """
-    return _expand(template, dict(vocabularies or {}), (), direction=direction)
+    if vocabularies or not isinstance(template, str):
+        return _expand(template, dict(vocabularies or {}), (), direction=direction)
+    _check_direction(direction)
+    known = _SAMPLE_SETS.get(template, direction)
+    if known is not None:
+        return list(known)
+    warned = _warnings.count
+    samples = _expand(template, {}, (), direction=direction)
+    if _warnings.count == warned:
+        # A template that logged a §3.6 warning is not kept, so that every
+        # call logs it.
+        _SAMPLE_SETS.put(template, direction, samples)
+    return samples
+
+
+class _SampleSetCache:
+    """The sample sets of the vocabulary-free templates expanded last.
+
+    One process expands the same template line several times while a skill
+    loads: the skill checks it, then the intent engines that receive it
+    expand it again. The sample set depends only on the template and the
+    direction, so it is kept and handed out as a new list each time.
+
+    Bounded twice, oldest first out: by the number of samples it holds and by
+    the number of characters (each template and each sample). A template that
+    raised is not kept: it raises again, with the same message.
+    """
+
+    def __init__(self, max_samples: int, max_chars: int = 16_000_000):
+        self.max_samples = max_samples
+        self.max_chars = max_chars
+        self._sets: OrderedDict[tuple[str, str], tuple[str, ...]] = OrderedDict()
+        self._held = 0
+        self._chars = 0
+        self._lock = threading.Lock()
+
+    def get(self, template: str, direction: str) -> tuple[str, ...] | None:
+        """The kept sample set of ``template``, or None."""
+        key = (template, direction)
+        with self._lock:
+            samples = self._sets.get(key)
+            if samples is not None:
+                self._sets.move_to_end(key)
+            return samples
+
+    def put(self, template: str, direction: str, samples: list[str]) -> None:
+        """Keep ``samples``, unless they alone would fill more than a quarter of a bound."""
+        chars = len(template) + sum(map(len, samples))
+        if len(samples) > self.max_samples // 4 or chars > self.max_chars // 4:
+            return
+        key = (template, direction)
+        with self._lock:
+            if key in self._sets:
+                return
+            self._sets[key] = tuple(samples)
+            self._held += len(samples)
+            self._chars += chars
+            while self._held > self.max_samples or self._chars > self.max_chars:
+                (old, _), dropped = self._sets.popitem(last=False)
+                self._held -= len(dropped)
+                self._chars -= len(old) + sum(map(len, dropped))
+
+    def clear(self) -> None:
+        """Forget every kept sample set."""
+        with self._lock:
+            self._sets.clear()
+            self._held = 0
+            self._chars = 0
+
+
+#: At most 100,000 samples and 16,000,000 characters (template keys and
+#: samples), about 16 to 64 MB of text depending on the script.
+_SAMPLE_SETS = _SampleSetCache(max_samples=100_000)
 
 
 def _expand(template: str,
@@ -191,7 +276,15 @@ def iter_expand(template: str,
     The product is not built in memory, so the first N samples of a large
     template (``itertools.islice``) cost N. A malformed template raises before
     the first sample, and a malformed sample raises when it is reached.
+    A template that :func:`expand` already expanded is read from its kept
+    sample set.
     """
+    if not vocabularies and isinstance(template, str):
+        _check_direction(direction)
+        known = _SAMPLE_SETS.get(template, direction)
+        if known is not None:
+            yield from known
+            return
     yield from _iter_expand(template, dict(vocabularies or {}), (),
                             direction=direction)
 
@@ -204,6 +297,14 @@ def _iter_expand(template: str,
     _check_direction(direction)
     if not isinstance(template, str):
         raise MalformedTemplate(f"template must be a string, got {type(template)!r}")
+    if not _GRAMMAR_CHAR_RE.search(template):
+        # A plain sentence (most lines an engine receives are already
+        # expanded samples) is its own sample set: no token to parse, so only
+        # the §4.1 whitespace rule and the §3.6 sample checks apply.
+        sentence = " ".join(template.split())
+        _check_sample(sentence, template, direction=direction)
+        yield sentence
+        return
     # §3.4: fold ``{{name}}`` first, so that every check sees one slot form.
     template = fold_double_braces(template)
     template = strip_type_prefixes(template)
@@ -251,6 +352,7 @@ def strip_type_prefixes(template: str) -> str:
             return match.group(0)
         slot_type, name = prefix.groups()
         if slot_type not in REGISTERED_TYPES:
+            _warnings.count += 1
             _log.warning(
                 "OVOS-INTENT-1 §3.6: unregistered type prefix %r on slot "
                 "{%s}; degrading to the untyped slot {%s}",
@@ -379,6 +481,7 @@ def _fold_single_branch_groups(template: str) -> str:
                     f"§3.6): its one branch is the empty string, so the "
                     f"group expresses no choice at all")
             else:
+                _warnings.count += 1
                 _log.warning(
                     "OVOS-INTENT-1 §3.6: single-branch group (%s) is "
                     "degenerate; treating as the bare branch %r", inner, inner)

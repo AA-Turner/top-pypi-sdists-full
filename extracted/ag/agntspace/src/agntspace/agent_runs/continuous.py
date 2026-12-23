@@ -17,6 +17,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
+from agntspace.agent_runs import checkout_learning as checkout
 from agntspace.agent_runs import learning_insights as insights
 from agntspace.agent_runs import learning_replay as replay
 from agntspace.agent_runs.learning_agents import fingerprint
@@ -274,7 +275,16 @@ class ContinuousLearning:
                          "flags": flags, "suggestions": insights.suggestions(evidence, sources) if not saved else []})
         rows.sort(key=lambda row: (row["lesson"] or {}).get("state") != "reopened")
         stats = self.stats.get(repo, {})
-        return {"repo": repo, "replay": stats, "economics": replay.economics(lessons, stats, self.config), "ready": repo in self.pending, "warning": self.health.get(repo), "items": rows, "health": insights.health(rows)}
+        health = insights.health(rows)
+        folder = checkout.directory(self.vault, repo)
+        if (folder / "approved.json").is_file():
+            try:
+                catalog = await asyncio.to_thread(checkout.catalog_at, folder, repo)
+                health["checkout"] = await asyncio.to_thread(checkout.status, folder, catalog)
+            except Exception:
+                log.warning("Cannot read checkout receipts for %s", repo)
+                health["checkout"] = None
+        return {"repo": repo, "replay": stats, "economics": replay.economics(lessons, stats, self.config), "ready": repo in self.pending, "warning": self.health.get(repo), "items": rows, "health": health}
 
     async def for_failure(self, repo: str, error: str) -> dict | None:
         """A failure lookup lacks workflow and job. Only serve a unique diagnostic match."""
@@ -460,6 +470,14 @@ class ContinuousLearning:
             except Exception:
                 self.health[repo] = "Could not read changed files. Check Contents access. Retrying on the next poll."
                 return None
+
+        folder = checkout.directory(self.vault, repo)
+        if inspect and (folder / "approved.json").is_file():
+            try:
+                catalog = await asyncio.to_thread(checkout.catalog_at, folder, repo)
+                await checkout.observe(folder, catalog, history, changed)
+            except Exception:
+                self.health[repo] = "Checkout receipt verification incomplete. Check the local catalog."
 
         # Exact failure signatures open review again even with no comparison budget.
         # One first attempt per commit. Never count re-runs, unrelated jobs or old backfills as wins.

@@ -5,11 +5,15 @@ use std::ops::Deref;
 use std::path::Path;
 use std::sync::OnceLock;
 
+use base64::{Engine, prelude::BASE64_STANDARD_NO_PAD as BASE64};
 use memmap2::Mmap;
 use sha2::{Digest, Sha256};
 
 use super::IdListIds;
+use super::id_list_ids::ImageKey;
+use crate::elias_fano::packed::{KeyBytes, MAX_KEY_BYTES, PREFIX_BYTES};
 use crate::elias_fano::{BuildError, Builder, PreparedSet, packed as elias_fano};
+use crate::hashing::IdListFingerprintWidth as Width;
 use crate::id_list_snapshot::{self, RECORD_BYTES, additions, decode, encode};
 
 const MAGIC: &[u8; 8] = b"STGIDLS\0";
@@ -102,11 +106,35 @@ impl Deref for ImageBytes {
 pub(crate) struct IdListImage {
     map: ImageBytes,
     ef: Option<elias_fano::Ef>,
-    iter_keys: OnceLock<Box<[[u8; 8]]>>,
+    iter_keys: OnceLock<Box<[u8]>>,
 
     inline: Table,
     other: Table,
     blob_start: usize,
+}
+
+/// Apply sorted, normalized edits to a sorted base without expanding it.
+pub(super) fn merge_edits<K: Ord>(
+    base: impl Iterator<Item = K>,
+    edits: impl Iterator<Item = (K, bool)>,
+) -> impl Iterator<Item = K> {
+    let mut base = base.peekable();
+    let mut edits = edits.peekable();
+    std::iter::from_fn(move || {
+        loop {
+            let Some((key, _)) = edits.peek() else {
+                return base.next();
+            };
+            if let Some(member) = base.next_if(|member| member < key) {
+                return Some(member);
+            }
+            base.next_if_eq(key);
+            let (key, present) = edits.next()?;
+            if present {
+                return Some(key);
+            }
+        }
+    })
 }
 
 fn split_canonical_keys(
@@ -141,15 +169,36 @@ impl IdListImage {
         let ef = id_list_snapshot::decode_v1(&bytes, raw_end)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?
             .into_layout();
+        Self::from_packed(ef, bytes.into_boxed_slice())
+    }
+
+    pub(super) fn from_sorted(
+        width: Width,
+        count: usize,
+        keys: impl IntoIterator<Item = KeyBytes>,
+    ) -> io::Result<Self> {
+        let (ef, bytes) = elias_fano::Ef::from_sorted(width, count, keys)?;
+        Self::from_packed(ef, bytes)
+    }
+
+    fn from_packed(ef: elias_fano::Ef, bytes: Box<[u8]>) -> io::Result<Self> {
         let (empty, end) = Table::new(bytes.len(), 0, 0, 8)?;
         Ok(Self {
-            map: ImageBytes::Heap(bytes.into_boxed_slice()),
+            map: ImageBytes::Heap(bytes),
             ef: Some(ef),
             iter_keys: OnceLock::new(),
             inline: empty,
             other: empty,
             blob_start: end,
         })
+    }
+
+    pub(super) fn key_bytes(&self) -> Option<usize> {
+        self.ef.as_ref().map(elias_fano::Ef::key_bytes)
+    }
+
+    pub(super) fn packed_keys(&self) -> impl Iterator<Item = KeyBytes> + '_ {
+        self.ef.into_iter().flat_map(|ef| ef.keys(&self.map))
     }
 
     pub(super) fn packed_ef_section(&self) -> Option<&[u8]> {
@@ -267,7 +316,10 @@ impl IdListImage {
         changes: impl ExactSizeIterator<Item = (&'a [u8; 8], bool)>,
     ) -> Option<Self> {
         let base = self.ef?;
-        if self.inline.count != 0 || self.other.count != 0 {
+        if base.encoded_section(&self.map).is_none()
+            || self.inline.count != 0
+            || self.other.count != 0
+        {
             return None;
         }
         let layout = elias_fano::Ef::layout(count, 8).ok()?;
@@ -288,24 +340,9 @@ impl IdListImage {
         write_header(&mut bytes, namespace, name, COMPACT_VERSION, [0; 5]).ok()?;
         bytes.resize(length, 0);
         let mut output = layout.stream(&mut bytes[HEADER_LEN..]);
-        let mut edits = edits.into_iter().peekable();
-        let walked = base
-            .walk(&self.map, |rank| {
-                while let Some(edit) = edits.next_if(|edit| edit.rank() <= rank) {
-                    // A normalized edit at an existing rank is a removal. Ranks
-                    // between consecutive base members can only be insertions.
-                    if edit.rank() == rank {
-                        return !edit.present();
-                    }
-                    if !edit.present() || !output.push(edit.rank()) {
-                        return false;
-                    }
-                }
-                output.push(rank)
-            })
-            .ok()?;
-        if walked && edits.all(|edit| edit.present() && output.push(edit.rank())) && output.finish()
-        {
+        let edits = edits.into_iter().map(|edit| (edit.rank(), edit.present()));
+        let wrote_all = merge_edits(base.ranks(&self.map), edits).all(|rank| output.push(rank));
+        if wrote_all && output.finish() {
             Self::parse(ImageBytes::Heap(bytes.into_boxed_slice()), namespace, name).ok()
         } else {
             None
@@ -386,27 +423,6 @@ impl IdListImage {
         Ok(view)
     }
 
-    /// Verifies the writer's semantic invariants in construction tests.
-    #[cfg(test)]
-    pub(super) fn validate_membership(&self) -> io::Result<()> {
-        for (table, is_inline) in [(self.inline, true), (self.other, false)] {
-            for slot in 0..table.capacity {
-                let control = self.map[table.controls + slot];
-                if control == EMPTY {
-                    continue;
-                }
-                let value = self.slot_bytes(table, slot, is_inline);
-                if control != fingerprint(stable_hash(value), is_inline) {
-                    return Err(invalid("ID-list fingerprint does not match its key"));
-                }
-                if self.find_slot(table, value, is_inline) != Some(slot) {
-                    return Err(invalid("duplicate or unreachable ID-list hash entry"));
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn validate_table(&self, table: Table, inline: bool, blob_len: usize) -> io::Result<()> {
         if table.capacity == 0 {
             return Ok(());
@@ -445,27 +461,16 @@ impl IdListImage {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(super) fn has_cached_iter_keys(&self) -> bool {
-        self.iter_keys.get().is_some()
-    }
-
-    #[cfg(test)]
-    pub(super) fn is_compact(&self) -> bool {
-        self.ef.is_some()
-    }
-
     pub(crate) fn len(&self) -> usize {
         let (a, b) = self.partition_counts();
         a + b
     }
     pub(super) fn partition_counts(&self) -> (usize, usize) {
-        let n = self.ef.map_or(0, |ef| ef.count);
-        (self.inline.count + n, self.other.count)
-    }
-    #[cfg(test)]
-    pub(super) fn is_mapped(&self) -> bool {
-        matches!(self.map, ImageBytes::Mapped(_))
+        match self.ef {
+            Some(ef) if ef.tail_bytes() == 0 => (self.inline.count + ef.count, self.other.count),
+            Some(ef) => (self.inline.count, self.other.count + ef.count),
+            None => (self.inline.count, self.other.count),
+        }
     }
 
     pub(crate) fn mapped_bytes(&self) -> usize {
@@ -483,13 +488,29 @@ impl IdListImage {
     pub(super) fn all_image_keys<'a>(
         &'a self,
         mut inline: impl FnMut([u8; 8]) -> bool,
-        mut other: impl FnMut(&'a str) -> bool,
+        mut other: impl FnMut(ImageKey<'a, '_>) -> bool,
     ) -> bool {
-        if self.ef.is_some_and(|ef| {
-            !ef.walk(&self.map, |v| inline(encode(v)))
-                .expect("validated EF view")
-        }) {
-            return false;
+        if let Some(ef) = self.ef {
+            if ef.tail_bytes() == 0 {
+                if !ef.ranks(&self.map).all(|v| inline(encode(v))) {
+                    return false;
+                }
+            } else {
+                let mut buf = [0; 24];
+                for (index, key) in ef.keys(&self.map).enumerate() {
+                    let n = BASE64
+                        .encode_slice(&key[..ef.key_bytes()], &mut buf)
+                        .expect("Base64 stride");
+                    let spelling = std::str::from_utf8(&buf[..n]).expect("ASCII Base64");
+                    if !other(ImageKey::Packed {
+                        spelling,
+                        image: self,
+                        index,
+                    }) {
+                        return false;
+                    }
+                }
+            }
         }
         let controls = &self.map[self.inline.controls..self.inline.controls + self.inline.capacity];
         let slots = &self.map[self.inline.slots..self.inline.slots + self.inline.capacity * 8];
@@ -502,7 +523,7 @@ impl IdListImage {
             if self.map[self.other.controls + slot] != EMPTY {
                 let key = std::str::from_utf8(self.slot_bytes(self.other, slot, false))
                     .expect("mapped ID-list UTF-8 was validated");
-                if !other(key) {
+                if !other(ImageKey::Text(key)) {
                     return false;
                 }
             }
@@ -512,12 +533,6 @@ impl IdListImage {
 
     pub(super) fn slot_capacity(&self) -> usize {
         self.inline.capacity + self.other.capacity
-    }
-
-    fn compact_membership(&self, value: &str) -> Option<bool> {
-        let ef = self.ef?;
-        let x = decode(value.as_bytes().try_into().ok()?)?;
-        Some(ef.contains(&self.map, x))
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &str> {
@@ -547,27 +562,66 @@ impl IdListImage {
             let i = *cursor - self.slot_capacity();
             if i < ef.count {
                 *cursor += 1;
-                // The public iterator borrows strings. Only that API needs a stable
-                // spelling for each packed key; image writing walks EF directly.
-                let key = &self.iter_keys.get_or_init(|| {
-                    let mut keys = Vec::with_capacity(ef.count);
-                    ef.walk(&self.map, |v| {
-                        keys.push(encode(v));
-                        true
-                    })
-                    .expect("validated EF view");
-                    keys.into_boxed_slice()
-                })[i];
-                return Some(std::str::from_utf8(key).expect("canonical EF key"));
+                return Some(self.cached_packed_key(i));
             }
         }
         None
     }
 
+    // Only APIs that lend &str need a stable spelling for each packed key.
+    pub(super) fn cached_packed_key(&self, index: usize) -> &str {
+        let ef = self.ef.expect("packed key");
+        let byte_len = ef.key_bytes();
+        let stride = (byte_len * 8).div_ceil(6);
+        let keys = self.iter_keys.get_or_init(|| {
+            let mut keys = vec![0; stride * ef.count];
+            for (dst, key) in keys.chunks_exact_mut(stride).zip(ef.keys(&self.map)) {
+                BASE64
+                    .encode_slice(&key[..byte_len], dst)
+                    .expect("Base64 stride");
+            }
+            keys.into_boxed_slice()
+        });
+        std::str::from_utf8(&keys[index * stride..][..stride]).expect("ASCII Base64")
+    }
+
     pub(crate) fn contains(&self, value: &str) -> bool {
-        if let Some(present) = self.compact_membership(value) {
-            return present;
+        // Keep the decoder buffers out of the dispatcher. Each arm can tail-call
+        // the search chosen by the builder.
+        match &self.ef {
+            Some(ef) if ef.uses_rank_lookup() => self.contains_snapshot(ef, value),
+            Some(ef) => self.contains_suffix(ef, value),
+            None => self.contains_hash(value),
         }
+    }
+
+    #[inline(never)]
+    fn contains_snapshot(&self, ef: &elias_fano::Ef, value: &str) -> bool {
+        match value.as_bytes().try_into().ok().and_then(decode) {
+            Some(rank) => ef.contains_snapshot_rank(&self.map, rank),
+            None => self.contains_hash(value),
+        }
+    }
+
+    #[inline(never)]
+    fn contains_suffix(&self, ef: &elias_fano::Ef, value: &str) -> bool {
+        debug_assert!(self.inline.count == 0 && self.other.count == 0);
+        let Some((head, rest)) = value.as_bytes().split_first_chunk::<8>() else {
+            return false;
+        };
+        let Some(rank) = decode(head) else {
+            return false;
+        };
+        let mut buf = [0; MAX_KEY_BYTES - PREFIX_BYTES];
+        let Some(tail) = buf.get_mut(..ef.tail_bytes()) else {
+            return false;
+        };
+        BASE64.decode_slice(rest, tail) == Ok(tail.len())
+            && ef.contains_parts(&self.map, rank, tail)
+    }
+
+    #[inline(never)]
+    fn contains_hash(&self, value: &str) -> bool {
         let inline = value.len() == 8;
         self.find_slot(
             if inline { self.inline } else { self.other },
@@ -744,16 +798,6 @@ fn group_masks(bytes: &[u8], start: usize, fingerprint: u8) -> (u16, u16) {
 /// A canonical insertion order gives unchanged contents the same image digest.
 /// Build scratch consists of sorted key references/inline keys and hash slots;
 /// readers retain only the mapping and its fixed-size header metadata.
-#[cfg(test)]
-pub(super) fn write_list(
-    file: &mut File,
-    namespace: &[u8; 32],
-    name: &str,
-    ids: &IdListIds,
-) -> io::Result<String> {
-    write_list_with_format(file, namespace, name, ids, false)
-}
-
 pub(super) fn write_list_with_format(
     file: &mut File,
     namespace: &[u8; 32],
@@ -1009,3 +1053,7 @@ mod collection_tests;
 #[cfg(test)]
 #[path = "elias_fano_tests.rs"]
 mod elias_fano_tests;
+
+#[cfg(test)]
+#[path = "__tests__/shared_id_list_format_tests.rs"]
+pub(super) mod tests;

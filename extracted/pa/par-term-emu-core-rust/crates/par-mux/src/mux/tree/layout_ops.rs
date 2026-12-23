@@ -4,7 +4,9 @@
 
 use super::{kill_detached, ClientView, FocusSource, MuxTree, MuxWindow, SeenFocus, SplitSpawn};
 use crate::mux::ids::{PaneId, SessionId, WindowId, WorkspaceId};
-use crate::mux::layout::{LayoutPreset, LayoutTree, PaneChrome, ResizeDirection, SplitDirection};
+use crate::mux::layout::{
+    LayoutPreset, LayoutTree, PaneChrome, ResizeDirection, SplitDirection, MAX_LAYOUT_DEPTH,
+};
 use crate::mux::pane::{MuxError, MuxPane};
 use par_term_emu_core::color::Color;
 use std::path::Path;
@@ -68,6 +70,8 @@ impl MuxTree {
         let window_id = self
             .window_of_pane(target)
             .ok_or(MuxError::NoSuchPane(target))?;
+        // Before anything spawns, so a refused split orphans no process.
+        self.check_split_depth(window_id, target, None)?;
         let (cols, rows) = {
             let window = self.windows.get(&window_id).expect("just found");
             (window.cols, window.rows)
@@ -124,6 +128,11 @@ impl MuxTree {
             kill_detached(pane);
             return Err(MuxError::NoSuchPane(target));
         }
+        // Another split may have deepened the target since the plan.
+        if let Err(err) = self.check_split_depth(window_id, target, None) {
+            kill_detached(pane);
+            return Err(err);
+        }
         self.panes.insert(pane_id, pane);
         // Through the choke point: it ends the zoom that would hide the
         // new pane, indexes the new pane (ARC-096), and re-fits every
@@ -144,6 +153,27 @@ impl MuxTree {
             Ok(())
         })?;
         Ok((pane_id, window_id))
+    }
+
+    /// Refuse a split at `target` that would push its window's layout past
+    /// [`MAX_LAYOUT_DEPTH`]; `leaving` is a pane removed first.
+    fn check_split_depth(
+        &self,
+        window_id: WindowId,
+        target: PaneId,
+        leaving: Option<PaneId>,
+    ) -> Result<(), MuxError> {
+        let Some(window) = self.windows.get(&window_id) else {
+            return Ok(());
+        };
+        let mut layout = window.layout.clone();
+        if let Some(pane) = leaving {
+            let _ = layout.remove_pane(pane);
+        }
+        match layout.leaf_depth(target) {
+            Some(depth) if depth >= MAX_LAYOUT_DEPTH => Err(MuxError::LayoutTooDeep(target)),
+            _ => Ok(()),
+        }
     }
 
     /// Make `pane` its window's active pane, returning the window — the
@@ -353,6 +383,10 @@ impl MuxTree {
             .expect("window_of_pane only returns live windows")
             .layout
             == LayoutTree::leaf(source);
+        // Refused before anything moves; `source` leaving the same window
+        // can make the target shallower.
+        let leaving = (source_window == target_window).then_some(source);
+        self.check_split_depth(target_window, target, leaving)?;
         let remove_source = |window: &mut MuxWindow| {
             window
                 .layout
@@ -700,6 +734,7 @@ impl MuxTree {
     ) -> Vec<WindowId> {
         let view = ClientView {
             window,
+            sized_for: window,
             cols: cols.max(1),
             rows: rows.max(1),
             chrome,
@@ -804,8 +839,13 @@ impl MuxTree {
             .filter(|(_, view)| view.window == window)
             .collect();
         views.sort_by_key(|(id, _)| **id);
-        let col = views.iter().min_by_key(|(id, view)| (view.cols, **id));
-        let row = views.iter().min_by_key(|(id, view)| (view.rows, **id));
+        let sizing = || {
+            views
+                .iter()
+                .filter(|(id, view)| self.sizes_window(**id, view))
+        };
+        let col = sizing().min_by_key(|(id, view)| (view.cols, **id));
+        let row = sizing().min_by_key(|(id, view)| (view.rows, **id));
         let identity = |id: u64| {
             format!(
                 "{}:{id}",
@@ -829,6 +869,15 @@ impl MuxTree {
             .collect::<Vec<_>>()
             .join(",");
         format!("constraint_cols={cols} constraint_rows={rows} viewers={viewers}")
+    }
+
+    /// Whether `view`'s size constrains the window it displays. An attach
+    /// TUI measures its report for one window (the session strip's row
+    /// differs by workspace) and reports again on every follow, so applying
+    /// the old size to the new window resizes that window twice. Other
+    /// clients may never report again, so their size follows them.
+    fn sizes_window(&self, client_id: u64, view: &ClientView) -> bool {
+        view.sized_for == view.window || !self.attach_tuis.contains(&client_id)
     }
 
     /// The pane a plain viewer shows: the zoomed pane of its focused
@@ -991,7 +1040,8 @@ impl MuxTree {
     /// Re-fit every window in `candidates` to the componentwise minimum of
     /// its viewers' reported sizes and the merge of their declared chrome
     /// (tmux `window-size smallest`, per window): every viewer sees the
-    /// whole window, and a larger viewer pads the space past it. A window
+    /// whole window, and a larger viewer pads the space past it. Only the
+    /// views [`Self::sizes_window`] accepts take part. A window
     /// with no viewers is left at its current extent and chrome (it re-fits
     /// when next displayed); a window whose minimum and chrome equal its
     /// current ones is left alone — the idempotence that keeps repeated
@@ -1004,8 +1054,13 @@ impl MuxTree {
             let mut cols: Option<u16> = None;
             let mut rows: Option<u16> = None;
             let mut chrome = PaneChrome::default();
-            for view in self.client_views.values() {
-                if view.window == *window_id {
+            let mut viewed = false;
+            for (client_id, view) in &self.client_views {
+                if view.window != *window_id {
+                    continue;
+                }
+                viewed = true;
+                if self.sizes_window(*client_id, view) {
                     cols = Some(cols.map_or(view.cols, |c: u16| c.min(view.cols)));
                     rows = Some(rows.map_or(view.rows, |r: u16| r.min(view.rows)));
                     chrome = chrome.merge(view.chrome);
@@ -1017,7 +1072,11 @@ impl MuxTree {
                 // extent the window had before any viewer constrained it, so
                 // a transient controller's `--size` cannot pin a window
                 // nobody displays. A window never viewed keeps the
-                // leave-as-is rule (it re-fits when next displayed).
+                // leave-as-is rule (it re-fits when next displayed). Viewers
+                // that have yet to report leave it as it is too.
+                if viewed {
+                    continue;
+                }
                 if let Some((cols, rows, chrome)) = self.pre_viewer_extents.remove(window_id) {
                     let changed = self.window(*window_id).is_some_and(|win| {
                         win.cols != cols || win.rows != rows || win.chrome != chrome

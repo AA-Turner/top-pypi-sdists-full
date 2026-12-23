@@ -32,6 +32,10 @@ use crate::{StatsigErr, dyn_value, log_w, unwrap_or_return};
 
 use super::compiled::{Node, ResolvedCondition};
 use super::country_lookup::CountryLookup;
+use super::lazy_config_continuation::{
+    ContextState, LazyConfigContinuation, MappingResume, ResumeFrame, RootResume, RuleResume,
+    SpecResume, is_suspended, push_frame, suspend, take_frame,
+};
 use super::segment_recovery::{PossibleSegmentMatches, SegmentDecision};
 
 const TAG: &str = "Evaluator";
@@ -60,7 +64,7 @@ pub enum SpecType {
     ParameterStore,
 }
 
-#[derive(PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Recognition {
     Unrecognized,
     Recognized,
@@ -68,7 +72,8 @@ pub enum Recognition {
 
 // The first missing lookup can suspend an ordinary rule chain. Capture its
 // position while returning through the callers, only on this path.
-struct Frame {
+#[derive(Clone)]
+pub(super) struct Frame {
     rule: usize,
     condition: usize,
     prefix: bool,
@@ -76,7 +81,8 @@ struct Frame {
     caller: Option<GateCaller>,
 }
 
-struct GateCaller {
+#[derive(Clone)]
+pub(super) struct GateCaller {
     exposures: Vec<SecondaryExposure>,
     analytical: Option<bool>,
     served_version: Option<u32>,
@@ -136,14 +142,104 @@ impl Evaluator {
         spec_name: &str,
         spec_type: &SpecType,
     ) -> Result<Recognition, StatsigErr> {
+        ctx.allow_lazy_config_suspension |= ctx.lazy_dynamic_config_targets.is_some();
+        let result = Self::evaluate_inner(ctx, spec_name, spec_type);
+        if is_suspended(ctx) {
+            let pending = ctx.result.pending_lazy_dynamic_config.clone();
+            let state = ContextState::take(ctx);
+            ctx.result.blob_unavailable = pending.is_some();
+            ctx.result.pending_lazy_dynamic_config = pending;
+            let continuation = ctx.lazy_config_continuation.as_mut().unwrap();
+            continuation.root = (InternedString::from_str_ref(spec_name), *spec_type);
+            continuation.state = Some(Box::new(state));
+        } else {
+            ctx.lazy_config_continuation = None;
+        }
+        result
+    }
+
+    pub(crate) fn resume(
+        ctx: &mut EvaluatorContext,
+        mut continuation: LazyConfigContinuation,
+    ) -> Result<Recognition, StatsigErr> {
+        let (name, spec_type) = continuation.root.clone();
+        continuation
+            .state
+            .take()
+            .expect("sealed checkpoint")
+            .restore(ctx);
+        ctx.result.pending_lazy_dynamic_config = None;
+        ctx.result.blob_unavailable = false;
+        continuation.resuming = true;
+        ctx.lazy_config_continuation = Some(continuation);
+        Self::evaluate(ctx, name.as_str(), &spec_type)
+    }
+
+    fn evaluate_inner(
+        ctx: &mut EvaluatorContext,
+        spec_name: &str,
+        spec_type: &SpecType,
+    ) -> Result<Recognition, StatsigErr> {
         let spec_name_intern = InternedString::from_str_ref(spec_name);
-        if ctx.missing_id_list != MissingIdList::UseSpecDefault {
-            return Self::evaluate_with_name(ctx, &spec_name_intern, spec_type);
+        let recovery = match take_frame(ctx) {
+            Some(ResumeFrame::Root(RootResume::Ordinary { recovery })) => recovery,
+            Some(ResumeFrame::Root(RootResume::Reporting { mut path, probe })) => {
+                return Self::resume_both_from(
+                    ctx,
+                    &spec_name_intern,
+                    spec_type,
+                    &mut path,
+                    Some(probe),
+                );
+            }
+            Some(ResumeFrame::Root(RootResume::Probe {
+                mut path,
+                reporting,
+            })) => {
+                let recognized = if let Some(path) = &mut path {
+                    completed(Self::run::<true>(ctx, &spec_name_intern, spec_type, path))
+                } else {
+                    Self::evaluate_with_name(ctx, &spec_name_intern, spec_type)
+                };
+                let recognized = match recognized {
+                    Ok(recognized) => recognized,
+                    Err(error) => {
+                        reporting.restore(ctx);
+                        return Err(error);
+                    }
+                };
+                if is_suspended(ctx) {
+                    push_frame(
+                        ctx,
+                        ResumeFrame::Root(RootResume::Probe { path, reporting }),
+                    );
+                    return Ok(recognized);
+                }
+                let proof = ContextState::take(ctx);
+                reporting.restore(ctx);
+                let mut probe = ctx.for_probe(Default::default());
+                proof.restore(&mut probe);
+                return Self::finish_recovery(ctx, &spec_name_intern, spec_type, probe, recognized);
+            }
+            Some(ResumeFrame::Root(RootResume::Default { recognized })) => {
+                return Self::finish_missing_default(ctx, &spec_name_intern, spec_type, recognized);
+            }
+            Some(_) => unreachable!("root continuation frame"),
+            None => ctx.missing_id_list == MissingIdList::UseSpecDefault,
+        };
+        if !recovery {
+            let result = Self::evaluate_with_name(ctx, &spec_name_intern, spec_type);
+            if is_suspended(ctx) {
+                push_frame(ctx, ResumeFrame::Root(RootResume::Ordinary { recovery }));
+            }
+            return result;
         }
 
         // Only the ordinary path reports what it evaluated. Looking at alternative
         // rules to recover a value must not add or suppress experiment callbacks.
-        ctx.missing_id_list = MissingIdList::Track;
+        if ctx.lazy_config_continuation.is_none() {
+            ctx.missing_id_list = MissingIdList::Track;
+        }
         let recognition = match Self::run::<false>(ctx, &spec_name_intern, spec_type, &mut []) {
             Ok(recognition) => recognition,
             Err(Stop::Error(error)) => return Err(error),
@@ -151,6 +247,10 @@ impl Evaluator {
                 return Self::resume_both(ctx, &spec_name_intern, spec_type, &mut path);
             }
         };
+        if is_suspended(ctx) {
+            push_frame(ctx, ResumeFrame::Root(RootResume::Ordinary { recovery }));
+            return Ok(recognition);
+        }
         if ctx.missing_id_list != MissingIdList::Observed {
             ctx.missing_id_list = MissingIdList::UseSpecDefault;
             return Ok(recognition);
@@ -166,41 +266,74 @@ impl Evaluator {
         spec_type: &SpecType,
         path: &mut [Frame],
     ) -> Result<Recognition, StatsigErr> {
+        Self::resume_both_from(ctx, name, spec_type, path, None)
+    }
+
+    fn resume_both_from<'a>(
+        ctx: &mut EvaluatorContext<'a>,
+        name: &InternedString,
+        spec_type: &SpecType,
+        path: &mut [Frame],
+        saved_probe: Option<Box<ContextState>>,
+    ) -> Result<Recognition, StatsigErr> {
         let mut probe = ctx.for_probe(Default::default());
-        // Reporting owns the accumulated exposures. The proof needs only the
-        // value and metadata in the completed prefix.
-        let exposures = std::mem::take(&mut ctx.result.secondary_exposures);
-        probe.result = ctx.result.clone();
-        ctx.result.secondary_exposures = exposures;
-        probe.sampling_metadata_revision = ctx.sampling_metadata_revision;
-        probe.nested_gate_memo = ctx
-            .nested_gate_memo
-            .iter()
-            .map(|(name, entry)| {
-                let outcome = match &entry.outcome {
-                    NestedGateOutcome::RequiresIdList => NestedGateOutcome::RequiresIdList,
-                    NestedGateOutcome::Evaluated { rule_id, .. } => NestedGateOutcome::Evaluated {
-                        rule_id: rule_id.clone(),
-                        secondary_exposures: Vec::new(),
-                    },
-                };
-                (
-                    name.clone(),
-                    NestedGateMemoEntry {
-                        bool_value: entry.bool_value,
-                        outcome,
-                        sampling_metadata: entry.sampling_metadata,
-                        has_seen_analytical_gates: entry.has_seen_analytical_gates,
-                    },
-                )
-            })
-            .collect();
-        completed(Self::run::<true>(ctx, name, spec_type, path))?;
+        if let Some(saved) = saved_probe {
+            saved.restore(&mut probe);
+        } else {
+            // Reporting owns the accumulated exposures. The proof needs only the
+            // value and metadata in the completed prefix.
+            let exposures = std::mem::take(&mut ctx.result.secondary_exposures);
+            probe.result = ctx.result.clone();
+            ctx.result.secondary_exposures = exposures;
+            probe.sampling_metadata_revision = ctx.sampling_metadata_revision;
+            probe.nested_gate_memo = ctx
+                .nested_gate_memo
+                .iter()
+                .map(|(name, entry)| {
+                    let outcome = match &entry.outcome {
+                        NestedGateOutcome::RequiresIdList => NestedGateOutcome::RequiresIdList,
+                        NestedGateOutcome::Evaluated { rule_id, .. } => {
+                            NestedGateOutcome::Evaluated {
+                                rule_id: rule_id.clone(),
+                                secondary_exposures: Vec::new(),
+                            }
+                        }
+                    };
+                    (
+                        name.clone(),
+                        NestedGateMemoEntry {
+                            bool_value: entry.bool_value,
+                            outcome,
+                            sampling_metadata: entry.sampling_metadata,
+                            has_seen_analytical_gates: entry.has_seen_analytical_gates,
+                        },
+                    )
+                })
+                .collect();
+        }
+        let recognized = completed(Self::run::<true>(ctx, name, spec_type, path))?;
+        if is_suspended(ctx) {
+            push_frame(
+                ctx,
+                ResumeFrame::Root(RootResume::Reporting {
+                    path: path.to_vec(),
+                    probe: Box::new(ContextState::take(&mut probe)),
+                }),
+            );
+            return Ok(recognized);
+        }
         probe.recorded = std::mem::take(&mut ctx.recorded);
         probe.evaluation_time = ctx.evaluation_time;
+        probe.allow_lazy_config_suspension = ctx.allow_lazy_config_suspension;
+        probe.lazy_dynamic_config_targets =
+            ctx.lazy_dynamic_config_targets.as_ref().map(|_| Vec::new());
         let recognized = ctx.run_probe(&mut probe, |probe| {
             completed(Self::run::<true>(probe, name, spec_type, path))
         })?;
+        if is_suspended(&probe) {
+            Self::suspend_recovery_probe(ctx, &mut probe, Some(path.to_vec()));
+            return Ok(recognized);
+        }
         Self::finish_recovery(ctx, name, spec_type, probe, recognized)
     }
 
@@ -213,10 +346,41 @@ impl Evaluator {
         let recorded = std::mem::take(&mut ctx.recorded);
         let mut probe = ctx.for_probe(recorded);
         probe.nested_count = 0;
+        probe.allow_lazy_config_suspension = ctx.allow_lazy_config_suspension;
+        probe.lazy_dynamic_config_targets =
+            ctx.lazy_dynamic_config_targets.as_ref().map(|_| Vec::new());
         let recognized = ctx.run_probe(&mut probe, |probe| {
             Self::evaluate_with_name(probe, name, spec_type)
         })?;
+        if is_suspended(&probe) {
+            Self::suspend_recovery_probe(ctx, &mut probe, None);
+            return Ok(recognized);
+        }
         Self::finish_recovery(ctx, name, spec_type, probe, recognized)
+    }
+
+    fn suspend_recovery_probe(
+        ctx: &mut EvaluatorContext,
+        probe: &mut EvaluatorContext,
+        path: Option<Vec<Frame>>,
+    ) {
+        if let (Some(targets), Some(probe_targets)) = (
+            ctx.lazy_dynamic_config_targets.as_mut(),
+            probe.lazy_dynamic_config_targets.take(),
+        ) {
+            for target in probe_targets {
+                if !targets.contains(&target) {
+                    targets.push(target);
+                }
+            }
+        }
+        let reporting = Box::new(ContextState::take(ctx));
+        ContextState::take(probe).restore(ctx);
+        ctx.lazy_config_continuation = probe.lazy_config_continuation.take();
+        push_frame(
+            ctx,
+            ResumeFrame::Root(RootResume::Probe { path, reporting }),
+        );
     }
 
     fn finish_recovery(
@@ -255,6 +419,15 @@ impl Evaluator {
         ctx.reset_result();
         ctx.result.has_seen_analytical_gates = analytical;
         ctx.result.override_reason = parser_failure;
+        Self::finish_missing_default(ctx, name, spec_type, recognized)
+    }
+
+    fn finish_missing_default(
+        ctx: &mut EvaluatorContext,
+        name: &InternedString,
+        spec_type: &SpecType,
+        recognized: Recognition,
+    ) -> Result<Recognition, StatsigErr> {
         let spec = match spec_type {
             SpecType::Gate => ctx.specs_data.feature_gates.get(name),
             SpecType::DynamicConfig => ctx.specs_data.dynamic_configs.get(name),
@@ -265,9 +438,10 @@ impl Evaluator {
             if pending_lazy {
                 // Recovery needs the queried config's real default, not the
                 // deferred template's empty placeholder. Keep that target pending
-                // so the getter can resolve it and retry the same evaluation.
+                // so the getter can resolve it and resume this default selection.
                 ctx.result.blob_unavailable = true;
                 ctx.result.pending_lazy_dynamic_config = Some(name.clone());
+                suspend(ctx, ResumeFrame::Root(RootResume::Default { recognized }));
                 return Ok(recognized);
             }
             ctx.result.name = Some(name.clone());
@@ -291,7 +465,7 @@ impl Evaluator {
     ) -> Result<Recognition, StatsigErr> {
         let legacy = ctx.missing_id_list == MissingIdList::Legacy;
         let recognition = Self::evaluate_nested(ctx, spec_name_intern, spec_type);
-        if legacy && ctx.missing_id_list == MissingIdList::Required {
+        if legacy && ctx.missing_id_list == MissingIdList::Required && !is_suspended(ctx) {
             // GCIR, layers and experiments must withhold an unresolved Remote assignment.
             ctx.missing_id_list = MissingIdList::Legacy;
             ctx.result.clear_for_reuse();
@@ -327,7 +501,7 @@ impl Evaluator {
         let outcome = Self::run_impl::<RESUME>(ctx, spec_name_intern, spec_type, path);
         // Collect the selected chain while unwinding a cold evaluation. Warm
         // evaluations allocate no target list; speculative probes never opt in.
-        if ctx.result.pending_lazy_dynamic_config.is_some()
+        if is_suspended(ctx)
             && matches!(spec_type, SpecType::DynamicConfig | SpecType::Experiment)
             && ctx
                 .specs_data
@@ -351,7 +525,13 @@ impl Evaluator {
         path: &mut [Frame],
     ) -> Eval<Recognition> {
         let spec_name = spec_name_intern.as_str();
-        if !RESUME {
+        let lazy_resume = match take_frame(ctx) {
+            Some(ResumeFrame::Spec(position)) => Some(position),
+            None => None,
+            Some(_) => unreachable!("spec continuation frame"),
+        };
+        let continuing = lazy_resume.is_some();
+        if !RESUME && !continuing {
             ctx.result.blob_unavailable = false;
             ctx.result.pending_lazy_dynamic_config = None;
         }
@@ -377,7 +557,8 @@ impl Evaluator {
         let pending_lazy = opt_spec.as_ref().is_some_and(|(_, pending, _)| *pending);
         let lazy_conditions = opt_spec.as_ref().and_then(|(_, _, conditions)| *conditions);
         let opt_spec = opt_spec.map(|(spec, _, _)| spec);
-        if !RESUME && try_apply_override(ctx, spec_name_intern, spec_type, opt_spec) {
+        if !RESUME && !continuing && try_apply_override(ctx, spec_name_intern, spec_type, opt_spec)
+        {
             return Ok(Recognition::Recognized);
         }
 
@@ -393,17 +574,34 @@ impl Evaluator {
             return Ok(Recognition::Recognized);
         }
 
-        if !RESUME && try_apply_config_mapping(ctx, spec_name, spec_type, opt_spec) {
-            return Ok(Recognition::Recognized);
+        if !RESUME && (!continuing || matches!(lazy_resume, Some(SpecResume::Mapping))) {
+            let mapped = try_apply_config_mapping(ctx, spec_name, spec_type, opt_spec);
+            if is_suspended(ctx) {
+                push_frame(ctx, ResumeFrame::Spec(SpecResume::Mapping));
+                return Ok(Recognition::Recognized);
+            }
+            if mapped {
+                return Ok(Recognition::Recognized);
+            }
         }
 
-        if !RESUME && evaluate_cmab(ctx, spec_name, spec_type) {
-            return Ok(Recognition::Recognized);
+        if !RESUME
+            && (!continuing || matches!(lazy_resume, Some(SpecResume::Mapping | SpecResume::Cmab)))
+        {
+            let cmab = evaluate_cmab(ctx, spec_name, spec_type);
+            if is_suspended(ctx) {
+                push_frame(ctx, ResumeFrame::Spec(SpecResume::Cmab));
+                return Ok(Recognition::Recognized);
+            }
+            if cmab {
+                return Ok(Recognition::Recognized);
+            }
         }
 
         if pending_lazy {
             ctx.result.blob_unavailable = true;
             ctx.result.pending_lazy_dynamic_config = Some(spec_name_intern.clone());
+            suspend(ctx, ResumeFrame::Spec(SpecResume::Body));
             return Ok(Recognition::Recognized);
         }
 
@@ -411,7 +609,12 @@ impl Evaluator {
             return Ok(Recognition::Unrecognized);
         };
 
-        if !RESUME {
+        if !RESUME
+            && !matches!(
+                lazy_resume,
+                Some(SpecResume::Rule { .. } | SpecResume::Delegate { .. })
+            )
+        {
             if ctx.result.name.is_none() {
                 ctx.result.name = Some(spec_name_intern.clone());
             }
@@ -455,22 +658,41 @@ impl Evaluator {
             .retained_conditions
             .filter(|_| reads_dynamic_configs)
             .and_then(|configs| configs.get(spec_name_intern));
-        let start = if RESUME {
+        let resume_delegate = matches!(lazy_resume, Some(SpecResume::Delegate { .. }));
+        let (start, mut possible_matches, nested) = if let Some(
+            SpecResume::Rule {
+                index,
+                possible,
+                nested,
+            }
+            | SpecResume::Delegate {
+                index,
+                possible,
+                nested,
+            },
+        ) = lazy_resume
+        {
+            (index, possible, nested)
+        } else if RESUME {
             let frame = path.last().unwrap();
             ctx.nested_count = frame.depth;
-            frame.rule
+            (
+                frame.rule,
+                PossibleSegmentMatches::default(),
+                ctx.nested_count > 0,
+            )
         } else {
-            0
+            (0, PossibleSegmentMatches::default(), ctx.nested_count > 0)
         };
-        let mut possible_matches = PossibleSegmentMatches::default();
-        let nested = ctx.nested_count > 0;
         let mut unknowns = Vec::new();
         for index in start..spec.rules_len() {
             let rule = spec.rule(index);
             unknowns.clear();
             let unknowns_out = nested.then_some(&mut unknowns);
             let bindings = linked.map(|node| node.rule(index));
-            let matched = if RESUME && index == start {
+            let matched = if resume_delegate && index == start {
+                Ok(Membership::Known(true))
+            } else if RESUME && index == start && !continuing {
                 run_rule::<true>(
                     ctx,
                     rule,
@@ -493,6 +715,17 @@ impl Evaluator {
             }
             .map_err(|stop| stop.at_rule(index))?;
 
+            if is_suspended(ctx) {
+                push_frame(
+                    ctx,
+                    ResumeFrame::Spec(SpecResume::Rule {
+                        index,
+                        possible: possible_matches.into_owned(),
+                        nested,
+                    }),
+                );
+                return Ok(Recognition::Recognized);
+            }
             if ctx.result.unsupported || ctx.result.pending_lazy_dynamic_config.is_some() {
                 return Ok(Recognition::Recognized);
             }
@@ -550,7 +783,19 @@ impl Evaluator {
                 return Ok(Recognition::Recognized);
             }
 
-            if evaluate_config_delegate(ctx, rule)? {
+            let delegated = evaluate_config_delegate(ctx, rule)?;
+            if is_suspended(ctx) {
+                push_frame(
+                    ctx,
+                    ResumeFrame::Spec(SpecResume::Delegate {
+                        index,
+                        possible: possible_matches.into_owned(),
+                        nested,
+                    }),
+                );
+                return Ok(Recognition::Recognized);
+            }
+            if delegated {
                 ctx.result.rule_pass_percentage =
                     matches!(spec_type, SpecType::Gate).then(|| rule.pass_percentage());
                 ctx.finalize_evaluation_values(rule.sampling_rate(), spec.forward_all_exposures());
@@ -793,39 +1038,81 @@ fn try_apply_config_mapping(
         None => InternedString::empty_ref().into(),
     };
 
-    let depth = ctx.nested_count;
-    // Mapping attempts reset the scratch result. Keep the version already selected
-    // by an enclosing spec, but let a top-level redirect select its own version.
-    let enclosing_version = if depth > 0 { ctx.result.version } else { None };
-    'mappings: for mapping in mapping_list {
-        let mut needs_id_list = false;
-        for override_rule in &mapping.rules {
+    let saved = match take_frame(ctx) {
+        Some(ResumeFrame::Mapping(saved)) => Some(saved),
+        Some(_) => unreachable!("mapping continuation frame"),
+        None => None,
+    };
+    let depth = saved.as_ref().map_or(ctx.nested_count, |saved| saved.depth);
+    // A continuation retains the enclosing version even while a nested target
+    // owns the current result. No completed mapping phase runs a second time.
+    let enclosing_version = saved.as_ref().map_or_else(
+        || if depth > 0 { ctx.result.version } else { None },
+        |saved| saved.enclosing_version,
+    );
+    let first_mapping = saved.as_ref().map_or(0, |saved| saved.mapping);
+    'mappings: for (mapping_index, mapping) in mapping_list.iter().enumerate().skip(first_mapping) {
+        let resuming_mapping = saved
+            .as_ref()
+            .filter(|saved| saved.mapping == mapping_index);
+        let mut needs_id_list = resuming_mapping.is_some_and(|saved| saved.needs_id_list);
+        let first_phase = resuming_mapping.map_or(0, |saved| saved.phase);
+        for (phase_index, override_rule) in mapping.rules.iter().enumerate().skip(first_phase) {
             let Some(rule) = active_mapping_rule(override_rule, override_rules, ctx.time_millis())
             else {
                 continue;
             };
-            let matched = match evaluate_standalone_rule(ctx, rule, None) {
-                Ok(_) if ctx.result.pending_lazy_dynamic_config.is_some() => return true,
-                Ok(_) if ctx.result.unsupported => false,
-                Ok(Membership::Missing) => {
-                    // A later phase of this mapping may guarantee the same destination.
-                    needs_id_list |= evaluate_pass_percentage(ctx, rule, spec_salt);
-                    false
+            let at_target =
+                resuming_mapping.is_some_and(|saved| saved.at_target && saved.phase == phase_index);
+            if !at_target {
+                let outcome = evaluate_standalone_rule(ctx, rule, None);
+                if is_suspended(ctx) {
+                    push_frame(
+                        ctx,
+                        ResumeFrame::Mapping(MappingResume {
+                            mapping: mapping_index,
+                            phase: phase_index,
+                            at_target: false,
+                            needs_id_list,
+                            depth,
+                            enclosing_version,
+                        }),
+                    );
+                    return true;
                 }
-                Ok(Membership::Known(value)) => value,
-                Err(_) => false,
-            };
-            ctx.reset_result_at_depth(depth);
-            ctx.result.version = enclosing_version;
-            if !matched || !evaluate_pass_percentage(ctx, rule, spec_salt) {
-                continue;
+                let matched = match outcome {
+                    Ok(_) if ctx.result.pending_lazy_dynamic_config.is_some() => return true,
+                    Ok(_) if ctx.result.unsupported => false,
+                    Ok(Membership::Missing) => {
+                        needs_id_list |= evaluate_pass_percentage(ctx, rule, spec_salt);
+                        false
+                    }
+                    Ok(Membership::Known(value)) => value,
+                    Err(_) => false,
+                };
+                ctx.reset_result_at_depth(depth);
+                ctx.result.version = enclosing_version;
+                if !matched || !evaluate_pass_percentage(ctx, rule, spec_salt) {
+                    continue;
+                }
+                ctx.result.override_config_name = Some(mapping.new_config_name.clone());
             }
-
-            ctx.result.override_config_name = Some(mapping.new_config_name.clone());
-            if matches!(
-                Evaluator::evaluate_nested(ctx, &mapping.new_config_name, spec_type),
-                Ok(Recognition::Recognized)
-            ) {
+            let recognition = Evaluator::evaluate_nested(ctx, &mapping.new_config_name, spec_type);
+            if is_suspended(ctx) {
+                push_frame(
+                    ctx,
+                    ResumeFrame::Mapping(MappingResume {
+                        mapping: mapping_index,
+                        phase: phase_index,
+                        at_target: true,
+                        needs_id_list,
+                        depth,
+                        enclosing_version,
+                    }),
+                );
+                return true;
+            }
+            if matches!(recognition, Ok(Recognition::Recognized)) {
                 return true;
             }
             ctx.reset_result_at_depth(depth);
@@ -1060,15 +1347,33 @@ fn run_rule<'a, const RESUME: bool>(
     mut unknowns: Option<&mut Vec<&'a Condition>>,
     path: &mut [Frame],
 ) -> Eval<Membership> {
-    let list_mode = ctx.missing_id_list;
-    let mut has_missing_list = false;
-    let (start, mut known_conditions_pass) = if RESUME {
-        let frame = path.last().unwrap();
-        ctx.nested_count = frame.depth;
-        (frame.condition, frame.prefix)
-    } else {
-        (0, true)
+    let saved = match take_frame(ctx) {
+        Some(ResumeFrame::Rule(saved)) => Some(saved),
+        None => None,
+        Some(_) => unreachable!("rule continuation frame"),
     };
+    let continuing = saved.is_some();
+    let condition_map = lazy_conditions.unwrap_or(&ctx.specs_data.condition_map);
+    let condition_at = |index: usize| {
+        bindings
+            .and_then(|all| all[index].condition.as_ref())
+            .or_else(|| {
+                resolve_condition(rule.condition_id(index), condition_map, retained_conditions)
+            })
+    };
+    let (start, mut known_conditions_pass, mut has_missing_list, list_mode) =
+        if let Some(saved) = saved {
+            if let Some(unknowns) = unknowns.as_mut() {
+                unknowns.extend(saved.unknowns.into_iter().filter_map(condition_at));
+            }
+            (saved.index, saved.prefix, saved.missing, saved.list_mode)
+        } else if RESUME {
+            let frame = path.last().unwrap();
+            ctx.nested_count = frame.depth;
+            (frame.condition, frame.prefix, false, ctx.missing_id_list)
+        } else {
+            (0, true, false, ctx.missing_id_list)
+        };
     for index in start..rule.conditions_len() {
         // This opt-in path also skips nested exposures and unsupported tails.
         if !known_conditions_pass && ctx.stop_after_rule_failure {
@@ -1104,7 +1409,7 @@ fn run_rule<'a, const RESUME: bool>(
             continue;
         }
 
-        if RESUME && index == start {
+        if RESUME && index == start && !continuing {
             resume_condition(ctx, condition, path)?
         } else {
             if let Some(name) = resolved.and_then(|entry| entry.gate.as_ref()) {
@@ -1119,6 +1424,33 @@ fn run_rule<'a, const RESUME: bool>(
             }
             .map_err(|stop| stop.at_condition(index, known_conditions_pass, ctx.nested_count))?
         };
+        if is_suspended(ctx) {
+            let recorded_unknowns = unknowns
+                .as_ref()
+                .map(|unknowns| {
+                    (0..index)
+                        .filter(|prior| {
+                            condition_at(*prior).is_some_and(|condition| {
+                                unknowns
+                                    .iter()
+                                    .any(|unknown| std::ptr::eq(condition, *unknown))
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            push_frame(
+                ctx,
+                ResumeFrame::Rule(RuleResume {
+                    index,
+                    prefix: known_conditions_pass,
+                    missing: has_missing_list,
+                    list_mode,
+                    unknowns: recorded_unknowns,
+                }),
+            );
+            return Ok(Membership::Known(false));
+        }
         if ctx.result.pending_lazy_dynamic_config.is_some() {
             return Ok(Membership::Known(false));
         }
@@ -1181,7 +1513,6 @@ fn evaluate_condition<'a>(ctx: &mut EvaluatorContext<'a>, condition: &'a Conditi
         .as_ref()
         .map(EvaluatorValue::as_value_ref)
         .unwrap_or_else(|| EvaluatorValue::empty().as_value_ref());
-    let condition_type = condition.condition_type.as_str();
 
     let value: UserValueRef<'_> = match condition.compiled_condition_type {
         ConditionType::Public => {
@@ -1196,6 +1527,9 @@ fn evaluate_condition<'a>(ctx: &mut EvaluatorContext<'a>, condition: &'a Conditi
         }
         ConditionType::ExperimentGroup => {
             let group_name = evaluate_experiment_group(ctx, &condition.field)?;
+            if is_suspended(ctx) {
+                return Ok(());
+            }
             match group_name {
                 Some(name) => {
                     temp_value = Some(DynamicValue::from(name));
@@ -1246,15 +1580,13 @@ fn evaluate_condition<'a>(ctx: &mut EvaluatorContext<'a>, condition: &'a Conditi
             log_w!(
                 TAG,
                 "Unsupported - Unknown condition type: {}",
-                condition_type
+                condition.condition_type.as_str()
             );
             ctx.result.unsupported = true;
             return Ok(());
         }
     }
     .unwrap_or(UserValueRef::Dynamic(&EMPTY_DYNAMIC_VALUE));
-
-    // println!("Eval Condition {}, {:?}", condition_type, value);
 
     if matches!(
         condition.compiled_condition_type,
@@ -1425,16 +1757,32 @@ fn evaluate_experiment_group<'a>(
     // Experiment-group conditions are evaluated from the same pinned snapshot as
     // their containing gate. This keeps scoped snapshot sessions config-only and
     // avoids routing a nested evaluation through the public Statsig API.
-    let parent_result = std::mem::take(&mut ctx.result);
-    let parent_nested_count = ctx.nested_count;
-
-    if let Err(error) = ctx.prep_for_nested_evaluation() {
-        ctx.result = parent_result;
-        ctx.nested_count = parent_nested_count;
-        return Err(error);
-    }
+    let (parent_result, parent_nested_count) = match take_frame(ctx) {
+        Some(ResumeFrame::Experiment { parent, depth }) => (*parent, depth),
+        Some(_) => unreachable!("experiment-group continuation frame"),
+        None => {
+            let parent_result = std::mem::take(&mut ctx.result);
+            let depth = ctx.nested_count;
+            if let Err(error) = ctx.prep_for_nested_evaluation() {
+                ctx.result = parent_result;
+                ctx.nested_count = depth;
+                return Err(error);
+            }
+            (parent_result, depth)
+        }
+    };
 
     let recognition = Evaluator::evaluate_nested(ctx, exp_name, &SpecType::Experiment);
+    if is_suspended(ctx) {
+        push_frame(
+            ctx,
+            ResumeFrame::Experiment {
+                parent: Box::new(parent_result),
+                depth: parent_nested_count,
+            },
+        );
+        return Ok(None);
+    }
     ctx.nested_count = parent_nested_count;
     if ctx.missing_id_list == MissingIdList::Required {
         // There is no experiment assignment to report for this dependency.
@@ -1507,7 +1855,13 @@ fn evaluate_gate_by_name<const RESUME: bool>(
     is_fail_gate: bool,
     path: &mut [Frame],
 ) -> Eval<()> {
-    match if RESUME {
+    let saved = match take_frame(ctx) {
+        Some(ResumeFrame::Gate(saved)) => Some(saved),
+        Some(_) => unreachable!("gate continuation frame"),
+        None => None,
+    };
+    let continuing = saved.is_some();
+    match if RESUME || continuing {
         None
     } else {
         ctx.nested_gate_memo.get(gate_name)
@@ -1541,7 +1895,15 @@ fn evaluate_gate_by_name<const RESUME: bool>(
                 parent_analytical_gates,
                 sampling_metadata_revision,
                 parent_served_version,
-            ) = if RESUME {
+            ) = if let Some(saved) = saved {
+                (
+                    saved.depth,
+                    saved.exposures,
+                    saved.analytical,
+                    saved.sampling_revision,
+                    saved.served_version,
+                )
+            } else if RESUME {
                 let caller = path.last_mut().unwrap().caller.as_mut().unwrap();
                 (
                     caller.depth,
@@ -1564,7 +1926,24 @@ fn evaluate_gate_by_name<const RESUME: bool>(
                     ctx.result.served_version,
                 )
             };
-            let recognition = Evaluator::run::<RESUME>(ctx, gate_name, &SpecType::Gate, path);
+            let recognition = if continuing {
+                Evaluator::run::<false>(ctx, gate_name, &SpecType::Gate, &mut [])
+            } else {
+                Evaluator::run::<RESUME>(ctx, gate_name, &SpecType::Gate, path)
+            };
+            if is_suspended(ctx) {
+                push_frame(
+                    ctx,
+                    ResumeFrame::Gate(GateCaller {
+                        depth: parent_nested_count,
+                        exposures: parent_exposures,
+                        analytical: parent_analytical_gates,
+                        sampling_revision: sampling_metadata_revision,
+                        served_version: parent_served_version,
+                    }),
+                );
+                return Ok(());
+            }
             if let Err(Stop::FirstMiss(mut frames)) = recognition {
                 frames.last_mut().unwrap().caller = Some(GateCaller {
                     exposures: parent_exposures,
@@ -1704,10 +2083,20 @@ fn evaluate_config_delegate<'a>(
     };
     let delegate_owned = delegate.to_interned();
 
-    ctx.result.undelegated_secondary_exposures = Some(ctx.result.secondary_exposures.clone());
-
-    ctx.prep_for_nested_evaluation()?;
+    match take_frame(ctx) {
+        Some(ResumeFrame::Delegate) => {}
+        Some(_) => unreachable!("delegate continuation frame"),
+        None => {
+            ctx.result.undelegated_secondary_exposures =
+                Some(ctx.result.secondary_exposures.clone());
+            ctx.prep_for_nested_evaluation()?;
+        }
+    }
     let recognition = Evaluator::evaluate_nested(ctx, &delegate_owned, &SpecType::Experiment)?;
+    if is_suspended(ctx) {
+        push_frame(ctx, ResumeFrame::Delegate);
+        return Ok(true);
+    }
     if recognition == Recognition::Unrecognized {
         ctx.result.undelegated_secondary_exposures = None;
         return Ok(false);

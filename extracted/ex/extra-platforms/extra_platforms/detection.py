@@ -631,6 +631,12 @@ def is_almalinux() -> bool:
 
 
 @cache
+def is_alpaquita() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.ALPAQUITA`."""
+    return os_release_id() == "alpaquita"
+
+
+@cache
 def is_alpine() -> bool:
     """Return {data}`True` if current platform is {data}`~extra_platforms.ALPINE`."""
     return os_release_id() == "alpine"
@@ -661,6 +667,12 @@ def is_android() -> bool:
 
 
 @cache
+def is_aosc() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.AOSC`."""
+    return os_release_id() == "aosc"
+
+
+@cache
 def is_arch() -> bool:
     """Return {data}`True` if current platform is {data}`~extra_platforms.ARCH`."""
     return os_release_id() == "arch"
@@ -684,6 +696,48 @@ def is_archarm() -> bool:
 def is_artix() -> bool:
     """Return {data}`True` if current platform is {data}`~extra_platforms.ARTIX`."""
     return os_release_id() == "artix"
+
+
+@cache
+def is_azurelinux() -> bool:
+    """Return {data}`True` if the platform is {data}`~extra_platforms.AZURELINUX`.
+
+    ```{note}
+    The distribution was called CBL-Mariner until its 3.0 release, and its
+    `os-release` ID changed with the name, from
+    [`mariner`](https://github.com/microsoft/azurelinux/blob/a313d25a7693f86a6322ef0790a25740b1366940/SPECS/mariner-release/mariner-release.spec#L36)
+    to
+    [`azurelinux`](https://github.com/microsoft/azurelinux/blob/59465a636d32957f1b52e01800308bc48c563e30/SPECS/azurelinux-release/azurelinux-release.spec#L55).
+    Both match.
+    ```
+    """
+    return os_release_id() in ("azurelinux", "mariner")
+
+
+@cache
+def is_bazzite() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.BAZZITE`.
+
+    ```{note}
+    Bazzite sets `ID_LIKE=fedora` in its `os-release` file. That field is
+    ignored: like {func}`~extra_platforms.is_gravity`, the image comes from its
+    own project, Universal Blue, and not from the Fedora Project.
+    ```
+    """
+    return os_release_id() == "bazzite"
+
+
+@cache
+def is_bluefin() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.BLUEFIN`.
+
+    ```{note}
+    Bluefin sets `ID_LIKE=fedora` in its `os-release` file. That field is
+    ignored: like {func}`~extra_platforms.is_gravity`, the image comes from its
+    own project, Universal Blue, and not from the Fedora Project.
+    ```
+    """
+    return os_release_id() == "bluefin"
 
 
 @cache
@@ -778,6 +832,24 @@ def is_dragonfly_bsd() -> bool:
 
 
 @cache
+def is_elementary() -> bool:
+    """Return {data}`True` if the platform is {data}`~extra_platforms.ELEMENTARY`."""
+    return os_release_id() == "elementary"
+
+
+@cache
+def is_emscripten() -> bool:
+    """Return {data}`True` if the platform is {data}`~extra_platforms.EMSCRIPTEN`.
+
+    ```{note}
+    CPython reports `emscripten` as {data}`sys.platform` when built for the
+    Emscripten WebAssembly toolchain, as Pyodide is.
+    ```
+    """
+    return sys.platform == "emscripten"
+
+
+@cache
 def is_endeavouros() -> bool:
     """Return {data}`True` if the platform is {data}`~extra_platforms.ENDEAVOUROS`."""
     return os_release_id() == "endeavouros"
@@ -815,8 +887,22 @@ def is_fedora() -> bool:
 
 @cache
 def is_freebsd() -> bool:
-    """Return {data}`True` if current platform is {data}`~extra_platforms.FREEBSD`."""
-    return sys.platform.startswith("freebsd") or os_release_id() == "freebsd"
+    """Return {data}`True` if current platform is {data}`~extra_platforms.FREEBSD`.
+
+    ```{hint}
+    HardenedBSD shares {data}`sys.platform` with FreeBSD, so this excludes it: see
+    {func}`is_hardenedbsd`.
+    ```
+    """
+    return (
+        sys.platform.startswith("freebsd") or os_release_id() == "freebsd"
+    ) and not is_hardenedbsd()
+
+
+@cache
+def is_garuda() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.GARUDA`."""
+    return os_release_id() == "garuda"
 
 
 @cache
@@ -879,6 +965,21 @@ def is_haiku() -> bool:
 
 
 @cache
+def is_hardenedbsd() -> bool:
+    """Return {data}`True` if the platform is {data}`~extra_platforms.HARDENEDBSD`.
+
+    ```{hint}
+    HardenedBSD keeps
+    [`FreeBSD` as its system type](https://github.com/HardenedBSD/hardenedBSD/blob/274214796ac66326fad3c660195792765013d4af/sys/conf/newvers.sh#L52),
+    so {data}`sys.platform` cannot tell it from FreeBSD. Its `os-release` file
+    sets [`ID=hardenedbsd`](https://github.com/HardenedBSD/hardenedBSD/blob/274214796ac66326fad3c660195792765013d4af/libexec/rc/rc.d/os-release#L38),
+    and {func}`is_freebsd` excludes it.
+    ```
+    """
+    return os_release_id() == "hardenedbsd"
+
+
+@cache
 def is_hurd() -> bool:
     """Return {data}`True` if current platform is {data}`~extra_platforms.HURD`.
 
@@ -918,9 +1019,33 @@ def is_illumos() -> bool:
 
 
 @cache
+def is_instantos() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.INSTANTOS`."""
+    return os_release_id() == "instantos"
+
+
+@cache
+def is_ios() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.IOS`.
+
+    ```{note}
+    CPython reports `ios` as {data}`sys.platform` on iOS and iPadOS from
+    Python 3.13, the first release to support them.
+    ```
+    """
+    return sys.platform == "ios"
+
+
+@cache
 def is_kali() -> bool:
     """Return {data}`True` if current platform is {data}`~extra_platforms.KALI`."""
     return os_release_id() == "kali"
+
+
+@cache
+def is_kde_neon() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.KDE_NEON`."""
+    return os_release_id() == "neon"
 
 
 @cache
@@ -1016,6 +1141,24 @@ def is_openbsd() -> bool:
 
 
 @cache
+def is_opencloudos() -> bool:
+    """Return {data}`True` if the platform is {data}`~extra_platforms.OPENCLOUDOS`."""
+    return os_release_id() == "opencloudos"
+
+
+@cache
+def is_openeuler() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.OPENEULER`.
+
+    ```{note}
+    openEuler writes its `os-release` ID as `openEuler`, which
+    {func}`~extra_platforms.platform_info.os_release_id` lowercases.
+    ```
+    """
+    return os_release_id() == "openeuler"
+
+
+@cache
 def is_opensuse() -> bool:
     """Return {data}`True` if current platform is {data}`~extra_platforms.OPENSUSE`.
 
@@ -1076,6 +1219,12 @@ def is_os400() -> bool:
 
 
 @cache
+def is_paldo() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.PALDO`."""
+    return os_release_id() == "paldo"
+
+
+@cache
 def is_parallels() -> bool:
     """Return {data}`True` if current platform is {data}`~extra_platforms.PARALLELS`."""
     return os_release_id() == "parallels"
@@ -1101,9 +1250,28 @@ def is_pikaos() -> bool:
 
 
 @cache
+def is_pop_os() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.POP_OS`."""
+    return os_release_id() == "pop"
+
+
+@cache
 def is_raspbian() -> bool:
     """Return {data}`True` if current platform is {data}`~extra_platforms.RASPBIAN`."""
     return os_release_id() == "raspbian"
+
+
+@cache
+def is_redox() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.REDOX`.
+
+    ```{note}
+    Redox OS is not in the table of {data}`sys.platform` values, so CPython
+    builds the value from the lowercased `uname -s` with the major release
+    appended.
+    ```
+    """
+    return sys.platform.startswith("redox")
 
 
 @cache
@@ -1126,8 +1294,14 @@ def is_scientific() -> bool:
 
 @cache
 def is_slackware() -> bool:
-    """Return {data}`True` if current platform is {data}`~extra_platforms.SLACKWARE`."""
-    return os_release_id() == "slackware"
+    """Return {data}`True` if current platform is {data}`~extra_platforms.SLACKWARE`.
+
+    ```{hint}
+    Zenwalk keeps the `os-release` file of Slackware, so this excludes it: see
+    {func}`is_zenwalk`.
+    ```
+    """
+    return os_release_id() == "slackware" and not is_zenwalk()
 
 
 @cache
@@ -1223,6 +1397,18 @@ def is_ultramarine() -> bool:
 
 
 @cache
+def is_uos() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.UOS`.
+
+    ```{note}
+    Some releases write the `os-release` ID as `Uos`, which
+    {func}`~extra_platforms.platform_info.os_release_id` lowercases.
+    ```
+    """
+    return os_release_id() == "uos"
+
+
+@cache
 def is_void() -> bool:
     """Return {data}`True` if current platform is {data}`~extra_platforms.VOID`."""
     return os_release_id() == "void"
@@ -1306,6 +1492,26 @@ def is_wsl2() -> bool:
 def is_xenserver() -> bool:
     """Return {data}`True` if current platform is {data}`~extra_platforms.XENSERVER`."""
     return os_release_id() == "xenserver"
+
+
+@cache
+def is_zenwalk() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.ZENWALK`.
+
+    ```{note}
+    Zenwalk ships the `os-release` file of Slackware, with `ID=slackware`, so its
+    own marker is `/etc/zenwalk-version`. The postinstall script of its
+    `zenwalk-tweaks` package writes that file, and its `netpkg` package manager
+    reads it.
+    ```
+    """
+    return Path("/etc/zenwalk-version").is_file()
+
+
+@cache
+def is_zorin() -> bool:
+    """Return {data}`True` if current platform is {data}`~extra_platforms.ZORIN`."""
+    return os_release_id() == "zorin"
 
 
 @cache
@@ -2177,8 +2383,10 @@ if TYPE_CHECKING:
     def is_big_endian() -> bool: ...
     def is_bourne_shells() -> bool: ...
     def is_bsd() -> bool: ...
+    def is_bsd_not_darwin() -> bool: ...
     def is_bsd_not_macos() -> bool: ...
     def is_c_shells() -> bool: ...
+    def is_darwin() -> bool: ...
     def is_gpu_terminals() -> bool: ...
     def is_ibm_mainframe() -> bool: ...
     def is_linux() -> bool: ...
@@ -2195,6 +2403,7 @@ if TYPE_CHECKING:
     def is_system_v() -> bool: ...
     def is_unix() -> bool: ...
     def is_unix_layers() -> bool: ...
+    def is_unix_not_darwin() -> bool: ...
     def is_unix_not_macos() -> bool: ...
     def is_unknown() -> bool: ...
     def is_web_terminals() -> bool: ...

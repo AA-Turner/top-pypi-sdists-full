@@ -20,10 +20,18 @@ from snitun.utils.aiohttp_client import SniTunClientAioHttp
 
 from . import const, utils
 from .accounts_api import AccountsApiError
-from .acme import AcmeClientError, AcmeHandler, AcmeJWSVerificationError
+from .acme import (
+    AcmeChallengeError,
+    AcmeClientError,
+    AcmeHandler,
+    AcmeJWSVerificationError,
+    AcmeNabuCasaError,
+)
+from .api import CloudApiError
 from .const import (
     DISPATCH_CERTIFICATE_STATUS,
     CertificateStatus,
+    RepairSeverity,
     SubscriptionReconnectionReason,
 )
 from .instance_api import InstanceApiError, PingResult
@@ -298,6 +306,29 @@ class RemoteUI:
             _LOGGER.debug("Unable to prepare a certificate for the backend: %s", err)
             return False
 
+    async def _reload_certificate(self) -> bool:
+        """Serve the current certificate without restarting the tunnel.
+
+        New connections use the new certificate while open ones are kept.
+        Recreate the backend if the certificate can't be loaded into the running
+        tunnel. Return True if the certificate is in use.
+        """
+        if self._snitun is None:
+            return await self._recreate_backend()
+
+        try:
+            context = await self._create_context()
+        except RemoteClientCertificateError:
+            await self._report_client_certificate_error()
+            raise
+        except OSError as err:
+            _LOGGER.warning("Unable to reload the certificate: %s", err)
+            return await self._recreate_backend()
+
+        self._snitun.update_ssl_context(context)
+        _LOGGER.debug("Reloaded the certificate")
+        return True
+
     def _generate_acme_handler(
         self,
         *,
@@ -436,8 +467,15 @@ class RemoteUI:
         ca_domains = set(self._acme.alternative_names or [])
         if self._acme.common_name:
             ca_domains.add(self._acme.common_name)
-        # The wildcard is only added to new orders, its absence must not force one
-        ca_domains.discard(f"*.{instance_domain}")
+        # Names in the zone of the instance domain, like its wildcard and the
+        # additional domains, are only known when ordering and must not force
+        # a new certificate
+        zone = instance_domain.split(".", 1)[-1]
+        ca_domains = {
+            name
+            for name in ca_domains
+            if name == instance_domain or not name.endswith(f".{zone}")
+        }
 
         if not self._acme.certificate_available or (
             ca_domains and ca_domains != {instance_domain, *aliases}
@@ -462,9 +500,10 @@ class RemoteUI:
         await self._certificate_renewal_status(use_ari=False)
 
         if not self._acme.is_valid_certificate:
+            await self._provision_additional_domains()
             try:
                 self._update_certificate_status(CertificateStatus.INITIAL_GENERATING)
-                await self._acme.issue_certificate()
+                await self._issue_certificate()
             except (AcmeJWSVerificationError, AcmeClientError) as err:
                 if isinstance(err, AcmeJWSVerificationError):
                     await self._recreate_acme(instance_domain, aliases, email)
@@ -476,7 +515,7 @@ class RemoteUI:
                     )
                 self.cloud.client.user_message(
                     "cloud_remote_acme",
-                    "Home Assistant Cloud",
+                    "Home Assistant Link",
                     const.MESSAGE_REMOTE_SETUP,
                 )
                 self._update_certificate_status(CertificateStatus.INITIAL_CERT_ERROR)
@@ -484,13 +523,25 @@ class RemoteUI:
 
             self.cloud.client.user_message(
                 "cloud_remote_acme",
-                "Home Assistant Cloud",
+                "Home Assistant Link",
                 const.MESSAGE_REMOTE_READY,
             )
 
         self._update_certificate_status(CertificateStatus.INITIAL_LOADED)
         await self._acme.hardening_files()
         self._update_certificate_status(CertificateStatus.READY)
+
+    async def _report_client_certificate_error(self) -> None:
+        """Report that the client certificate authority can't be loaded."""
+        self._update_certificate_status(CertificateStatus.SSL_CLIENT_CONTEXT_ERROR)
+        await self.cloud.client.async_create_repair_issue(
+            identifier=REPAIR_CLIENT_CERTIFICATE_ERROR,
+            translation_key=REPAIR_CLIENT_CERTIFICATE_ERROR,
+            placeholders={
+                "ca_file": str(self.cloud.client.remote_ssl_peer_certificate)
+            },
+            severity=RepairSeverity.ERROR,
+        )
 
     async def _start_tunnel(self) -> bool:
         """Start the SniTun tunnel with the current certificate."""
@@ -507,15 +558,7 @@ class RemoteUI:
         try:
             context = await self._create_context()
         except RemoteClientCertificateError:
-            self._update_certificate_status(CertificateStatus.SSL_CLIENT_CONTEXT_ERROR)
-            await self.cloud.client.async_create_repair_issue(
-                identifier=REPAIR_CLIENT_CERTIFICATE_ERROR,
-                translation_key=REPAIR_CLIENT_CERTIFICATE_ERROR,
-                placeholders={
-                    "ca_file": str(self.cloud.client.remote_ssl_peer_certificate)
-                },
-                severity="error",
-            )
+            await self._report_client_certificate_error()
             raise
         except (SSLError, FileNotFoundError) as err:
             should_reset = isinstance(err, FileNotFoundError) or (
@@ -524,7 +567,7 @@ class RemoteUI:
             if should_reset:
                 self.cloud.client.user_message(
                     "cloud_remote_acme",
-                    "Home Assistant Cloud",
+                    "Home Assistant Link",
                     const.MESSAGE_LOAD_CERTIFICATE_FAILURE,
                 )
                 await self._recreate_acme(
@@ -676,7 +719,7 @@ class RemoteUI:
         except RemoteInsecureVersion:
             self.cloud.client.user_message(
                 "connect_remote_insecure",
-                "Home Assistant Cloud error",
+                "Home Assistant Link error",
                 "Remote connection is disabled because this Home Assistant instance "
                 "is marked as insecure. For more information and to enable it again, "
                 "visit the [Nabu Casa Account page](https://account.nabucasa.com).",
@@ -784,12 +827,13 @@ class RemoteUI:
                 # Renew certificate
                 try:
                     _LOGGER.debug("Renewing certificate")
+                    await self._provision_additional_domains()
                     self._update_certificate_status(
                         CertificateStatus.RENEWAL_GENERATING
                     )
-                    await self._acme.issue_certificate()
+                    await self._issue_certificate()
                     self._update_certificate_status(CertificateStatus.RENEWAL_LOADED)
-                    if await self._recreate_backend():
+                    if await self._reload_certificate():
                         self._update_certificate_status(CertificateStatus.READY)
                 except AcmeJWSVerificationError as err:
                     _LOGGER.warning(
@@ -855,6 +899,55 @@ class RemoteUI:
         return f"_acme-challenge.{instance_domain}" in await self._check_cname(
             f"_acme-challenge.{custom_domain}",
         )
+
+    async def _issue_certificate(self) -> None:
+        """Issue a certificate, without the additional domains if they fail.
+
+        A failing additional domain must not stop the instance domain and its
+        aliases from getting a certificate. The additional domains are
+        provisioned again before the next order.
+        """
+        if TYPE_CHECKING:
+            assert self._acme is not None
+
+        try:
+            await self._acme.issue_certificate()
+        except (AcmeChallengeError, AcmeNabuCasaError) as err:
+            if not self._acme.additional_domains:
+                raise
+            _LOGGER.warning(
+                "Unable to issue a certificate with the additional domains, "
+                "retrying without them: %s",
+                err,
+            )
+            self._acme.additional_domains = []
+            await self._acme.issue_certificate()
+
+    async def _provision_additional_domains(self) -> None:
+        """Provision the additional domains and add them to the certificate order."""
+        if TYPE_CHECKING:
+            assert self._acme is not None
+
+        try:
+            async with asyncio.timeout(30):
+                connection_info = await self.cloud.client.async_cloud_connection_info(
+                    {}
+                )
+                domain = await self.cloud.instance.provision_domain_v2(
+                    language=connection_info["language"]
+                )
+        except (TimeoutError, CloudApiError) as err:
+            # We expect a missing endpoint before/after the provisioning period
+            not_found = isinstance(err, CloudApiError) and err.status == 404
+            (_LOGGER.debug if not_found else _LOGGER.warning)(
+                "Unable to provision the additional domains: %s", err
+            )
+            return
+        except Exception:  # pylint: disable=broad-except
+            _LOGGER.exception("Unexpected error provisioning the additional domains")
+            return
+
+        self._acme.additional_domains = [domain]
 
     async def _renewal_time(self, *, use_ari: bool) -> datetime:
         """Return when the certificate should be renewed.
@@ -942,7 +1035,7 @@ class RemoteUI:
                 identifier=f"warn_bad_custom_domain_configuration_{self._acme.expire_date.timestamp()}",
                 translation_key="warn_bad_custom_domain_configuration",
                 placeholders={"custom_domains": ",".join(bad_alias)},
-                severity="warning",
+                severity=RepairSeverity.WARNING,
             )
             return CertificateRenewalStatus.VALID
 
@@ -951,7 +1044,7 @@ class RemoteUI:
             identifier=f"reset_bad_custom_domain_configuration_{self._acme.expire_date.timestamp()}",
             translation_key="reset_bad_custom_domain_configuration",
             placeholders={"custom_domains": ",".join(bad_alias)},
-            severity="error",
+            severity=RepairSeverity.ERROR,
         )
 
         await self._recreate_acme(

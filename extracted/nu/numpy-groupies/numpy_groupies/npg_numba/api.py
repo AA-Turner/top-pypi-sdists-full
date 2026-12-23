@@ -1,6 +1,6 @@
 """The entry point of the numba implementation: ``aggregate`` resolves the
 function, hands temporal values to the temporal operation and the others to
-the operation of the backend."""
+the operation of the implementation."""
 
 from collections.abc import Callable, Sequence
 from typing import Any, cast
@@ -8,17 +8,35 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
-from numpy_groupies.dtypes import is_temporal_input
-from numpy_groupies.exact import exact_integer_group_mean
-from numpy_groupies.fills import DEFAULT_FILL_VALUE, check_fill_kind
-from numpy_groupies.functions import aggregate_common_doc
+from numpy_groupies.dtypes import cast_into_requested, is_temporal_input, resolve_narrowing, scalar_dtype
+from numpy_groupies.fills import DEFAULT_FILL_VALUE, resolve_call_fill_value, resolve_fill_value, unwrap_scalar_fill
+from numpy_groupies.functions import aggregate_common_doc, has_position_result
+from numpy_groupies.inputs import (
+    cast_into_native_order,
+    check_call_result_fits_memory,
+    position_marker,
+    resolve_value_column,
+    shape_result,
+    validate_input,
+)
 from numpy_groupies.npg_numba.dispatching import dispatch
+from numpy_groupies.npg_numba.kernel.checks import has_no_numba_type
+from numpy_groupies.npg_numpy import aggregate as aggregate_np
 from numpy_groupies.registry import (
     FuncName,
     missing_impl_error,
 )
+from numpy_groupies.temporal import check_temporal_position_fill
 from numpy_groupies.typing import AFillValue, AResult, AScalar, AValue, RavelOrder
-from numpy_groupies.validation import EMPTY_GROUP_IDX, OBJECT_COLUMN_NOT_FOR_NUMBA
+from numpy_groupies.validation import (
+    OUT_ONLY_NAMED,
+    OUT_SHAPE_OR_DTYPE,
+    check_function_arguments,
+    check_requested_byte_order,
+    check_size_is_integer,
+    check_topk_input,
+    count_groups,
+)
 
 
 def _into_out(ret: AResult, out: AResult | None) -> AResult:
@@ -27,10 +45,70 @@ def _into_out(ret: AResult, out: AResult | None) -> AResult:
         return ret
     if out.shape != ret.shape or out.dtype != ret.dtype:
         raise TypeError(
-            f"out must have shape {ret.shape} and dtype {ret.dtype}, got shape {out.shape} and dtype {out.dtype}"
+            OUT_SHAPE_OR_DTYPE.format(shape=ret.shape, dtype=ret.dtype, out_shape=out.shape, out_dtype=out.dtype)
         )
     out[...] = ret
     return out
+
+
+def _aggregate_temporal_flat(
+    temporal_op: Callable[..., tuple[AResult, AFillValue]],
+    funcname: str,
+    group_idx: npt.NDArray[np.integer],
+    a: AValue,
+    size: int | Sequence[int] | None,
+    fill_value: AFillValue,
+    *,
+    order: RavelOrder,
+    dtype: npt.DTypeLike | None,
+    axis: int | None,
+    skip_negative_idx: bool,
+    kwargs: dict[str, Any],
+) -> AResult:
+    """The answer of temporal values along an axis or with labels of more
+    dimensions: asked of the flat labels and values (the temporal operation knows
+    one row of each) and shaped after.  The rows of a negative label keep it
+    and are skipped in the kernels.
+    """
+    validated = validate_input(
+        group_idx,
+        a,
+        size=size,
+        order=order,
+        axis=axis,
+        func_name=funcname,
+        skip_negative_idx=skip_negative_idx,
+    )
+    flat_idx, flat_a, flat_size, ndim_idx = validated[:4]
+    if funcname == "topk":
+        # a group index of more dimensions is refused, as in the numpy implementation
+        check_topk_input(ndim_idx)
+    # a position or a count in a narrower integer dtype: computed in
+    # intp and checked once shaped, along the axis
+    narrowing = resolve_narrowing(funcname, dtype, scalar_dtype(flat_a), len(flat_idx), fill_value)
+    if narrowing is not None:
+        dtype = narrowing.computing
+    if has_position_result(funcname):
+        # the default of a position, resolved here, marks the absent groups
+        # for the unraveling along the axis
+        fill_value = resolve_fill_value(funcname, fill_value, np.dtype(np.intp))
+    check_temporal_position_fill(funcname, fill_value, dtype)
+    # (an answer of dates or of their positions and counts: a tick a group)
+    check_call_result_fits_memory(validated, size, axis, funcname, scalar_dtype(flat_a).itemsize)
+    marker = position_marker(validated, fill_value)
+    ret, _ = temporal_op(
+        flat_idx,
+        flat_a,
+        # (an int, as the fast path of the kernels asks)
+        int(flat_size),
+        marker,
+        dtype,
+        order=order,
+        skip_negative_idx=skip_negative_idx,
+        **kwargs,
+    )
+    ret = shape_result(ret, validated, fill_value, order, axis, funcname)
+    return ret if narrowing is None else cast_into_requested(ret, narrowing.requested)
 
 
 def aggregate(
@@ -43,86 +121,89 @@ def aggregate(
     dtype: npt.DTypeLike | None = None,
     axis: int | None = None,
     out: AResult | None = None,
+    skip_negative_idx: bool = False,
     **kwargs: Any,
 ) -> AResult:
     try:
         funcname, op, temporal_op = dispatch[func]
     except TypeError:
-        # a func that is no key of the table names no function either: the
-        # registry answers it as a callable of the caller
+        # an unhashable func is a callable of the caller
         funcname, op, temporal_op = dispatch.custom(func)
 
     if op is None:
-        # this backend implements every function of the package, so the guard
-        # is only the table's shape
         raise missing_impl_error(funcname)
 
-    # datetime64/timedelta64 run on their int64 ticks: the temporal operation
-    # takes them apart, refuses what numpy refuses and answers a temporal
-    # value - only the functions of the package go through it, and their
-    # numpy aliases are the same functions, so np.mean gets its answer
-    # the kind of a fill value is asked of the values and not of the answer:
-    # no count, no position and no tick of another kind is a date, and the
-    # kernels behind this call would answer the compiler's TypingError instead
-    check_fill_kind(fill_value, getattr(a, "dtype", None))
-
+    # an object column is a column of strings, any other one in native byte order, before anything asks for
+    # its dtype; the labels in native byte order, which numba compiles alone, and a dtype asked for of
+    # another byte order refused
+    a = resolve_value_column(a)
+    group_idx = cast_into_native_order(group_idx)
+    check_requested_byte_order(dtype)
+    # the fill, the dtype and the own arguments are checked before the input,
+    # as in every implementation; a fill of no dimension is the scalar it holds
     a_dtype = getattr(a, "dtype", None)
-    if a_dtype is not None and a_dtype.kind == "O" and funcname != "array":
-        # the compiled kernels have no dtype for the values of an object
-        # column - the collecting function is the one call this backend
-        # hands to the numpy implementation
-        raise TypeError(OBJECT_COLUMN_NOT_FOR_NUMBA)
+    call_fill = unwrap_scalar_fill(fill_value)
+    fill_value = resolve_call_fill_value(funcname, call_fill, dtype, a_dtype)
+    check_function_arguments(funcname, kwargs)
+    if out is not None and not isinstance(funcname, str):
+        raise NotImplementedError(OUT_ONLY_NAMED)
 
+    # a sequence is read once, here, and taken as the array of it from then on: its dtype decides
+    # the path (dates, strings, a float16, a longdouble)
+    if a_dtype is None and isinstance(a, (list, tuple)):
+        a = resolve_value_column(np.asanyarray(a))
+        a_dtype = a.dtype
+    # (here for the flat dates and durations as well, whose operation takes the size as it is)
+    check_size_is_integer(size)
+    if has_no_numba_type(a_dtype, dtype):
+        # a longdouble, a unit with a count: the numpy implementation answers (``out`` is taken here)
+        ret = aggregate_np(
+            group_idx, a, func, size, call_fill, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs
+        )
+        return _into_out(ret, out)
+
+    # temporal values run on their int64 ticks
     if temporal_op is not None and is_temporal_input(a):
+        if axis is not None or np.ndim(a) > 1 or np.ndim(group_idx) > 1:
+            return _into_out(
+                _aggregate_temporal_flat(
+                    temporal_op,
+                    cast("str", funcname),
+                    group_idx,
+                    a,
+                    size,
+                    fill_value,
+                    order=order,
+                    dtype=dtype,
+                    axis=axis,
+                    skip_negative_idx=skip_negative_idx,
+                    kwargs=kwargs,
+                ),
+                out,
+            )
         if size is None:
-            if not group_idx.size:
-                # the kernels of the operations refuse an empty input as well
-                raise ValueError(EMPTY_GROUP_IDX)
-            # the NaT rows the nan variants drop would shrink the detected
-            # group count - pin it before the filter
-            size = int(group_idx.max()) + 1
+            # pinned before the nan variants drop their NaT rows; a tick a group
+            size = count_groups(group_idx, scalar_dtype(a).itemsize)
         ret, _ = temporal_op(
             group_idx,
             a,
-            cast("int", size),
+            size,
             fill_value,
             dtype,
             order=order,
-            axis=axis,
+            skip_negative_idx=skip_negative_idx,
             **kwargs,
         )
         return _into_out(ret, out)
 
     if not isinstance(funcname, str):
-        # a callable of the caller: no output array of its own, its compiled
-        # loop memoized in the bounded LRU of this backend
-        if out is not None:
-            raise NotImplementedError("out= is only supported for named functions") from None
-        return cast("AResult", op(group_idx, a, size, fill_value, order, dtype, axis, **kwargs))
+        return cast(
+            "AResult",
+            op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx),
+        )
 
-    if funcname in ("mean", "nanmean") and isinstance(a, np.ndarray) and a.dtype.kind in "iu" and a.size:
-        # these integer sums can leave the window float64 represents exactly,
-        # and the kernel refuses the mean then (it knows the bounds from its
-        # own accumulation pass) - the exact answer comes from the limb sums,
-        # like the numpy backend computes it
-        try:
-            ret = cast(AResult, op(group_idx, a, size, fill_value, order, dtype, axis, **kwargs))
-        except OverflowError:
-            n = int(group_idx.max()) + 1 if size is None else cast("int", size)
-            out_dtype = np.dtype(dtype) if dtype is not None else np.dtype(np.float64)
-            ret = cast(
-                AResult,
-                exact_integer_group_mean(
-                    group_idx,
-                    cast("npt.NDArray[np.integer]", a),
-                    n,
-                    cast("AScalar", fill_value),
-                    out_dtype,
-                ),
-            )
-        return _into_out(ret, out)
-
-    return _into_out(cast(AResult, op(group_idx, a, size, fill_value, order, dtype, axis, **kwargs)), out)
+    ret = op(group_idx, a, size, fill_value, order, dtype, axis, skip_negative_idx=skip_negative_idx, **kwargs)
+    return _into_out(cast(AResult, ret), out)
 
 
 aggregate.__doc__ = (

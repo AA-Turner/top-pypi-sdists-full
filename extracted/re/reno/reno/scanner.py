@@ -11,23 +11,34 @@
 # under the License.
 
 import collections
+import collections.abc
 import fnmatch
 import logging
 import os.path
 import re
+from typing import Any, cast, Self
 
 from dulwich import diff_tree
 from dulwich import index as d_index
 from dulwich import objects
 from dulwich import porcelain
 from dulwich import repo
+from dulwich import walk
+
+from reno import config as reno_config
 
 LOG = logging.getLogger(__name__)
 
+_TreeChanges = collections.abc.Iterable[
+    diff_tree.TreeChange
+    | list[diff_tree.TreeChange]
+    | list[diff_tree.TreeChange | None]
+]
 
-def _parse_version(v):
-    parts = v.split('.') + ['0', '0', '0']
-    result = []
+
+def _parse_version(v: str) -> list[int | str]:
+    parts = [*v.split('.'), '0', '0', '0']
+    result: list[int | str] = []
     for p in parts[:3]:
         try:
             result.append(int(p))
@@ -36,18 +47,38 @@ def _parse_version(v):
     return result
 
 
-def _get_unique_id(filename):
+def _get_unique_id(
+    filename: str, uid_overrides: dict[str, str] | None = None
+) -> str:
     base = os.path.basename(filename)
-    root, ext = os.path.splitext(base)
+    if uid_overrides:
+        val = None
+        if filename in uid_overrides:
+            val = uid_overrides[filename]
+        elif base in uid_overrides:
+            val = uid_overrides[base]
+        else:
+            norm_filename = os.path.normpath(filename)
+            for k, v in uid_overrides.items():
+                if (
+                    os.path.normpath(k) == norm_filename
+                    or os.path.basename(k) == base
+                ):
+                    val = v
+                    break
+        if val is not None:
+            if val.endswith('.yaml'):
+                return _get_unique_id(val)
+            return val
+
+    root, _ = os.path.splitext(base)
     uniqueid = root[-16:]
     if '-' in uniqueid:
-        # This is an older file with the UUID at the beginning
-        # of the name.
         uniqueid = root[:16]
     return uniqueid
 
 
-def _note_file(name):
+def _note_file(name: str | None) -> bool:
     """Return bool indicating if the filename looks like a note file.
 
     This is used to filter the files in changes based on the notes
@@ -65,7 +96,9 @@ def _note_file(name):
     return False
 
 
-def _changes_in_subdir(repo, walk_entry, subdir):
+def _changes_in_subdir(
+    repo: "RenoRepo", walk_entry: walk.WalkEntry, subdir: str
+) -> _TreeChanges:
     """Iterator producing changes of interest to reno.
 
     The default changes() method of a WalkEntry computes all of the
@@ -91,37 +124,44 @@ def _changes_in_subdir(repo, walk_entry, subdir):
 
     parents = walk_entry._get_parents(commit)
 
+    def _parent_tree(sha: bytes) -> objects.Tree:
+        parent_commit = repo[sha]
+        assert isinstance(parent_commit, objects.Commit)
+        tree = repo[parent_commit.tree]
+        assert isinstance(tree, objects.Tree)
+        return tree
+
     if not parents:
-        changes_func = diff_tree.tree_changes
-        parent_subtree = None
+        changes_func: Any = diff_tree.tree_changes
+        parent_subtree: Any = None
     elif len(parents) == 1:
         changes_func = diff_tree.tree_changes
-        parent_tree = repo[repo[parents[0]].tree]
-        parent_subtree = repo._get_subtree(parent_tree, subdir)
+        parent_subtree = repo._get_subtree(_parent_tree(parents[0]), subdir)
         if parent_subtree:
             parent_subtree = parent_subtree.sha().hexdigest().encode('ascii')
     else:
         changes_func = diff_tree.tree_changes_for_merge
         parent_subtree = [
-            repo._get_subtree(repo[repo[p].tree], subdir)
-            for p in parents
+            repo._get_subtree(_parent_tree(p), subdir) for p in parents
         ]
         parent_subtree = [
-            p.sha().hexdigest().encode('ascii')
-            for p in parent_subtree
-            if p
+            p.sha().hexdigest().encode('ascii') for p in parent_subtree if p
         ]
-    subdir_tree = repo._get_subtree(repo[commit.tree], subdir)
+    commit_tree = repo[commit.tree]
+    assert isinstance(commit_tree, objects.Tree)
+    subdir_tree = repo._get_subtree(commit_tree, subdir)
     if subdir_tree:
         commit_subtree = subdir_tree.sha().hexdigest().encode('ascii')
     else:
         commit_subtree = None
     if parent_subtree == commit_subtree:
         return []
-    return changes_func(store, parent_subtree, commit_subtree)
+    return cast(
+        _TreeChanges, changes_func(store, parent_subtree, commit_subtree)
+    )
 
 
-class _ChangeAggregator(object):
+class _ChangeAggregator:
     """Collapse a series of changes based on uniqueness for file uids.
 
     The list of TreeChange instances describe changes between the old
@@ -150,46 +190,58 @@ class _ChangeAggregator(object):
     _delete_op = set([diff_tree.CHANGE_DELETE])
     _add_op = set([diff_tree.CHANGE_ADD])
 
-    def __init__(self):
-        # Track UIDs that had a duplication issue but have been
-        # deleted so we know not to throw an error for them.
-        self._deleted_bad_uids = set()
+    def __init__(self, uid_overrides: dict[str, str] | None = None) -> None:
+        self._deleted_bad_uids: set[str] = set()
+        self._uid_overrides = uid_overrides or {}
 
-    def aggregate_changes(self, walk_entry, changes):
+    def aggregate_changes(
+        self,
+        walk_entry: walk.WalkEntry,
+        tree_changes: _TreeChanges,
+    ) -> list[tuple[str, str, str, bytes] | tuple[str, str, str, str, bytes]]:
         sha = walk_entry.commit.id
         by_uid = collections.defaultdict(list)
-        for ec in changes:
+        for ec in tree_changes:
             if not isinstance(ec, list):
                 ec = [ec]
             else:
                 ec = ec
             for c in ec:
+                assert c is not None
                 LOG.debug('change %r', c)
                 if c.type == diff_tree.CHANGE_ADD:
+                    assert c.new is not None
                     path = c.new.path.decode('utf-8') if c.new.path else None
                     if _note_file(path):
-                        uid = _get_unique_id(path)
+                        assert path is not None
+                        uid = _get_unique_id(path, self._uid_overrides)
                         by_uid[uid].append((c.type, path, sha))
                     else:
                         LOG.debug('ignoring')
                 elif c.type == diff_tree.CHANGE_DELETE:
+                    assert c.old is not None
                     path = c.old.path.decode('utf-8') if c.old.path else None
                     if _note_file(path):
-                        uid = _get_unique_id(path)
+                        assert path is not None
+                        uid = _get_unique_id(path, self._uid_overrides)
                         by_uid[uid].append((c.type, path, sha))
                     else:
                         LOG.debug('ignoring')
                 elif c.type == diff_tree.CHANGE_MODIFY:
+                    assert c.new is not None
                     path = c.new.path.decode('utf-8') if c.new.path else None
                     if _note_file(path):
-                        uid = _get_unique_id(path)
+                        assert path is not None
+                        uid = _get_unique_id(path, self._uid_overrides)
                         by_uid[uid].append((c.type, path, sha))
                     else:
                         LOG.debug('ignoring')
                 else:
-                    raise ValueError('unhandled change type: {!r}'.format(c))
+                    raise ValueError(f'unhandled change type: {c!r}')
 
-        results = []
+        results: list[
+            tuple[str, str, str, bytes] | tuple[str, str, str, str, bytes]
+        ] = []
         for uid, changes in sorted(by_uid.items()):
             if len(changes) == 1:
                 results.append((uid,) + changes[0])
@@ -198,21 +250,22 @@ class _ChangeAggregator(object):
                 if types == self._rename_op:
                     # A rename, combine the data from the add and
                     # delete entries.
-                    added = [
+                    added = next(
                         c for c in changes if c[0] == diff_tree.CHANGE_ADD
-                    ][0]
-                    deled = [
+                    )
+                    deled = next(
                         c for c in changes if c[0] == diff_tree.CHANGE_DELETE
-                    ][0]
+                    )
                     results.append(
-                        (uid, diff_tree.CHANGE_RENAME, deled[1]) + added[1:]
+                        (uid, diff_tree.CHANGE_RENAME, deled[1], *added[1:])
                     )
                 elif types == self._modify_op:
                     # Merge commit with modifications to the same files in
                     # different commits.
-                    for c in changes:
-                        results.append((uid, diff_tree.CHANGE_MODIFY,
-                                        c[1], sha))
+                    for change in changes:
+                        results.append(
+                            (uid, diff_tree.CHANGE_MODIFY, change[1], sha)
+                        )
                 elif types == self._delete_op:
                     # There were multiple files in one commit using the
                     # same UID but different slugs. Treat them as
@@ -227,37 +280,34 @@ class _ChangeAggregator(object):
                     # same UID but different slugs. Warn the user about
                     # this case and then ignore the files. We allow delete
                     # (see above) to ensure they can be cleaned up.
-                    msg = ('%s: found several files in one commit (%s)'
-                           ' with the same UID: %s' %
-                           (uid, sha, [c[1] for c in changes]))
+                    msg = (
+                        '%s: found several files in one commit (%s)'
+                        ' with the same UID: %s'
+                        % (uid, sha.decode(), [c[1] for c in changes])
+                    )
                     if uid not in self._deleted_bad_uids:
                         raise ValueError(msg)
                     else:
                         LOG.info(msg)
                 else:
-                    raise ValueError('Unrecognized changes: {!r}'.format(
-                        changes))
+                    raise ValueError(f'Unrecognized changes: {changes!r}')
         return results
 
 
-class _ChangeTracker(object):
+class _ChangeTracker:
+    def __init__(self, *, uid_overrides: dict[str, str] | None = None) -> None:
+        self.versions: list[str] = []
+        self.earliest_seen: collections.OrderedDict[str, str] = (
+            collections.OrderedDict()
+        )
+        self.last_name_by_id: dict[str, tuple[str, str | bytes | None]] = {}
+        self.uniqueids_deleted: set[str] = set()
+        self.seen_but_not_added: dict[str, tuple[str, str | bytes | None]] = {}
+        self.uid_overrides = uid_overrides or {}
 
-    def __init__(self):
-        # Track the versions we have seen and the earliest version for
-        # which we have seen a given note's unique id.
-        self.versions = []
-        self.earliest_seen = collections.OrderedDict()
-        # Remember the most current filename for each id, to allow for
-        # renames.
-        self.last_name_by_id = {}
-        # Remember uniqueids that have had files deleted.
-        self.uniqueids_deleted = set()
-        # Remember files that are changed but not explicitly added so
-        # when we do see an add we can use the more recent tracking
-        # info and if we don't see the add we know to ignore the file.
-        self.seen_but_not_added = {}
-
-    def _common(self, uniqueid, sha, version):
+    def _common(
+        self, uniqueid: str, sha: str | bytes | None, version: str
+    ) -> None:
         if version not in self.versions:
             self.versions.append(version)
         # Update the "earliest" version where a UID appears
@@ -265,18 +315,28 @@ class _ChangeTracker(object):
         # history in reverse order so "early" items come
         # later.
         if uniqueid in self.earliest_seen:
-            LOG.debug('%s: resetting earliest reference from %s to %s for %s',
-                      uniqueid, self.earliest_seen[uniqueid], version, sha)
+            LOG.debug(
+                '%s: resetting earliest reference from %s to %s for %s',
+                uniqueid,
+                self.earliest_seen[uniqueid],
+                version,
+                sha.decode() if isinstance(sha, bytes) else sha,
+            )
         else:
-            LOG.debug('%s: setting earliest reference to %s for %s',
-                      uniqueid, version, sha)
+            LOG.debug(
+                '%s: setting earliest reference to %s for %s',
+                uniqueid,
+                version,
+                sha.decode() if isinstance(sha, bytes) else sha,
+            )
         self.earliest_seen[uniqueid] = version
 
-    def add(self, filename, sha, version):
-        uniqueid = _get_unique_id(filename)
+    def add(
+        self, filename: str, sha: str | bytes | None, version: str
+    ) -> None:
+        uniqueid = _get_unique_id(filename, self.uid_overrides)
         self._common(uniqueid, sha, version)
-        LOG.info('%s: adding %s from %s',
-                 uniqueid, filename, version)
+        LOG.info('%s: adding %s from %s', uniqueid, filename, version)
 
         # If we have recorded that a UID was deleted, that
         # means that was the last change made to the file and
@@ -297,7 +357,9 @@ class _ChangeTracker(object):
             self.last_name_by_id[uniqueid] = (filename, sha)
             LOG.info(
                 '%s: copying data for %s from commit %s',
-                uniqueid, filename, sha,
+                uniqueid,
+                filename,
+                sha.decode() if isinstance(sha, bytes) else sha,
             )
             del self.seen_but_not_added[uniqueid]
         elif uniqueid not in self.last_name_by_id:
@@ -307,7 +369,9 @@ class _ChangeTracker(object):
             self.last_name_by_id[uniqueid] = (filename, sha)
             LOG.debug(
                 '%s: new %s in commit %s',
-                uniqueid, filename, sha,
+                uniqueid,
+                filename,
+                sha.decode() if isinstance(sha, bytes) else sha,
             )
         else:
             LOG.debug(
@@ -315,8 +379,10 @@ class _ChangeTracker(object):
                 uniqueid,
             )
 
-    def _change(self, filename, sha, version):
-        uniqueid = _get_unique_id(filename)
+    def _change(
+        self, filename: str, sha: str | bytes | None, version: str
+    ) -> None:
+        uniqueid = _get_unique_id(filename, self.uid_overrides)
         self._common(uniqueid, sha, version)
 
         # If we have recorded that a UID was deleted, that
@@ -344,7 +410,9 @@ class _ChangeTracker(object):
             to_update[uniqueid] = (filename, sha)
             LOG.info(
                 '%s: update to %s in commit %s',
-                uniqueid, filename, sha,
+                uniqueid,
+                filename,
+                sha.decode() if isinstance(sha, bytes) else sha,
             )
         else:
             LOG.debug(
@@ -352,14 +420,20 @@ class _ChangeTracker(object):
                 uniqueid,
             )
 
-    def rename(self, filename, sha, version):
+    def rename(
+        self, filename: str, sha: str | bytes | None, version: str
+    ) -> None:
         self._change(filename, sha, version)
 
-    def modify(self, filename, sha, version):
+    def modify(
+        self, filename: str, sha: str | bytes | None, version: str
+    ) -> None:
         self._change(filename, sha, version)
 
-    def delete(self, filename, sha, version):
-        uniqueid = _get_unique_id(filename)
+    def delete(
+        self, filename: str, sha: str | bytes | None, version: str
+    ) -> None:
+        uniqueid = _get_unique_id(filename, self.uid_overrides)
         self._common(uniqueid, sha, version)
         # This file is being deleted without a rename. If
         # we have already seen the UID before, that means
@@ -374,7 +448,8 @@ class _ChangeTracker(object):
             self.uniqueids_deleted.add(uniqueid)
             LOG.info(
                 '%s: note deleted in %s',
-                uniqueid, sha,
+                uniqueid,
+                sha.decode() if isinstance(sha, bytes) else sha,
             )
         else:
             LOG.debug(
@@ -384,13 +459,17 @@ class _ChangeTracker(object):
 
 
 class RenoRepo(repo.Repo):
+    _all_tags: dict[str, bytes] | None = None
+    _shas_to_tags: dict[bytes, list[tuple[str, int]]] | None = None
+    _tags_to_dates: dict[str, int] | None = None
 
-    # Populated by _load_tags().
-    _all_tags = None
-    _shas_to_tags = None
-    _tags_to_dates = None
+    # https://github.com/jelmer/dulwich/pull/2190
+    def __enter__(self) -> Self:
+        return self
 
-    def _get_commit_from_tag(self, tag, tag_sha):
+    def _get_commit_from_tag(
+        self, tag: str, tag_sha: bytes
+    ) -> tuple[bytes, int]:
         """Return the commit referenced by the tag and when it was tagged."""
         tag_obj = self[tag_sha]
 
@@ -419,13 +498,12 @@ class RenoRepo(repo.Repo):
             date = tag_obj.commit_time
         else:
             raise ValueError(
-                ('Unrecognized tag object {!r} with '
-                 'tag {} and SHA {!r}: {}').format(
-                    tag_obj, tag, tag_sha, type(tag_obj))
+                f'Unrecognized tag object {tag_obj!r} with tag {tag} and '
+                f'SHA {tag_sha.decode()!r}: {type(tag_obj)}'
             )
         return tagged_sha, date
 
-    def _load_tags(self):
+    def _load_tags(self) -> None:
         self._all_tags = {
             k.partition(b'/tags/')[-1].decode('utf-8'): v
             for k, v in self.get_refs().items()
@@ -438,28 +516,38 @@ class RenoRepo(repo.Repo):
             self._shas_to_tags.setdefault(tagged_sha, []).append((tag, date))
             self._tags_to_dates[tag] = date
 
-    def get_tags_on_commit(self, sha):
+    def get_tags_on_commit(self, sha: bytes) -> list[str]:
         "Return the tag(s) on a commit, in application order."
         if self._all_tags is None:
             self._load_tags()
+        assert self._shas_to_tags is not None
         tags_and_dates = self._shas_to_tags.get(sha, [])
         tags_and_dates.sort(key=lambda x: x[1])
         return [t[0] for t in tags_and_dates]
 
-    def _get_subtree(self, tree, path):
+    def _get_subtree(
+        self, tree: objects.Tree, path: str
+    ) -> objects.Tree | None:
         "Given a tree SHA and a path, return the SHA of the subtree."
         try:
-            mode, tree_sha = tree.lookup_path(self.get_object,
-                                              path.encode('utf-8'))
+            _, tree_sha = tree.lookup_path(
+                self.get_object, path.encode('utf-8')
+            )
         except KeyError:
             # Some part of the path wasn't found, so the subtree is
             # not present. Return the sentinel value.
             return None
         else:
-            tree = self[tree_sha]
-            return tree
+            obj = self[tree_sha]
+            assert isinstance(obj, objects.Tree)
+            return obj
 
-    def get_file_at_commit(self, filename, sha, encoding=None):
+    def get_file_at_commit(
+        self,
+        filename: str,
+        sha: str | bytes | None,
+        encoding: str | None = None,
+    ) -> str | bytes | None:
         """Return the contents of the file.
 
         If sha is None, return the working copy of the file. If the
@@ -473,10 +561,11 @@ class RenoRepo(repo.Repo):
         if sha is None:
             # Get the copy from the working directory.
             try:
-                with open(os.path.join(self.path, filename), 'r',
-                          encoding=encoding) as f:
+                with open(
+                    os.path.join(self.path, filename), encoding=encoding
+                ) as f:
                     return f.read()
-            except IOError:
+            except OSError:
                 return None
         # Get the tree associated with the commit identified by the
         # input SHA, then look through the items in the tree to find
@@ -486,26 +575,29 @@ class RenoRepo(repo.Repo):
         if hasattr(sha, 'encode'):
             sha = sha.encode('ascii')
         commit = self[sha]
+        assert isinstance(commit, objects.Commit)
         tree = self[commit.tree]
+        assert isinstance(tree, objects.Tree)
         try:
             if os.path.sep == '\\':
                 # Dulwich doesn't handle Windows paths, we need to take care of
                 # it ourselves
                 filename = filename.replace('\\', '/')
-            mode, blob_sha = tree.lookup_path(self.get_object,
-                                              filename.encode('utf-8'))
+            _, blob_sha = tree.lookup_path(
+                self.get_object, filename.encode('utf-8')
+            )
         except KeyError:
             # Some part of the filename wasn't found, so the file is
             # not present. Return the sentinel value.
             return None
         else:
             blob = self[blob_sha]
+            assert isinstance(blob, objects.Blob)
             return blob.data
 
 
-class Scanner(object):
-
-    def __init__(self, conf):
+class Scanner:
+    def __init__(self, conf: reno_config.Config) -> None:
         self.conf = conf
         self.reporoot = self.conf.reporoot
         self._repo = RenoRepo(self.reporoot)
@@ -532,22 +624,27 @@ class Scanner(object):
             flags=re.VERBOSE | re.UNICODE,
         )
         self._ignore_uids = set(
-            _get_unique_id(fn)
+            _get_unique_id(fn, conf.uid_overrides)
             for fn in self.conf.ignore_notes
         )
         self._encoding = conf.options['encoding']
 
-    def close(self):
+    def close(self) -> None:
         """Close any files opened by this scanner."""
         self._repo.close()
 
-    def __enter__(self):
+    def __enter__(self) -> "Scanner":
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: object,
+    ) -> None:
         self.close()
 
-    def _get_ref(self, name):
+    def _get_ref(self, name: str | None) -> bytes:
         if name:
             candidates = [
                 'refs/heads/' + name,
@@ -573,34 +670,38 @@ class Scanner(object):
             if name.startswith('origin/'):
                 candidates.append('refs/heads/' + name.partition('/')[-1])
             for ref in candidates:
-                LOG.debug('looking for ref {!r} as {!r}'.format(name, ref))
+                LOG.debug('looking for ref %r as %r', name, ref)
                 key = ref.encode('utf-8')
-                if key in self._repo.refs:
-                    sha = self._repo.refs[key]
+                if key in self._repo.refs:  # type: ignore[operator]
+                    sha = self._repo.refs[key]  # type: ignore[index]
                     o = self._repo[sha]
                     if isinstance(o, objects.Tag):
                         # Branches point directly to commits, but
                         # signed tags point to the signature and we
                         # need to dereference it to get to the commit.
                         sha = o.object[1]
-                    LOG.info('found ref {!r} as {!r} at {}'.format(
-                        name, ref, sha))
+                    LOG.info(
+                        'found ref %r as %r at %s', name, ref, sha.decode()
+                    )
                     return sha
             # If we end up here we didn't find any of the candidates.
-            raise ValueError('Unknown reference {!r}'.format(name))
-        return self._repo.refs[b'HEAD']
+            raise ValueError(f'Unknown reference {name!r}')
+        return self._repo.refs[b'HEAD']  # type: ignore[index]
 
-    def _get_walker_for_branch(self, branch):
+    def _get_walker_for_branch(self, branch: str | None) -> walk.Walker:
         branch_head = self._get_ref(branch)
-        return self._repo.get_walker(branch_head)
+        return self._repo.get_walker(branch_head)  # type: ignore[arg-type]
 
-    def _get_valid_tags_on_commit(self, sha):
+    def _get_valid_tags_on_commit(self, sha: bytes) -> list[str]:
         """Return valid tags for a commit.
 
         If multiple tags are available, the first tags are pre-release tags.
         """
-        tags = (tag for tag in self._repo.get_tags_on_commit(sha)
-                if self.release_tag_re.match(tag))
+        tags = (
+            tag
+            for tag in self._repo.get_tags_on_commit(sha)
+            if self.release_tag_re.match(tag)
+        )
         # This makes sure that we order the list with pre_release_tag tags
         # first: in case where multiple tags match a commit, the non-pre
         # release tag will be last.
@@ -608,7 +709,7 @@ class Scanner(object):
             tags, key=lambda tag: not bool(self.pre_release_tag_re.search(tag))
         )
 
-    def _get_tags_on_branch(self, branch):
+    def _get_tags_on_branch(self, branch: str | None) -> list[str]:
         "Return a list of tag names on the given branch."
         results = []
         for c in self._get_walker_for_branch(branch):
@@ -619,13 +720,13 @@ class Scanner(object):
             results.extend(tags)
         return results
 
-    def _get_current_version(self, branch=None):
+    def _get_current_version(self, branch: str | None = None) -> str:
         "Return the current version of the repository, like git describe."
         # This is similar to _get_tags_on_branch() except that it
         # counts up to where the tag appears and it returns when it
         # finds the first tagged commit (there is no need to scan the
         # rest of the branch).
-        commit = self._repo[self._get_ref(branch)]
+        commit: Any = self._repo[self._get_ref(branch)]
         count = 0
         while commit:
             # shas_to_tags has encoded versions of the shas
@@ -634,7 +735,7 @@ class Scanner(object):
             tags = self._get_valid_tags_on_commit(sha)
             if tags:
                 if count:
-                    val = '{}-{}'.format(tags[-1], count)
+                    val = f'{tags[-1]}-{count}'
                 else:
                     val = tags[-1]
                 return val
@@ -646,7 +747,7 @@ class Scanner(object):
                 commit = None
         return '0.0.0'
 
-    def _strip_pre_release(self, tag):
+    def _strip_pre_release(self, tag: str) -> str:
         """Return tag with pre-release identifier removed if present."""
         pre_release_match = self.pre_release_tag_re.search(tag)
         if pre_release_match:
@@ -655,10 +756,9 @@ class Scanner(object):
                 end = pre_release_match.end('pre_release')
             except IndexError:
                 raise ValueError(
-                    ("The pre-release tag regular expression, {!r}, is missing"
-                     " a group named 'pre_release'.").format(
-                        self.pre_release_tag_re.pattern
-                    )
+                    f"The pre-release tag regular expression, "
+                    f"{self.pre_release_tag_re.pattern!r}, is missing "
+                    "a group named 'pre_release'."
                 )
             else:
                 stripped_tag = tag[:start] + tag[end:]
@@ -667,7 +767,7 @@ class Scanner(object):
 
         return stripped_tag
 
-    def _get_branch_base(self, branch):
+    def _get_branch_base(self, branch: str | None) -> str | None:
         "Return the tag at base of the branch."
         # Based on
         # http://stackoverflow.com/questions/1527234/finding-a-branch-point-with-git
@@ -686,7 +786,8 @@ class Scanner(object):
                 # We got to this commit via the branch, but it is also
                 # on master, so this is the base.
                 tags = self._get_valid_tags_on_commit(
-                    c.commit.sha().hexdigest().encode('ascii'))
+                    c.commit.sha().hexdigest().encode('ascii')
+                )
                 if tags:
                     return tags[-1]
 
@@ -694,11 +795,14 @@ class Scanner(object):
         LOG.info(
             'There is no tag on commit %s at the base of %s. '
             'Branch scan short-cutting is disabled.',
-            c.commit.sha().hexdigest(), branch,
+            c.commit.sha().hexdigest(),
+            branch,
         )
         return None
 
-    def _topo_traversal(self, branch):
+    def _topo_traversal(
+        self, branch: str | None
+    ) -> collections.abc.Generator[walk.WalkEntry, None, None]:
         """Generator that yields the branch entries in topological order.
 
         The topo ordering in dulwich does not match the git command line
@@ -720,15 +824,15 @@ class Scanner(object):
 
         # Map SHA values to Entry objects, because we will be traversing
         # commits not entries.
-        all = {}
+        all: dict[bytes, walk.WalkEntry] = {}
 
-        children = {}
+        children: dict[bytes, set[bytes]] = {}
 
         # Populate all and children structures by traversing the
         # entire graph once. It doesn't matter what order we do this
         # the first time, since we're just recording the relationships
         # of the nodes.
-        for e in self._repo.get_walker(head):
+        for e in self._repo.get_walker(head):  # type: ignore[arg-type]
             all[e.commit.id] = e
             for p in e.commit.parents:
                 children.setdefault(p, set()).add(e.commit.id)
@@ -739,7 +843,7 @@ class Scanner(object):
         # Use a deque as a stack with the nodes left to process. This
         # lets us avoid recursion, since we have no idea how deep some
         # branches might be.
-        todo = collections.deque()
+        todo: collections.deque[bytes] = collections.deque()
         todo.appendleft(head)
 
         ignore_null_merges = self.conf.ignore_null_merges
@@ -771,7 +875,9 @@ class Scanner(object):
                         LOG.debug(
                             'treating %s as a null-merge because '
                             'parent %s has tag(s) %s',
-                            sha, p, t,
+                            sha,
+                            p,
+                            t,
                         )
                         null_merge = True
                         break
@@ -784,13 +890,15 @@ class Scanner(object):
                     # Make it look like the current entry was emitted
                     # so the bookkeeping for children works properly
                     # and we can continue past the merge.
-                    emitted.add(sha)
+                    emitted.add(objects.ObjectID(sha))
                     # Now set up the first parent so it is processed
                     # later, as long as we haven't already processed
                     # it.
                     first_parent = entry.commit.parents[0]
-                    if (first_parent not in todo
-                            and first_parent not in emitted):
+                    if (
+                        first_parent not in todo
+                        and first_parent not in emitted
+                    ):
                         todo.appendleft(first_parent)
                     continue
 
@@ -806,15 +914,13 @@ class Scanner(object):
             # lead us back to the origin of the branch through the
             # mainline.
             unprocessed_children = [
-                c
-                for c in children.get(sha, set())
-                if c not in emitted
+                c for c in children.get(sha, set()) if c not in emitted
             ]
 
             if not unprocessed_children:
                 # All children have been processed. Remember that we have
                 # processed this node and then emit the entry.
-                emitted.add(sha)
+                emitted.add(objects.ObjectID(sha))
                 yield entry
 
                 # Now put the parents on the stack from left to right
@@ -839,30 +945,32 @@ class Scanner(object):
                 # stack it.
                 pass
 
-    def get_file_at_commit(self, filename, sha):
+    def get_file_at_commit(
+        self, filename: str, sha: str | None
+    ) -> str | bytes | None:
         "Return the contents of the file if it exists at the commit, or None."
-        return self._repo.get_file_at_commit(filename, sha,
-                                             encoding=self._encoding)
+        return self._repo.get_file_at_commit(
+            filename, sha, encoding=self._encoding
+        )
 
-    def _file_exists_at_commit(self, filename, sha):
+    def _file_exists_at_commit(self, filename: str, sha: str | None) -> bool:
         "Return true if the file exists at the given commit."
-        return bool(self.get_file_at_commit(filename, sha,
-                                            encoding=self._encoding))
+        return bool(self.get_file_at_commit(filename, sha))
 
-    def _branch_sort_key(self, name):
+    def _branch_sort_key(self, name: str) -> str:
         match = self.branch_sort_re.search(name)
         if match:
             return self.branch_sort_prefix + match.group(1)
         return name
 
-    def get_series_branches(self):
+    def get_series_branches(self) -> list[str]:
         "Get branches matching the branch_name_re config option."
         refs = self._repo.get_refs()
         LOG.debug('refs %s', list(refs.keys()))
-        branch_names = set()
-        for r in refs.keys():
+        branch_names: set[str] = set()
+        for raw_r in refs.keys():
             name = None
-            r = r.decode('utf-8')
+            r = raw_r.decode('utf-8')
             if r.startswith('refs/remotes/origin/'):
                 name = r[20:]
             elif r.startswith('refs/heads/'):
@@ -878,12 +986,15 @@ class Scanner(object):
             match = self.closed_branch_tag_re.search(name)
             if match:
                 name = self.branch_name_prefix + match.group(1)
-                LOG.debug('closed branch tag %s becomes %s',
-                          r.rpartition('/')[-1], name)
+                LOG.debug(
+                    'closed branch tag %s becomes %s',
+                    r.rpartition('/')[-1],
+                    name,
+                )
                 branch_names.add(name)
         return list(sorted(branch_names, key=self._branch_sort_key))
 
-    def _get_earlier_branch(self, branch):
+    def _get_earlier_branch(self, branch: str) -> str | None:
         "Return the name of the branch created before the given branch."
         # FIXME(dhellmann): Assumes branches come in order based on
         # name. That may not be true for projects that branch based on
@@ -893,8 +1004,9 @@ class Scanner(object):
         LOG.debug('looking for the branch before %s', branch)
         branch_names = self.get_series_branches()
         if branch not in branch_names:
-            LOG.debug('Could not find branch %r among %s',
-                      branch, branch_names)
+            LOG.debug(
+                'Could not find branch %r among %s', branch, branch_names
+            )
             return None
         LOG.debug('found branches %s', branch_names)
         current = branch_names.index(branch)
@@ -906,8 +1018,13 @@ class Scanner(object):
         LOG.debug('found earlier branch %s', previous)
         return previous
 
-    def _find_scan_stop_point(self, earliest_version, versions_by_date,
-                              collapse_pre_releases, branch):
+    def _find_scan_stop_point(
+        self,
+        earliest_version: str | None,
+        versions_by_date: list[str],
+        collapse_pre_releases: bool,
+        branch: str | None,
+    ) -> str | None:
         """Return the version to use to stop the scan.
 
         Use the list of versions_by_date to get the tag with a
@@ -955,13 +1072,15 @@ class Scanner(object):
                 return candidate
         return None
 
-    def get_version_dates(self):
+    def get_version_dates(self) -> dict[str, int]:
         "Return a dict mapping versions to dates."
         if self._repo._tags_to_dates is not None:
             return self._repo._tags_to_dates.copy()
         return {}
 
-    def get_notes_by_version(self, branch=None):
+    def get_notes_by_version(
+        self, branch: str | None = None
+    ) -> collections.OrderedDict[str, list[Any]]:
         """Return an OrderedDict mapping versions to lists of notes files.
 
         The versions are presented in reverse chronological order.
@@ -981,9 +1100,12 @@ class Scanner(object):
         stop_at_branch_base = self.conf.stop_at_branch_base
 
         LOG.info(
-            ('scanning %s/%s '
-             '(branch=%s earliest_version=%s collapse_pre_releases=%s)'),
-            reporoot.rstrip('/'), notesdir.lstrip('/'),
+            (
+                'scanning %s/%s '
+                '(branch=%s earliest_version=%s collapse_pre_releases=%s)'
+            ),
+            reporoot.rstrip('/'),
+            notesdir.lstrip('/'),
             branch or '*current*',
             earliest_version,
             collapse_pre_releases,
@@ -993,24 +1115,25 @@ class Scanner(object):
         # dev version if there are unreleased commits at the head of the
         # branch in question.
         current_version = self._get_current_version(branch)
-        LOG.debug('current repository version: %s' % current_version)
+        LOG.debug('current repository version: %s', current_version)
 
         # Determine all of the tags known on the branch, in their date
         # order. We scan the commit history in topological order to ensure
         # we have the commits in the right version, so we might encounter
         # the tags in a different order during that phase.
         versions_by_date = self._get_tags_on_branch(branch)
-        LOG.debug('versions by date %r' % (versions_by_date,))
+        LOG.debug('versions by date %r', versions_by_date)
         if earliest_version and earliest_version not in versions_by_date:
             raise ValueError(
-                'earliest-version set to unknown revision {!r}'.format(
-                    earliest_version))
+                f'earliest-version set to unknown revision '
+                f'{earliest_version!r}'
+            )
 
         # If the user has told us where to stop, use that as the
         # default.
         scan_stop_tag = self._find_scan_stop_point(
-            earliest_version, versions_by_date,
-            collapse_pre_releases, branch)
+            earliest_version, versions_by_date, collapse_pre_releases, branch
+        )
 
         # If the user has not told us where to stop, try to work it
         # out for ourselves.
@@ -1021,14 +1144,17 @@ class Scanner(object):
             branches = self.get_series_branches()
             if branches:
                 for earlier_branch in reversed(branches):
-                    LOG.debug('checking if current branch is later than %s',
-                              earlier_branch)
+                    LOG.debug(
+                        'checking if current branch is later than %s',
+                        earlier_branch,
+                    )
                     scan_stop_tag = self._get_branch_base(earlier_branch)
                     if scan_stop_tag in versions_by_date:
                         LOG.info(
                             'looking at %s at base of %s to '
                             'stop scanning the current branch',
-                            scan_stop_tag, earlier_branch
+                            scan_stop_tag,
+                            earlier_branch,
                         )
                         break
                 else:
@@ -1057,8 +1183,8 @@ class Scanner(object):
             branch_base = self._get_branch_base(branch)
             LOG.debug('branch base %s', branch_base)
             scan_stop_tag = self._find_scan_stop_point(
-                branch_base, versions_by_date,
-                collapse_pre_releases, branch)
+                branch_base, versions_by_date, collapse_pre_releases, branch
+            )
             if not scan_stop_tag:
                 earliest_version = branch_base
             else:
@@ -1068,13 +1194,16 @@ class Scanner(object):
                     LOG.debug(
                         'could not find calculated scan stop point %s '
                         'in history of %s, so using branch base %s instead',
-                        scan_stop_tag, branch, branch_base,
+                        scan_stop_tag,
+                        branch,
+                        branch_base,
                     )
                     earliest_version = branch_base
                 else:
                     earliest_version = versions_by_date[idx - 1]
-                LOG.debug('using version before %s as scan stop point',
-                          scan_stop_tag)
+                LOG.debug(
+                    'using version before %s as scan stop point', scan_stop_tag
+                )
             if earliest_version and collapse_pre_releases:
                 if self.pre_release_tag_re.search(earliest_version):
                     # The earliest version won't actually be the pre-release
@@ -1101,7 +1230,7 @@ class Scanner(object):
 
         # Track the versions we have seen and the earliest version for
         # which we have seen a given note's unique id.
-        tracker = _ChangeTracker()
+        tracker = _ChangeTracker(uid_overrides=self.conf.uid_overrides)
 
         # Process the local index, if we are scanning the current
         # branch.
@@ -1112,8 +1241,10 @@ class Scanner(object):
             # Pretend anything known to the repo and changed but not
             # staged is part of the fake version '*working-copy*'.
             LOG.debug('scanning unstaged changes')
-            for fname in d_index.get_unstaged_changes(index, self.reporoot):
-                fname = fname.decode('utf-8')
+            for raw_fname in d_index.get_unstaged_changes(
+                index, self.reporoot
+            ):
+                fname = raw_fname.decode('utf-8')
                 LOG.debug('found unstaged file %s', fname)
                 if fname.startswith(prefix) and _note_file(fname):
                     fullpath = os.path.join(self.reporoot, fname)
@@ -1127,29 +1258,28 @@ class Scanner(object):
             # Pretend anything in the index is part of the fake
             # version "*working-copy*".
             LOG.debug('scanning staged schanges')
-            changes = porcelain.get_tree_changes(self._repo)
-            for fname in changes['add']:
-                fname = fname.decode('utf-8')
+            staged_changes: Any = porcelain.get_tree_changes(self._repo)
+            for raw_fname in staged_changes['add']:
+                fname = raw_fname.decode('utf-8')
                 if fname.startswith(prefix) and _note_file(fname):
                     tracker.add(fname, None, '*working-copy*')
-            for fname in changes['modify']:
-                fname = fname.decode('utf-8')
+            for raw_fname in staged_changes['modify']:
+                fname = raw_fname.decode('utf-8')
                 if fname.startswith(prefix) and _note_file(fname):
                     tracker.modify(fname, None, '*working-copy*')
-            for fname in changes['delete']:
-                fname = fname.decode('utf-8')
+            for raw_fname in staged_changes['delete']:
+                fname = raw_fname.decode('utf-8')
                 if fname.startswith(prefix) and _note_file(fname):
                     tracker.delete(fname, None, '*working-copy*')
 
-        aggregator = _ChangeAggregator()
+        aggregator = _ChangeAggregator(self.conf.uid_overrides)
 
         # Process the git commit history.
         for counter, entry in enumerate(self._topo_traversal(branch), 1):
-
             sha = entry.commit.id
             tags_on_commit = self._get_valid_tags_on_commit(sha)
 
-            LOG.debug('%06d %s %s', counter, sha, tags_on_commit)
+            LOG.debug('%06d %s %s', counter, sha.decode(), tags_on_commit)
 
             # If there are no tags in this block, assume the most recently
             # seen version.
@@ -1158,8 +1288,12 @@ class Scanner(object):
                 tags = [current_version]
             else:
                 current_version = tags_on_commit[-1]
-                LOG.info('%06d %s updating current version to %s',
-                         counter, sha, current_version)
+                LOG.info(
+                    '%06d %s updating current version to %s',
+                    counter,
+                    sha.decode(),
+                    current_version,
+                )
 
             # Look for changes to notes files in this commit. The
             # change has only the basename of the path file, so we
@@ -1170,62 +1304,71 @@ class Scanner(object):
                 uniqueid = change[0]
 
                 if uniqueid in self._ignore_uids:
-                    LOG.info('ignoring %s based on configuration setting',
-                             uniqueid)
+                    LOG.info(
+                        'ignoring %s based on configuration setting', uniqueid
+                    )
                     continue
 
                 c_type = change[1]
 
                 if c_type == diff_tree.CHANGE_ADD:
-                    path, blob_sha = change[-2:]
+                    path, _ = change[-2:]
                     fullpath = os.path.join(notesdir, path)
                     tracker.add(fullpath, sha, current_version)
 
                 elif c_type == diff_tree.CHANGE_DELETE:
-                    path, blob_sha = change[-2:]
+                    path, _ = change[-2:]
                     fullpath = os.path.join(notesdir, path)
                     tracker.delete(fullpath, sha, current_version)
 
                 elif c_type == diff_tree.CHANGE_RENAME:
-                    path, blob_sha = change[-2:]
+                    path, _ = change[-2:]
                     fullpath = os.path.join(notesdir, path)
                     tracker.rename(fullpath, sha, current_version)
 
                 elif c_type == diff_tree.CHANGE_MODIFY:
-                    path, blob_sha = change[-2:]
+                    path, _ = change[-2:]
                     fullpath = os.path.join(notesdir, path)
                     tracker.modify(fullpath, sha, current_version)
 
                 else:
-                    raise ValueError(
-                        'unknown change instructions {!r}'.format(change)
-                    )
+                    raise ValueError(f'unknown change instructions {change!r}')
 
             if scan_stop_tag and scan_stop_tag in tags:
                 LOG.info(
-                    ('reached end of branch after %d commits at %s '
-                     'with tags %s'),
-                    counter, sha, tags)
+                    (
+                        'reached end of branch after %d commits at %s '
+                        'with tags %s'
+                    ),
+                    counter,
+                    sha.decode(),
+                    tags,
+                )
                 break
 
         # Invert earliest_seen to make a list of notes files for each
         # version.
-        files_and_tags = collections.OrderedDict()
+        files_and_tags: collections.OrderedDict[
+            str, list[tuple[str, str | bytes | None]]
+        ] = collections.OrderedDict()
         for v in tracker.versions:
             files_and_tags[v] = []
         # Produce a list of the actual files present in the repository. If
         # a note is removed, this step should let us ignore it.
         for uniqueid, version in tracker.earliest_seen.items():
             try:
-                base, sha = tracker.last_name_by_id[uniqueid]
-                LOG.debug('%s: sorting %s into version %s',
-                          uniqueid, base, version)
+                base, sha = tracker.last_name_by_id[uniqueid]  # type: ignore[assignment]
+                LOG.debug(
+                    '%s: sorting %s into version %s', uniqueid, base, version
+                )
                 files_and_tags[version].append((base, sha))
             except KeyError:
                 # Unable to find the file again, skip it to avoid breaking
                 # the build.
-                msg = ('unable to find release notes file associated '
-                       'with unique id %r, skipping') % uniqueid
+                msg = (
+                    'unable to find release notes file associated '
+                    'with unique id %r, skipping'
+                ) % uniqueid
                 LOG.debug(msg)
 
         # Combine pre-releases into the final release, if we are told to
@@ -1258,8 +1401,9 @@ class Scanner(object):
                     files_and_tags[canonical_ver] = []
                 files_and_tags[canonical_ver].extend(collapsing[ov])
 
-        LOG.debug('files_and_tags %s',
-                  {k: len(v) for k, v in files_and_tags.items()})
+        LOG.debug(
+            'files_and_tags %s', {k: len(v) for k, v in files_and_tags.items()}
+        )
         # Only return the parts of files_and_tags that actually have
         # filenames associated with the versions.
         LOG.debug('trimming')
@@ -1286,6 +1430,7 @@ class Scanner(object):
 
         LOG.debug(
             'found %d versions and %d files',
-            len(trimmed.keys()), sum(len(ov) for ov in trimmed.values()),
+            len(trimmed.keys()),
+            sum(len(ov) for ov in trimmed.values()),
         )
         return trimmed

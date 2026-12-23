@@ -9,7 +9,7 @@ use parking_lot::{Condvar, Mutex};
 
 use crate::id_lists_adapter::IdListManifest;
 use crate::id_lists_adapter::membership_client::{
-    MembershipAnswer, MembershipRevision, lookup_membership, membership_url,
+    MembershipAnswer, lookup_membership, membership_url,
 };
 use crate::networking::NetworkClient;
 use crate::observability::ops_stats::OpsStatsForInstance;
@@ -20,7 +20,7 @@ use crate::user::statsig_user_internal::InternalUserRef;
 use crate::{Statsig, StatsigOptions};
 
 use super::remote_id_list_metrics::{RemoteIdListMetrics, rpc_result_label};
-pub(crate) use super::remote_id_list_revisions::ObservedList;
+pub(crate) use super::remote_id_list_revisions::{ObservedList, RemoteListIdentity};
 use crate::user::unit_id::{USER_ID_TYPE, is_user_id_type};
 
 /// The primary unit has a reserved canonical key. Custom keys preserve case.
@@ -160,16 +160,19 @@ struct MembershipCacheEntry {
     list: String,
     id_type: String,
     id: String,
-    observed_revision: Option<Arc<MembershipRevision>>,
+    observed_list: Option<Arc<RemoteListIdentity>>,
     answer: OnceLock<Option<CompletedMembership>>,
     wait_lock: Mutex<()>,
     completed: Condvar,
     async_completed: tokio::sync::Notify,
 }
 
-/// Answers retained only across hydration attempts within one async getter.
+/// Membership observations retained across hydration attempts within one getter.
 #[derive(Default)]
 pub(crate) struct RemoteIdListAnswers {
+    // Prepared users (and users shared by live SDKs) can have an evaluation-local
+    // cache. Carry it forward so confirmed replies survive hydration too.
+    cache: Option<Arc<RemoteIdListCache>>,
     entries: Vec<(Arc<MembershipCacheEntry>, Option<bool>)>,
     deadline: Option<Instant>,
 }
@@ -193,23 +196,26 @@ impl RemoteIdListSession<'_> {
     }
 
     pub(crate) fn restore_answers(&mut self, mut answers: RemoteIdListAnswers) {
+        if let Some(cache) = answers.cache.take() {
+            let _ = self.cache.set(cache);
+        }
         answers
             .entries
             .retain(|(entry, _)| match self.client.revisions.get(&entry.list) {
-                Some(ObservedList::Remote(Some(current))) => entry
-                    .observed_revision
-                    .as_ref()
-                    .is_some_and(|previous| Arc::ptr_eq(previous, &current)),
+                // An unversioned answer belongs to this list's lifetime too,
+                // not to a new list that later appears under the same name.
+                Some(ObservedList::Remote(current)) => entry.matches_list_identity(Some(&current)),
                 _ => false,
             });
         // A timeout is an observation too. A late reply may warm another getter,
         // but must not change this getter after a config hydration retry.
         self.unconfirmed = answers.entries;
-        self.deadline = answers.deadline;
+        self.deadline = answers.deadline.or(self.deadline);
     }
 
     pub(crate) fn into_answers(self) -> RemoteIdListAnswers {
         RemoteIdListAnswers {
+            cache: self.cache.into_inner(),
             entries: self.unconfirmed,
             deadline: self.deadline,
         }
@@ -268,7 +274,7 @@ impl RemoteIdListSession<'_> {
         list: &str,
         id_type: &str,
         id: &str,
-        revision: Option<&Arc<MembershipRevision>>,
+        identity: Option<&Arc<RemoteListIdentity>>,
     ) -> Option<bool> {
         let client = self.client;
         if id.is_empty()
@@ -281,14 +287,15 @@ impl RemoteIdListSession<'_> {
         }
         let id_type = canonical_id_type(id_type);
         // Keep a single answer within an evaluation, even when it cannot be cached.
-        if let Some((_, answer)) = self
-            .unconfirmed
-            .iter()
-            .find(|(e, _)| e.list == list && e.id_type == id_type && e.id == id)
-        {
+        if let Some((_, answer)) = self.unconfirmed.iter().find(|(e, _)| {
+            e.list == list
+                && e.id_type == id_type
+                && e.id == id
+                && e.matches_list_identity(identity)
+        }) {
             return *answer;
         }
-        let (entry, start) = match self.cache_for(user).entry_for(revision, list, id_type, id) {
+        let (entry, start) = match self.cache_for(user).entry_for(identity, list, id_type, id) {
             CachedLookup::Ready(member) => {
                 client.metrics.record(list, "cache_hit");
                 return Some(member);
@@ -418,7 +425,7 @@ impl RemoteIdListCache {
 
     fn entry_for(
         &self,
-        observed_revision: Option<&Arc<MembershipRevision>>,
+        observed_list: Option<&Arc<RemoteListIdentity>>,
         list: &str,
         id_type: &str,
         id: &str,
@@ -428,11 +435,7 @@ impl RemoteIdListCache {
             if let Some(lookup) = lists
                 .get(list)
                 .and_then(|entries| entries.iter().find(|entry| entry.id_type == id_type))
-                .filter(|entry| {
-                    entry.id == id
-                        && entry.observed_revision.as_ref().map(Arc::as_ptr)
-                            == observed_revision.map(Arc::as_ptr)
-                })
+                .filter(|entry| entry.id == id && entry.matches_list_identity(observed_list))
                 .and_then(|entry| entry.cached_lookup())
             {
                 return lookup;
@@ -441,7 +444,7 @@ impl RemoteIdListCache {
                 list: list.into(),
                 id_type: id_type.into(),
                 id: id.into(),
-                observed_revision: observed_revision.cloned(),
+                observed_list: observed_list.cloned(),
                 answer: OnceLock::new(),
                 wait_lock: Mutex::default(),
                 completed: Condvar::new(),
@@ -451,9 +454,7 @@ impl RemoteIdListCache {
             let mut next = (**lists).clone();
             let entries = Arc::make_mut(next.entry(list.into()).or_default());
             entries.retain(|other| {
-                other.id_type != id_type
-                    && other.observed_revision.as_ref().map(Arc::as_ptr)
-                        == entry.observed_revision.as_ref().map(Arc::as_ptr)
+                other.id_type != id_type && other.matches_list_identity(observed_list)
             });
             entries.push(entry.clone());
             if Arc::ptr_eq(&lists, &self.lists.compare_and_swap(&lists, Arc::new(next))) {
@@ -464,6 +465,10 @@ impl RemoteIdListCache {
 }
 
 impl MembershipCacheEntry {
+    fn matches_list_identity(&self, current: Option<&Arc<RemoteListIdentity>>) -> bool {
+        self.observed_list.as_ref().map(Arc::as_ptr) == current.map(Arc::as_ptr)
+    }
+
     fn cached_lookup(self: &Arc<Self>) -> Option<CachedLookup> {
         match self.answer.get() {
             Some(Some(answer)) if answer.reusable => Some(CachedLookup::Ready(answer.is_member)),
@@ -526,7 +531,11 @@ impl MembershipCacheEntry {
             is_member: response.is_member,
             completed_at: Instant::now(),
             reusable: response.revision.is_some()
-                && response.revision.as_ref() == self.observed_revision.as_deref(),
+                && response.revision.as_ref()
+                    == self
+                        .observed_list
+                        .as_ref()
+                        .and_then(|list| list.revision.as_ref()),
         });
         let guard = self.wait_lock.lock();
         if self.answer.set(answer).is_err() {
@@ -552,6 +561,14 @@ impl Statsig {
     #[doc(hidden)]
     pub fn has_remote_id_list_resolver(&self) -> bool {
         self.remote_id_list_resolver.is_some()
+    }
+
+    /// Install one binding hook for cold I/O waits. Rust selects the enabled
+    /// resolvers; bindings do not need to know which features perform I/O.
+    #[doc(hidden)]
+    pub fn set_io_wait(&self, wait: fn(&mut (dyn FnMut() + Send))) {
+        self.set_remote_id_list_wait(wait);
+        self.spec_store.set_lazy_dynamic_config_wait(wait);
     }
 
     /// Let a binding release its runtime lock while a remote answer is pending.
@@ -588,3 +605,7 @@ impl Statsig {
 #[cfg(test)]
 #[path = "__tests__/remote_id_lists_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "reqwest", not(feature = "custom_network_provider")))]
+#[path = "__tests__/remote_id_list_hydration_tests.rs"]
+mod hydration_tests;

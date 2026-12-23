@@ -14,8 +14,8 @@ use crate::{
 };
 
 use super::{
-	Link, ParsedLink, SCHEMALESS_DOMAINS, authority_could_validate, is_special_scheme,
-	link_chars_run, shown_url, verify_url,
+	Link, LinkKind, ParsedLink, SCHEMALESS_DOMAINS, authority_could_validate, is_link_char,
+	is_special_scheme, link_chars_run, shown_url, verify_url,
 };
 
 /// Whether `input` begins with a valid starting sequence for URL detection.
@@ -69,7 +69,8 @@ fn detected_scheme(text: &str) -> Option<&str> {
 /// Where the authority of the URL that `text` begins with ends, if a character ends it, and whether
 /// its scheme is special, as the URL parser reads it: after the scheme's `://`, the credentials,
 /// host and port run to the first `/`, `?` or `#`, and a special scheme's to a `\` too. A
-/// schemaless host is given `https://`, so it is all authority from its first byte.
+/// schemaless host is given `https://`, so it is all authority from its first byte. Stop at any
+/// character that cannot belong to a link.
 ///
 /// `text` has to begin a link by [`starts_at`], and a special scheme's `://` must not be followed
 /// by another `/` or `\`, which the URL parser would take as part of the same separator.
@@ -81,6 +82,7 @@ fn authority_end(text: &str) -> Option<(usize, bool)> {
 
 	text[start..]
 		.bytes()
+		.take_while(|&byte| is_link_char(char::from(byte)))
 		.position(|byte| matches!(byte, b'/' | b'?' | b'#') || (special && byte == b'\\'))
 		.map(|offset| (start + offset, special))
 }
@@ -98,7 +100,7 @@ fn authority_end(text: &str) -> Option<(usize, bool)> {
 /// - the one that ends the authority: everything [`authority_could_validate`] reads is before
 ///   it, and a special scheme's path that starts with `\` is a syntax violation;
 /// - for a special scheme, the first `\` in the path, which is a syntax violation too, unless a
-///   `?` or `#` comes before it.
+///   `?`, `#`, or a character outside the link comes before it.
 fn ruled_out(input: &Input, context: &Context) -> PResult<bool> {
 	let bytes = input.as_bytes();
 	if let Some(name) = detected_scheme(input)
@@ -120,11 +122,17 @@ fn ruled_out(input: &Input, context: &Context) -> PResult<bool> {
 		return Ok(true);
 	}
 
-	let path = &bytes[end..];
-	match memchr::memchr3(b'\\', b'?', b'#', path) {
-		Some(offset) if special && path[offset] == b'\\' => runs_past(input, context, end + offset),
-		_ => Ok(false),
+	if special {
+		for (offset, &byte) in bytes[end..].iter().enumerate() {
+			match byte {
+				b'\\' => return runs_past(input, context, end + offset),
+				b'?' | b'#' => break,
+				_ if !is_link_char(char::from(byte)) => break,
+				_ => {}
+			}
+		}
 	}
+	Ok(false)
 }
 
 /// Whether the run of link characters that `input` begins carries on past `input[last]`, so that
@@ -209,6 +217,8 @@ pub fn detection<'data, S: Span>(
 	admit(input, context)?;
 	let (url, text, syntax) = shown_url(input, context)?;
 	let link = Link {
+		kind: LinkKind::Detected,
+		bracketed: false,
 		text,
 		url,
 		title: None,
@@ -225,7 +235,7 @@ mod test {
 	use crate::context::Context;
 	use crate::error::PResult;
 	use crate::node::Element;
-	use crate::node::inline::link::{Link, ParsedLink};
+	use crate::node::inline::link::{Link, LinkKind, ParsedLink};
 	use crate::spanned_vec;
 	use crate::test_utils::run;
 
@@ -242,6 +252,8 @@ mod test {
 	/// Build the expectation for a text-less link.
 	fn url(s: &str) -> Link<(), Element<'_, ()>> {
 		Link {
+			kind: LinkKind::Detected,
+			bracketed: false,
 			text: None,
 			url: Url::parse(s).unwrap(),
 			title: None,
@@ -251,6 +263,8 @@ mod test {
 	/// Build the expectation for a link written as `s`, without a scheme, which is its text.
 	fn schemaless(s: &str) -> Link<(), Element<'_, ()>> {
 		Link {
+			kind: LinkKind::Detected,
+			bracketed: false,
 			text: Some(spanned_vec![Element::Text(s.into())]),
 			url: Url::parse(&format!("https://{s}")).unwrap(),
 			title: None,
@@ -372,6 +386,22 @@ mod test {
 		}
 	}
 
+	#[test]
+	fn rejection_lookahead_stays_with_the_first_url() {
+		for separator in [" ", "\t", "\n", "\r", "\x0c", "<"] {
+			let suffix = format!("{separator}https://a/b\\c");
+			let host_only = format!("https://example.com{suffix}");
+			assert_eq!(super::authority_end(&host_only), None);
+
+			for first in ["https://example.com", "https://example.com/path"] {
+				let source = format!("{first}{suffix}");
+				let (remaining, link) = parse(&source);
+				assert_eq!(remaining, suffix);
+				assert_eq!(link, url(first));
+			}
+		}
+	}
+
 	/// A detected scheme only starts a link with its `//`, which validation demands anyway.
 	#[test]
 	fn scheme_needs_its_double_slash() {
@@ -460,6 +490,8 @@ mod test {
 		assert_eq!(
 			res,
 			Link {
+				kind: LinkKind::Detected,
+				bracketed: false,
 				url: Url::parse("https://en.wikipedia.org/wiki/Endemic_(epidemiology)").unwrap(),
 				text: None,
 				title: None,
@@ -475,6 +507,8 @@ mod test {
 		assert_eq!(
 			res,
 			Link {
+				kind: LinkKind::Detected,
+				bracketed: false,
 				url: Url::parse("https://wnelson.dev").unwrap(),
 				text: None,
 				title: None,
@@ -561,6 +595,8 @@ mod test {
 		assert_eq!(
 			res,
 			Link {
+				kind: LinkKind::Detected,
+				bracketed: false,
 				url: Url::parse("https://google.com").unwrap(),
 				text: None,
 				title: None,
@@ -576,6 +612,8 @@ mod test {
 		assert_eq!(
 			res,
 			Link {
+				kind: LinkKind::Detected,
+				bracketed: false,
 				url: Url::parse("https://google.com/search?q=cat(s)").unwrap(),
 				text: None,
 				title: None,
@@ -658,6 +696,8 @@ mod test {
 		assert_eq!(
 			res,
 			Link {
+				kind: LinkKind::Detected,
+				bracketed: false,
 				url: Url::parse(s).unwrap(),
 				text: None,
 				title: None

@@ -20,48 +20,47 @@ Mostly copy-paste from https://github.com/pytorch/vision/blob/13b35ff/references
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+import warnings
+from collections.abc import Container, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional, cast
+from typing import Any, NamedTuple, cast
 
 import torch
 import torch.utils.data
 import torchvision
 from PIL import Image
 from torch import Tensor
-from torchvision.transforms.v2 import ToDtype, ToImage
 
 from rfdetr.config import AugmentationBackend, MultiScale
-from rfdetr.datasets._aug_utils import _warn_keypoint_hflip_disabled, resolve_keypoint_flip_pairs
-from rfdetr.datasets._pillow_worker import image_mode
-from rfdetr.datasets._torchvision import (
-    Compose,
-    RandomChoice,
-    RandomHorizontalFlip,
-    RandomResize,
-    RandomSelect,
-    RandomSizedCrop,
-    Resize,
+from rfdetr.datasets._aug_utils import resolve_keypoint_flip_pairs
+from rfdetr.datasets._coco_transforms import (
+    _Resolution,
 )
-from rfdetr.datasets.aug_configs import AUG_CONFIG
+from rfdetr.datasets._coco_transforms import (
+    compute_multi_scale_scales as compute_multi_scale_scales,
+)
+from rfdetr.datasets._coco_transforms import (
+    draft_size_for_transforms as draft_size_for_transforms,
+)
+from rfdetr.datasets._coco_transforms import (
+    make_coco_transforms as make_coco_transforms,
+)
+from rfdetr.datasets._coco_transforms import (
+    make_coco_transforms_square_div_64 as make_coco_transforms_square_div_64,
+)
+from rfdetr.datasets._pillow_worker import image_mode
 from rfdetr.datasets.io_utils import (
     _warn_if_labels_follow_stored_pixels,
     decode_pil_image,
     read_image_or_substitute,
 )
 from rfdetr.datasets.kornia_transforms import (
-    KorniaPreResize,
-    _pixel_affine_requires_albumentations,
     is_gpu_postprocess,
     resolve_backend_for_build,
-    split_aug_config_for_gpu,
 )
-from rfdetr.datasets.transforms import AlbumentationsWrapper, Normalize
 from rfdetr.utilities.logger import get_logger
 
 logger = get_logger()
-
-_COCO_MAX_SIZE = 1333
 
 
 def is_valid_coco_dataset(dataset_dir: str) -> bool:
@@ -102,10 +101,10 @@ def _category_name(category: dict[str, Any]) -> str:
 
 
 def _normalized_category_id(category: dict[str, Any]) -> int | None:
-    """Return a category's ``id`` coerced to ``int``, or ``None`` when it is absent or not numeric."""
+    """Return a category's integer ID or ``None`` when it cannot be converted."""
     try:
         return int(category["id"])
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, OverflowError, TypeError, ValueError):
         return None
 
 
@@ -183,7 +182,64 @@ def filter_parent_categories(
     return kept or ordered
 
 
-def _train_split_cat2label(dataset_root: Path) -> dict[int, int] | None:
+class _DuplicateCocoIdError(ValueError):
+    """Identify a duplicate record even when a caller tolerates malformed metadata."""
+
+
+def _check_unique_ids(ids: Iterable[Any], collection: str, ann_file: str | Path) -> None:
+    """Reject duplicate IDs within a COCO collection.
+
+    Args:
+        ids: Record IDs as used by the index or label mapping.
+        collection: COCO collection being indexed.
+        ann_file: Source annotation file.
+
+    Raises:
+        ValueError: If two records share a key.
+    """
+    seen: set[Any] = set()
+    for record_id in ids:
+        if record_id in seen:
+            raise _DuplicateCocoIdError(f"Duplicate ID {record_id!r} in COCO {collection} in {ann_file}.")
+        seen.add(record_id)
+
+
+class _UnmatchedCocoAnnotationError(ValueError):
+    """Identify an annotation of no image even when a caller tolerates malformed metadata."""
+
+
+def _check_annotations_match_images(
+    annotation_image_ids: Iterable[Any], image_ids: Container[Any], ann_file: str | Path
+) -> None:
+    """Reject an annotation whose ``image_id`` matches no image of the split.
+
+    Only listed images are sampled, so such an annotation would never reach a target, yet its category would still
+    count as annotated when label indices are assigned.
+
+    Args:
+        annotation_image_ids: ``image_id`` of each annotation.
+        image_ids: IDs of the split's images.
+        ann_file: Source annotation file, named in the error.
+
+    Raises:
+        ValueError: If an annotation's ``image_id`` is not in *image_ids*.
+
+    Examples:
+        >>> _check_annotations_match_images([1, 1, 2], {1, 2}, "train.json")
+        >>> _check_annotations_match_images([1, 99], {1}, "train.json")  # doctest: +ELLIPSIS
+        Traceback (most recent call last):
+            ...
+        rfdetr.datasets.coco._UnmatchedCocoAnnotationError: train.json: annotation image_id 99 matches no image. ...
+    """
+    for image_id in annotation_image_ids:
+        if image_id not in image_ids:
+            raise _UnmatchedCocoAnnotationError(
+                f"{ann_file}: annotation image_id {image_id!r} matches no image. "
+                "Check that images[].id and annotations[].image_id use the same values and types."
+            )
+
+
+def _train_split_label_space(dataset_root: Path) -> tuple[dict[int, int] | None, list[dict[str, Any]]]:
     """Derive the train split's ``category_id`` → label-index mapping so the other splits can reuse it.
 
     Label indices are positions in the filtered category list, so a grouping category annotated in one split but not
@@ -196,17 +252,47 @@ def _train_split_cat2label(dataset_root: Path) -> dict[int, int] | None:
         dataset_root: Roboflow dataset root holding the ``train``/``valid``/``test`` split directories.
 
     Returns:
-        Mapping from COCO category id to contiguous label index, or ``None`` when the train annotation file is missing
-        or unreadable, in which case the caller keeps the split-local mapping.
+        The mapping and the categories it indexes, or ``(None, [])`` when the train annotation file is missing
+        or unreadable and the caller keeps the split-local mapping.
+
+    Raises:
+        ValueError: If the train annotations repeat a record ID or hold an annotation whose ``image_id`` matches no
+            image: the train reader rejects that file, so it cannot define the label space either.
     """
     train_ann_file = dataset_root / "train" / "_annotations.coco.json"
     if not train_ann_file.exists():
-        return None
+        return None, []
     try:
         with open(train_ann_file, encoding="utf-8") as file:
             train_annotations = json.load(file)
-        kept = filter_parent_categories(train_annotations["categories"], annotated_category_ids(train_annotations))
-        return {int(category["id"]): label for label, category in enumerate(kept)}
+        categories = train_annotations["categories"]
+        # A filtered category can hide a duplicate, and duplicate annotations can keep a grouping category.
+        # An unannotated grouping record may have no ID in the metadata used to derive this map.
+        malformed_id_error: TypeError | None = None
+        for collection, records in (
+            ("categories", categories),
+            ("annotations", train_annotations.get("annotations", [])),
+            ("images", train_annotations.get("images", [])),
+        ):
+            try:
+                _check_unique_ids((record["id"] for record in records if "id" in record), collection, train_ann_file)
+            except TypeError as error:
+                # A malformed collection must not trigger fallback before the other duplicate checks run.
+                if malformed_id_error is None:
+                    malformed_id_error = error
+        if malformed_id_error is not None:
+            raise malformed_id_error
+        # The train reader refuses these too; counting them could keep a grouping category only they annotate.
+        _check_annotations_match_images(
+            (annotation["image_id"] for annotation in train_annotations.get("annotations", [])),
+            {image["id"] for image in train_annotations.get("images", [])},
+            train_ann_file,
+        )
+        kept = filter_parent_categories(categories, annotated_category_ids(train_annotations))
+        category_ids = [int(category["id"]) for category in kept]
+        _check_unique_ids(category_ids, "categories", train_ann_file)
+    except (_DuplicateCocoIdError, _UnmatchedCocoAnnotationError):
+        raise
     except (OSError, ValueError, KeyError, TypeError) as exc:
         logger.warning(
             "Could not derive the train-split label mapping from %s (%s); falling back to this split's own mapping. "
@@ -214,7 +300,39 @@ def _train_split_cat2label(dataset_root: Path) -> dict[int, int] | None:
             train_ann_file,
             exc,
         )
-        return None
+        return None, []
+    return {category_id: label for label, category_id in enumerate(category_ids)}, kept
+
+
+def _warn_on_category_name_mismatch(
+    train_categories: Sequence[dict[str, Any]],
+    split_categories: Sequence[dict[str, Any]],
+    split: str,
+    cat2label: dict[int, int] | None,
+) -> None:
+    """Report the first conflicting name for a shared label without changing the training label space.
+
+    Args:
+        train_categories: Category records from training.
+        split_categories: Evaluation categories, possibly reordered or incomplete.
+        split: Evaluation split name.
+        cat2label: Training label mapping, or ``None`` for raw category IDs.
+    """
+    names = {_normalized_category_id(cat): cat.get("name") for cat in train_categories}
+    for category in split_categories:
+        category_id = _normalized_category_id(category)
+        if category_id is None or (cat2label is not None and category_id not in cat2label):
+            continue
+        train_name = names.get(category_id)
+        name = category.get("name")
+        if train_name is not None and name is not None and train_name != name:
+            warnings.warn(
+                f"COCO category ID {category_id} is {train_name!r} in train but {name!r} in {split}. "
+                "Evaluation uses the training label mapping. Check category IDs and names across splits.",
+                UserWarning,
+                stacklevel=3,
+            )
+            return
 
 
 def _category_ids_with_keypoints(coco: Any) -> list[int]:
@@ -285,81 +403,6 @@ def _build_keypoint_cat2label(coco: Any, num_keypoints_per_class: list[int] | No
         cat2label[cat_id] = free_slots.pop(0)
 
     return cat2label
-
-
-def compute_multi_scale_scales(
-    resolution: int,
-    expanded_scales: bool = False,
-    patch_size: int = 16,
-    num_windows: int = 4,
-) -> list[int]:
-    # round to the nearest multiple of 4*patch_size to enable both patching and windowing
-    base_num_patches_per_window = resolution // (patch_size * num_windows)
-    offsets = [-3, -2, -1, 0, 1, 2, 3, 4] if not expanded_scales else [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5]
-    scales = [base_num_patches_per_window + offset for offset in offsets]
-    proposed_scales = [scale * patch_size * num_windows for scale in scales]
-    proposed_scales = [
-        scale for scale in proposed_scales if scale >= patch_size * num_windows * 2
-    ]  # ensure minimum image size
-    return proposed_scales
-
-
-def draft_size_for_transforms(
-    image_set: str,
-    resolution: int,
-    *,
-    multi_scale: bool = False,
-    expanded_scales: bool = False,
-    patch_size: int = 16,
-    num_windows: int = 4,
-    scale_jitter: bool = False,
-    include_masks: bool = False,
-) -> int | None:
-    """Return the source extent below which the transform pipeline starts losing detail.
-
-    :meth:`CocoDetection._decode_image` passes this to the decoder, which applies the reduction ``PIL.Image.draft``
-    would pick, so JPEG sources far larger than the training resolution are decoded at a reduced DCT scale instead of at
-    full size. ``draft`` never returns an image smaller than the requested box, so the box preserves the largest
-    direct-resize target. Scale jitter also preserves its 600-pixel pre-crop resize floor, avoiding an extra upsample
-    after JPEG decoding.
-
-    Two cases return ``None`` (decode at full resolution):
-
-    * Non-train splits.  :class:`~rfdetr.datasets.coco_eval.CocoEvaluator` scores predictions against the unscaled
-      annotation file, so a reduced decode would shift ``orig_size`` and mis-scale every prediction.
-    * Mask datasets.  RLE ``segmentation`` cannot be rescaled by :func:`scale_coco_annotation`.
-
-    Args:
-        image_set: Dataset split name.  Only ``"train"`` is decoded at a reduced scale.
-        resolution: Base square resolution the split is built for.
-        multi_scale: Whether multi-scale training is enabled.
-        expanded_scales: Whether the multi-scale range is widened.
-        patch_size: Patch size used to derive multi-scale candidates.
-        num_windows: Window count used to derive multi-scale candidates.
-        scale_jitter: Whether the training crop branch can resize the short side to 600 pixels.
-        include_masks: Whether the dataset decodes segmentation masks.
-
-    Returns:
-        Minimum extent, in pixels, that a decoded image must retain on both axes, or ``None`` to decode at full size.
-
-    Examples:
-        >>> draft_size_for_transforms("val", 512) is None
-        True
-        >>> draft_size_for_transforms("train", 512, include_masks=True) is None
-        True
-        >>> draft_size_for_transforms("train", 512)
-        512
-        >>> draft_size_for_transforms("train", 512, multi_scale=True)
-        768
-    """
-    if image_set != "train" or include_masks:
-        return None
-    direct_branch_size = (
-        max(compute_multi_scale_scales(resolution, expanded_scales, patch_size, num_windows))
-        if multi_scale
-        else resolution
-    )
-    return max(direct_branch_size, 600) if scale_jitter else direct_branch_size
 
 
 def scale_coco_annotation(annotation: dict[str, Any], x_scale: float, y_scale: float) -> dict[str, Any]:
@@ -668,6 +711,35 @@ def crowd_regions_from_coco(coco_api: Any) -> dict[int, list[CrowdRegion]]:
     return regions
 
 
+def _load_coco_annotations(ann_file: str | Path) -> Any:
+    """Read a COCO annotation file as UTF-8 into a ``pycocotools`` index.
+
+    ``pycocotools.coco.COCO(path)`` opens the file with the locale encoding of the host. JSON is UTF-8, so on a host
+    whose locale is not, such as a stock Windows install, a non-ASCII ``file_name`` or category name is decoded to
+    the wrong characters or fails to decode at all. Reading the file here and indexing the parsed data gives the
+    same index on every host.
+
+    Args:
+        ann_file: Path to the COCO-format JSON annotation file.
+
+    Returns:
+        The ``pycocotools.coco.COCO`` index of the file.
+
+    Raises:
+        ValueError: If the root of the file is not a JSON object.
+    """
+    from pycocotools.coco import COCO
+
+    with open(ann_file, encoding="utf-8") as file:
+        dataset = json.load(file)
+    if not isinstance(dataset, dict):
+        raise ValueError(f"Expected COCO annotation root to be an object, got {type(dataset).__name__}: {ann_file}")
+    coco = COCO()
+    coco.dataset = dataset
+    coco.createIndex()
+    return coco
+
+
 class CocoDetection(torchvision.datasets.CocoDetection):  # type: ignore[misc]
     """COCO detection dataset with optional sparse-to-contiguous category ID remapping.
 
@@ -708,7 +780,7 @@ class CocoDetection(torchvision.datasets.CocoDetection):  # type: ignore[misc]
         cat2label: Pre-built ``category_id`` → label-index mapping to adopt verbatim instead of deriving one from this
             split's own annotations.  Requires ``remap_category_ids=True`` and takes precedence over both the detection
             and the keypoint derivation.  :func:`build_roboflow_from_coco` passes the train split's mapping here so
-            that validation and test splits share one label space (see :func:`_train_split_cat2label`); ``None`` (the
+            that validation and test splits share one label space (see :func:`_train_split_label_space`); ``None`` (the
             default) keeps the split-local derivation.
         draft_size: Smallest source extent the transform pipeline can consume without upscaling, used to enable
             JPEG DCT-domain downscaling during decode (see :meth:`_decode_image`).  ``None`` (the default) decodes at
@@ -724,6 +796,9 @@ class CocoDetection(torchvision.datasets.CocoDetection):  # type: ignore[misc]
             limit (``PIL.Image.DecompressionBombError``) or one that cannot supply ``num_channels`` channels
             (``ValueError``) ends the run with or without this option.  Meant for training splits only: a substituted
             sample is a duplicate, which would distort evaluation.
+
+    Raises:
+        ValueError: If an annotation refers to an image ID absent from the split. Images without annotations are valid.
     """
 
     def __init__(
@@ -742,13 +817,28 @@ class CocoDetection(torchvision.datasets.CocoDetection):  # type: ignore[misc]
         skip_unreadable: bool = False,
     ) -> None:
         image_mode(num_channels)  # refuse a channel count image files cannot supply before reading annotations
-        super().__init__(img_folder, ann_file)
+        # torchvision hands the path to pycocotools, which opens it with the locale encoding of the host.
+        torchvision.datasets.VisionDataset.__init__(self, img_folder)
+        self.coco = _load_coco_annotations(ann_file)
+        self.ids = sorted(self.coco.imgs.keys())
+        # pycocotools indexes by ID, silently keeping the last record. Only rescan large collections if an
+        # index lost entries. The label mapping below can also collapse distinct keys such as 1 and "01".
+        for collection, index in (
+            ("images", self.coco.imgs),
+            ("annotations", self.coco.anns),
+            ("categories", self.coco.cats),
+        ):
+            records = self.coco.dataset.get(collection, [])
+            if len(records) != len(index):
+                _check_unique_ids((record["id"] for record in records), collection, ann_file)
         self._transforms = transforms
         self._draft_size = draft_size
         self._max_image_pixels = max_image_pixels
         self._num_channels = num_channels
         # Set once a sample's boxes fit its quarter-turned photo only as stored; later samples are then not checked.
         self._warned_stored_frame_labels = False
+        # Only IDs in imgs are sampled. An unmatched annotation would never reach _load_target.
+        _check_annotations_match_images(self.coco.imgToAnns, self.coco.imgs, ann_file)
         self._skip_unreadable = skip_unreadable
         self.include_masks = include_masks
         self.include_keypoints = include_keypoints
@@ -762,13 +852,23 @@ class CocoDetection(torchvision.datasets.CocoDetection):  # type: ignore[misc]
         if remap_category_ids:
             # Mapping from original COCO category_id to contiguous label indices
             if cat2label is not None:
+                # A nonnumeric grouping ID cannot alias an integer label in the inherited map.
+                normalized_ids = (
+                    category_id
+                    for category in self.coco.cats.values()
+                    if (category_id := _normalized_category_id(category)) is not None
+                )
+                _check_unique_ids(normalized_ids, "categories", ann_file)
                 self.cat2label = dict(cat2label)
             elif include_keypoints:
+                _check_unique_ids((int(cat_id) for cat_id in self.coco.cats), "categories", ann_file)
                 self.cat2label = _build_keypoint_cat2label(self.coco, num_keypoints_per_class)
             else:
                 annotated = {int(annotation["category_id"]) for annotation in self.coco.anns.values()}
                 kept = filter_parent_categories(list(self.coco.cats.values()), annotated)
                 self.cat2label = {int(category["id"]): label for label, category in enumerate(kept)}
+                if len(self.cat2label) != len(kept):
+                    _check_unique_ids((int(cat["id"]) for cat in kept), "categories", ann_file)
                 dropped = sorted(set(self.coco.cats) - set(self.cat2label))
                 if dropped:
                     logger.info(
@@ -997,680 +1097,7 @@ class ConvertCoco:
         return image, target
 
 
-def _build_train_resize_config(
-    scales: list[int],
-    *,
-    square: bool,
-    max_size: int | None = None,
-    scale_jitter: bool = True,
-) -> list[dict[str, Any]]:
-    """Build the training resize pipeline as an Albumentations config list.
-
-    Expresses the ``RandomSelect(resize_a, Compose([resize_b1, crop, resize_b2]))`` pattern as a config-driven
-    ``OneOf``/``Sequential`` for use with :meth:`AlbumentationsWrapper.from_config`.
-
-    Two branches are selected with equal probability:
-
-    - **Option A** – direct resize to the target scale(s).
-    - **Option B** – resize to an intermediate scale (400/500/600 px), crop,
-      then resize to the target scale.
-
-    Divisibility padding (rounding ``H``/``W`` up to a multiple of ``patch_size * num_windows``) is handled by the batch
-    collator via :func:`~rfdetr.utilities.tensors.make_collate_fn`, not here.
-
-    Args:
-        scales: Target resize scales in pixels.
-        square: If ``True``, produce square output using ``A.Resize``
-            (one random scale from *scales*).  If ``False``, preserve aspect ratio using ``A.SmallestMaxSize`` with an
-            optional long-side cap.
-        max_size: Maximum long-side size for non-square resizes.  Defaults to
-            ``1333`` when *square* is ``False``.
-        scale_jitter: If ``True`` (default), both Option A and Option B are randomly
-            selected.  If ``False``, only Option A (direct resize) is used — no random crop.
-
-    Returns:
-        A single-element list. By default the entry wraps a ``OneOf`` over both
-        branches; when ``scale_jitter=False``, the entry is Option A directly.
-    """
-    if square:
-        option_a: dict[str, Any] = {
-            "OneOf": {
-                "transforms": [{"Resize": {"height": s, "width": s}} for s in scales],
-            }
-        }
-        option_b: dict[str, Any] = {
-            "Sequential": {
-                "transforms": [
-                    {"SmallestMaxSize": {"max_size": [400, 500, 600]}},
-                    {
-                        "OneOf": {
-                            "transforms": [
-                                {"RandomSizedCrop": {"min_max_height": [384, 600], "height": s, "width": s}}
-                                for s in scales
-                            ],
-                        }
-                    },
-                ]
-            }
-        }
-    else:
-        cap = max_size or _COCO_MAX_SIZE
-        # SmallestMaxSize accepts a list and picks randomly — no OneOf needed
-        size_param: Any = scales[0] if len(scales) == 1 else scales
-        option_a = {
-            "Sequential": {
-                "transforms": [
-                    {"SmallestMaxSize": {"max_size": size_param}},
-                    # CappedLongestMaxSize only shrinks (never upscales) -- a plain LongestMaxSize would force
-                    # every image's longest side up to `cap`, silently inflating training resolution far beyond
-                    # `size_param` whenever the aspect ratio keeps the long side below `cap` after SmallestMaxSize.
-                    {"CappedLongestMaxSize": {"max_size": cap}},
-                ]
-            }
-        }
-        # DETR-style crop branch: resize the short side to 400/500/600, then take a ``RandomSizedCrop`` that resizes
-        # the crop *directly* to the target scale (via a per-scale ``OneOf``, mirroring the square path). This removes
-        # the previous fixed 384x384 intermediate hop -- the crop was resampled to 384 and then resized again to the
-        # target, a wasteful downscale-then-upscale. ``min_max_height`` upper bound matches the maximum SmallestMaxSize
-        # value (600): when the sampled scale is smaller (e.g. 400), albumentations clamps the crop to the image height,
-        # effectively giving a full-image crop — this is the original DETR recipe behaviour and preserves training
-        # diversity (zoom-out variety) across the full SmallestMaxSize range.
-        option_b = {
-            "Sequential": {
-                "transforms": [
-                    {"SmallestMaxSize": {"max_size": [400, 500, 600]}},
-                    {
-                        "OneOf": {
-                            "transforms": [
-                                {"RandomSizedCrop": {"min_max_height": [384, 600], "height": s, "width": s}}
-                                for s in scales
-                            ],
-                        }
-                    },
-                ]
-            }
-        }
-
-    if not scale_jitter:
-        return [option_a]
-
-    return [{"OneOf": {"transforms": [option_a, option_b]}}]
-
-
-def _build_train_resize_transforms(
-    scales: List[int],
-    *,
-    square: bool,
-    max_size: Optional[int] = None,
-    scale_jitter: bool = True,
-    recompute_boxes_from_masks: bool = True,
-) -> Compose | RandomChoice | RandomResize | RandomSelect:
-    """Build the default torchvision-native training resize pipeline.
-
-    Args:
-        scales: Candidate target scales.
-        square: Whether to force square resize outputs.
-        max_size: Optional maximum long-side size for non-square resizing.
-        scale_jitter: If ``True`` (default), randomly picks between a direct resize
-            (Option A) and a resize → crop → resize sequence (Option B). If ``False``,
-            only Option A is used — no random crop.
-        recompute_boxes_from_masks: Use tight mask bounds after the crop.
-
-    Returns:
-        Random two-branch resize transform matching the historical DETR-style pipeline,
-        or just Option A when ``scale_jitter=False``.
-    """
-    if square:
-        square_resize = RandomChoice([Resize((scale, scale)) for scale in scales])
-        if not scale_jitter:
-            return square_resize
-        resize_b = Compose(
-            [
-                RandomResize([400, 500, 600]),
-                RandomChoice(
-                    [
-                        RandomSizedCrop(
-                            (384, 600), (scale, scale), recompute_boxes_from_masks=recompute_boxes_from_masks
-                        )
-                        for scale in scales
-                    ],
-                ),
-            ]
-        )
-        return RandomSelect(square_resize, resize_b)
-
-    cap = max_size or _COCO_MAX_SIZE
-    resize = RandomResize(scales, max_size=cap)
-    if not scale_jitter:
-        return resize
-    # Resize each crop directly to the selected target scale, capped as the removed final RandomResize did. Previously
-    # the crop was resized to a fixed 384x384 output and then resized again to `scales`, needlessly resampling it twice.
-    # The Albumentations backend already dropped that extra hop (see _build_train_resize_config), so both backends now
-    # express the same recipe while retaining the historical non-square maximum size.
-    capped_scales = [min(scale, cap) for scale in scales]
-    resize_b = Compose(
-        [
-            RandomResize([400, 500, 600]),
-            RandomChoice(
-                [
-                    RandomSizedCrop((384, 600), (scale, scale), recompute_boxes_from_masks=recompute_boxes_from_masks)
-                    for scale in capped_scales
-                ]
-            ),
-        ]
-    )
-    return RandomSelect(resize, resize_b)
-
-
-def _pad_small_crops(transform: Any) -> Any:
-    """Pad only when a fixed-size Albumentations crop is selected and the image is too small."""
-    children = getattr(transform, "transforms", None)
-    if children is not None:
-        transform.transforms = [_pad_small_crops(child) for child in children]
-        return transform
-
-    name = type(transform).__name__
-    if name in {"RandomCrop", "CenterCrop", "CropNonEmptyMaskIfExists"}:
-        height, width = transform.height, transform.width
-    elif name == "Crop":
-        height, width = transform.y_max, transform.x_max
-    elif name == "RandomSizedCrop":
-        height = transform.min_max_height[1]
-        width = int(height * transform.w2h_ratio)
-    else:
-        return transform
-    if getattr(transform, "pad_if_needed", False):
-        return transform
-
-    # A container shares the crop's probability so padding is skipped whenever the crop is skipped.
-    import albumentations as alb
-
-    probability = transform.p
-    transform.p = 1.0
-    return alb.Sequential(
-        [alb.PadIfNeeded(min_height=height, min_width=width, border_mode=0, p=1.0), transform], p=probability
-    )
-
-
-def _requires_source_geometry(transform: Any) -> bool:
-    """Detect rotation or perspective inside an Albumentations container."""
-    children = getattr(transform, "transforms", None)
-    if children is not None:
-        return any(_requires_source_geometry(child) for child in children)
-    return type(transform).__name__ in {
-        "Rotate",
-        "SafeRotate",
-        "RandomRotate90",
-        "D4",
-        "SquareSymmetry",
-        "ShiftScaleRotate",
-        "Affine",
-        "Perspective",
-    }
-
-
-def _build_albumentations_pipeline(
-    image_set: str,
-    resolution: int,
-    scales: List[int],
-    *,
-    square: bool,
-    aug_config: Optional[Dict[str, Dict[str, Any]]],
-    scale_jitter: bool = True,
-    gpu_postprocess: bool,
-    keypoint_flip_pairs: Optional[List[int]],
-) -> Compose:
-    """Build the legacy Albumentations-backed transform pipeline for custom configs.
-
-    Args:
-        image_set: Dataset split name.
-        resolution: Target resolution.
-        scales: Candidate train resize scales.
-        square: Whether to use square resize.
-        aug_config: Custom Albumentations config. The ordered prefix through the last source-geometry transform runs
-            before resizing; earlier fixed-size crops pad images that are too small.
-        scale_jitter: If ``True`` (default), the training resize pipeline randomly picks between
-            a direct resize (Option A) and a resize → crop → resize sequence (Option B). Set to
-            ``False`` to use Option A only — no random crop.
-        gpu_postprocess: Whether GPU augmentation/normalization will run later.
-        keypoint_flip_pairs: Keypoint left/right swap pairs.
-
-    Returns:
-        Transform pipeline.
-    """
-    to_image = ToImage()
-    to_float = ToDtype(torch.float32, scale=True)
-    normalize = Normalize()
-
-    if image_set == "train":
-        resize_wrappers = AlbumentationsWrapper.from_config(
-            _build_train_resize_config(
-                scales,
-                square=square,
-                max_size=None if square else _COCO_MAX_SIZE,
-                scale_jitter=scale_jitter,
-            )
-        )
-        pipeline: list[Any] = []
-        if not gpu_postprocess:
-            aug_wrappers = AlbumentationsWrapper.from_config(
-                aug_config if aug_config is not None else AUG_CONFIG,
-                keypoint_flip_pairs=keypoint_flip_pairs,
-            )
-            # Keep configured order through the final source-geometry transform; later transforms retain their
-            # original post-resize pixel scale and crop dimensions.
-            split = max(
-                (
-                    index + 1
-                    for index, wrapper in enumerate(aug_wrappers)
-                    if _requires_source_geometry(wrapper.transform)
-                ),
-                default=0,
-            )
-            for wrapper in aug_wrappers[:split]:
-                wrapper.transform = _pad_small_crops(wrapper.transform)
-            pipeline += aug_wrappers[:split]
-            pipeline += resize_wrappers
-            pipeline += aug_wrappers[split:]
-        else:
-            pipeline += resize_wrappers
-        pipeline += [to_image, to_float]
-        if not gpu_postprocess:
-            pipeline += [normalize]
-        return Compose(pipeline)
-
-    if square or image_set == "val_speed":
-        resize_wrappers = AlbumentationsWrapper.from_config([{"Resize": {"height": resolution, "width": resolution}}])
-        return Compose([*resize_wrappers, to_image, to_float, normalize])
-
-    resize_wrappers = AlbumentationsWrapper.from_config(
-        [
-            {"SmallestMaxSize": {"max_size": resolution}},
-            # CappedLongestMaxSize only shrinks (never upscales) -- see the matching comment in
-            # _build_train_resize_config's option_a.
-            {"CappedLongestMaxSize": {"max_size": _COCO_MAX_SIZE}},
-        ]
-    )
-    return Compose([*resize_wrappers, to_image, to_float, normalize])
-
-
-def _build_torchvision_pipeline(
-    image_set: str,
-    resolution: int,
-    scales: List[int],
-    *,
-    square: bool,
-    aug_config: Optional[Dict[str, Dict[str, Any]]],
-    scale_jitter: bool = True,
-    gpu_postprocess: bool,
-    keypoint_flip_pairs: Optional[List[int]],
-    pre_resize_aug_config: Optional[Dict[str, Dict[str, Any]]] = None,
-) -> Compose:
-    """Build the default torchvision-native transform pipeline.
-
-    Args:
-        image_set: Dataset split name.
-        resolution: Target resolution.
-        scales: Candidate train resize scales.
-        square: Whether to use square resize.
-        aug_config: ``None`` for default augmentation, ``{}`` to disable it.
-        scale_jitter: If ``True`` (default), the training resize pipeline randomly picks between
-            a direct resize (Option A) and a resize → crop → resize sequence (Option B). Set to
-            ``False`` to use Option A only — no random crop.
-        gpu_postprocess: Whether GPU augmentation/normalization will run later.
-        keypoint_flip_pairs: Keypoint left/right swap pairs.
-        pre_resize_aug_config: Kornia augmentation prefix to apply on the CPU before resizing, on the train split only.
-
-    Returns:
-        Transform pipeline.
-    """
-    to_image = ToImage()
-    to_float = ToDtype(torch.float32, scale=True)
-    normalize = Normalize()
-
-    if image_set == "train":
-        import warnings
-
-        if aug_config is None:
-            warnings.warn(
-                "RF-DETR has changed the default training augmentation backend from "
-                "Albumentations (cv2 INTER_LINEAR, no antialias) to torchvision "
-                "(BILINEAR + antialias=True). Pixel values will differ slightly from "
-                "previous versions; mAP may drift on existing benchmarks. "
-                "To restore the previous behaviour, install rfdetr[augment] and "
-                "pass aug_config=AUG_CONFIG from rfdetr.datasets.aug_configs.",
-                UserWarning,
-                stacklevel=4,
-            )
-        pipeline: list[Any] = []
-        if pre_resize_aug_config:
-            # Keep Kornia semantics unless the pixel-affine options need Albumentations' richer implementation.
-            if _pixel_affine_requires_albumentations(pre_resize_aug_config):
-                entries = list(pre_resize_aug_config.items())
-                affine_index = next(index for index, (name, _) in enumerate(entries) if name == "Affine")
-                before = dict(entries[:affine_index])
-                after = dict(entries[affine_index + 1 :])
-                affine = dict(entries[affine_index][1])
-                if before:
-                    pipeline.append(KorniaPreResize(before, resolution, keypoint_flip_pairs))
-                    # Albumentations uses byte-scale fill on PIL input but receives floats after Kornia.
-                    if "fill" in affine:
-                        fill = affine["fill"]
-                        affine["fill"] = (
-                            tuple(value / 255 for value in fill) if isinstance(fill, (list, tuple)) else fill / 255
-                        )
-                pipeline += AlbumentationsWrapper.from_config(
-                    {"Affine": affine}, keypoint_flip_pairs=keypoint_flip_pairs, strict=True
-                )
-                if after:
-                    pipeline.append(KorniaPreResize(after, resolution, keypoint_flip_pairs))
-            else:
-                pipeline.append(KorniaPreResize(pre_resize_aug_config, resolution, keypoint_flip_pairs))
-        # Kornia derives tight boxes after augmentation. Keep the clipped fallback in case the CPU resize
-        # removes the remaining mask pixels before Kornia sees them.
-        pipeline.append(
-            _build_train_resize_transforms(
-                scales,
-                square=square,
-                max_size=None if square else _COCO_MAX_SIZE,
-                scale_jitter=scale_jitter,
-                recompute_boxes_from_masks=not gpu_postprocess,
-            )
-        )
-        if aug_config is None and not gpu_postprocess:
-            if keypoint_flip_pairs is not None and not keypoint_flip_pairs:
-                # Keypoint pipeline with no flip pairs defined: mirror the Albumentations path's
-                # filter_keypoint_hflip_augmentations and drop the flip entirely instead of
-                # applying it, since RandomHorizontalFlip.__call__ has no way to relabel
-                # left/right joints without the pairs (see #1122 for the Albumentations-side fix
-                # this mirrors).
-                _warn_keypoint_hflip_disabled("RandomHorizontalFlip", logger.warning, editable_config=False)
-            else:
-                pipeline.append(RandomHorizontalFlip(p=0.5, keypoint_flip_pairs=keypoint_flip_pairs))
-        pipeline += [to_image, to_float]
-        if not gpu_postprocess:
-            pipeline += [normalize]
-        return Compose(pipeline)
-
-    if square or image_set == "val_speed":
-        return Compose([Resize((resolution, resolution)), to_image, to_float, normalize])
-    return Compose([RandomResize([resolution], max_size=_COCO_MAX_SIZE), to_image, to_float, normalize])
-
-
-def _route_transforms(
-    image_set: str,
-    resolution: int,
-    scales: List[int],
-    *,
-    square: bool,
-    aug_config: Optional[Dict[str, Dict[str, Any]]],
-    scale_jitter: bool = True,
-    gpu_postprocess: bool,
-    keypoint_flip_pairs: Optional[List[int]],
-) -> Compose:
-    """Route transform construction to Albumentations or torchvision backend.
-
-    On the Kornia GPU path (``gpu_postprocess=True``) the geometric ``aug_config`` entries run on the CPU before
-    the resize — applying them on the GPU after the square resize would produce shapes no camera produces
-    (roboflow/rf-detr#1769) — while the remaining entries run on the GPU pipeline built by
-    :meth:`rfdetr.training.module_data.RFDETRDataModule._setup_kornia_pipeline` from the same split (see
-    :func:`rfdetr.datasets.kornia_transforms.split_aug_config_for_gpu`).
-
-    Args:
-        image_set: Dataset split name.
-        resolution: Target resolution in pixels.
-        scales: Candidate resize scales.
-        square: Whether to use square resize.
-        aug_config: Augmentation config; ``None`` or ``{}`` routes to torchvision.
-        scale_jitter: If ``True`` (default), the training resize pipeline randomly picks between
-            a direct resize (Option A) and a resize → crop → resize sequence (Option B). Set to
-            ``False`` to use Option A only — no random crop.
-        gpu_postprocess: Whether GPU augmentation will run later.
-        keypoint_flip_pairs: Keypoint left/right swap pairs.
-
-    Returns:
-        Composed transform pipeline.
-    """
-    if image_set == "train" and aug_config not in (None, {}) and not gpu_postprocess:
-        return _build_albumentations_pipeline(
-            image_set,
-            resolution,
-            scales,
-            square=square,
-            aug_config=aug_config,
-            scale_jitter=scale_jitter,
-            gpu_postprocess=gpu_postprocess,
-            keypoint_flip_pairs=keypoint_flip_pairs,
-        )
-    if image_set == "train" and gpu_postprocess and aug_config is not None and aug_config != {}:
-        pre_resize_aug_config, _gpu_aug_config = split_aug_config_for_gpu(aug_config)
-        return _build_torchvision_pipeline(
-            image_set,
-            resolution,
-            scales,
-            square=square,
-            aug_config=aug_config,
-            scale_jitter=scale_jitter,
-            gpu_postprocess=gpu_postprocess,
-            keypoint_flip_pairs=keypoint_flip_pairs,
-            pre_resize_aug_config=pre_resize_aug_config or None,
-        )
-    return _build_torchvision_pipeline(
-        image_set,
-        resolution,
-        scales,
-        square=square,
-        aug_config=aug_config,
-        scale_jitter=scale_jitter,
-        gpu_postprocess=gpu_postprocess,
-        keypoint_flip_pairs=keypoint_flip_pairs,
-    )
-
-
-def make_coco_transforms(
-    image_set: str,
-    resolution: int,
-    multi_scale: bool = False,
-    expanded_scales: bool = False,
-    skip_random_resize: bool = False,
-    patch_size: int = 16,
-    num_windows: int = 4,
-    aug_config: dict[str, dict[str, Any]] | None = None,
-    scale_jitter: bool = True,
-    gpu_postprocess: bool = False,
-    keypoint_flip_pairs: list[int] | None = None,
-) -> Compose:
-    """Build the standard COCO transform pipeline for a given dataset split.
-
-    Returns a composed transform that resizes images to the target ``resolution`` (with optional multi-scale jitter),
-    applies torchvision-native default augmentations during training, and normalises pixel values with ImageNet
-    statistics. Non-empty custom ``aug_config`` values continue to use the optional Albumentations path.
-
-    For the ``"train"`` split the pipeline uses a two-branch ``OneOf`` between a direct resize and a resize →
-    random-crop → resize sequence (built via :func:`_build_train_resize_config`). The augmentation prefix through the
-    last source-geometry transform runs before that resize; remaining transforms run afterward. Fixed-size crops in
-    the prefix pad small images before cropping. Normalisation comes last.
-    For ``"val"``, ``"test"``, and ``"val_speed"`` only resize and normalisation are applied — no augmentation.
-
-    When *gpu_postprocess* is ``True``, both the Albumentations augmentation wrappers and the ``Normalize`` step are
-    omitted from the ``"train"`` pipeline. The ``RFDETRDataModule`` then applies
-    augmentation and normalization on the device in ``on_after_batch_transfer`` instead.
-
-    Args:
-        image_set: Dataset split identifier — ``"train"``, ``"val"``, ``"test"``,
-            or ``"val_speed"``.
-        resolution: Target short-side resolution in pixels.  During validation the
-            longest side is capped at 1333 px to preserve aspect ratio.
-        multi_scale: If ``True``, sample the resize target from a range of scales
-            computed by :func:`compute_multi_scale_scales` instead of using a single fixed size.
-        expanded_scales: Passed to :func:`compute_multi_scale_scales`; broadens the
-            scale range when ``multi_scale=True``.
-        skip_random_resize: When ``multi_scale=True``, use only the largest scale
-            and skip random selection among multiple scales.
-        patch_size: Model patch size used by :func:`compute_multi_scale_scales` to
-            ensure all candidate resolutions are compatible with the backbone.
-        num_windows: Number of attention windows; used by
-            :func:`compute_multi_scale_scales` to derive candidate resolutions.
-        aug_config: Controls the training augmentation backend.  Three states are
-            recognised:
-
-            * ``None`` (default) — use the torchvision-native default augmentation
-              (``RandomHorizontalFlip(p=0.5)``, gated by ``keypoint_flip_pairs`` —
-              see below).  See the ``UserWarning`` emitted at runtime for details
-              of this behaviour change.
-            * ``{}`` (empty dict) — disable all optional training augmentation
-              including the default horizontal flip.
-            * non-empty dict — pass to the optional Albumentations backend;
-              requires ``rfdetr[augment]`` to be installed.
-
-            Note:
-                ``aug_config`` has no effect on ``"val"``, ``"test"``, or ``"val_speed"``
-                splits — augmentation is never applied outside of training.
-        scale_jitter: If ``True`` (default), the training resize pipeline randomly picks between
-            a direct resize (Option A) and a resize → crop → resize sequence (Option B) for scale
-            variation.  Set to ``False`` to use Option A only — no random crop, annotations near
-            image borders stay intact.
-        gpu_postprocess: When ``True``, skip CPU augmentation and
-            ``Normalize`` from the CPU pipeline.  The ``RFDETRDataModule`` then applies both augmentation and
-            normalization on the GPU in ``on_after_batch_transfer`` — except the geometric ``aug_config`` entries
-            (rotation, shear, perspective), which run on the CPU before the resize instead, since applying them on
-            the GPU after the square resize would produce shapes no camera produces (roboflow/rf-detr#1769).
-            Has no effect on val/test splits.
-        keypoint_flip_pairs: Keypoint left/right swap pairs, or ``None`` for a
-            detection-only pipeline.  On the torchvision-native default backend
-            (``aug_config=None``), an empty list disables ``RandomHorizontalFlip``
-            entirely instead of applying it without relabelling — mirroring
-            ``AlbumentationsWrapper.from_config``'s existing gating for the same
-            sentinel.
-
-    Returns:
-        A transform pipeline ready to be passed to :class:`CocoDetection`.
-
-        .. note::
-            This pipeline does **not** guarantee that output ``H`` and ``W`` are divisible by ``patch_size *
-            num_windows``.  Divisibility is enforced at the batch level by the DataLoader collate function.  If you
-            apply these transforms outside of :class:`~rfdetr.training.module_data.RFDETRDataModule`,
-            pass the result
-            through :func:`~rfdetr.utilities.tensors.nested_tensor_from_tensor_list` with ``block_size=patch_size *
-            num_windows``, or use :func:`~rfdetr.utilities.tensors.make_collate_fn` with that value.
-
-    Raises:
-        ValueError: If ``image_set`` is not one of the recognised split names.
-    """
-    scales = [resolution]
-    if multi_scale:
-        # scales = [448, 512, 576, 640, 704, 768, 832, 896]
-        scales = compute_multi_scale_scales(resolution, expanded_scales, patch_size, num_windows)
-        if skip_random_resize:
-            scales = [scales[-1]]
-        logger.info(f"Using multi-scale training with scales: {scales}")
-
-    if image_set not in ("train", "val", "test", "val_speed"):
-        raise ValueError(f"unknown {image_set}")
-
-    return _route_transforms(
-        image_set,
-        resolution,
-        scales,
-        square=False,
-        aug_config=aug_config,
-        scale_jitter=scale_jitter,
-        gpu_postprocess=gpu_postprocess,
-        keypoint_flip_pairs=keypoint_flip_pairs,
-    )
-
-
-def make_coco_transforms_square_div_64(
-    image_set: str,
-    resolution: int,
-    multi_scale: bool = False,
-    expanded_scales: bool = False,
-    skip_random_resize: bool = False,
-    patch_size: int = 16,
-    num_windows: int = 4,
-    aug_config: dict[str, dict[str, Any]] | None = None,
-    scale_jitter: bool = True,
-    gpu_postprocess: bool = False,
-    keypoint_flip_pairs: list[int] | None = None,
-) -> Compose:
-    """Create COCO transforms with square resizing where the output size is divisible by 64.
-
-    This function builds a torchvision-native transform pipeline for COCO images that resizes them to square shapes
-    suitable for models that require spatial dimensions divisible by 64. It supports multi-scale training and optional
-    random resizing and cropping for the training split. Non-empty custom ``aug_config`` values continue to use the
-    optional Albumentations path.
-
-    When *gpu_postprocess* is ``True``, both CPU augmentation and the ``Normalize`` step are
-    omitted from the ``"train"`` pipeline. The ``RFDETRDataModule`` then applies augmentation and normalization on the
-    device in ``on_after_batch_transfer`` instead.
-
-    Args:
-        image_set: Dataset split identifier. Expected values are "train", "val",
-            "test", or "val_speed". Each split uses a slightly different transform pipeline suited for training or
-            evaluation.
-        resolution: Base square resolution (in pixels) to which images are resized.
-        multi_scale: If True, enable multi-scale training by sampling from a set of
-            square resolutions instead of a single fixed size.
-        expanded_scales: If True, expand the range of scales used during
-            multi-scale training. Passed through to ``compute_multi_scale_scales``.
-        skip_random_resize: If True and ``multi_scale`` is enabled, use only the
-            largest scale returned by ``compute_multi_scale_scales`` and skip
-            random selection among multiple scales.
-        patch_size: Patch size used by ``compute_multi_scale_scales`` when
-            determining valid square resolutions (typically related to the model's patch embedding or stride).
-        num_windows: Number of windows used by ``compute_multi_scale_scales`` to
-            derive the list of candidate square resolutions.
-        aug_config: ``None`` for default torchvision augmentation, ``{}`` to disable augmentation, or a non-empty
-            Albumentations augmentation config dictionary.  On the ``None`` default, ``RandomHorizontalFlip`` is
-            further gated by ``keypoint_flip_pairs`` (see below).
-
-            Note:
-                ``aug_config`` has no effect on ``"val"``, ``"test"``, or ``"val_speed"``
-                splits — augmentation is never applied outside of training.
-        scale_jitter: If ``True`` (default), the training resize pipeline randomly picks between
-            a direct resize (Option A) and a resize → crop → resize sequence (Option B) for scale
-            variation.  Set to ``False`` to use Option A only — no random crop, annotations near
-            image borders stay intact.
-        gpu_postprocess: When ``True``, skip Albumentations augmentation wrappers and
-            ``Normalize`` from the CPU pipeline.  The ``RFDETRDataModule`` then applies both augmentation and
-            normalization on the GPU in ``on_after_batch_transfer`` — except the geometric ``aug_config`` entries
-            (rotation, shear, perspective), which run on the CPU before the resize instead, since applying them on
-            the GPU after the square resize would produce shapes no camera produces (roboflow/rf-detr#1769).
-            Has no effect on val/test splits.
-        keypoint_flip_pairs: Keypoint left/right swap pairs, or ``None`` for a
-            detection-only pipeline.  On the torchvision-native default backend
-            (``aug_config=None``), an empty list disables ``RandomHorizontalFlip``
-            entirely instead of applying it without relabelling — mirroring
-            ``AlbumentationsWrapper.from_config``'s existing gating for the same
-            sentinel.
-
-    Returns:
-        A ``Compose`` object containing the composed image transforms appropriate for the specified ``image_set``.
-    """
-    scales = [resolution]
-    if multi_scale:
-        # scales = [448, 512, 576, 640, 704, 768, 832, 896]
-        scales = compute_multi_scale_scales(resolution, expanded_scales, patch_size, num_windows)
-        if skip_random_resize:
-            scales = [scales[-1]]
-        logger.info(f"Using multi-scale training with square resize and scales: {scales}")
-
-    if image_set not in ("train", "val", "test", "val_speed"):
-        raise ValueError(f"unknown {image_set}")
-
-    return _route_transforms(
-        image_set,
-        resolution,
-        scales,
-        square=True,
-        aug_config=aug_config,
-        scale_jitter=scale_jitter,
-        gpu_postprocess=gpu_postprocess,
-        keypoint_flip_pairs=keypoint_flip_pairs,
-    )
-
-
-def build_coco(image_set: str, args: Any, resolution: int) -> CocoDetection:
+def build_coco(image_set: str, args: Any, resolution: _Resolution) -> CocoDetection:
     """Build a COCO dataset from an explicit configuration namespace.
 
     Direct callers must provide either ``dataset_dir`` or ``coco_path``, plus
@@ -1681,7 +1108,7 @@ def build_coco(image_set: str, args: Any, resolution: int) -> CocoDetection:
     Args:
         image_set: COCO split identifier.
         args: Dataset, model, and transform configuration namespace.
-        resolution: Target image resolution in pixels.
+        resolution: Target image resolution in pixels: a side length, or ``(height, width)``.
 
     Returns:
         The configured COCO dataset.
@@ -1757,6 +1184,7 @@ def build_coco(image_set: str, args: Any, resolution: int) -> CocoDetection:
                 aug_config=aug_config,
                 scale_jitter=scale_jitter,
                 gpu_postprocess=gpu_postprocess,
+                uint8_transfer=getattr(args, "uint8_transfer", False),
                 keypoint_flip_pairs=keypoint_flip_pairs,
             ),
             include_masks=include_masks,
@@ -1786,6 +1214,7 @@ def build_coco(image_set: str, args: Any, resolution: int) -> CocoDetection:
                 aug_config=aug_config,
                 scale_jitter=scale_jitter,
                 gpu_postprocess=gpu_postprocess,
+                uint8_transfer=getattr(args, "uint8_transfer", False),
                 keypoint_flip_pairs=keypoint_flip_pairs,
             ),
             include_masks=include_masks,
@@ -1802,14 +1231,15 @@ def build_coco(image_set: str, args: Any, resolution: int) -> CocoDetection:
     return dataset
 
 
-def build_roboflow_from_coco(image_set: str, args: Any, resolution: int) -> CocoDetection:
+def build_roboflow_from_coco(image_set: str, args: Any, resolution: _Resolution) -> CocoDetection:
     """Build a Roboflow COCO-format dataset.
 
     This uses Roboflow's standard directory structure (train/valid/test folders with _annotations.coco.json).
 
-    Each split is built by its own call, so label indices are taken from the train split for every non-train split (see
-    :func:`_train_split_cat2label`). Letting a split derive its own mapping would shift its label indices whenever its
-    annotation coverage of a grouping category differs from the train split's.
+    For detection and segmentation, evaluation reuses the train label mapping when available (see
+    :func:`_train_split_label_space`) and warns if a shared ID has a different name. The shared mapping keeps label
+    indices stable when annotation coverage of a grouping category differs across splits. If the training annotations
+    are missing or unreadable, evaluation derives its own mapping. Keypoint datasets derive labels from their schema.
 
     Direct callers must provide ``dataset_dir``, ``square_resize_div_64``,
     ``segmentation_head``, ``multi_scale``, ``expanded_scales``,
@@ -1820,7 +1250,7 @@ def build_roboflow_from_coco(image_set: str, args: Any, resolution: int) -> Coco
     Args:
         image_set: Roboflow split identifier.
         args: Dataset, model, and transform configuration namespace.
-        resolution: Target image resolution in pixels.
+        resolution: Target image resolution in pixels: a side length, or ``(height, width)``.
 
     Returns:
         The configured Roboflow COCO-format dataset.
@@ -1862,7 +1292,9 @@ def build_roboflow_from_coco(image_set: str, args: Any, resolution: int) -> Coco
     # Label indices come from the train split alone: deriving them per split makes a category that is annotated in
     # train but not in valid shift every later label index of that split. The keypoint path maps categories onto
     # schema slots instead of annotation coverage, so it keeps its own derivation.
-    cat2label = None if split == "train" or include_keypoints else _train_split_cat2label(root)
+    cat2label, train_categories = (
+        (None, []) if split == "train" or include_keypoints else _train_split_label_space(root)
+    )
     skip_unreadable = image_set == "train" and bool(getattr(args, "skip_unreadable_images", False))
     draft_size = draft_size_for_transforms(
         image_set,
@@ -1891,6 +1323,7 @@ def build_roboflow_from_coco(image_set: str, args: Any, resolution: int) -> Coco
                 aug_config=aug_config,
                 scale_jitter=scale_jitter,
                 gpu_postprocess=gpu_postprocess,
+                uint8_transfer=getattr(args, "uint8_transfer", False),
                 keypoint_flip_pairs=keypoint_flip_pairs,
             ),
             include_masks=include_masks,
@@ -1918,6 +1351,7 @@ def build_roboflow_from_coco(image_set: str, args: Any, resolution: int) -> Coco
                 aug_config=aug_config,
                 scale_jitter=scale_jitter,
                 gpu_postprocess=gpu_postprocess,
+                uint8_transfer=getattr(args, "uint8_transfer", False),
                 keypoint_flip_pairs=keypoint_flip_pairs,
             ),
             include_masks=include_masks,
@@ -1929,4 +1363,6 @@ def build_roboflow_from_coco(image_set: str, args: Any, resolution: int) -> Coco
             num_channels=getattr(args, "num_channels", 3),
             skip_unreadable=skip_unreadable,
         )
+    if train_categories:
+        _warn_on_category_name_mismatch(train_categories, dataset.coco.dataset.get("categories", []), split, cat2label)
     return dataset

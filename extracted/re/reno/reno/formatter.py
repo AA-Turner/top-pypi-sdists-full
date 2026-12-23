@@ -11,19 +11,20 @@
 # under the License.
 
 
-def _indent_for_list(text, prefix='  '):
+from reno import config as reno_config
+from reno import loader as reno_loader
+
+
+def _indent_for_list(text: str, prefix: str = '  ') -> str:
     """Indent some text to make it work as a list entry.
 
     Indent all lines except the first with the prefix.
     """
     lines = text.splitlines()
-    return '\n'.join([lines[0]] + [
-        prefix + l
-        for l in lines[1:]
-    ]) + '\n'
+    return '\n'.join([lines[0]] + [prefix + x for x in lines[1:]]) + '\n'
 
 
-def _anchor(version_title, title, branch):
+def _anchor(version_title: str, title: str | None, branch: str | None) -> str:
     title = title or 'relnotes'
     return '.. _{title}_{version_title}{branch}:'.format(
         title=title,
@@ -32,17 +33,25 @@ def _anchor(version_title, title, branch):
     )
 
 
-def _section_anchor(section_title, version_title, title, branch):
+def _section_anchor(
+    section_title: str,
+    version_title: str,
+    title: str | None,
+    branch: str | None,
+) -> str:
     # Get the title and remove the trailing :
     title = _anchor(version_title, title, branch)[:-1]
-    return "{title}_{section_title}:".format(
-        title=title,
-        section_title=section_title,
-    )
+    return f"{title}_{section_title}:"
 
 
-def format_report(loader, config, versions_to_include, title=None,
-                  show_source=True, branch=None):
+def format_report(
+    loader: reno_loader.Loader,
+    config: reno_config.Config,
+    versions_to_include: list[str],
+    title: str | None = None,
+    show_source: bool = True,
+    branch: str | None = None,
+) -> str:
     report = []
     if title:
         report.append('=' * len(title))
@@ -76,12 +85,16 @@ def format_report(loader, config, versions_to_include, title=None,
         # Add the preludes.
         notefiles = loader[version]
         prelude_name = config.prelude_section_name
-        notefiles_with_prelude = [(n, sha) for n, sha in notefiles
-                                  if prelude_name in file_contents[n]]
+        notefiles_with_prelude = [
+            (n, sha)
+            for n, sha in notefiles
+            if prelude_name in file_contents[n]
+        ]
         if notefiles_with_prelude:
             prelude_title = prelude_name.replace('_', ' ').title()
-            report.append(_section_anchor(
-                prelude_title, version_title, title, branch))
+            report.append(
+                _section_anchor(prelude_title, version_title, title, branch)
+            )
             report.append('')
             report.append(prelude_title)
             report.append('-' * len(prelude_name))
@@ -102,8 +115,11 @@ def format_report(loader, config, versions_to_include, title=None,
                 for n in file_contents[fn].get(section.name, [])
             ]
             if notes:
-                report.append(_section_anchor(
-                    section.title, version_title, title, branch))
+                report.append(
+                    _section_anchor(
+                        section.title, version_title, title, branch
+                    )
+                )
                 report.append('')
                 report.append(section.title)
                 report.append(section.header_underline())

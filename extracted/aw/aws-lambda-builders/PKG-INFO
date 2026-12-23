@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: aws_lambda_builders
-Version: 1.72.0
+Version: 1.73.0
 Summary: Python library to compile, build & package AWS Lambda functions for several runtimes & frameworks.
 Home-page: https://github.com/awslabs/aws-lambda-builders
 Author: Amazon Web Services
@@ -39,7 +39,7 @@ Requires-Dist: pytest>=9.2.0; extra == "dev"
 Requires-Dist: parameterized==0.9.0; extra == "dev"
 Requires-Dist: pyelftools~=0.33; extra == "dev"
 Requires-Dist: black==26.10.1; extra == "dev"
-Requires-Dist: ruff==0.17.5; extra == "dev"
+Requires-Dist: ruff==0.17.8; extra == "dev"
 Dynamic: author
 Dynamic: author-email
 Dynamic: classifier

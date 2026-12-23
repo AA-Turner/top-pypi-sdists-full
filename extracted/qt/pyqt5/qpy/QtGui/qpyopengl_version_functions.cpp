@@ -1,6 +1,6 @@
 // This contains the support for QOpenGLContext.versionFunctions().
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -30,15 +30,12 @@
 
 #include <QList>
 
+#include "qpygui_state.h"
 #include "qpyopengl_api.h"
 
 
 // Forward declarations.
 int qpyopengl_add_constants(PyObject *obj);
-
-
-// The cache of type objects corresponding to each set of functions.
-static QList<PyTypeObject *> funcs_types;
 
 
 PyObject *qpyopengl_version_functions(const QOpenGLContext *context,
@@ -92,11 +89,13 @@ PyObject *qpyopengl_version_functions(const QOpenGLContext *context,
 #endif
 
     // See if we already have the type object.
+    QtGuiState *ms = get_qtgui_state();
+
     PyTypeObject *funcs_type = 0;
 
-    for (int i = 0; i < funcs_types.count(); ++i)
+    for (int i = 0; i < ms->funcs_types.count(); ++i)
     {
-        PyTypeObject *ft = funcs_types.at(i);
+        PyTypeObject *ft = ms->funcs_types.at(i);
 
         if (name == sipPyTypeName(ft))
         {
@@ -143,7 +142,7 @@ PyObject *qpyopengl_version_functions(const QOpenGLContext *context,
 
         // Cache the type object.
         funcs_type = (PyTypeObject *)obj;
-        funcs_types.append(funcs_type);
+        ms->funcs_types.append(funcs_type);
     }
 
     // Ownership is with the context.

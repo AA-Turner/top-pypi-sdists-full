@@ -12,7 +12,7 @@ stream before further processing.
 
 from os import PathLike
 from os.path import isfile
-from typing import Any, Protocol, TypeVar
+from typing import Any, Protocol, TypeGuard, TypeVar, cast
 
 from .errors import InvalidInputTypeError
 
@@ -27,7 +27,7 @@ class Readable(Protocol[_Contents_co]):
         ...
 
 
-def readable(obj: Any) -> bool:
+def readable(obj: object) -> TypeGuard[Readable[object]]:
     """
     Check if an object has a readable "read" attribute.
 
@@ -35,7 +35,7 @@ def readable(obj: Any) -> bool:
     It is used to identify file-like objects or streams that can be read from.
 
     Args:
-        obj (Any): The object to check for a readable "read" attribute.
+        obj (object): The object to check for a readable "read" attribute.
 
     Returns:
         bool: True if the object has a callable "read" attribute, indicating it is readable.
@@ -89,7 +89,8 @@ def fp_or_f_obj_or_stream_to_stream(
     """
     Adapt a file path, file object, or stream to a byte stream.
 
-    This function takes a file path, a file object, or a byte stream and adapts it to a consistent byte stream.
+    This function takes a file path, a file object, or a byte stream and adapts it to a
+    consistent byte stream.
     It handles different input types, including:
         - byte streams (bytes)
         - file paths (str or PathLike)
@@ -115,14 +116,17 @@ def fp_or_f_obj_or_stream_to_stream(
         result = fp_or_f_obj_or_stream
 
     elif readable(fp_or_f_obj_or_stream):
-        result = fp_or_f_obj_or_stream.read()
+        result = cast("Readable[bytes]", fp_or_f_obj_or_stream).read()
 
     elif isinstance(fp_or_f_obj_or_stream, (str, PathLike)):
         with open(fp_or_f_obj_or_stream, "rb") as _file:
             result = _file.read()
 
     else:
-        msg = f"Expected bytes, a file path, or a readable binary stream, got {type(fp_or_f_obj_or_stream).__name__}."
+        msg = (
+            "Expected bytes, a file path, or a readable binary stream, "
+            f"got {type(fp_or_f_obj_or_stream).__name__}."
+        )
         raise InvalidInputTypeError(msg)
     return result
 
@@ -133,7 +137,8 @@ def fp_or_f_obj_or_f_content_to_content(
     """
     Adapt a file path, file object, or file content to file content.
 
-    This function takes a file path, a file object, or file content and adapts it to a consistent string.
+    This function takes a file path, a file object, or file content and adapts it to a
+    consistent string.
     It handles different input types, including:
         - file content (str)
         - file paths (str)

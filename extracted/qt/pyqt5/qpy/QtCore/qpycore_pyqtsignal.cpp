@@ -1,6 +1,6 @@
 // This contains the implementation of the pyqtSignal type.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -28,10 +28,7 @@
 #include "qpycore_misc.h"
 #include "qpycore_pyqtboundsignal.h"
 #include "qpycore_pyqtsignal.h"
-
-
-// The type object.
-PyTypeObject *qpycore_pyqtSignal_TypeObject;
+#include "qpycore_state.h"
 
 
 // Forward declarations.
@@ -81,7 +78,6 @@ static PyGetSetDef pyqtSignal_getset[] = {
 };
 
 
-#if PY_VERSION_HEX >= 0x03040000
 // Define the slots.
 static PyType_Slot qpycore_pyqtSignal_Slots[] = {
     {Py_tp_new,         (void *)PyType_GenericNew},
@@ -105,73 +101,6 @@ static PyType_Spec qpycore_pyqtSignal_Spec = {
     Py_TPFLAGS_DEFAULT,
     qpycore_pyqtSignal_Slots
 };
-#else
-// Define the mapping methods.
-static PyMappingMethods pyqtSignal_as_mapping = {
-    0,                      /* mp_length */
-    pyqtSignal_mp_subscript,    /* mp_subscript */
-    0,                      /* mp_ass_subscript */
-};
-
-
-// Define the type.
-static PyTypeObject qpycore_pyqtSignal_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-#if PY_VERSION_HEX >= 0x02050000
-    "PyQt5.QtCore.pyqtSignal",  /* tp_name */
-#else
-    const_cast<char *>("PyQt5.QtCore.pyqtSignal"),  /* tp_name */
-#endif
-    sizeof (qpycore_pyqtSignal),    /* tp_basicsize */
-    0,                      /* tp_itemsize */
-    pyqtSignal_dealloc,     /* tp_dealloc */
-    0,                      /* tp_print */
-    0,                      /* tp_getattr */
-    0,                      /* tp_setattr */
-    0,                      /* tp_compare */
-    pyqtSignal_repr,        /* tp_repr */
-    0,                      /* tp_as_number */
-    0,                      /* tp_as_sequence */
-    &pyqtSignal_as_mapping, /* tp_as_mapping */
-    0,                      /* tp_hash */
-    pyqtSignal_call,        /* tp_call */
-    0,                      /* tp_str */
-    0,                      /* tp_getattro */
-    0,                      /* tp_setattro */
-    0,                      /* tp_as_buffer */
-    Py_TPFLAGS_DEFAULT,     /* tp_flags */
-    pyqtSignal_doc,         /* tp_doc */
-    0,                      /* tp_traverse */
-    0,                      /* tp_clear */
-    0,                      /* tp_richcompare */
-    0,                      /* tp_weaklistoffset */
-    0,                      /* tp_iter */
-    0,                      /* tp_iternext */
-    0,                      /* tp_methods */
-    0,                      /* tp_members */
-    pyqtSignal_getset,      /* tp_getset */
-    0,                      /* tp_base */
-    0,                      /* tp_dict */
-    pyqtSignal_descr_get,   /* tp_descr_get */
-    0,                      /* tp_descr_set */
-    0,                      /* tp_dictoffset */
-    pyqtSignal_init,        /* tp_init */
-    0,                      /* tp_alloc */
-    PyType_GenericNew,      /* tp_new */
-    0,                      /* tp_free */
-    0,                      /* tp_is_gc */
-    0,                      /* tp_bases */
-    0,                      /* tp_mro */
-    0,                      /* tp_cache */
-    0,                      /* tp_subclasses */
-    0,                      /* tp_weaklist */
-    0,                      /* tp_del */
-    0,                      /* tp_version_tag */
-#if PY_VERSION_HEX >= 0x03040000
-    0,                      /* tp_finalize */
-#endif
-};
-#endif
 
 
 // The __doc__ getter.
@@ -216,13 +145,7 @@ static PyObject *pyqtSignal_get_doc(PyObject *self, void *)
         return Py_None;
     }
 
-    return
-#if PY_MAJOR_VERSION >= 3
-        PyUnicode_FromString
-#else
-        PyString_FromString
-#endif
-            (doc.constData() + 1);
+    return PyUnicode_FromString(doc.constData() + 1);
 }
 
 
@@ -244,13 +167,8 @@ static PyObject *pyqtSignal_get_signatures(PyObject *self, void *)
 
     for (sig_nr = 0, ps = head; ps; ps = ps->next, ++sig_nr)
     {
-        PyObject *sig =
-#if PY_MAJOR_VERSION >= 3
-            PyUnicode_FromString
-#else
-            PyString_FromString
-#endif
-                (ps->parsed_signature->signature.constData() + 1);
+        PyObject *sig = PyUnicode_FromString(
+                ps->parsed_signature->signature.constData() + 1);
 
         if (!sig || PyTuple_SetItem(sigs, sig_nr, sig))
         {
@@ -268,13 +186,8 @@ static PyObject *pyqtSignal_repr(PyObject *self)
 {
     qpycore_pyqtSignal *ps = (qpycore_pyqtSignal *)self;
 
-    return
-#if PY_MAJOR_VERSION >= 3
-        PyUnicode_FromFormat
-#else
-        PyString_FromFormat
-#endif
-            ("<unbound PYQT_SIGNAL %s>", ps->parsed_signature->signature.constData() + 1);
+    return PyUnicode_FromFormat("<unbound PYQT_SIGNAL %s>",
+            ps->parsed_signature->signature.constData() + 1);
 }
 
 
@@ -359,13 +272,7 @@ static int pyqtSignal_init(PyObject *self, PyObject *args, PyObject *kwd_args)
 
         while (PyDict_Next(kwd_args, &pos, &key, &value))
         {
-#if PY_MAJOR_VERSION >= 3
             if (PyUnicode_CompareWithASCIIString(key, "name") == 0)
-#else
-            Q_ASSERT(PyString_Check(key));
-
-            if (qstrcmp(PyString_AsString(key), "name") == 0)
-#endif
             {
                 name_obj = value;
                 name = sipString_AsASCIIString(&name_obj);
@@ -379,11 +286,7 @@ static int pyqtSignal_init(PyObject *self, PyObject *args, PyObject *kwd_args)
                     return -1;
                 }
             }
-#if PY_MAJOR_VERSION >= 3
             else if (PyUnicode_CompareWithASCIIString(key, "revision") == 0)
-#else
-            else if (qstrcmp(PyString_AsString(key), "revision") == 0)
-#endif
             {
                 revision = sipLong_AsInt(value);
 
@@ -398,11 +301,7 @@ static int pyqtSignal_init(PyObject *self, PyObject *args, PyObject *kwd_args)
                     return -1;
                 }
             }
-#if PY_MAJOR_VERSION >= 3
             else if (PyUnicode_CompareWithASCIIString(key, "arguments") == 0)
-#else
-            else if (qstrcmp(PyString_AsString(key), "arguments") == 0)
-#endif
             {
                 bool ok = true;
 
@@ -459,15 +358,9 @@ static int pyqtSignal_init(PyObject *self, PyObject *args, PyObject *kwd_args)
             }
             else
             {
-#if PY_MAJOR_VERSION >= 3
                 PyErr_Format(PyExc_TypeError,
                         "pyqtSignal() got an unexpected keyword argument '%U'",
                         key);
-#else
-                PyErr_Format(PyExc_TypeError,
-                        "pyqtSignal() got an unexpected keyword argument '%s'",
-                        PyString_AsString(key));
-#endif
 
                 Py_XDECREF(name_obj);
                 return -1;
@@ -507,7 +400,9 @@ static int pyqtSignal_init(PyObject *self, PyObject *args, PyObject *kwd_args)
             }
             else
             {
-                qpycore_pyqtSignal *overload = (qpycore_pyqtSignal *)PyType_GenericNew(qpycore_pyqtSignal_TypeObject, 0, 0);
+                QtCoreState *ms = get_qtcore_state();
+
+                qpycore_pyqtSignal *overload = (qpycore_pyqtSignal *)PyType_GenericNew(ms->pyqtSignal_Type, 0, 0);
 
                 if (!overload)
                 {
@@ -573,19 +468,12 @@ static PyObject *pyqtSignal_mp_subscript(PyObject *self, PyObject *subscript)
 // Initialise the type and return true if there was no error.
 bool qpycore_pyqtSignal_init_type()
 {
-#if PY_VERSION_HEX >= 0x03040000
-    qpycore_pyqtSignal_TypeObject = (PyTypeObject *)PyType_FromSpec(
+    QtCoreState *ms = get_qtcore_state();
+
+    ms->pyqtSignal_Type = (PyTypeObject *)PyType_FromSpec(
             &qpycore_pyqtSignal_Spec);
 
-    return qpycore_pyqtSignal_TypeObject;
-#else
-    if (PyType_Ready(&qpycore_pyqtSignal_Type) < 0)
-        return false;
-
-    qpycore_pyqtSignal_TypeObject = &qpycore_pyqtSignal_Type;
-
-    return true;
-#endif
+    return ms->pyqtSignal_Type;
 }
 
 
@@ -600,7 +488,7 @@ qpycore_pyqtSignal *qpycore_pyqtSignal_New(const char *signature, bool *fatal)
     // stripped that we can use with connect() and another that we can parse.
     const char *full_sig = strchr(signature, '|');
 
-    Chimera::Signature *parsed_signature = Chimera::parse(
+    ChimeraSignature *parsed_signature = Chimera::parse(
             (full_sig ? full_sig + 1 : signature), "a signal argument");
 
     // At first glance the parse should never fail because the signature
@@ -624,8 +512,10 @@ qpycore_pyqtSignal *qpycore_pyqtSignal_New(const char *signature, bool *fatal)
     parsed_signature->signature.prepend('2');
 
     // Create and initialise the signal.
+    QtCoreState *ms = get_qtcore_state();
+
     qpycore_pyqtSignal *ps = (qpycore_pyqtSignal *)PyType_GenericNew(
-            qpycore_pyqtSignal_TypeObject, 0, 0);
+            ms->pyqtSignal_Type, 0, 0);
 
     if (!ps)
     {
@@ -670,7 +560,7 @@ qpycore_pyqtSignal *qpycore_find_signal(qpycore_pyqtSignal *ps,
     Py_INCREF(subscript);
 
     // Parse the subscript as a tuple of types.
-    Chimera::Signature *ss_signature = Chimera::parse(args, 0, context);
+    ChimeraSignature *ss_signature = Chimera::parse(args, 0, context);
 
     Py_DECREF(args);
 
@@ -704,7 +594,7 @@ static int init_signal_from_types(qpycore_pyqtSignal *ps, const char *name,
         const QList<QByteArray> *parameter_names, int revision,
         PyObject *types)
 {
-    Chimera::Signature *parsed_signature = Chimera::parse(types, name,
+    ChimeraSignature *parsed_signature = Chimera::parse(types, name,
             "a pyqtSignal() type argument");
 
     if (!parsed_signature)
@@ -770,7 +660,7 @@ void qpycore_set_signal_name(qpycore_pyqtSignal *ps, const char *type_name,
 
 
 // Handle the getting of a lazy attribute, ie. a native Qt signal.
-int qpycore_get_lazy_attr(const sipTypeDef *td, PyObject *dict)
+int qpycore_get_lazy_attr(sipTypeID td, PyObject *dict)
 {
     const pyqt5QtSignal *sigs = reinterpret_cast<const pyqt5ClassPluginDef *>(
             sipTypePluginData(td))->qt_signals;

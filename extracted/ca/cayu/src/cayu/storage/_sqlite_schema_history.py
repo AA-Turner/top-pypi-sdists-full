@@ -71,6 +71,7 @@ from cayu.storage._session_summary_schema import (
     SESSION_SUMMARY_REVISION,
     SQLITE_SESSION_SUMMARIES_DDL,
 )
+from cayu.storage._single_worker_schema import SINGLE_WORKER_REVISION, SQLITE_SINGLE_WORKER_DDL
 from cayu.storage._sqlite_closure_schema import SQLITE_CLOSURE_DDL
 from cayu.storage._task_graph_schema import SQLITE_TASK_GRAPH_DDL
 from cayu.storage._task_group_schema import (
@@ -87,6 +88,10 @@ from cayu.storage._task_progress_schema import SQLITE_TASK_PROGRESS_DDL, TASK_PR
 from cayu.storage._task_scheduling_schema import SQLITE_SCHEDULING_DDL
 from cayu.storage._task_series_schema import SQLITE_TASK_SERIES_DDL, TASK_SERIES_REVISION
 from cayu.storage._task_step_schema import SQLITE_TASK_STEP_DDL
+from cayu.storage._task_worker_stop_schema import (
+    SQLITE_TASK_WORKER_STOP_DDL,
+    TASK_WORKER_STOP_REVISION,
+)
 from cayu.storage._tool_call_preauthorization_schema import (
     SQLITE_TOOL_CALL_PREAUTHORIZATION_DDL,
     TOOL_CALL_PREAUTHORIZATION_REVISION,
@@ -896,6 +901,10 @@ CREATE INDEX IF NOT EXISTS idx_cayu_eval_reports_association
     NOTICE_TEXT_AUDIENCE_REVISION: "",
     # Hosted calls count what their provider billed, under the tool that ran.
     HOSTED_SEARCH_BILLING_REVISION: SQLITE_HOSTED_SEARCH_BILLING_DDL,
+    # What a declared single worker says of itself, one row per claim scope.
+    SINGLE_WORKER_REVISION: SQLITE_SINGLE_WORKER_DDL,
+    # Which held tasks' workers were asked to stop, one row per task.
+    TASK_WORKER_STOP_REVISION: SQLITE_TASK_WORKER_STOP_DDL,
     128: """CREATE TABLE IF NOT EXISTS cayu_task_retry_keys (
         retry_key TEXT COLLATE BINARY PRIMARY KEY,
         state_json TEXT NOT NULL

@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: sorl-thumbnail
-Version: 13.5.0
+Version: 13.5.1
 Summary: Thumbnails for Django, made in the template on first use with Pillow, libvips or ImageMagick, stored on any Django storage
 Author-email: Mikko Hellsing <mikko@aino.se>
 Maintainer: Mario-César

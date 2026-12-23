@@ -30,7 +30,7 @@ class RedfinPropertyInput(TypedDict, total=False):
     source: NotRequired[list[str]]
     """Optional and experimental: its behavior may change. We recommend leaving it out and letting automatic routing choose: routing serves the cheapest source, uses cheaper sources as they are added, and fails over to another source when one fails, so your requests are not tied to the uptime of one source. To control cost, set a price ceiling instead: on requests paid from your AnyAPI wallet, the `max_cost_usd` REST query parameter or MCP `run_api` argument skips any source that would charge more, and refuses the request with no charge if none is left. Avoid pinning a single source, especially with `allowFallbacks` false: when that source has an outage your requests fail while others are served. If you send it, list source ids from this endpoint's `lanes[].source.id` in /catalog or /apis; they are tried first in the order given, then the others, unless `allowFallbacks` is false. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the sources that may serve. An id that does not serve this endpoint is rejected as invalid input with no charge; a listed source that is not serving right now is skipped and another source serves, or, with `allowFallbacks` false, the request is refused with no charge. On a paginated walk, later pages must include the source that served page one, or omit `source`, unless no listed source is serving right now."""
     url: Required[str]
-    """Redfin home details URL (e.g. https://www.redfin.com/TX/Austin/1819-Village-Oak-Ct-78704/home/30981993)."""
+    """Redfin home details URL (e.g. https://www.redfin.com/TN/Memphis/3764-Elvis-Presley-Blvd-38116/home/163311947)."""
 
 
 class RedfinSearchInput(TypedDict, total=False):
@@ -299,7 +299,7 @@ class RedfinNamespace:
         normalized JSON.
 
         Example:
-            res = client.redfin.property(url="https://www.redfin.com/TX/Austin/1819-Village-Oak-Ct-78704/home/30981993")
+            res = client.redfin.property(url="https://www.redfin.com/TN/Memphis/3764-Elvis-Presley-Blvd-38116/home/163311947")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "redfin.property", dict(input), options
@@ -345,7 +345,7 @@ class AsyncRedfinNamespace:
         normalized JSON.
 
         Example:
-            res = client.redfin.property(url="https://www.redfin.com/TX/Austin/1819-Village-Oak-Ct-78704/home/30981993")
+            res = client.redfin.property(url="https://www.redfin.com/TN/Memphis/3764-Elvis-Presley-Blvd-38116/home/163311947")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "redfin.property", dict(input), options

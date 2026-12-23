@@ -8,7 +8,11 @@ from pathlib import Path
 from typing import Protocol
 
 from ....foundation.compat.compat import StrEnum
-from ....foundation.transcripts.credential_scan import _character_classes
+from ....foundation.transcripts.credential_scan import (
+    _character_classes,
+    decode_escapes as _decode_escapes,
+    is_token_shaped as _is_token_shaped,
+)
 from ....foundation.transcripts.credential_scan.credential_scan import Finding
 from .scanners.patterns import PatternScanner
 from .scanners.quick import QuickScanner
@@ -44,6 +48,16 @@ def get_scanner(depth: ScanDepth) -> SecretScanner:
 def count_character_classes(value: str) -> int:
     """How many of lowercase, uppercase and digits ``value`` uses: the shared rules' test for machine-made keys."""
     return _character_classes(value)
+
+
+def is_token_shaped(value: str) -> bool:
+    """Whether ``value`` could be, or hold, a machine-made token (the shared rules' test)."""
+    return _is_token_shaped(value)
+
+
+def decode_escapes(text: str) -> str:
+    """``text`` with the escapes the shared rules decode (`\\x3d`, `\\u002b`, `%2B`) read as their characters."""
+    return _decode_escapes(text)
 
 
 def get_rules_folder() -> Path:

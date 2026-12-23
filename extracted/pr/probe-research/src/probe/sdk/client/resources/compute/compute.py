@@ -78,7 +78,8 @@ class ComputeMixin:
         return get_items(self.transport.get("/v1/compute/idle-alerts", params=query), "alerts")
 
     def get_idle_action(self) -> dict[str, Any]:
-        """``GET /v1/compute/idle-action``: what Probe does when a machine goes idle (`email` or `off`)."""
+        """``GET /v1/compute/idle-action``: what Probe does when a machine goes idle (`email` or `off`),
+        and `settings_url`, where owners and admins change it."""
         return _get_object(self.transport.get("/v1/compute/idle-action"))
 
     def get_compute_usage(

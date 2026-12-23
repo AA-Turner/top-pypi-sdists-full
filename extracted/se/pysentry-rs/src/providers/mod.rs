@@ -2,8 +2,10 @@
 
 use async_trait::async_trait;
 use std::fmt;
+use std::str::FromStr;
 
-use crate::{Result, VulnerabilityDatabase};
+use crate::types::Version;
+use crate::{Result, VersionRange, VulnerabilityDatabase};
 
 pub(crate) use self::osv::OsvSource;
 pub(crate) use self::pypa::PypaSource;
@@ -98,6 +100,133 @@ fn extract_best_cvss_score<'a>(
     }
 
     best_score.map(|score| (score, best_version))
+}
+
+/// Parse the upper bound (`fixed` or `last_affected`) of an ECOSYSTEM/SEMVER range.
+///
+/// Advisory feeds carry bounds that are not PEP 440, such as `2.10.0-NA` or
+/// `2.6.0-cu124`. Dropping such a bound leaves the range open-ended, so every
+/// version of the package gets flagged (issue #180). Fall back to the leading
+/// numeric release instead. `None` means not even that could be read, and the
+/// caller keeps the range open.
+///
+/// For range bounds only. Never feed it GIT ranges or use it for fix suggestions:
+/// the leading digits of a commit hash pass as a version.
+// ponytail: the fallback can put the ceiling too low when the dropped suffix marked
+// something newer than the bare release (`9.3.1-2.1` becomes `9.3.1`, so `9.3.1.post2`
+// is missed). Closing that needs release-segment matching in `VersionRange`, which
+// changes the cached payload. Do it when such a miss is reported.
+fn parse_upper_bound(raw: &str) -> Option<Version> {
+    if let Ok(version) = Version::from_str(raw) {
+        return Some(version);
+    }
+
+    let release_end = raw
+        .find(|character: char| !character.is_ascii_digit() && character != '.')
+        .unwrap_or(raw.len());
+    let release = raw.get(..release_end).unwrap_or_default();
+
+    match Version::from_str(release.trim_end_matches('.')) {
+        Ok(version) => {
+            tracing::debug!("Advisory bound '{raw}' is not PEP 440, using '{version}'");
+            Some(version)
+        }
+        Err(_) => {
+            tracing::warn!("Advisory bound '{raw}' is not a version, range left unbounded");
+            None
+        }
+    }
+}
+
+/// One `introduced` and the bounds that close it, while an ECOSYSTEM/SEMVER range is read.
+#[derive(Default)]
+struct RangeBounds {
+    min: Option<Version>,
+    max: Option<Version>,
+    has_fixed: bool,
+}
+
+impl RangeBounds {
+    fn into_range(self) -> VersionRange {
+        let max_inclusive = !self.has_fixed && self.max.is_some();
+        let constraint = match (&self.min, &self.max, max_inclusive) {
+            (Some(min), Some(max), true) => format!(">={min},<={max}"),
+            (Some(min), Some(max), false) => format!(">={min},<{max}"),
+            (Some(min), None, _) => format!(">={min}"),
+            (None, Some(max), true) => format!("<={max}"),
+            (None, Some(max), false) => format!("<{max}"),
+            (None, None, _) => "*".to_string(),
+        };
+        VersionRange {
+            min: self.min,
+            max: self.max,
+            constraint,
+            max_inclusive,
+        }
+    }
+}
+
+/// The version ranges that one ECOSYSTEM/SEMVER range's events describe: one per
+/// `introduced`, closed by the `fixed` or `last_affected` events that follow it.
+///
+/// A single min/max pair for the whole range kept only the last pair: `<2.2.24` and
+/// `>=3.0,<3.1.12` vanished behind `>=3.2,<3.2.4`, and a trailing open `introduced` after a
+/// `fixed` gave a range no version satisfies. Events are read in the order listed, because
+/// some records list their pairs out of version order (`2.5`..`2.5.5`, then `2.4`..`2.4.5.0`).
+/// Within one pair the rules are as before: a later `fixed` replaces an earlier one, and
+/// several `last_affected` events take the highest unless a `fixed` came first. An
+/// `introduced` while the pair is still open moves its start down, never up.
+///
+/// `parse_introduced` gives the lower bound, since providers differ on `introduced: "0"`.
+/// Events are `(introduced, fixed, last_affected)`.
+fn ranges_from_events<'a>(
+    events: impl IntoIterator<Item = (Option<&'a str>, Option<&'a str>, Option<&'a str>)>,
+    parse_introduced: impl Fn(&str) -> Option<Version>,
+) -> Vec<VersionRange> {
+    let mut ranges = Vec::new();
+    let mut current: Option<RangeBounds> = None;
+
+    for (introduced, fixed, last_affected) in events {
+        if let Some(raw) = introduced {
+            let start = parse_introduced(raw);
+            match current.as_mut() {
+                // Still open: the interval starts at the lower of the two starts, and no
+                // lower bound (`None`) is the lowest.
+                Some(bounds) if bounds.max.is_none() => {
+                    bounds.min = bounds
+                        .min
+                        .take()
+                        .zip(start)
+                        .map(|(open, new)| open.min(new));
+                }
+                _ => {
+                    ranges.extend(current.take().map(RangeBounds::into_range));
+                    current = Some(RangeBounds {
+                        min: start,
+                        ..RangeBounds::default()
+                    });
+                }
+            }
+        }
+        if let Some(version) = fixed.and_then(parse_upper_bound) {
+            let bounds = current.get_or_insert_with(RangeBounds::default);
+            bounds.max = Some(version);
+            bounds.has_fixed = true;
+        }
+        if let Some(version) = last_affected.and_then(parse_upper_bound) {
+            let bounds = current.get_or_insert_with(RangeBounds::default);
+            if !bounds.has_fixed {
+                bounds.max = bounds.max.take().max(Some(version));
+            }
+        }
+    }
+
+    ranges.extend(current.map(RangeBounds::into_range));
+    // A range with no usable events stays unbounded, as before.
+    if ranges.is_empty() {
+        ranges.push(RangeBounds::default().into_range());
+    }
+    ranges
 }
 
 /// Trait for vulnerability data sources
@@ -244,6 +373,23 @@ mod tests {
         let (score, version) = result.unwrap();
         assert!(score >= 9.0);
         assert_eq!(version, 3);
+    }
+
+    #[test]
+    fn test_parse_upper_bound() {
+        let parsed = |raw: &str| parse_upper_bound(raw).map(|version| version.to_string());
+
+        // Valid PEP 440 stays exact, pre-releases included.
+        assert_eq!(parsed("2.10.0").as_deref(), Some("2.10.0"));
+        assert_eq!(parsed("2.9.0-beta1").as_deref(), Some("2.9.0b1"));
+        // Values found in the PyPA advisory database (issue #180).
+        assert_eq!(parsed("2.10.0-NA").as_deref(), Some("2.10.0"));
+        assert_eq!(parsed("2.6.0-cu124").as_deref(), Some("2.6.0"));
+        assert_eq!(parsed("0.2.0-alpha\\\\.33").as_deref(), Some("0.2.0"));
+        assert_eq!(parsed("2024-09-25").as_deref(), Some("2024"));
+        // Nothing numeric to anchor on: the caller keeps the range open.
+        assert_eq!(parsed("not-a-version"), None);
+        assert_eq!(parsed(""), None);
     }
 
     #[test]

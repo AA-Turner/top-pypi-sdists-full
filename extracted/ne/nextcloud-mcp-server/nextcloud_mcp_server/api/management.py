@@ -26,6 +26,7 @@ from nextcloud_mcp_server.auth.scope_authorization import _get_stored_scopes
 from nextcloud_mcp_server.config import Settings, get_settings
 from nextcloud_mcp_server.config_validators import AuthMode, detect_auth_mode
 from nextcloud_mcp_server.features import rerank_available
+from nextcloud_mcp_server.observability.middleware import inbound_path
 from nextcloud_mcp_server.plugins import load_plugins
 from nextcloud_mcp_server.user_agent import __version__
 
@@ -170,8 +171,8 @@ async def validate_token_and_get_user(
 ) -> tuple[str, dict[str, Any]]:
     """Validate OAuth bearer token and extract user ID.
 
-    Uses verify_token_for_management_api which accepts any valid Nextcloud OIDC
-    token (not just MCP-audience tokens). This is needed because Astrolabe
+    Uses verify_token_for_management_api which accepts tokens of the clients in
+    ALLOWED_MGMT_CLIENT (not just MCP-audience tokens). This is needed because Astrolabe
     (NC PHP app) uses its own OAuth client, separate from MCP server's client.
 
     Security Model:
@@ -204,8 +205,8 @@ async def validate_token_and_get_user(
     token_verifier = request.app.state.oauth_context["token_verifier"]
 
     # Validate token for management API (handles both JWT and opaque tokens)
-    # Uses verify_token_for_management_api which accepts any valid Nextcloud token
-    # without requiring MCP audience - needed for Astrolabe integration (ADR-018)
+    # Uses verify_token_for_management_api which accepts tokens of the
+    # ALLOWED_MGMT_CLIENT clients without requiring MCP audience - needed for Astrolabe integration (ADR-018)
     access_token = await token_verifier.verify_token_for_management_api(token)
 
     if not access_token:
@@ -256,7 +257,9 @@ async def authenticate(request: Request, *scopes: str) -> str | JSONResponse:
     try:
         user_id, validated = await validate_token_and_get_user(request)
     except Exception as e:
-        logger.warning("Unauthorized access to %s: %s", request.url.path, e)
+        logger.warning(
+            "Unauthorized access to %s: %s", inbound_path(request.url.path), e
+        )
         return JSONResponse(
             {
                 "error": "Unauthorized",
@@ -306,7 +309,7 @@ async def search_scope_refusal(
         logger.info(
             "%s: the token of client %s lacks semantic.read; a later version "
             "will refuse it",
-            request.url.path,
+            inbound_path(request.url.path),
             validated.get("client_id"),
         )
     if not get_settings().enable_login_flow:
@@ -791,22 +794,36 @@ async def revoke_user_access(request: Request) -> JSONResponse:
 
         # CRITICAL: Invalidate all cached tokens for this user
         await token_broker.cache.invalidate(token_user_id)
-
-        logger.info(
-            "Revoked background access for user %s (cache and storage cleared)",
-            token_user_id,
-        )
-
-        return JSONResponse(
-            {
-                "success": True,
-                "message": f"Background access revoked for {token_user_id}",
-            }
-        )
-
     except Exception as e:
         error_msg = _sanitize_error_for_client(e, "revoke_user_access")
         return JSONResponse(
             {"success": False, "error": error_msg},
             status_code=500,
         )
+
+    # Drop the verifier's cached verification results for this user, so an
+    # opaque token revoked at the IdP is introspected again on its next use.
+    # Its own try: the refresh token is already deleted, so a failure here
+    # must not turn the revoke into an error.
+    token_verifier = oauth_context.get("token_verifier")
+    if token_verifier is not None:
+        try:
+            token_verifier.invalidate_user(token_user_id)
+        except Exception:
+            logger.warning(
+                "Could not clear the token verifier cache for user %s",
+                token_user_id,
+                exc_info=True,
+            )
+
+    logger.info(
+        "Revoked background access for user %s (cache and storage cleared)",
+        token_user_id,
+    )
+
+    return JSONResponse(
+        {
+            "success": True,
+            "message": f"Background access revoked for {token_user_id}",
+        }
+    )

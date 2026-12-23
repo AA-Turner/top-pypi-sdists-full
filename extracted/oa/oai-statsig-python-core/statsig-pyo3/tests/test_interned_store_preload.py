@@ -1,16 +1,16 @@
-import json
 import os
 import subprocess
 import sys
 import uuid
 from pathlib import Path
+from urllib.parse import urljoin
 
 import pytest
 from pytest_httpserver import HTTPServer
 
 from mock_output_logger import MockOutputLoggerProvider
 from statsig_python_core import InternedStore, Statsig, StatsigOptions, StatsigUser
-from utils import get_test_data_resource, get_test_data_resource_bytes
+from utils import get_test_data_resource_bytes
 
 EVAL_PROJ_JSON = get_test_data_resource_bytes("eval_proj_dcs.json")
 DEMO_PROJ_PROTO = get_test_data_resource_bytes("demo_proj_dcs.pb.br")
@@ -18,45 +18,21 @@ DEMO_PROJ_PROTO = get_test_data_resource_bytes("demo_proj_dcs.pb.br")
 
 @pytest.fixture
 def server_setup(httpserver: HTTPServer):
-    dcs_content = get_test_data_resource("eval_proj_dcs.json")
-    json_data = json.loads(dcs_content)
-
-    httpserver.expect_request(
-        "/v2/download_config_specs"
-    ).respond_with_json(json_data)
-    httpserver.expect_request(
-        "/v2/download_config_specs", headers={"STATSIG-API-KEY": "secret-key"}
-    ).respond_with_json(json_data)
-
+    httpserver.expect_request("/v2/download_config_specs").respond_with_data(
+        EVAL_PROJ_JSON, content_type="application/json"
+    )
     httpserver.expect_request("/v1/log_event").respond_with_json({"success": True})
+    httpserver.expect_request("/v1/get_id_lists").respond_with_json({})
+    return httpserver.url_for("/v2/download_config_specs")
 
-    yield (
-        httpserver.url_for("/v2/download_config_specs"),
-        httpserver.url_for("/v1/log_event"),
+
+def _local_options(specs_url, log_provider=None):
+    return StatsigOptions(
+        specs_url=specs_url,
+        log_event_url=urljoin(specs_url, "/v1/log_event"),
+        id_lists_url=urljoin(specs_url, "/v1/get_id_lists"),
+        output_logger_provider=log_provider,
     )
-
-
-def test_interned_store_preload(server_setup):
-    InternedStore.preload([EVAL_PROJ_JSON, DEMO_PROJ_PROTO])
-
-    specs_url, log_event_url = server_setup
-
-    log_provider = MockOutputLoggerProvider()
-
-    statsig = Statsig(
-        "secret-key",
-        StatsigOptions(
-            specs_url=specs_url,
-            log_event_url=log_event_url,
-            output_logger_provider=log_provider,
-        ),
-    )
-    statsig.initialize().wait()
-    gate = statsig.get_feature_gate(StatsigUser("a-user"), "test_public")
-    statsig.shutdown().wait()
-
-    assert gate.details.reason == "Network:Recognized"
-    assert log_provider.error_count == 0
 
 
 @pytest.mark.parametrize("preload_kind", ["single", "multi"])
@@ -64,7 +40,7 @@ def test_interned_store_preload(server_setup):
 def test_interned_store_mmap_preload(server_setup, preload_kind, precompute, tmp_path):
     _run_isolated(
         "_assert_interned_store_mmap_preload",
-        *server_setup,
+        server_setup,
         preload_kind,
         precompute,
         str(tmp_path),
@@ -96,9 +72,7 @@ def _run_isolated(function_name, *args):
     )
 
 
-def _assert_interned_store_mmap_preload(
-    specs_url, log_event_url, preload_kind, precompute, directory
-):
+def _assert_interned_store_mmap_preload(specs_url, preload_kind, precompute, directory):
     os.environ.update(TMPDIR=directory, TMP=directory, TEMP=directory)
     sdk_key = "secret-key"
 
@@ -139,15 +113,7 @@ def _assert_interned_store_mmap_preload(
         assert memory.vma_segment_count is None
 
     log_provider = MockOutputLoggerProvider()
-
-    statsig = Statsig(
-        sdk_key,
-        StatsigOptions(
-            specs_url=specs_url,
-            log_event_url=log_event_url,
-            output_logger_provider=log_provider,
-        ),
-    )
+    statsig = Statsig(sdk_key, _local_options(specs_url, log_provider))
     statsig.initialize().wait()
     gate = statsig.get_feature_gate(StatsigUser("a-user"), "test_public")
     config = statsig.get_dynamic_config(StatsigUser("a-user"), "big_number")
@@ -199,34 +165,42 @@ def _assert_mmap_missing_required(precompute):
 
 @pytest.mark.parametrize("kind", ["single", "list"])
 def test_byte_preload_unified_inputs(server_setup, kind):
-    _run_isolated("_assert_byte_preload_unified_inputs", *server_setup, kind)
+    _run_isolated("_assert_byte_preload_unified_inputs", server_setup, kind)
 
 
-def _assert_byte_preload_unified_inputs(specs_url, log_event_url, kind):
+def _assert_byte_preload_unified_inputs(specs_url, kind):
     assert not hasattr(InternedStore, "preload_multi")
     assert not hasattr(InternedStore, "preload_mmap_multi")
-    # Reject wrong input types before installing anything.
-    for data in ("not bytes", [EVAL_PROJ_JSON, "not bytes"]):
-        with pytest.raises(TypeError):
-            InternedStore.preload(data)
-    with pytest.raises(RuntimeError):
-        InternedStore.preload([EVAL_PROJ_JSON, b"invalid"])
-    data = EVAL_PROJ_JSON if kind == "single" else [EVAL_PROJ_JSON, DEMO_PROJ_PROTO]
+    if kind == "single":
+        # A rejected input must leave the process-wide store free for a retry.
+        for invalid in ("not bytes", [EVAL_PROJ_JSON, "not bytes"]):
+            with pytest.raises(TypeError):
+                InternedStore.preload(invalid)
+        with pytest.raises(RuntimeError):
+            InternedStore.preload([EVAL_PROJ_JSON, b"invalid"])
+        data = EVAL_PROJ_JSON
+    else:
+        data = [EVAL_PROJ_JSON, DEMO_PROJ_PROTO]
+
     assert InternedStore.preload(data) is None
-    statsig = Statsig("secret-key", StatsigOptions(specs_url=specs_url, log_event_url=log_event_url))
+    log_provider = MockOutputLoggerProvider()
+    statsig = Statsig("secret-key", _local_options(specs_url, log_provider))
     statsig.initialize().wait()
-    assert statsig.get_feature_gate(StatsigUser("a-user"), "test_public").value is True
+    gate = statsig.get_feature_gate(StatsigUser("a-user"), "test_public")
     statsig.shutdown().wait()
+    assert gate.value is True
+    assert gate.details.reason == "Network:Recognized"
+    assert log_provider.error_count == 0
     with pytest.raises(RuntimeError):
         InternedStore.preload(data)
 
 
 @pytest.mark.parametrize("kind", ["single", "list"])
 def test_optional_mmap_zero_then_partial_success(server_setup, kind):
-    _run_isolated("_assert_optional_mmap_zero_then_partial_success", *server_setup, kind)
+    _run_isolated("_assert_optional_mmap_zero_then_partial_success", server_setup, kind)
 
 
-def _assert_optional_mmap_zero_then_partial_success(specs_url, log_event_url, kind):
+def _assert_optional_mmap_zero_then_partial_success(specs_url, kind):
     missing = f"missing-{uuid.uuid4()}"
     for kwargs in ({}, {"required": [], "optional": []}):
         with pytest.raises(RuntimeError):
@@ -251,7 +225,7 @@ def _assert_optional_mmap_zero_then_partial_success(specs_url, log_event_url, ki
     assert report.skipped_optional_indexes == [0, 2]
     # Both mapped and unmapped SDK keys must still initialize and evaluate.
     for sdk_key in (key, missing):
-        statsig = Statsig(sdk_key, StatsigOptions(specs_url=specs_url, log_event_url=log_event_url))
+        statsig = Statsig(sdk_key, _local_options(specs_url))
         statsig.initialize().wait()
         assert statsig.get_feature_gate(StatsigUser("a-user"), "test_public").value is True
         statsig.shutdown().wait()

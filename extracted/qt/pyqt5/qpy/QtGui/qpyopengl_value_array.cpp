@@ -1,6 +1,6 @@
 // This contains the support for QOpenGL value arrays.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -164,7 +164,6 @@ static qpyopengl_dataCache *get_cache(PyObject *bindings)
 static void *convert_values(Array *array, PyObject *values, GLenum gl_type,
         sipErrorState *estate)
 {
-#if PY_VERSION_HEX >= 0x02060300
     int rc = sipGetBufferInfo(values, &array->buffer);
 
     if (rc < 0)
@@ -173,89 +172,10 @@ static void *convert_values(Array *array, PyObject *values, GLenum gl_type,
         return 0;
     }
 
+    // If it is a buffer then the data will be an array of bytes that must be
+    // in the correct format (typically created with struct.pack()).
     if (rc > 0)
-    {
-        // Check the buffer is compatible with what we need.
-        GLenum array_type;
-
-        switch (*array->buffer.bi_format)
-        {
-        case 'b':
-            array_type = GL_BYTE;
-            break;
-
-        case 'B':
-            array_type = GL_UNSIGNED_BYTE;
-            break;
-
-        case 'h':
-            array_type = GL_SHORT;
-            break;
-
-        case 'H':
-            array_type = GL_UNSIGNED_SHORT;
-            break;
-
-        case 'i':
-            array_type = GL_INT;
-            break;
-
-        case 'I':
-            array_type = GL_UNSIGNED_INT;
-            break;
-
-        case 'f':
-            array_type = GL_FLOAT;
-            break;
-
-#if defined(SIP_FEATURE_PyQt_Desktop_OpenGL)
-        case 'd':
-            array_type = GL_DOUBLE;
-            break;
-#endif
-
-        default:
-            PyErr_Format(PyExc_TypeError, "unsupported buffer type '%s'",
-                    array->buffer.bi_format);
-            *estate = sipErrorFail;
-            return 0;
-        }
-
-        if (array_type != gl_type)
-        {
-            PyErr_SetString(PyExc_TypeError,
-                    "the buffer type is not the same as the array type");
-            *estate = sipErrorFail;
-            return 0;
-        }
-
         return array->buffer.bi_buf;
-    }
-#else
-    PyBufferProcs *bf = Py_TYPE(values)->tp_as_buffer;
-
-    if (bf && bf->bf_getreadbuffer && bf->bf_getsegcount)
-    {
-        if (bf->bf_getsegcount(values, 0) != 1)
-        {
-            PyErr_SetString(PyExc_TypeError,
-                    "single-segment buffer object expected");
-            *estate = sipErrorFail;
-            return 0;
-        }
-
-        if (bf->bf_getreadbuffer(values, 0, reinterpret_cast<void **>(&array)) < 0)
-        {
-            *estate = sipErrorFail;
-            return 0;
-        }
-
-        Py_INCREF(values);
-        array->buffer = values;
-
-        return array;
-    }
-#endif
 
     PyObject *seq = PySequence_Fast(values,
             "array must be a sequence or a buffer");

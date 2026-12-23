@@ -15,6 +15,7 @@ from cmpnd import configuration, deployment_runs
 RUN_ID = "dr_RUNIDENTITY1"
 DEPLOYMENT_ID = "d_ready"
 STATUS_URL = f"/api/v1/deployments/runs/{RUN_ID}"
+CANCEL_TIME = "2026-12-22T08:30:00.123456Z"
 
 
 def _run(status: str, result: object = None, *, available: bool = False) -> dict:
@@ -349,10 +350,74 @@ def test_wait_respects_poll_hint_with_bounded_jitter(monkeypatch: pytest.MonkeyP
     assert len(delays) == 1 and 2 <= delays[0] <= 2.5
 
 
+@pytest.mark.parametrize("operation", ["run", "wait", "result"])
+def test_pending_retention_polls_only_the_result(monkeypatch: pytest.MonkeyPatch, operation: str):
+    now = _clock(monkeypatch)
+    pending = {**_run("completed"), "result_state": "pending"}
+    output = {"output": {"answer": "ready"}}
+    seen = []
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        seen.append((req.method, req.url.path))
+        if not req.url.path.endswith("/result"):
+            return httpx.Response(200, json=pending)
+        if now[0] == 0:
+            return httpx.Response(202, headers={"Retry-After": "2"}, json=pending)
+        return httpx.Response(200, json=output)
+
+    _transport(monkeypatch, answer)
+    if operation == "run":
+        assert _client().run_deployment(DEPLOYMENT_ID, question="hi").answer == "ready"
+        assert seen.pop(0) == ("POST", f"/api/v1/deployments/{DEPLOYMENT_ID}/runs")
+    elif operation == "wait":
+        run = _client().wait_deployment_run(RUN_ID)
+        assert run["result"] == output
+        assert run["result_available"] and run["result_state"] == "available"
+        assert seen.pop(0) == ("GET", STATUS_URL)
+    else:
+        assert _client().get_deployment_run_result(RUN_ID) == output
+    assert seen == [("GET", STATUS_URL + "/result")] * 2
+    assert 2 <= now[0] <= 2.5
+
+
+def test_pending_retention_spends_only_remaining_budget(monkeypatch: pytest.MonkeyPatch):
+    now = _clock(monkeypatch)
+    pending = {**_run("completed"), "result_state": "pending"}
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        if req.method == "POST":
+            assert now[0] == 0
+            now[0] += 3
+            return httpx.Response(200, json=pending)
+        assert req.extensions["timeout"]["read"] == 1
+        return httpx.Response(202, headers={"Retry-After": "5"}, json=pending)
+
+    _transport(monkeypatch, answer)
+    with pytest.raises(cmpnd.RunWaitTimeout, match="result") as caught:
+        _client().run_deployment(DEPLOYMENT_ID, timeout=4, question="hi")
+    assert now[0] == 4 and caught.value.status == "completed"
+    assert "cancel" not in str(caught.value)
+
+
+@pytest.mark.parametrize("state", ["pending", "lost", "expired", "erased"])
+def test_unavailable_result_distinguishes_loss_from_expiry(monkeypatch: pytest.MonkeyPatch, state: str):
+    def answer(req: httpx.Request) -> httpx.Response:
+        if req.url.path == STATUS_URL:
+            return httpx.Response(200, json={**_run("failed"), "result_state": state})
+        assert state == "pending" and req.url.path == STATUS_URL + "/result"
+        return httpx.Response(410, json={"error_code": "run_result_lost"})
+
+    _transport(monkeypatch, answer)
+    expected = cmpnd.RunResultExpired if state in {"expired", "erased"} else cmpnd.RunResultLost
+    with pytest.raises(expected) as caught:
+        _client().wait_deployment_run(RUN_ID)
+    assert _client().deployment_run_id(caught.value) == RUN_ID
+
+
 def test_wait_reports_expiry_between_status_and_result(monkeypatch: pytest.MonkeyPatch):
     replies = [
         (200, _run("completed", available=True)),
-        (410, {"error": "deployment run result expired or erased"}),
+        (410, {"error": "deployment run result expired or erased", "error_code": "run_result_expired"}),
     ]
 
     def answer(req: httpx.Request) -> httpx.Response:
@@ -673,11 +738,69 @@ def test_a_failed_run_names_its_trace_on_the_raised_error(monkeypatch: pytest.Mo
     assert "failed with 500" not in str(caught.value)
 
 
-def test_cancelled_run_is_a_typed_outcome_without_an_invented_http_status(monkeypatch):
-    failure = {"error": {"type": "cancelled", "message": "The run was cancelled before it settled"}}
+@pytest.mark.parametrize(
+    ("status", "fields"),
+    [
+        ("running", {"cancel_requested_at": CANCEL_TIME}),
+        ("failed", {"cancel_requested_at": CANCEL_TIME, "error_code": "cancelled"}),
+        ("completed", {}),
+        ("failed", {"error_code": "ProgramError"}),
+    ],
+)
+def test_cancel_returns_the_current_header_without_waiting(monkeypatch, status, fields):
+    header = {**_run(status, available=status != "running"), **fields}
+    del header["result"]
+    seen = []
 
     def answer(req):
-        return httpx.Response(200, json={**_run("failed", failure, available=True), "trace_id": TRACE_ID}, request=req)
+        seen.append((req.method, req.url.path, req.headers["X-API-Key"], req.content))
+        return httpx.Response(202 if status == "running" else 200, json=header, request=req)
+
+    _transport(monkeypatch, answer)
+    assert _client().cancel_deployment_run(RUN_ID) == header
+    assert seen == [("POST", STATUS_URL + "/cancel", "test", b"")]
+
+
+def test_cancel_preserves_the_http_refusal(monkeypatch):
+    def answer(req):
+        return httpx.Response(403, json={"error": "permission denied"}, request=req)
+
+    _transport(monkeypatch, answer)
+    with pytest.raises(httpx.HTTPStatusError) as caught:
+        _client().cancel_deployment_run(RUN_ID)
+    assert caught.value.response.status_code == 403
+    assert _client().deployment_run_id(caught.value) == RUN_ID
+
+
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_wait_after_cancel_request_keeps_program_outcome(monkeypatch, status):
+    result = {"output": {"answer": "yes"}} if status == "completed" else {"error": {"type": "RunCancelled"}}
+    header = {**_run(status, available=True), "cancel_requested_at": CANCEL_TIME}
+    if status == "failed":
+        header["error_code"] = "ProgramError"
+    replies = iter([(202, {**_run("running"), "cancel_requested_at": CANCEL_TIME}), (200, header), (200, result)])
+
+    def answer(req):
+        code, body = next(replies)
+        return httpx.Response(code, json=body, request=req)
+
+    _transport(monkeypatch, answer)
+    _clock(monkeypatch)
+    if status == "completed":
+        assert _client().run_deployment(DEPLOYMENT_ID).answer == "yes"
+    else:
+        with pytest.raises(cmpnd.RunFailed) as caught:
+            _client().run_deployment(DEPLOYMENT_ID)
+        assert not isinstance(caught.value, cmpnd.RunCancelled)
+        assert caught.value.result == result
+
+
+def test_cancelled_run_is_a_typed_outcome_without_an_invented_http_status(monkeypatch):
+    failure = {"error": {"type": "Interrupted", "message": "The run was cancelled"}}
+
+    def answer(req):
+        header = {**_run("failed", failure, available=True), "trace_id": TRACE_ID, "error_code": "cancelled"}
+        return httpx.Response(200, json={**header, "cancel_requested_at": CANCEL_TIME}, request=req)
 
     _transport(monkeypatch, answer)
     with pytest.raises(cmpnd.RunCancelled) as caught:

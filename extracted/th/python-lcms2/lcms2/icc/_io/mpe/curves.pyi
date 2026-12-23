@@ -2,6 +2,7 @@ import numpy as np
 from collections.abc import Sequence
 from typing import Any
 
+FLT_MIN: float
 FORMULA_PARAM_COUNTS: dict[int, int]
 
 def eval_formula(func_type: int, p: Sequence[float], x: np.ndarray) -> np.ndarray: ...

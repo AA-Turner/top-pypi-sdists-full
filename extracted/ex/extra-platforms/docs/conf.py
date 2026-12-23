@@ -179,6 +179,7 @@ todo_include_todos = True
 
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
+    "sphinx": ("https://www.sphinx-doc.org/en/master", None),
 }
 
 # Prefix document path to section labels, to use:
@@ -274,6 +275,7 @@ copyright = f"{author} and contributors"
 html_show_sphinx = False
 
 
+# XXX Swap for the hook of click-extra 10.6.0: see the todo in docs/contributing.md.
 def prune_build_artifacts(app: Sphinx, exception: Exception | None) -> None:
     """Delete what Sphinx leaves in the output tree that is not content.
 

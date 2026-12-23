@@ -366,6 +366,25 @@ TEST_CASE("Tagged union expression") {
     CHECK_DIAGNOSTICS_EMPTY;
 }
 
+TEST_CASE("Tagged union expression followed by a binary operator") {
+    // The member value is a primary, and the tagged union expression is itself
+    // an operand of any trailing binary operator [11.9].
+    auto& text = "p = tagged B 8'hff + 1";
+    auto& expr = parseExpression(text);
+
+    REQUIRE(expr.kind == SyntaxKind::AssignmentExpression);
+    auto& rhs = *expr.as<BinaryExpressionSyntax>().right;
+    REQUIRE(rhs.kind == SyntaxKind::AddExpression);
+    auto& left = *rhs.as<BinaryExpressionSyntax>().left;
+    REQUIRE(left.kind == SyntaxKind::TaggedUnionExpression);
+    auto& tagged = left.as<TaggedUnionExpressionSyntax>();
+    CHECK(tagged.member.valueText() == "B");
+    REQUIRE(tagged.expr);
+    CHECK(tagged.expr->kind == SyntaxKind::IntegerVectorExpression);
+    CHECK(expr.toString() == text);
+    CHECK_DIAGNOSTICS_EMPTY;
+}
+
 TEST_CASE("Bad argument recovery") {
     auto& text = "foo(]], 3 4,)";
     auto& expr = parseExpression(text);
@@ -444,6 +463,21 @@ TEST_CASE("Conditional expression (pattern matching)") {
     CHECK(cond.predicate->conditions[0]->expr->kind == SyntaxKind::IdentifierName);
     CHECK(cond.predicate->conditions[0]->matchesClause->pattern->kind ==
           SyntaxKind::ExpressionPattern);
+}
+
+TEST_CASE("Conditional expression with a bare tagged pattern") {
+    auto& text = "u matches tagged Inv ? 1 : 0";
+    auto& expr = parseExpression(text);
+
+    CHECK(expr.toString() == text);
+    CHECK_DIAGNOSTICS_EMPTY;
+    REQUIRE(expr.kind == SyntaxKind::ConditionalExpression);
+
+    auto& cond = expr.as<ConditionalExpressionSyntax>();
+    REQUIRE(cond.predicate->conditions.size() == 1);
+    auto& pattern = *cond.predicate->conditions[0]->matchesClause->pattern;
+    REQUIRE(pattern.kind == SyntaxKind::TaggedPattern);
+    CHECK(pattern.as<TaggedPatternSyntax>().pattern == nullptr);
 }
 
 #if __cpp_exceptions

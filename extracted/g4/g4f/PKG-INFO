@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: g4f
-Version: 9.2.8
+Version: 9.2.9
 Summary: The official gpt4free repository | various collection of powerful language models
 Author-email: Tekky <support@g4f.ai>
 Project-URL: Source Code, https://github.com/xtekky/gpt4free
@@ -15,7 +15,7 @@ Classifier: Operating System :: Microsoft :: Windows
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: requests
-Requires-Dist: aiohttp
+Requires-Dist: aiohttp>=3.14.4
 Requires-Dist: brotli>=1.2.1
 Requires-Dist: pycryptodome
 Requires-Dist: nest-asyncio2
@@ -23,7 +23,7 @@ Provides-Extra: all
 Requires-Dist: requests; extra == "all"
 Requires-Dist: pycryptodome; extra == "all"
 Requires-Dist: curl_cffi>=0.6.2; extra == "all"
-Requires-Dist: aiohttp; extra == "all"
+Requires-Dist: aiohttp>=3.14.4; extra == "all"
 Requires-Dist: certifi; extra == "all"
 Requires-Dist: nest-asyncio2; extra == "all"
 Requires-Dist: werkzeug; extra == "all"
@@ -47,10 +47,9 @@ Requires-Dist: pystray; extra == "all"
 Requires-Dist: aiohttp_socks; extra == "all"
 Requires-Dist: markitdown[all]; extra == "all"
 Requires-Dist: lxml==6.2.0; extra == "all"
-Requires-Dist: pythonmonkey; extra == "all"
 Provides-Extra: min
 Requires-Dist: requests; extra == "min"
-Requires-Dist: aiohttp; extra == "min"
+Requires-Dist: aiohttp>=3.14.4; extra == "min"
 Requires-Dist: brotli>=1.2.1; extra == "min"
 Requires-Dist: pycryptodome; extra == "min"
 Requires-Dist: nest-asyncio2; extra == "min"
@@ -58,7 +57,7 @@ Provides-Extra: slim
 Requires-Dist: requests; extra == "slim"
 Requires-Dist: pycryptodome; extra == "slim"
 Requires-Dist: curl_cffi>=0.6.2; extra == "slim"
-Requires-Dist: aiohttp; extra == "slim"
+Requires-Dist: aiohttp>=3.14.4; extra == "slim"
 Requires-Dist: certifi; extra == "slim"
 Requires-Dist: nest-asyncio2; extra == "slim"
 Requires-Dist: werkzeug; extra == "slim"
@@ -113,6 +112,8 @@ Requires-Dist: langfuse; extra == "tracing"
 Provides-Extra: wasmtime
 Requires-Dist: wasmtime; extra == "wasmtime"
 Requires-Dist: numpy; extra == "wasmtime"
+Provides-Extra: duckduckgo
+Requires-Dist: pythonmonkey; extra == "duckduckgo"
 Dynamic: license-file
 
 # GPT4Free (g4f)
@@ -420,6 +421,19 @@ python -m g4f --port 8080 --debug
 ```bash
 python -m g4f.cli gui --port 8080 --debug
 ```
+- Describe the expected result and let a local AI run the executable for it:
+```bash
+g4f cmd "show directory"          # proposes `ls`, asks, then runs it
+g4f cmd --yes "free disk space"   # execute without confirmation
+g4f cmd --provider Ollama "list the 5 largest files here"
+```
+  The default is gpt4free's own local model stack (the `Local`
+  provider, GPT4All GGUF models; needs `pip install -U "g4f[local]"`),
+  with Llama 3.2 3B (1.92 GB, 4 GB RAM) as the default model,
+  downloaded on first use. `--provider`/`--model` (or
+  `G4F_CMD_PROVIDER`/`G4F_CMD_MODEL`) select another local provider such
+  as `Ollama` or `LlamaCpp`. The proposed command is shown and confirmed
+  before it runs; on failure the model gets one corrected attempt.
 
 ### MCP Server
 GPT4Free now includes a Model Context Protocol (MCP) server that allows AI assistants like Claude to access web search, scraping, and image generation capabilities.
@@ -569,9 +583,11 @@ Provider requirements may include:
 - Chrome/Chromium or headless browser tooling
 - Local model binaries and runtime (for local inference)
 
-DuckDuckGo's chat provider requires `pythonmonkey` or Node.js (`node`/`nodejs` on
-`PATH`) to solve its JavaScript challenge. In sandbox environments, Node.js can
-be installed with `sandbox-cli install nodejs`.
+DuckDuckGo's chat provider requires Node.js (`node`/`nodejs` on `PATH`) or
+`pythonmonkey` (`pip install -U "g4f[duckduckgo]"`) to solve its JavaScript
+challenge. `pythonmonkey` is not part of `g4f[all]`: building it needs npm, so it
+would break the install on machines without Node.js. In sandbox environments,
+Node.js can be installed with `sandbox-cli install nodejs`.
 
 ---
 
@@ -607,7 +623,7 @@ be installed with `sandbox-cli install nodejs`.
 - Four APIs, any model: Anthropic Messages (`/v1/messages`), OpenAI Chat Completions (`/v1/chat/completions`), OpenAI Responses (`/v1/responses`) and Gemini (`/v1beta/models/{model}:generateContent`).
 ```bash
 g4f harness list
-g4f harness claude --opus GeminiCLI:gemini-2.5-pro --haiku Ollama:qwen3 --run
+g4f harness claude --opus GeminiCLI:gemini-3-pro-preview --haiku Ollama:qwen3 --run
 g4f harness codex --model Pollinations:openai --print
 ```
 - Guide incl. "Use The API Directly": [docs/harnesses.md](docs/harnesses.md)

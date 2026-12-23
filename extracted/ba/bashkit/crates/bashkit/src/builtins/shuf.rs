@@ -7,16 +7,17 @@
 //!
 //! Resource decision: shuf builds an ExecResult/String in-process, so it must
 //! reject outputs that exceed ExecutionLimits before allocation and must never
-//! materialize numeric ranges only to apply `-n` afterward.
+//! materialize numeric ranges only to apply `-n` afterward. Lines are bytes,
+//! so non-UTF-8 input is kept (see `byte_text`).
 
 use super::clap_cache::cached_command;
 use async_trait::async_trait;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::ops::RangeInclusive;
-use std::path::Path;
 
-use super::{Builtin, Context, read_text_file};
+use super::byte_text::records;
+use super::{Builtin, Context};
 use crate::error::Result;
 use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
@@ -37,17 +38,7 @@ impl Builtin for Shuf {
 
         let matches = match shuf_cmd().try_get_matches_from(argv) {
             Ok(m) => m,
-            Err(e) => {
-                let kind = e.kind();
-                let rendered = e.render().to_string();
-                if matches!(
-                    kind,
-                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-                ) {
-                    return Ok(ExecResult::ok(rendered));
-                }
-                return Ok(ExecResult::err(rendered, 2));
-            }
+            Err(e) => return Ok(super::coreutils_usage_error("shuf", e, 1)),
         };
 
         for unsupported in ["random-seed", "random-source"] {
@@ -82,30 +73,37 @@ impl Builtin for Shuf {
             .map(|vs| vs.map(|v| v.to_string_lossy().into_owned()).collect())
             .unwrap_or_default();
 
-        let separator = if zero_terminated { '\0' } else { '\n' };
+        // GNU: one FILE at most (none with -i); the rest is an error, not
+        // silently ignored.
+        let max_operands = usize::from(input_range.is_none());
+        if !echo && let Some(extra) = positionals.get(max_operands) {
+            return Ok(ExecResult::err(
+                format!("shuf: extra operand '{extra}'\nTry 'shuf --help' for more information.\n"),
+                1,
+            ));
+        }
+
+        let separator = if zero_terminated { b'\0' } else { b'\n' };
 
         let input = if echo {
-            ShufInput::Items(positionals)
+            ShufInput::Items(positionals.into_iter().map(String::into_bytes).collect())
         } else if let Some(range) = input_range {
             ShufInput::Range(range)
         } else {
             // Reading lines: positional file path, "-", or absent (stdin).
             let raw = match positionals.first() {
-                None => ctx.stdin.map(ToString::to_string).unwrap_or_default(),
-                Some(s) if s == "-" => ctx.stdin.map(ToString::to_string).unwrap_or_default(),
-                Some(file) => {
-                    let path = if Path::new(file).has_root() {
-                        file.clone()
-                    } else {
-                        vfs_join(ctx.cwd, file).to_string_lossy().into_owned()
-                    };
-                    match read_text_file(&*ctx.fs, Path::new(&path), "shuf").await {
-                        Ok(t) => t,
-                        Err(e) => return Ok(*e),
-                    }
-                }
+                None => ctx.stdin.cloned().unwrap_or_default(),
+                Some(s) if s == "-" => ctx.stdin.cloned().unwrap_or_default(),
+                Some(file) => match super::read_operand(&*ctx.fs, ctx.cwd, file, "shuf").await {
+                    Ok(t) => t,
+                    Err(e) => return Ok(*e),
+                },
             };
-            ShufInput::Items(split_separated(&raw, separator))
+            ShufInput::Items(
+                records(raw.as_bytes(), separator)
+                    .map(<[u8]>::to_vec)
+                    .collect(),
+            )
         };
 
         // THREAT[TM-DOS-090]: Bind shuf's in-process output construction to
@@ -127,7 +125,7 @@ impl Builtin for Shuf {
             } else {
                 vfs_join(ctx.cwd, &path)
             };
-            if let Err(e) = ctx.fs.write_file(&resolved, out.as_bytes()).await {
+            if let Err(e) = ctx.fs.write_file(&resolved, &out).await {
                 return Ok(ExecResult::err(
                     format!("shuf: cannot write '{}': {e}\n", path.display()),
                     1,
@@ -136,7 +134,7 @@ impl Builtin for Shuf {
             return Ok(ExecResult::ok(String::new()));
         }
 
-        Ok(ExecResult::ok(out))
+        Ok(ExecResult::ok_bytes(out))
     }
 }
 
@@ -197,21 +195,8 @@ fn parse_input_range(raw: &str) -> std::result::Result<RangeInclusive<u64>, Stri
     }
 }
 
-fn split_separated(raw: &str, sep: char) -> Vec<String> {
-    if raw.is_empty() {
-        return Vec::new();
-    }
-    let mut out: Vec<String> = raw.split(sep).map(str::to_string).collect();
-    // Trailing separator yields an empty trailing element; drop it to
-    // match GNU shuf's "lines" model.
-    if out.last().is_some_and(String::is_empty) {
-        out.pop();
-    }
-    out
-}
-
 enum ShufInput {
-    Items(Vec<String>),
+    Items(Vec<Vec<u8>>),
     Range(RangeInclusive<u64>),
 }
 
@@ -234,10 +219,10 @@ fn shuf_output_limit(ctx: &Context<'_>, output_to_file: bool) -> usize {
 fn render_repeat(
     input: ShufInput,
     head_count: Option<u64>,
-    separator: char,
+    separator: u8,
     output_limit: usize,
     rng: &mut SmallRng,
-) -> std::result::Result<String, String> {
+) -> std::result::Result<Vec<u8>, String> {
     // -r samples *with* replacement: each pick is independent.
     // GNU shuf -r without -n loops forever; bashkit requires -n because
     // an embedded VFS shell needs a finite output contract.
@@ -255,16 +240,15 @@ fn render_repeat(
             }
             let max_line_len = items
                 .iter()
-                .map(String::len)
+                .map(Vec::len)
                 .max()
                 .unwrap_or(0)
-                .saturating_add(separator.len_utf8());
+                .saturating_add(1);
             ensure_output_fits(count as u128, max_line_len as u128, output_limit)?;
 
-            let mut out =
-                String::with_capacity(repeat_capacity(count, max_line_len, output_limit)?);
+            let mut out = Vec::with_capacity(repeat_capacity(count, max_line_len, output_limit)?);
             for _ in 0..count {
-                out.push_str(&items[rng.next_usize_lt(items.len())]);
+                out.extend_from_slice(&items[rng.next_usize_lt(items.len())]);
                 out.push(separator);
             }
             Ok(out)
@@ -273,14 +257,13 @@ fn render_repeat(
             let Some((start, end, len)) = range_parts(&range) else {
                 return Err("shuf: no lines to repeat from\n".to_string());
             };
-            let max_line_len = max_range_value_len(start, end).saturating_add(separator.len_utf8());
+            let max_line_len = max_range_value_len(start, end).saturating_add(1);
             ensure_output_fits(count as u128, max_line_len as u128, output_limit)?;
 
-            let mut out =
-                String::with_capacity(repeat_capacity(count, max_line_len, output_limit)?);
+            let mut out = Vec::with_capacity(repeat_capacity(count, max_line_len, output_limit)?);
             for _ in 0..count {
                 let offset = rng.next_u128_lt(len);
-                out.push_str(&(start as u128 + offset).to_string());
+                out.extend_from_slice((start as u128 + offset).to_string().as_bytes());
                 out.push(separator);
             }
             Ok(out)
@@ -291,10 +274,10 @@ fn render_repeat(
 fn render_non_repeat(
     input: ShufInput,
     head_count: Option<u64>,
-    separator: char,
+    separator: u8,
     output_limit: usize,
     rng: &mut SmallRng,
-) -> std::result::Result<String, String> {
+) -> std::result::Result<Vec<u8>, String> {
     match input {
         ShufInput::Items(mut items) => {
             for i in (1..items.len()).rev() {
@@ -308,10 +291,10 @@ fn render_non_repeat(
         }
         ShufInput::Range(range) => {
             let Some((start, end, len)) = range_parts(&range) else {
-                return Ok(String::new());
+                return Ok(Vec::new());
             };
             let output_count = head_count.map(u128::from).unwrap_or(len).min(len);
-            let max_line_len = max_range_value_len(start, end).saturating_add(separator.len_utf8());
+            let max_line_len = max_range_value_len(start, end).saturating_add(1);
             ensure_output_fits(output_count, max_line_len as u128, output_limit)?;
 
             let count =
@@ -323,19 +306,18 @@ fn render_non_repeat(
 }
 
 fn render_items(
-    items: Vec<String>,
-    separator: char,
+    items: Vec<Vec<u8>>,
+    separator: u8,
     output_limit: usize,
-) -> std::result::Result<String, String> {
-    let output_len =
-        items_output_len(&items, separator).ok_or_else(|| output_too_large(output_limit))?;
+) -> std::result::Result<Vec<u8>, String> {
+    let output_len = items_output_len(&items).ok_or_else(|| output_too_large(output_limit))?;
     if output_len > output_limit {
         return Err(output_too_large(output_limit));
     }
 
-    let mut out = String::with_capacity(output_len);
+    let mut out = Vec::with_capacity(output_len);
     for line in &items {
-        out.push_str(line);
+        out.extend_from_slice(line);
         out.push(separator);
     }
     Ok(out)
@@ -346,7 +328,7 @@ fn sample_range_without_replacement(
     len: u128,
     count: usize,
     rng: &mut SmallRng,
-) -> Vec<String> {
+) -> Vec<Vec<u8>> {
     let mut swaps: HashMap<u128, u128> = HashMap::with_capacity(count.saturating_mul(2));
     let mut out = Vec::with_capacity(count);
     for i in 0..count as u128 {
@@ -354,7 +336,7 @@ fn sample_range_without_replacement(
         let selected = *swaps.get(&j).unwrap_or(&j);
         let replacement = *swaps.get(&i).unwrap_or(&i);
         swaps.insert(j, replacement);
-        out.push((start as u128 + selected).to_string());
+        out.push((start as u128 + selected).to_string().into_bytes());
     }
     out
 }
@@ -368,10 +350,9 @@ fn range_parts(range: &RangeInclusive<u64>) -> Option<(u64, u64, u128)> {
     Some((start, end, u128::from(end - start) + 1))
 }
 
-fn items_output_len(items: &[String], separator: char) -> Option<usize> {
-    let sep_len = separator.len_utf8();
+fn items_output_len(items: &[Vec<u8>]) -> Option<usize> {
     items.iter().try_fold(0usize, |sum, item| {
-        sum.checked_add(item.len())?.checked_add(sep_len)
+        sum.checked_add(item.len())?.checked_add(1)
     })
 }
 
@@ -484,18 +465,6 @@ impl SmallRng {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn split_separated_drops_trailing_empty() {
-        assert_eq!(
-            split_separated("a\nb\nc\n", '\n'),
-            vec!["a".to_string(), "b".into(), "c".into()]
-        );
-        assert_eq!(
-            split_separated("a\nb\nc", '\n'),
-            vec!["a".to_string(), "b".into(), "c".into()]
-        );
-    }
 
     /// The regenerated surface: upstream dropped `.value_parser(parse_range)`,
     /// so `-i` stores a plain `String`. Built by hand rather than by

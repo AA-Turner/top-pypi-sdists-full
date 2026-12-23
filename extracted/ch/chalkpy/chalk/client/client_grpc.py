@@ -17,7 +17,7 @@ from functools import cached_property
 from math import ceil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, TypeVar, Union
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import grpc
 import grpc.experimental
@@ -531,6 +531,37 @@ def _parse_uri_for_engine(query_server_uri: str) -> ParsedUri:
     return ParsedUri(uri_without_scheme=uri_without_scheme, use_tls=use_tls)
 
 
+def _workload_dataplane_target() -> tuple[str, bool]:
+    endpoint = os.environ.get("CHALK_DATAPLANE_API_ENDPOINT", "").strip()
+    if not endpoint:
+        raise ValueError("Queued calls with CHALK_WEB_IDENTITY_TOKEN_FILE require CHALK_DATAPLANE_API_ENDPOINT")
+
+    invalid = "CHALK_DATAPLANE_API_ENDPOINT must be a host with an optional port and http:// or https:// scheme"
+    try:
+        parsed = urlsplit(endpoint if "://" in endpoint else f"https://{endpoint}")
+        port = parsed.port
+    except ValueError:
+        raise ValueError(invalid) from None
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.path not in ("", "/")
+        or "?" in endpoint
+        or "#" in endpoint
+        or parsed.netloc.endswith(":")
+        or port == 0
+        or any(char.isspace() for char in endpoint)
+    ):
+        raise ValueError(invalid)
+
+    use_tls = parsed.scheme == "https"
+    target = parsed.netloc
+    if port is None:
+        target += ":443" if use_tls else ":80"
+    return target, use_tls
+
+
 _DEFAULT_CHANNEL_OPTIONS: Dict[str, str | int] = {
     "grpc.max_send_message_length": 1024 * 1024 * 100,  # 100MB
     "grpc.max_receive_message_length": 1024 * 1024 * 100,  # 100MB
@@ -801,8 +832,7 @@ class StubProvider:
         # rotating auth both have nothing to exchange. Declared here so those paths
         # read as None rather than raising AttributeError.
         self._auth_stub: Optional[AuthServiceStub] = None
-        # Retained only so a missing engine target can be explained accurately: under
-        # rotating auth it can never be discovered, rather than merely being absent.
+        # Workload tokens carry no routing metadata, so the platform supplies service endpoints separately.
         self._uses_web_identity: bool = token_config.webIdentityTokenFile is not None
         channel_options_merged: Dict[str, str | int] = _DEFAULT_CHANNEL_OPTIONS.copy()
         if channel_options:
@@ -956,9 +986,11 @@ class StubProvider:
         return self.get_remote_call_metadata()
 
     def get_dataplane_api_server_target(self) -> tuple[str, bool]:
-        """Resolve the DPA target from the auth response's service URI metadata."""
+        """Resolve the dataplane target from the workload environment or token exchange."""
         if self._token_refresher is None:
             raise ValueError("Dataplane API routing metadata is unavailable without token exchange")
+        if self._uses_web_identity:
+            return _workload_dataplane_target()
         token = self._token_refresher.get_token()
         environment_id = self.environment_id or ""
         authority = token.environment_id_to_authority.get(environment_id, "")
@@ -1294,6 +1326,9 @@ class ChalkGRPCClient:
         case that must be an environment id rather than a name. A missing or
         malformed token file raises `WebIdentityTokenError` rather than falling
         back to stored credentials.
+
+        Queued calls using a web identity token require `CHALK_DATAPLANE_API_ENDPOINT`.
+        The client reads this endpoint when it first needs a queue connection.
         """
         super().__init__()
         self._input_compression: typing.Literal["lz4", "zstd", "uncompressed"] = input_compression

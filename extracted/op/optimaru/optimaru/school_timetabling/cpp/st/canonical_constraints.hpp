@@ -2,22 +2,18 @@
 #define ST_CANONICAL_CONSTRAINTS_HPP
 
 // ---------------------------------------------------------------------------
-// Canonical constraint plugins — umbrella header
+// Canonical constraints — umbrella header
 // ---------------------------------------------------------------------------
-// One component per file under constraints/, <subject>_cost.hpp, grouped by
-// what they share:
-//   slot/     the per-slot family. They stay together because the calculator
-//             compiles every present member into ONE SlotDeltaGroup evaluate
-//             per member change — that structural fast path is why the plugin
-//             path can stand next to the monolithic calculator at all.
-//   global/   the rules whose state spans slots (per course, block group),
-//             the unassigned-lesson count and the two structural constraints.
-//   teacher/  the per-(teacher, day) mask family, sharing ONE TeacherMaskHub
-//             projection per assembly instead of five private copies.
-// common.hpp holds what all of them need; class_gap_cost.hpp keeps its own
-// class-keyed mask instance.
+// One component per file under score/constraint/, <subject>_cost.hpp:
+//   slot/     what one slot tells: conflicts, disallowed slots, room capacity,
+//             avoided and non-preferred periods;
+//   teacher/  the shape of a teacher's days and week, each one total of the
+//             shared Occupancy (occupancy.hpp), like class_gap_cost.hpp;
+//   global/   the ones whose state spans slots (per course, block group), the
+//             unassigned-lesson count and the two structural constraints.
+// common.hpp holds what all of them need.
 //
-// Including this header still gives the whole set. Adding a component is a
+// Including this header gives the whole set. Adding a component is a
 // file plus a line here (and a line in buildDefaultSet below when it belongs
 // to the default assembly).
 
@@ -26,28 +22,26 @@
 #include <utility>
 #include <vector>
 
-#include "st/constraints/class_gap_cost.hpp"
-#include "st/constraints/common.hpp"
-#include "st/constraints/global/block_adjacency_cost.hpp"
-#include "st/constraints/global/course_max_periods_per_day_cost.hpp"
-#include "st/constraints/global/fixed_slots_cost.hpp"
-#include "st/constraints/global/global_constraint.hpp"
-#include "st/constraints/global/parallel_groups_cost.hpp"
-#include "st/constraints/global/unassigned_lessons_cost.hpp"
-#include "st/constraints/slot/avoided_period_cost.hpp"
-#include "st/constraints/slot/class_conflict_cost.hpp"
-#include "st/constraints/slot/disallowed_slot_cost.hpp"
-#include "st/constraints/slot/non_preferred_period_cost.hpp"
-#include "st/constraints/slot/room_capacity_cost.hpp"
-#include "st/constraints/slot/slot_constraint.hpp"
-#include "st/constraints/slot/slot_delta_group.hpp"
-#include "st/constraints/slot/teacher_conflict_cost.hpp"
-#include "st/constraints/teacher/teacher_free_day_cost.hpp"
-#include "st/constraints/teacher/teacher_gap_cost.hpp"
-#include "st/constraints/teacher/teacher_mask_hub.hpp"
-#include "st/constraints/teacher/teacher_max_consecutive_periods_cost.hpp"
-#include "st/constraints/teacher/teacher_max_periods_cost.hpp"
-#include "st/constraints/teacher/teacher_workday_cost.hpp"
+#include "st/score/constraint/class_gap_cost.hpp"
+#include "st/score/constraint/common.hpp"
+#include "st/score/constraint/global/block_adjacency_cost.hpp"
+#include "st/score/constraint/global/course_max_periods_per_day_cost.hpp"
+#include "st/score/constraint/global/fixed_slots_cost.hpp"
+#include "st/score/constraint/global/global_constraint.hpp"
+#include "st/score/constraint/global/parallel_groups_cost.hpp"
+#include "st/score/constraint/global/unassigned_lessons_cost.hpp"
+#include "st/score/constraint/occupancy.hpp"
+#include "st/score/constraint/slot/avoided_period_cost.hpp"
+#include "st/score/constraint/slot/class_conflict_cost.hpp"
+#include "st/score/constraint/slot/disallowed_slot_cost.hpp"
+#include "st/score/constraint/slot/non_preferred_period_cost.hpp"
+#include "st/score/constraint/slot/room_capacity_cost.hpp"
+#include "st/score/constraint/slot/teacher_conflict_cost.hpp"
+#include "st/score/constraint/teacher/teacher_free_day_cost.hpp"
+#include "st/score/constraint/teacher/teacher_gap_cost.hpp"
+#include "st/score/constraint/teacher/teacher_max_consecutive_periods_cost.hpp"
+#include "st/score/constraint/teacher/teacher_max_periods_cost.hpp"
+#include "st/score/constraint/teacher/teacher_workday_cost.hpp"
 
 namespace st::canon {
 
@@ -57,8 +51,7 @@ namespace st::canon {
 // The full canonical set, every component at its kDefaultWeight /
 // kDefaultLevel: nine hard constraints at weight 1, the six soft ones at
 // 20/3/30/10/5/1, and the two structural ones (always 0). It scores
-// bit-for-bit like ScoreCalculator::score and the monolithic
-// incremental calculator at their default ObjectiveWeights.
+// bit-for-bit like ScoreCalculator::score at the default ObjectiveWeights.
 //
 // `defaultConstraints()` hands the set back as a ConstraintAssembly, so a
 // caller states only what differs from it:
@@ -70,11 +63,8 @@ namespace st::canon {
 //         .soft("unassignedLessonsCost")   // partial timetabling
 //         .into(calc);
 //
-// The five teacher-mask members share ONE TeacherMaskHub: `maskHub`, or a
-// fresh one when it is null. Pass the hub of the calculator the components
-// will join (sharedTeacherMaskHub) when adding to a calculator that already
-// holds family members; the hub must only ever be shared by constraints of
-// one calculator.
+// The members about classes, teachers and rooms read ONE Occupancy, the shared
+// context the calculator they join owns (repeats and later additions included).
 namespace detail {
 
 struct DefaultSet {
@@ -87,8 +77,7 @@ struct DefaultSet {
 // the six soft terms), then the two structural constraints — which
 // ConstraintAssembly itself does not keep (it reports its unit constraints
 // before its global ones), so the order is recorded alongside.
-inline DefaultSet buildDefaultSet(std::shared_ptr<TeacherMaskHub> maskHub) {
-    if (maskHub == nullptr) maskHub = std::make_shared<TeacherMaskHub>();
+inline DefaultSet buildDefaultSet() {
     DefaultSet set;
     auto add = [&set](auto component) {
         set.order.push_back(component->name);
@@ -101,12 +90,11 @@ inline DefaultSet buildDefaultSet(std::shared_ptr<TeacherMaskHub> maskHub) {
     add(std::make_unique<RoomCapacityCost>());
     add(std::make_unique<CourseMaxPeriodsPerDayCost>());
     add(std::make_unique<BlockAdjacencyCost>());
-    add(std::make_unique<TeacherMaxPeriodsCost>(TeacherMaxPeriodsCost::kDefaultWeight, maskHub));
-    add(std::make_unique<TeacherMaxConsecutivePeriodsCost>(
-            TeacherMaxConsecutivePeriodsCost::kDefaultWeight, maskHub));
-    add(std::make_unique<TeacherGapCost>(TeacherGapCost::kDefaultWeight, maskHub));
-    add(std::make_unique<TeacherWorkdayCost>(TeacherWorkdayCost::kDefaultWeight, maskHub));
-    add(std::make_unique<TeacherFreeDayCost>(TeacherFreeDayCost::kDefaultWeight, maskHub));
+    add(std::make_unique<TeacherMaxPeriodsCost>());
+    add(std::make_unique<TeacherMaxConsecutivePeriodsCost>());
+    add(std::make_unique<TeacherGapCost>());
+    add(std::make_unique<TeacherWorkdayCost>());
+    add(std::make_unique<TeacherFreeDayCost>());
     add(std::make_unique<ClassGapCost>());
     add(std::make_unique<AvoidedPeriodCost>());
     add(std::make_unique<NonPreferredPeriodCost>());
@@ -117,14 +105,14 @@ inline DefaultSet buildDefaultSet(std::shared_ptr<TeacherMaskHub> maskHub) {
 
 }  // namespace detail
 
-inline ConstraintAssembly defaultConstraints(std::shared_ptr<TeacherMaskHub> maskHub = nullptr) {
-    return std::move(detail::buildDefaultSet(std::move(maskHub)).assembly);
+inline ConstraintAssembly defaultConstraints() {
+    return std::move(detail::buildDefaultSet().assembly);
 }
 
 // The default set's registry names in catalog order: what list_constraints()
 // and constraint_info() follow (st_canonical_plugin_test checks it names
 // exactly defaultConstraints()).
-inline std::vector<std::string> constraintOrder() { return detail::buildDefaultSet(nullptr).order; }
+inline std::vector<std::string> constraintOrder() { return detail::buildDefaultSet().order; }
 
 // Pours the default set straight into a calculator.
 inline void addDefaultConstraints(DecomposedCalculator& calculator) {

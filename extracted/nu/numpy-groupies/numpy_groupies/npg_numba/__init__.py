@@ -1,25 +1,19 @@
-"""The numba implementation of aggregate: compiled per-dtype kernels behind
-one dispatch, with ``out=`` support and caching for custom callables.
+"""The numba implementation of aggregate: compiled kernels behind one
+dispatch (``dispatch``, every name of a function and its aliases), with
+``out=`` and compiled custom callables.
 
-``aggregate`` is the entry point; the modules beside it hold one kernel per
-function of the package, under that function's name.  A kernel is the compiled
-driver of its operation and nothing else, callable from jitted code and from
-python alike - the jitted call resolves the output dtype from the numba types
-at compile time, the python one from the dtype of the array, so the two cannot
-answer with different dtypes.  Shapes are refused at compile time, the array
-dtypes and the fill value in the python call; there is no further validation:
-``group_idx`` must be flat, 1d and of an integer dtype, the values flat, 1d
-and numeric.
+Besides ``aggregate`` the module exports one kernel per function of the
+package, under its name: the compiled driver of the operation, callable from
+jitted code and from python with the same answer dtype.  ``group_idx`` must be
+flat, 1d and of an integer dtype, the values flat and 1d; shapes are refused
+at compile time, dtypes and the fill value in the python call.  From python a
+kernel takes the threads where that pays, as ``aggregate()`` does; from jitted
+code it runs on the thread of its caller (a compiled caller of a parallel
+function is not cached on disk).
 
-Called from python a kernel takes the threads of the machine where that pays,
-like ``aggregate()`` does - the same cost model, the same team.  Called from
-jitted code it runs on the thread of its caller: compiled code that calls a
-parallel function is not cached on disk, and a caller that wants threads
-there spreads its own loop.
-
-Every kernel takes ``(group_idx, a, size=-1, fill_value=<default>)`` plus the
-argument of its own (``ddof``, ``q``, ``dx``, ``reverse``, which sorts each
-group descending).  ``size=-1`` detects the group count from the data; the
+Every kernel takes ``(group_idx, a, <its own arguments>, size=-1, fill_value=<default>,
+skip_negative_idx=False)``; the own arguments are ``ddof``, ``q`` and ``method``, ``dx``, ``k`` and
+``largest``, or ``reverse`` (which sorts each group descending).  ``size=-1`` detects the group count from the data; the
 ``fill_value`` default is nan for inexact results, 0 otherwise, and None asks
 for it.  ``array`` hands out a list of the arrays of the groups (numba cannot
 hold an object array), an empty group an empty one - a custom fill value is
@@ -31,19 +25,20 @@ overflow guesses widen to int64, float16 is widened to float32 in the python
 entry (the values survive that cast exactly, an inexact result is rounded
 back once - from jitted code a float16 never arrives).  Datetime64 and
 timedelta64 run on their int64 ticks: the ``aggregate()`` entry composes the
-policy of ``numpy_groupies.temporal`` with the operations of this backend
+policy of ``numpy_groupies.temporal`` with the operations of this implementation
 (refusing what numpy refuses, carrying NaT, returning the unit), while the
 kernels whose arithmetic can take temporal values aggregate them directly
 (NaT is the smallest tick, ``val != val`` detects it) - the product and
 cumulative product, the sum of squares, the dispersion, the higher moments,
 the trapezoid, the truthiness and the sort refuse them by name, and the mean,
-the median and the quantiles answer on the ticks, the mean exact, rounded
-half to even.  What numpy refuses for a datetime64 alone - its sum and its
-median - the kernels refuse as well, like ``aggregate()``.
+the median and the quantiles answer on the ticks, the mean exact, cut towards
+zero like numpy.  What numpy refuses for a datetime64 alone - its sum, its
+cumulative sum and its median - the kernels refuse as well, like ``aggregate()``.
 """
 
 from numpy_groupies.cache import sweep_old_revisions_once, sweep_unused_daily
 from numpy_groupies.npg_numba.api import aggregate
+from numpy_groupies.npg_numba.dispatching import dispatch as dispatch
 from numpy_groupies.npg_numba.dispatching import state_bytes_per_group as state_bytes_per_group
 from numpy_groupies.npg_numba.gather import unpack, unpack_into
 from numpy_groupies.npg_numba.jit import cache_revision
@@ -145,7 +140,7 @@ nancummin = cumulative.cummin_k.nan.stub
 
 
 def __dir__() -> list[str]:
-    """The names of the functions of the backend, among the module's own."""
+    """The names of the functions of the implementation, among the module's own."""
     return sorted(globals())
 
 

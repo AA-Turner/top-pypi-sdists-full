@@ -24,25 +24,27 @@ classifiers = [
 ]
 dependencies = [
   "jsonschema>=4.26.0",
-  "opentelemetry-api==1.45.2",
-  "opentelemetry-sdk==1.45.2",
-  "opentelemetry-propagator-b3==1.45.2",
-  "opentelemetry-exporter-otlp-proto-grpc==1.45.2",
-  "opentelemetry-exporter-otlp-proto-http==1.45.2",
-  "opentelemetry-configuration==0.66b2",
-  "opentelemetry-instrumentation==0.66b2",
-  "opentelemetry-instrumentation-logging==0.66b2",
-  "opentelemetry-instrumentation-system-metrics==0.66b2",
-  "opentelemetry-semantic-conventions==0.66b2",
+  "opentelemetry-api==1.46.2",
+  "opentelemetry-sdk==1.46.2",
+  "opentelemetry-propagator-b3==1.46.2",
+  "opentelemetry-exporter-otlp==1.46.2",
+  "opentelemetry-exporter-otlp-proto-grpc==1.46.2",
+  "opentelemetry-exporter-otlp-proto-http==1.46.2",
+  "opentelemetry-configuration==0.67b2",
+  "opentelemetry-instrumentation==0.67b2",
+  "opentelemetry-instrumentation-logging==0.67b2",
+  "opentelemetry-instrumentation-system-metrics==0.67b2",
+  "opentelemetry-semantic-conventions==0.67b2",
   "opentelemetry-opamp-client==0.6b0",
   "protobuf>=6.33.5", # not our direct dep, prevents installing vulnerable proto versions (CVE‑2025‑4565, CVE-2026-0994)
+  "PyYAML>=5.4",
   "requests>=2.33.0", # Upstream dependencies allow vulnerable Requests versions.
   "wrapt>=2.5.2",
 ]
 
 [project.optional-dependencies]
 secureapp = [
-  "secureapp-python-agent>=26.10.0",
+  "secureapp-python-agent>=26.12.0",
 ]
 
 [project.urls]
@@ -55,9 +57,6 @@ configurator = "splunk_otel.configurator:SplunkConfigurator"
 
 [project.entry-points.opentelemetry_distro]
 splunk_distro = "splunk_otel.distro:SplunkDistro"
-
-[project.entry-points._opentelemetry_opamp]
-post_sdk_init_function = "splunk_otel.opamp:start_opamp"
 
 [tool.hatch.version]
 path = "src/splunk_otel/__about__.py"

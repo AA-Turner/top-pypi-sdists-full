@@ -1756,6 +1756,26 @@ endmodule : m
     CHECK_DIAGS_EMPTY;
 }
 
+TEST_CASE("Inferred clock default on event-typed sequence formal") {
+    auto& text = R"(
+module m;
+    logic c1, c2, a, b;
+    sequence se(event ck = $inferred_clock); @ck a ##1 b; endsequence
+    sequence su(ck = $inferred_clock); @ck a ##1 b; endsequence
+    A1: assert property (@(posedge c1) a ##2 su);
+    A2: assert property (@(posedge c1) a ##2 se);
+    A3: assert property (@(posedge c1) a ##2 se(posedge c2));
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::InvalidMulticlockedSeqOp);
+}
+
 TEST_CASE("Checker default inferred clocks") {
     auto& text = R"(
 module top(input clk);
@@ -1987,6 +2007,46 @@ endmodule
     CHECK(diags[7].code == diag::SeqMethodEndClock);
     CHECK(diags[8].code == diag::AssertionNoClock);
     CHECK(diags[9].code == diag::AssertionNoClock);
+}
+
+TEST_CASE("Matched allows a different end clock") {
+    auto& text = R"(
+module m(input logic clk, input logic clk2);
+    logic a, b;
+    sequence s2; @(posedge clk2) a ##1 b; endsequence
+    a1: assert property (@(posedge clk) a ##1 (b && s2.matched));
+    a2: assert property (@(posedge clk) a ##1 (b && s2.triggered));
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::SeqMethodEndClock);
+}
+
+TEST_CASE("Sequence method operands are clocked by the calling context") {
+    auto& text = R"(
+module m;
+    logic c1, c2, a, b;
+    sequence ec2; @(posedge c2) a ##1 b; endsequence
+    sequence ec1; @(posedge c1) a ##1 b; endsequence
+    A: assert property (@(posedge c1) a ##2 ec2.matched);
+    B: assert property (@(posedge c1) ec2.matched ##2 b);
+    C: assert property (@(posedge c1) a ##2 ec2.triggered);
+    D: assert property (@(posedge c1) a ##2 ec1.triggered);
+    E: assert property (ec2.matched);
+endmodule
+)";
+
+    Compilation compilation;
+    AnalysisManager analysisManager;
+
+    auto diags = analyze(text, compilation, analysisManager);
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::InvalidMulticlockedSeqOp);
 }
 
 TEST_CASE("Global future sampled value func with seq match items") {

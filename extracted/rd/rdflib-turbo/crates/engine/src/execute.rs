@@ -27,6 +27,9 @@ mod report_message_tests;
 mod result_sink_tests;
 
 #[cfg(test)]
+mod default_prefix_message_tests;
+
+#[cfg(test)]
 #[path = "node_kind_message_tests.rs"]
 mod node_kind_message_tests;
 
@@ -93,10 +96,11 @@ struct EvaluationStep {
 struct Evaluation {
     strict_recursion: bool,
     allowed_severities: (bool, bool),
-    path_values: HashMap<(Path, Term), Vec<Term>>,
-    memberships: HashMap<(Term, Term), bool>,
-    class_targets: HashMap<Term, HashSet<Term>>,
-    cached_terms: usize,
+    path_values: traversal_cache::PathValues,
+    memberships: traversal_cache::BoundedCache<(Term, Term), bool>,
+    class_memberships: class_membership::ClassMemberships,
+    class_targets: traversal_cache::BoundedCache<Term, HashSet<Term>>,
+    closures: path_closure::ClosureMemos,
     functions: Functions,
     path: Vec<EvaluationStep>,
     max_depth: usize,
@@ -226,6 +230,7 @@ impl Violation {
 }
 
 mod backend;
+mod class_membership;
 mod constraint_advanced;
 mod constraint_list;
 mod constraint_relational;
@@ -237,14 +242,19 @@ mod evaluation;
 mod extension;
 #[cfg(test)]
 mod generic_message_tests;
+mod path_closure;
+#[cfg(test)]
+mod path_closure_tests;
 mod report;
 mod report_generic;
+mod report_namespaces;
 mod results;
 mod rules;
 #[cfg(test)]
 #[path = "sparql_report_tests.rs"]
 mod sparql_report_tests;
 mod targets;
+mod traversal_cache;
 mod validation;
 
 #[cfg(test)]

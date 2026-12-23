@@ -14,6 +14,7 @@ import sys
 import threading
 from collections.abc import (
     Callable,
+    Container,
     Generator,
     Iterable,
     MutableSequence,
@@ -133,7 +134,8 @@ class Settable:
         They correspond to the same settings in argparse-based completion. A maximum
         of one of these should be provided.
 
-        :param choices: iterable of accepted values
+        :param choices: iterable of accepted values. Non-container iterables are copied into a tuple when
+                        the Settable is created. Use choices_provider for values that change later.
         :param choices_provider: function that provides choices for this argument
         :param completer: completion function that provides choices for this argument
         """
@@ -153,7 +155,7 @@ class Settable:
         self.settable_obj = settable_object
         self.settable_attrib_name = settable_attrib_name if settable_attrib_name is not None else name
         self.onchange_cb = onchange_cb
-        self.choices = choices
+        self.choices = tuple(choices) if choices is not None and not isinstance(choices, Container) else choices
         self.choices_provider = choices_provider
         self.completer = completer
 
@@ -277,6 +279,8 @@ def quote_specific_tokens(tokens: MutableSequence[str], tokens_to_quote: Iterabl
     :param tokens: token list being edited
     :param tokens_to_quote: the tokens, which if present in tokens, to quote
     """
+    if not isinstance(tokens_to_quote, Container):
+        tokens_to_quote = tuple(tokens_to_quote)
     for i, token in enumerate(tokens):
         if token in tokens_to_quote:
             tokens[i] = su.quote(token)
@@ -288,6 +292,8 @@ def unquote_specific_tokens(tokens: MutableSequence[str], tokens_to_unquote: Ite
     :param tokens: token list being edited
     :param tokens_to_unquote: the tokens, which if present in tokens, to unquote
     """
+    if not isinstance(tokens_to_unquote, Container):
+        tokens_to_unquote = tuple(tokens_to_unquote)
     for i, token in enumerate(tokens):
         unquoted_token = su.strip_quotes(token)
         if unquoted_token in tokens_to_unquote:
@@ -1483,30 +1489,38 @@ class ContextFlag:
     """A context manager which is also used as a boolean flag value within the default sigint handler.
 
     Its main use is as a flag to prevent the SIGINT handler in cmd2 from raising a KeyboardInterrupt
-    while a critical code section has set the flag to True. Because signal handling is always done on the
-    main thread, this class is not thread-safe since there is no need.
+    while a critical code section has set the flag to True. Signal handling is always done on the main
+    thread, but commands which run on other threads use the flag too. It is set while any thread has it set.
     """
 
     def __init__(self) -> None:
-        """When this flag has a positive value, it is considered set. When it is 0, it is not set.
+        """Start with the flag not set.
 
-        It should never go below 0.
+        Each thread counts how many times it has set the flag, and has no entry once that is 0. A count which the
+        threads shared could lose a change on free-threaded Python, and be wrong from then on.
         """
-        self._count = 0
+        self._counts: dict[int, int] = {}
 
     def __bool__(self) -> bool:
         """Define the truth value of an object when it is used in a boolean context."""
-        return self._count > 0
+        return bool(self._counts)
 
     def __enter__(self) -> None:
         """When a with block is entered, the __enter__ method of the context manager is called."""
-        self._count += 1
+        thread_id = threading.get_ident()
+        self._counts[thread_id] = self._counts.get(thread_id, 0) + 1
 
     def __exit__(self, *args: object) -> None:
         """When the execution flow exits a with statement block this is called, regardless of whether an exception occurred."""
-        self._count -= 1
-        if self._count < 0:
+        thread_id = threading.get_ident()
+        count = self._counts.get(thread_id, 0) - 1
+        if count < 0:
             raise ValueError("count has gone below 0")
+        # The flag must stay set at every step until its last block ends
+        if count:
+            self._counts[thread_id] = count
+        else:
+            del self._counts[thread_id]
 
 
 class RedirectionSavedState:
@@ -1534,8 +1548,8 @@ class RedirectionSavedState:
         self.saved_pipe_proc_reader = pipe_proc_reader
         self.saved_redirecting = saved_redirecting
 
-        # Holds what a pipe needs until its pipe process has been reaped: on Windows a UTF-8 console, and for a terminal
-        # pipeline its job control
+        # Holds what a pipe needs until its pipe process has been reaped: the bottom toolbar's suspension while the pipe
+        # process owns the terminal, on Windows a UTF-8 console, and for a terminal pipeline its job control
         self.pipe_context: contextlib.ExitStack | None = None
 
 
@@ -1589,9 +1603,10 @@ def get_defining_class(meth: Callable[..., Any]) -> type[Any] | None:
                 return cls
         meth = getattr(meth, "__func__", meth)  # fallback to __qualname__ parsing
     if inspect.isfunction(meth):
-        cls = getattr(inspect.getmodule(meth), meth.__qualname__.split(".<locals>", 1)[0].rsplit(".", 1)[0])
-        if isinstance(cls, type):
-            return cls
+        # The name isn't necessarily in the module, as with a module-level lambda whose __qualname__ is "<lambda>"
+        owner = getattr(inspect.getmodule(meth), meth.__qualname__.split(".<locals>", 1)[0].rsplit(".", 1)[0], None)
+        if isinstance(owner, type):
+            return owner
     return cast(type, getattr(meth, "__objclass__", None))  # handle special descriptor objects
 
 

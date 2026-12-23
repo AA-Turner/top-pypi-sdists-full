@@ -499,18 +499,20 @@ class GpuResourceCapabilities(_message.Message):
     def __init__(self, default_selection_supported: bool = ..., count_selection_supported: bool = ...) -> None: ...
 
 class Sandbox(_message.Message):
-    __slots__ = ("metadata", "spec", "status", "host_key_fingerprint", "created_from_workload_template")
+    __slots__ = ("metadata", "spec", "status", "host_key_fingerprint", "created_from_workload_template", "parent")
     METADATA_FIELD_NUMBER: _ClassVar[int]
     SPEC_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     HOST_KEY_FINGERPRINT_FIELD_NUMBER: _ClassVar[int]
     CREATED_FROM_WORKLOAD_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
     metadata: _datamodel_pb2.ObjectMeta
     spec: SandboxSpec
     status: SandboxStatus
     host_key_fingerprint: str
     created_from_workload_template: SandboxWorkloadTemplateProvenance
-    def __init__(self, metadata: _Optional[_Union[_datamodel_pb2.ObjectMeta, _Mapping]] = ..., spec: _Optional[_Union[SandboxSpec, _Mapping]] = ..., status: _Optional[_Union[SandboxStatus, _Mapping]] = ..., host_key_fingerprint: _Optional[str] = ..., created_from_workload_template: _Optional[_Union[SandboxWorkloadTemplateProvenance, _Mapping]] = ...) -> None: ...
+    parent: SandboxParent
+    def __init__(self, metadata: _Optional[_Union[_datamodel_pb2.ObjectMeta, _Mapping]] = ..., spec: _Optional[_Union[SandboxSpec, _Mapping]] = ..., status: _Optional[_Union[SandboxStatus, _Mapping]] = ..., host_key_fingerprint: _Optional[str] = ..., created_from_workload_template: _Optional[_Union[SandboxWorkloadTemplateProvenance, _Mapping]] = ..., parent: _Optional[_Union[SandboxParent, _Mapping]] = ...) -> None: ...
 
 class SandboxSpec(_message.Message):
     __slots__ = ("log_level", "environment", "template", "policy", "providers", "resource_requirements", "command", "tty", "provider_attachment_epoch", "restart_policy")
@@ -665,6 +667,14 @@ class SandboxWorkloadTemplateProvenance(_message.Message):
     resource_version: str
     def __init__(self, name: _Optional[str] = ..., resource_version: _Optional[str] = ...) -> None: ...
 
+class SandboxParent(_message.Message):
+    __slots__ = ("name", "id")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    ID_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    id: str
+    def __init__(self, name: _Optional[str] = ..., id: _Optional[str] = ...) -> None: ...
+
 class SandboxStatus(_message.Message):
     __slots__ = ("agent_pod", "agent_fd", "sandbox_fd", "conditions", "phase", "current_policy_version", "main_process_instance_id", "exit_code", "endpoint_statuses", "configuration_admission", "configuration_activated", "provisioning", "restart_count", "next_restart_time", "main_process_started_time", "last_token_grant_failure")
     AGENT_POD_FIELD_NUMBER: _ClassVar[int]
@@ -739,7 +749,7 @@ class PlatformEvent(_message.Message):
     def __init__(self, event_time: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., source: _Optional[str] = ..., type: _Optional[str] = ..., reason: _Optional[str] = ..., message: _Optional[str] = ..., metadata: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class CreateSandboxRequest(_message.Message):
-    __slots__ = ("workspace_scope", "spec", "name", "labels", "annotations", "await_main_process_attachment", "workload_template", "request_id", "service_exposures")
+    __slots__ = ("workspace_scope", "spec", "name", "labels", "annotations", "await_main_process_attachment", "workload_template", "request_id", "service_exposures", "parent")
     class LabelsEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -763,6 +773,7 @@ class CreateSandboxRequest(_message.Message):
     WORKLOAD_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
     REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
     SERVICE_EXPOSURES_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
     workspace_scope: _datamodel_pb2.WorkspaceSelector
     spec: SandboxSpec
     name: str
@@ -772,7 +783,8 @@ class CreateSandboxRequest(_message.Message):
     workload_template: str
     request_id: str
     service_exposures: _containers.RepeatedCompositeFieldContainer[SandboxServiceExposure]
-    def __init__(self, workspace_scope: _Optional[_Union[_datamodel_pb2.WorkspaceSelector, _Mapping]] = ..., spec: _Optional[_Union[SandboxSpec, _Mapping]] = ..., name: _Optional[str] = ..., labels: _Optional[_Mapping[str, str]] = ..., annotations: _Optional[_Mapping[str, str]] = ..., await_main_process_attachment: bool = ..., workload_template: _Optional[str] = ..., request_id: _Optional[str] = ..., service_exposures: _Optional[_Iterable[_Union[SandboxServiceExposure, _Mapping]]] = ...) -> None: ...
+    parent: str
+    def __init__(self, workspace_scope: _Optional[_Union[_datamodel_pb2.WorkspaceSelector, _Mapping]] = ..., spec: _Optional[_Union[SandboxSpec, _Mapping]] = ..., name: _Optional[str] = ..., labels: _Optional[_Mapping[str, str]] = ..., annotations: _Optional[_Mapping[str, str]] = ..., await_main_process_attachment: bool = ..., workload_template: _Optional[str] = ..., request_id: _Optional[str] = ..., service_exposures: _Optional[_Iterable[_Union[SandboxServiceExposure, _Mapping]]] = ..., parent: _Optional[str] = ...) -> None: ...
 
 class UpdateSandboxRequest(_message.Message):
     __slots__ = ("workspace_scope", "name", "image", "command", "environment", "labels", "annotations", "expected_resource_version", "request_id")
@@ -908,16 +920,18 @@ class GetSandboxRequest(_message.Message):
     def __init__(self, workspace_scope: _Optional[_Union[_datamodel_pb2.WorkspaceSelector, _Mapping]] = ..., name: _Optional[str] = ...) -> None: ...
 
 class ListSandboxesRequest(_message.Message):
-    __slots__ = ("workspace_scope", "page_size", "page_token", "label_selector")
+    __slots__ = ("workspace_scope", "page_size", "page_token", "label_selector", "parent")
     WORKSPACE_SCOPE_FIELD_NUMBER: _ClassVar[int]
     PAGE_SIZE_FIELD_NUMBER: _ClassVar[int]
     PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
     LABEL_SELECTOR_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
     workspace_scope: _datamodel_pb2.WorkspaceSelector
     page_size: int
     page_token: str
     label_selector: str
-    def __init__(self, workspace_scope: _Optional[_Union[_datamodel_pb2.WorkspaceSelector, _Mapping]] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ..., label_selector: _Optional[str] = ...) -> None: ...
+    parent: str
+    def __init__(self, workspace_scope: _Optional[_Union[_datamodel_pb2.WorkspaceSelector, _Mapping]] = ..., page_size: _Optional[int] = ..., page_token: _Optional[str] = ..., label_selector: _Optional[str] = ..., parent: _Optional[str] = ...) -> None: ...
 
 class ListSandboxProvidersRequest(_message.Message):
     __slots__ = ("workspace_scope", "sandbox", "page_size", "page_token")
@@ -1043,12 +1057,14 @@ class SandboxResponse(_message.Message):
     def __init__(self, sandbox: _Optional[_Union[Sandbox, _Mapping]] = ..., service_urls: _Optional[_Mapping[str, str]] = ..., application_service_urls: _Optional[_Mapping[str, str]] = ..., gateway_service_urls: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class ListSandboxesResponse(_message.Message):
-    __slots__ = ("sandboxes", "next_page_token")
+    __slots__ = ("sandboxes", "next_page_token", "parent")
     SANDBOXES_FIELD_NUMBER: _ClassVar[int]
     NEXT_PAGE_TOKEN_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
     sandboxes: _containers.RepeatedCompositeFieldContainer[Sandbox]
     next_page_token: str
-    def __init__(self, sandboxes: _Optional[_Iterable[_Union[Sandbox, _Mapping]]] = ..., next_page_token: _Optional[str] = ...) -> None: ...
+    parent: SandboxParent
+    def __init__(self, sandboxes: _Optional[_Iterable[_Union[Sandbox, _Mapping]]] = ..., next_page_token: _Optional[str] = ..., parent: _Optional[_Union[SandboxParent, _Mapping]] = ...) -> None: ...
 
 class ListSandboxProvidersResponse(_message.Message):
     __slots__ = ("providers", "next_page_token")
@@ -1444,10 +1460,12 @@ class ExecSandboxStderr(_message.Message):
     def __init__(self, data: _Optional[bytes] = ...) -> None: ...
 
 class ExecSandboxExit(_message.Message):
-    __slots__ = ("exit_code",)
+    __slots__ = ("exit_code", "timed_out")
     EXIT_CODE_FIELD_NUMBER: _ClassVar[int]
+    TIMED_OUT_FIELD_NUMBER: _ClassVar[int]
     exit_code: int
-    def __init__(self, exit_code: _Optional[int] = ...) -> None: ...
+    timed_out: bool
+    def __init__(self, exit_code: _Optional[int] = ..., timed_out: bool = ...) -> None: ...
 
 class ExecSandboxEvent(_message.Message):
     __slots__ = ("stdout", "stderr", "exit")

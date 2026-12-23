@@ -275,6 +275,16 @@ struct OptimizeParameters: packingsolver::Parameters<Instance, Solution, Output>
     /** Use Benders decomposition algorithm. */
     bool use_benders_decomposition = false;
 
+    /**
+     * Solve the feasibility problem with a single bin ('BinPacking' objective
+     * only).
+     *
+     * It is selected automatically when the bound is 1: the other algorithms
+     * look for solutions with several bins, and the column generation then
+     * starts its sequential feasibility scheme at 2 bins.
+     */
+    bool use_single_bin_feasibility = false;
+
     /** Guides used in the tree search algorithm. */
     std::vector<GuideId> tree_search_guides;
 
@@ -418,6 +428,19 @@ struct OptimizeParameters: packingsolver::Parameters<Instance, Solution, Output>
      * If negative, the tree search hypergraph doesn't run in these calls.
      */
     Counter column_generation_intensified_subproblem_tree_search_hypergraph_number_of_operations_per_item = 1000000;
+
+    /**
+     * Maximum size of the array of the dynamic program of the tree search
+     * hypergraph infinite copies algorithm for the pricing knapsack
+     * subproblem of the column generation algorithm, in the
+     * 'PricingType::Intensified' calls, when it is the algorithm of the
+     * 'PricingType::Primal' calls (knapsacks with "high" numbers of copies);
+     * it then runs alone in these calls (see
+     * 'not_anytime_tree_search_hypergraph_infinite_copies_maximum_array_size').
+     *
+     * If negative, no maximum size.
+     */
+    Counter column_generation_intensified_subproblem_tree_search_hypergraph_infinite_copies_maximum_array_size = -1;
 
     /**
      * Maximum number of elementary operations of the 'tree_search_hypergraph'

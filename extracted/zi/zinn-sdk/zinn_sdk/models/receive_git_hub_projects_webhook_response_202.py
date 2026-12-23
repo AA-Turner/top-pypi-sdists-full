@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.receive_git_hub_projects_webhook_response_202_push_deploy import (
+        ReceiveGitHubProjectsWebhookResponse202PushDeploy,
+    )
+
 
 T = TypeVar("T", bound="ReceiveGitHubProjectsWebhookResponse202")
 
@@ -20,12 +26,17 @@ class ReceiveGitHubProjectsWebhookResponse202:
         reason (str | Unset): Why a valid delivery was not acted on (`ping`, an unhandled event, an unlinked project).
         link_id (UUID | Unset):
         queued (bool | Unset):
+        push_deploy (ReceiveGitHubProjectsWebhookResponse202PushDeploy | Unset): On the `app` endpoint, a `push` event
+            is Zinn® Deploy's: the apps whose latest build came from the pushed repository and branch, with push to deploy
+            on, in an org holding this App installation, get a new build and deploy. `accepted` is true when at least one
+            started.
     """
 
     accepted: bool
     reason: str | Unset = UNSET
     link_id: UUID | Unset = UNSET
     queued: bool | Unset = UNSET
+    push_deploy: ReceiveGitHubProjectsWebhookResponse202PushDeploy | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,6 +49,10 @@ class ReceiveGitHubProjectsWebhookResponse202:
             link_id = str(self.link_id)
 
         queued = self.queued
+
+        push_deploy: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.push_deploy, Unset):
+            push_deploy = self.push_deploy.to_dict()
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -52,11 +67,17 @@ class ReceiveGitHubProjectsWebhookResponse202:
             field_dict["link_id"] = link_id
         if queued is not UNSET:
             field_dict["queued"] = queued
+        if push_deploy is not UNSET:
+            field_dict["push_deploy"] = push_deploy
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.receive_git_hub_projects_webhook_response_202_push_deploy import (
+            ReceiveGitHubProjectsWebhookResponse202PushDeploy,  # noqa: PLC0415
+        )
+
         d = dict(src_dict)
         accepted = d.pop("accepted")
 
@@ -71,11 +92,19 @@ class ReceiveGitHubProjectsWebhookResponse202:
 
         queued = d.pop("queued", UNSET)
 
+        _push_deploy = d.pop("push_deploy", UNSET)
+        push_deploy: ReceiveGitHubProjectsWebhookResponse202PushDeploy | Unset
+        if isinstance(_push_deploy, Unset):
+            push_deploy = UNSET
+        else:
+            push_deploy = ReceiveGitHubProjectsWebhookResponse202PushDeploy.from_dict(_push_deploy)
+
         receive_git_hub_projects_webhook_response_202 = cls(
             accepted=accepted,
             reason=reason,
             link_id=link_id,
             queued=queued,
+            push_deploy=push_deploy,
         )
 
         receive_git_hub_projects_webhook_response_202.additional_properties = d

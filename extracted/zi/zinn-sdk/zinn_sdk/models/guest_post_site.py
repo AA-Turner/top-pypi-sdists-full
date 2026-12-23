@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ..models.guest_post_site_metrics import GuestPostSiteMetrics
     from ..models.guest_post_site_niches_item import GuestPostSiteNichesItem
     from ..models.guest_post_site_offers_item import GuestPostSiteOffersItem
+    from ..models.guest_post_site_signals import GuestPostSiteSignals
     from ..models.guest_post_site_verified_traffic import GuestPostSiteVerifiedTraffic
 
 
@@ -53,7 +54,9 @@ class GuestPostSite:
             verified_traffic (GuestPostSiteVerifiedTraffic | Unset):
             niches (list[GuestPostSiteNichesItem] | Unset):
             labels (list[str] | Unset):
-            last_checked (datetime.datetime | None | Unset):
+            last_checked (datetime.date | None | Unset): The day the feed last measured this site (shows it per row).
+            signals (GuestPostSiteSignals | Unset): DA, TF, CF, spam score and monthly traffic, flat; null where not
+                measured.
     """
 
     site_uid: str
@@ -81,7 +84,8 @@ class GuestPostSite:
     verified_traffic: GuestPostSiteVerifiedTraffic | Unset = UNSET
     niches: list[GuestPostSiteNichesItem] | Unset = UNSET
     labels: list[str] | Unset = UNSET
-    last_checked: datetime.datetime | None | Unset = UNSET
+    last_checked: datetime.date | None | Unset = UNSET
+    signals: GuestPostSiteSignals | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -214,10 +218,14 @@ class GuestPostSite:
         last_checked: None | str | Unset
         if isinstance(self.last_checked, Unset):
             last_checked = UNSET
-        elif isinstance(self.last_checked, datetime.datetime):
+        elif isinstance(self.last_checked, datetime.date):
             last_checked = self.last_checked.isoformat()
         else:
             last_checked = self.last_checked
+
+        signals: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.signals, Unset):
+            signals = self.signals.to_dict()
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -272,6 +280,8 @@ class GuestPostSite:
             field_dict["labels"] = labels
         if last_checked is not UNSET:
             field_dict["last_checked"] = last_checked
+        if signals is not UNSET:
+            field_dict["signals"] = signals
 
         return field_dict
 
@@ -280,6 +290,7 @@ class GuestPostSite:
         from ..models.guest_post_site_metrics import GuestPostSiteMetrics  # noqa: PLC0415
         from ..models.guest_post_site_niches_item import GuestPostSiteNichesItem  # noqa: PLC0415
         from ..models.guest_post_site_offers_item import GuestPostSiteOffersItem  # noqa: PLC0415
+        from ..models.guest_post_site_signals import GuestPostSiteSignals  # noqa: PLC0415
         from ..models.guest_post_site_verified_traffic import GuestPostSiteVerifiedTraffic  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -465,7 +476,7 @@ class GuestPostSite:
 
         labels = cast(list[str], d.pop("labels", UNSET))
 
-        def _parse_last_checked(data: object) -> datetime.datetime | None | Unset:
+        def _parse_last_checked(data: object) -> datetime.date | None | Unset:
             if data is None:
                 return data
             if isinstance(data, Unset):
@@ -473,14 +484,21 @@ class GuestPostSite:
             try:
                 if not isinstance(data, str):
                     raise TypeError()
-                last_checked_type_0 = datetime.datetime.fromisoformat(data)
+                last_checked_type_0 = datetime.date.fromisoformat(data)
 
                 return last_checked_type_0
             except (TypeError, ValueError, AttributeError, KeyError):
                 pass
-            return cast(datetime.datetime | None | Unset, data)
+            return cast(datetime.date | None | Unset, data)
 
         last_checked = _parse_last_checked(d.pop("last_checked", UNSET))
+
+        _signals = d.pop("signals", UNSET)
+        signals: GuestPostSiteSignals | Unset
+        if isinstance(_signals, Unset):
+            signals = UNSET
+        else:
+            signals = GuestPostSiteSignals.from_dict(_signals)
 
         guest_post_site = cls(
             site_uid=site_uid,
@@ -509,6 +527,7 @@ class GuestPostSite:
             niches=niches,
             labels=labels,
             last_checked=last_checked,
+            signals=signals,
         )
 
         guest_post_site.additional_properties = d

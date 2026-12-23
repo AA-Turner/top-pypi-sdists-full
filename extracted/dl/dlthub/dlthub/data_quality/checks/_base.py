@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import abc
 import dataclasses
+import datetime
 from collections.abc import Collection, Mapping, Sequence
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple, cast, get_args
 
 from dlt.common.data_types import TDataType
+from dlt.common.exceptions import ValueErrorWithKnownValues
 from dlt.common.schema import Schema
 from dlt.common.utils import digest128, simple_repr, without_none
 from sqlglot import exp as sge
@@ -16,7 +18,11 @@ from dlthub.data_quality.metrics._base import (
     _BaseMetricDefinition,
     format_description,
 )
-from dlthub.data_quality.typing import TCheckOutcome
+from dlthub.data_quality.typing import TCheckOutcome, TCheckSeverity
+
+CHECK_OPTIONS = ("threshold", "severity", "name")
+"""Arguments that set the threshold, severity and name of a check, left out of its default
+qualified name"""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -24,8 +30,9 @@ class CheckContext:
     """Table a check is evaluated on"""
 
     table_name: str
-    checked_load_id: Optional[str]
-    """Latest completed load of the checked dataset"""
+    load_package_created_at: Optional[datetime.datetime]
+    """Creation time of the load package that stores the results, the current time outside of a
+    pipeline run"""
     row_count: Optional[int]
 
 
@@ -90,13 +97,21 @@ class LazyCheck(_BaseCheck):
     def arguments(self) -> Mapping[str, Any]:
         return self._arguments
 
+    @property
+    def severity(self) -> TCheckSeverity:
+        return cast(TCheckSeverity, self.arguments.get("severity", "error"))
+
     # TODO instead of qualitied name, we can hash the check name and arguments deduplicate them
     # `qualified_name` can be explicitly set by user for readability / uniqueness
 
     @property
     def qualified_name(self) -> str:
+        if self.arguments.get("name"):
+            return str(self.arguments["name"])
         qualified = self.name
         for key in sorted(self.parameters):
+            if key in CHECK_OPTIONS:
+                continue
             argument = self.arguments[key]
             # use `column` value as prefix instead of suffix
             if key == "column":
@@ -148,24 +163,69 @@ class LazyCheck(_BaseCheck):
 class RowCheck(LazyCheck):
     """A check on rows of a table, evaluated on metrics that count failing rows.
 
-    The check value is the number of failing rows, the sum of the counts, and the check passes
-    when no row fails. A row fails when any of the metrics counts it, so failing and succeeding
-    rows can be selected with `predicate`.
+    The check value is the share of failing rows, and the check passes when it is not above
+    `threshold`, 0 by default. A row fails when any of the metrics counts it, so failing and
+    succeeding rows can be selected with `predicate`.
     """
 
     @abc.abstractmethod
     def metrics(self) -> Sequence[RowCountMetric]:
         """Metrics that count failing rows, a row is counted by at most one of them"""
 
+    def count_failed_rows(self, values: Sequence[Any]) -> int:
+        """Failing rows counted by values of `metrics`"""
+        return sum(int(value or 0) for value in values)
+
     def evaluate(self, values: Sequence[Any], ctx: CheckContext) -> CheckEvaluation:
-        failed = sum(int(value or 0) for value in values)
-        return CheckEvaluation(failed, 0, "pass" if failed <= 0 else "fail", "bigint")
+        failed = self.count_failed_rows(values)
+        failed_share = failed / ctx.row_count if ctx.row_count else float(failed > 0)
+        threshold = self.arguments.get("threshold") or 0.0
+        outcome: TCheckOutcome = "pass" if failed_share <= threshold else "fail"
+        return CheckEvaluation(failed_share, threshold, outcome, "double")
 
     def predicate(self, ctx: MeasureContext) -> sge.Expression:
         """Condition that is true for rows of `ctx` relation that succeed the check: rows that
         none of `metrics` counts"""
         conditions = [metric_def.build_row_condition(ctx) for metric_def in self.metrics()]
         return sge.Not(this=sge.Paren(this=sge.or_(*conditions)))
+
+
+def build_check_options(
+    threshold: Optional[float] = None,
+    severity: Optional[TCheckSeverity] = None,
+    name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Arguments of a check that set its `threshold`, `severity` and `name`, the passed ones only
+
+    Raises:
+        ValueError: If `threshold` is not a share of rows from 0 to 1.
+        ValueErrorWithKnownValues: If `severity` is not known.
+    """
+    if threshold is not None:
+        threshold = ensure_threshold(threshold)
+    if severity is not None and severity not in get_args(TCheckSeverity):
+        raise ValueErrorWithKnownValues("severity", severity, get_args(TCheckSeverity))
+    return dict(without_none(dict(threshold=threshold, severity=severity, name=name)))
+
+
+def ensure_threshold(threshold: Any) -> float:
+    """Threshold of a row check as a float.
+
+    Raises:
+        ValueError: If `threshold` is not an int or a float from 0 to 1.
+    """
+    # a decimal or string would be stored in the schema hints as a string
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+        raise ValueError(
+            "`threshold` of a row check is the share of rows that may fail, an int or a float"
+            f" from 0 to 1, got `{threshold!r}`."
+        )
+    if not 0 <= threshold <= 1:
+        raise ValueError(
+            "`threshold` of a row check is the share of rows that may fail, from 0 to 1, got"
+            f" `{threshold}`."
+        )
+    return float(threshold)
 
 
 def ensure_unique_names(checks: Collection[LazyCheck], table_name: Optional[str] = None) -> None:
@@ -183,12 +243,20 @@ def bind_checks(
     schema: Schema, checks_by_table: Mapping[str, Collection[LazyCheck]]
 ) -> Dict[str, List[LazyCheck]]:
     """Binds checks declared on tables of `schema` and groups them by the table they run on. A
-    check bound from several declarations runs once."""
+    check bound from several declarations runs once.
+
+    Raises:
+        ValueError: If two different checks have the same qualified name on a table or a row
+            check has a `threshold` that is not a share of rows.
+    """
     bound: Dict[str, Dict[str, LazyCheck]] = {}
     for table_name, checks in checks_by_table.items():
         ensure_unique_names(checks, table_name)
         for check in checks:
             for bound_table_name, bound_check in check.bind(schema, table_name):
+                # custom row checks do not validate their threshold
+                if isinstance(bound_check, RowCheck) and "threshold" in bound_check.arguments:
+                    ensure_threshold(bound_check.arguments["threshold"])
                 table_checks = bound.setdefault(bound_table_name, {})
                 existing = table_checks.setdefault(bound_check.qualified_name, bound_check)
                 if existing != bound_check:

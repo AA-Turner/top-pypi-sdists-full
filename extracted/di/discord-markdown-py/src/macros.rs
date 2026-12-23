@@ -261,24 +261,36 @@ macro_rules! emoji {
     };
 }
 
-/// Create a link.
+/// Create a link. Without a `kind`, a link with text or a title is masked, and one without is
+/// detected. Auto and contact links are in angle brackets; others are not.
 #[macro_export]
 macro_rules! link {
+    (kind=$kind: ident, $target: literal) => {
+        link!(__private $kind, $target, None, None)
+    };
+    (kind=$kind: ident, $target: literal, [$($children: expr),+ $(,)?]) => {
+        link!(__private $kind, $target, None, Some($crate::spanned_vec![$($children),*]))
+    };
     ( $target: literal) => {
-        link!(__private $target, None, None)
+        link!(__private Detected, $target, None, None)
     };
     ( $target: literal, title=$title: literal) => {
-        link!(__private $target, Some($title), None)
+        link!(__private Masked, $target, Some($title), None)
     };
     ( $target: literal, [$($children: expr),+ $(,)?]) => {
-        link!(__private $target, None, Some($crate::spanned_vec![$($children),*]))
+        link!(__private Masked, $target, None, Some($crate::spanned_vec![$($children),*]))
     };
     ( $target: literal, title=$title: literal, [$($children: expr),+ $(,)?]) => {
-        link!(__private $target, Some($title), Some(vec![$($children),*]))
+        link!(__private Masked, $target, Some($title), Some(vec![$($children),*]))
     };
 
-    (__private $target: literal, $title: expr, $children: expr) => {
+    (__private $kind: ident, $target: literal, $title: expr, $children: expr) => {
         $crate::node::Inline::Link($crate::node::inline::link::Link {
+            kind: $crate::node::inline::link::LinkKind::$kind,
+            bracketed: matches!(
+                $crate::node::inline::link::LinkKind::$kind,
+                $crate::node::inline::link::LinkKind::Auto | $crate::node::inline::link::LinkKind::Contact
+            ),
             url: $target.parse().unwrap(),
             text: $children,
             title: $title

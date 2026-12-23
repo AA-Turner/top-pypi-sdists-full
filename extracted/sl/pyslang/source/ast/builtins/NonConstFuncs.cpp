@@ -149,6 +149,30 @@ private:
     bool isFscanf;
 };
 
+// Checks whether the given type is valid as the destination of $fread [21.3.4.4].
+static bool isValidFReadTarget(const Type& type) {
+    if (type.isIntegral() || type.isUnpackedArray())
+        return true;
+
+    // Unpacked structs are read as though each member were read in order,
+    // and unpacked unions as though their first member were read.
+    auto& ct = type.getCanonicalType();
+    if (ct.kind == SymbolKind::UnpackedStructType) {
+        for (auto field : ct.as<UnpackedStructType>().fields) {
+            if (!isValidFReadTarget(field->getType()))
+                return false;
+        }
+        return true;
+    }
+
+    if (ct.kind == SymbolKind::UnpackedUnionType) {
+        auto& fields = ct.as<UnpackedUnionType>().fields;
+        return !fields.empty() && isValidFReadTarget(fields[0]->getType());
+    }
+
+    return false;
+}
+
 class FReadFunc : public SystemSubroutine {
 public:
     FReadFunc() : SystemSubroutine(KnownSystemName::FRead, SubroutineKind::Function) {
@@ -170,8 +194,8 @@ public:
         if (!checkArgCount(context, false, args, range, 2, 4))
             return comp.getErrorType();
 
-        // First argument is integral or an unpacked array.
-        if (!args[0]->type->isIntegral() && !args[0]->type->isUnpackedArray())
+        // First argument is integral, an unpacked array, or an unpacked struct or union.
+        if (!isValidFReadTarget(*args[0]->type))
             return badArg(context, *args[0]);
 
         // Second argument is an fd (integral).
@@ -309,6 +333,7 @@ public:
         return Expression::bind(syntax, context, ASTFlags::AssertionExpr);
     }
 
+    bool allowEmptyArgument(size_t argIndex) const final { return argIndex == 1; }
     bool allowClockingArgument(size_t argIndex) const final { return argIndex == 1; }
 
     const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
@@ -320,8 +345,10 @@ public:
         AssertionExpr::checkSampledValueExpr(*args[0], context, false, diag::SampledValueLocalVar,
                                              diag::SampledValueMatched);
 
-        if (args.size() == 2 && args[1]->kind != ExpressionKind::ClockingEvent)
+        if (args.size() == 2 && args[1]->kind != ExpressionKind::ClockingEvent &&
+            args[1]->kind != ExpressionKind::EmptyArgument) {
             return badArg(context, *args[1]);
+        }
 
         return comp.getBitType();
     }
@@ -349,7 +376,7 @@ public:
         return Expression::bind(syntax, context, extraFlags);
     }
 
-    bool allowEmptyArgument(size_t argIndex) const final { return argIndex == 1 || argIndex == 2; }
+    bool allowEmptyArgument(size_t argIndex) const final { return argIndex >= 1 && argIndex <= 3; }
     bool allowClockingArgument(size_t argIndex) const final { return argIndex == 3; }
 
     const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
@@ -375,8 +402,10 @@ public:
                 return comp.getErrorType();
         }
 
-        if (args.size() > 3 && args[3]->kind != ExpressionKind::ClockingEvent)
+        if (args.size() > 3 && args[3]->kind != ExpressionKind::ClockingEvent &&
+            args[3]->kind != ExpressionKind::EmptyArgument) {
             return badArg(context, *args[3]);
+        }
 
         return *args[0]->type;
     }
@@ -436,66 +465,6 @@ private:
     bool isFuture;
 };
 
-class TimeScaleFunc : public SystemSubroutine {
-public:
-    TimeScaleFunc(KnownSystemName knownNameId, bool isOptional) :
-        SystemSubroutine(knownNameId, SubroutineKind::Function), isOptional(isOptional) {}
-
-    const Expression& bindArgument(size_t argIndex, const ASTContext& context,
-                                   const ExpressionSyntax& syntax, const Args& args) const final {
-        if (argIndex == 0) {
-            auto& comp = context.getCompilation();
-            if (!NameSyntax::isKind(syntax.kind)) {
-                context.addDiag(diag::ExpectedModuleName, syntax.sourceRange());
-                return *comp.emplace<InvalidExpression>(nullptr, comp.getErrorType());
-            }
-
-            bitmask<LookupFlags> extraFlags;
-            if (isOptional)
-                extraFlags = LookupFlags::AllowRoot | LookupFlags::AllowUnit;
-
-            return ArbitrarySymbolExpression::fromSyntax(comp, syntax.as<NameSyntax>(), context,
-                                                         extraFlags);
-        }
-
-        return SystemSubroutine::bindArgument(argIndex, context, syntax, args);
-    }
-
-    const Type& checkArguments(const ASTContext& context, const Args& args, SourceRange range,
-                               const Expression*) const final {
-        auto& comp = context.getCompilation();
-        if (!checkArgCount(context, false, args, range, isOptional ? 0 : 1, 1))
-            return comp.getErrorType();
-
-        if (isOptional) {
-            auto languageVersion = comp.languageVersion();
-            if (languageVersion < LanguageVersion::v1800_2023)
-                context.addDiag(diag::WrongLanguageVersion, range) << toString(languageVersion);
-        }
-
-        if (args.size() > 0) {
-            auto& sym = *args[0]->as<ArbitrarySymbolExpression>().symbol;
-            if (sym.kind != SymbolKind::Instance && sym.kind != SymbolKind::CompilationUnit &&
-                sym.kind != SymbolKind::Root) {
-                if (!context.scope->isUninstantiated())
-                    context.addDiag(diag::ExpectedModuleName, args[0]->sourceRange);
-                return comp.getErrorType();
-            }
-        }
-
-        return comp.getIntType();
-    }
-
-    ConstantValue eval(EvalContext& context, const Args&, SourceRange range,
-                       const CallExpression::SystemCallInfo&) const final {
-        notConst(context, range);
-        return nullptr;
-    }
-
-private:
-    bool isOptional;
-};
-
 class StacktraceFunc : public SystemSubroutine {
 public:
     StacktraceFunc() : SystemSubroutine(KnownSystemName::Stacktrace, SubroutineKind::Function) {}
@@ -506,8 +475,12 @@ public:
         if (!checkArgCount(context, false, args, range, 0, 0))
             return comp.getErrorType();
 
-        return context.flags.has(ASTFlags::TopLevelStatement) ? comp.getVoidType()
-                                                              : comp.getStringType();
+        // Only a plain expression statement calls this as a task. A void-casted call
+        // statement is also bound as a top-level statement, but it calls a function
+        // [13.4.1] and doesn't allow assignments.
+        const bool isTask = context.flags.has(ASTFlags::TopLevelStatement) &&
+                            context.flags.has(ASTFlags::AssignmentAllowed);
+        return isTask ? comp.getVoidType() : comp.getStringType();
     }
 
     ConstantValue eval(EvalContext& context, const Args&, SourceRange range,
@@ -655,9 +628,6 @@ void Builtins::registerNonConstFuncs() {
     addSystemSubroutine(std::make_shared<FReadFunc>());
     addSystemSubroutine(std::make_shared<SampledFunc>());
     addSystemSubroutine(std::make_shared<PastFunc>());
-    addSystemSubroutine(std::make_shared<TimeScaleFunc>(KnownSystemName::TimeUnit, true));
-    addSystemSubroutine(std::make_shared<TimeScaleFunc>(KnownSystemName::TimePrecision, true));
-    addSystemSubroutine(std::make_shared<TimeScaleFunc>(KnownSystemName::Scale, false));
     addSystemSubroutine(std::make_shared<StacktraceFunc>());
     addSystemSubroutine(std::make_shared<CountDriversFunc>());
     addSystemSubroutine(std::make_shared<GetPatternFunc>());

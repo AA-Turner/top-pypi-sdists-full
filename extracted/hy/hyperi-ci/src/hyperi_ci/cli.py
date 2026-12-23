@@ -535,7 +535,7 @@ def push(
             "--bump-patch",
             help=(
                 "Force a +0.0.1 patch release even when HEAD commits "
-                "aren't release-worthy (e.g. docs-only). Adds an empty "
+                "aren't release-worthy (e.g. docs-only). Adds a "
                 "`fix(release): force patch bump` marker commit and "
                 "publishes. Implies --release."
             ),
@@ -547,11 +547,10 @@ def push(
             "--bump-minor",
             help=(
                 "Force a +0.1.0 minor release even when HEAD commits "
-                "aren't release-worthy. Adds an empty "
+                "aren't release-worthy. Adds a "
                 "`feat(release): force minor bump` marker commit and "
-                "publishes. Implies --release. (Major bumps require a "
-                "human-written BREAKING CHANGE: footer per HyperI "
-                "commit-type discipline.)"
+                "publishes. Implies --release. (A major ships as "
+                "`hyperi-ci release --version X.0.0`.)"
             ),
         ),
     ] = False,
@@ -1817,7 +1816,8 @@ def bench_table_cmd(
         bool,
         typer.Option(
             "--fallback-host",
-            help="Ran on a build mule, not the quiet mule: every row stays provisional",
+            help="Ran on a build mule, not a bench mule: rows stay provisional "
+            "unless the job held the bench lease",
         ),
     ] = False,
     equivalent: Annotated[
@@ -2445,6 +2445,39 @@ def seed_version_cmd(
     dir_path = Path(project_dir) if project_dir else None
     version, source = seed_version(dir_path)
     typer.echo(f"{version}\t{source}" if show_source else version)
+
+
+@app.command(name="release-title")
+def release_title_cmd(
+    product: Annotated[
+        str, typer.Option("--product", help="Repo or stack the name belongs to")
+    ],
+    version: Annotated[
+        str, typer.Option("--version", help="X.Y.Z or vX.Y.Z, shown as given")
+    ],
+    name: Annotated[
+        str,
+        typer.Option("--name", help="Release name: one ASCII line, 40 characters"),
+    ],
+    notes: Annotated[
+        bool,
+        typer.Option("--notes", help="Print the notes' first line instead"),
+    ] = False,
+) -> None:
+    """Print the GitHub title of a named release.
+
+    For a repo that cuts its own releases. A repo released by hyperi-ci lists
+    its names under `release.names` in .hyperi-ci.yaml instead.
+    """
+    from hyperi_ci.common import error
+    from hyperi_ci.release_names import name_release
+
+    try:
+        named = name_release(product, version, name)
+    except ValueError as exc:
+        error(f"release-title: {exc}")
+        raise typer.Exit(1) from None
+    typer.echo(named.notes_line if notes else named.title)
 
 
 @app.command(name="seed-tag")

@@ -24,6 +24,7 @@ class ContainerAppUpdate:
         health_path (str | Unset):
         custom_domains (list[str] | Unset):
         env (ContainerAppUpdateEnv | Unset):
+        auto_deploy (bool | Unset): Turn push to deploy on or off. Cuts no new release.
     """
 
     name: str | Unset = UNSET
@@ -31,6 +32,7 @@ class ContainerAppUpdate:
     health_path: str | Unset = UNSET
     custom_domains: list[str] | Unset = UNSET
     env: ContainerAppUpdateEnv | Unset = UNSET
+    auto_deploy: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -48,6 +50,8 @@ class ContainerAppUpdate:
         if not isinstance(self.env, Unset):
             env = self.env.to_dict()
 
+        auto_deploy = self.auto_deploy
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -61,6 +65,8 @@ class ContainerAppUpdate:
             field_dict["custom_domains"] = custom_domains
         if env is not UNSET:
             field_dict["env"] = env
+        if auto_deploy is not UNSET:
+            field_dict["auto_deploy"] = auto_deploy
 
         return field_dict
 
@@ -84,12 +90,15 @@ class ContainerAppUpdate:
         else:
             env = ContainerAppUpdateEnv.from_dict(_env)
 
+        auto_deploy = d.pop("auto_deploy", UNSET)
+
         container_app_update = cls(
             name=name,
             port=port,
             health_path=health_path,
             custom_domains=custom_domains,
             env=env,
+            auto_deploy=auto_deploy,
         )
 
         container_app_update.additional_properties = d

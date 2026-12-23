@@ -1,4 +1,10 @@
-use super::packed;
+use crate::elias_fano::{
+    BuildError, Builder, COUNT_BYTES,
+    buckets::{Buckets, Partitioned},
+    packed, sort,
+};
+use crate::hashing::IdListFingerprintWidth as Width;
+
 fn validate_section(image: &[u8]) -> std::io::Result<packed::Ef> {
     Ok(packed::EfView::validate(image)?.layout)
 }
@@ -19,7 +25,7 @@ fn block_validation_matches_walk_for_single_bit_changes() {
 
         // Keep the layout fixed. Include the restart directory, both
         // bit streams and their padding in the mutations.
-        for bit in super::COUNT_BYTES * 8..image.len() * 8 {
+        for bit in COUNT_BYTES * 8..image.len() * 8 {
             image[bit / 8] ^= 1 << (bit % 8);
             assert_eq!(
                 validate_section(&image).is_ok(),
@@ -47,7 +53,7 @@ fn partitioned_sort_matches_numeric_sort_with_skew_and_duplicates() {
             })
             .collect();
         let mut words: Vec<_> = expected.iter().map(|r| r.to_ne_bytes()).collect();
-        super::sort::sort_unique(&mut words, 32 << 20);
+        sort::sort_unique(&mut words, 32 << 20);
         expected.sort_unstable();
         expected.dedup();
         assert!(words.into_iter().map(u64::from_ne_bytes).eq(expected));
@@ -65,6 +71,18 @@ fn bulk_packing_matches_stream_across_empty_and_full_blocks() {
     let mut bulk = vec![0; ef.end];
     ef.pack(&words, &mut bulk);
     let mut streamed = vec![0; ef.end];
+    // The width-parameterized writer also emits the same bytes at a nonzero offset.
+    let as_keys = || {
+        ranks.iter().map(|r| {
+            let mut key = [0; 18];
+            key[..6].copy_from_slice(&r.to_be_bytes()[2..]);
+            key
+        })
+    };
+    let (generic, bytes) = packed::Ef::from_sorted(Width::Bits48, ranks.len(), as_keys()).unwrap();
+    assert_eq!(generic.encoded_section(&bytes).unwrap(), bulk);
+    assert!(generic.keys(&bytes).eq(as_keys()));
+
     let mut writer = ef.stream(&mut streamed);
     for rank in ranks {
         assert!(writer.push(rank));
@@ -108,7 +126,7 @@ fn walk_crosses_unaligned_restarts_dense_runs_and_empty_blocks() {
 fn walk_checks_order_across_words_and_allows_stopping_before_corruption() {
     let mut words: Vec<_> = (0..64u64).map(u64::to_ne_bytes).collect();
     words.push(63u64.to_ne_bytes());
-    let ef = packed::Ef::layout(words.len(), super::COUNT_BYTES).unwrap();
+    let ef = packed::Ef::layout(words.len(), COUNT_BYTES).unwrap();
     let mut image = vec![0; ef.end];
     ef.pack(&words, &mut image);
     assert!(validate_section(&image).is_err());
@@ -141,7 +159,7 @@ fn lookup_matches_sorted_ranks_across_word_and_bucket_boundaries() {
 #[test]
 fn lookup_reads_two_unaligned_28_bit_lows_from_one_word() {
     let count = (1 << 19) + 1;
-    let ef = packed::Ef::layout(count, super::COUNT_BYTES).unwrap();
+    let ef = packed::Ef::layout(count, COUNT_BYTES).unwrap();
     let mut image = vec![0; ef.end];
     let mut writer = ef.stream(&mut image);
     for bucket in 0..(count - 4) as u64 {
@@ -163,7 +181,6 @@ fn lookup_reads_two_unaligned_28_bit_lows_from_one_word() {
 
 #[test]
 fn scratch_includes_narrow_offsets_and_duplicates() {
-    use super::{BuildError, Builder, buckets::Buckets};
     let count = 200_000;
     let ranks = (0..count).map(|i| ((i % 1000) as u64) << 38);
     let budget = count * 4 + Buckets::INDEX_BYTES;
@@ -196,7 +213,6 @@ fn scratch_includes_narrow_offsets_and_duplicates() {
 
 #[test]
 fn partition_scratch_includes_the_directory_and_both_sort_buffers() {
-    use super::buckets::Partitioned;
     // Two distinct ranks per bin, each repeated 1,025 times.
     let count = 2048 * 1025;
     let ranks = (0..2048u64).rev().map(|i| i << 37).cycle().take(count);

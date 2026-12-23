@@ -357,6 +357,7 @@ struct PyNetworkConfig {
     allow: Vec<String>,
     allow_all: bool,
     block_private_ips: bool,
+    timeout: Option<Duration>,
     credentials: Vec<PyCredentialInjection>,
     credential_placeholders: Vec<PyCredentialPlaceholder>,
 }
@@ -412,6 +413,10 @@ impl PyNetworkConfig {
     #[cfg(not(target_family = "wasm"))]
     fn apply(&self, mut builder: bashkit::BashBuilder) -> bashkit::BashBuilder {
         builder = builder.network(self.to_allowlist());
+        if let Some(timeout) = self.timeout {
+            let limits = builder.execution_profile().http_limits().clone();
+            builder = builder.http_limits(limits.timeout(timeout));
+        }
         for inj in &self.credentials {
             builder = builder.credential(&inj.pattern, inj.spec.clone().into_credential());
         }
@@ -457,6 +462,7 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             "allow",
             "allow_all",
             "block_private_ips",
+            "timeout_seconds",
             "credentials",
             "credential_placeholders",
         ];
@@ -464,7 +470,7 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             let key: String = key_obj.extract()?;
             if !KNOWN_KEYS.contains(&key.as_str()) {
                 return Err(PyValueError::new_err(format!(
-                    "network: unknown key '{key}' (supported: allow, allow_all, block_private_ips, credentials, credential_placeholders)"
+                    "network: unknown key '{key}' (supported: allow, allow_all, block_private_ips, timeout_seconds, credentials, credential_placeholders)"
                 )));
             }
         }
@@ -503,6 +509,19 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             .transpose()?
             .unwrap_or(true);
 
+        let timeout = match dict.get_item("timeout_seconds")? {
+            Some(value) if !value.is_none() => {
+                let seconds: f64 = value.extract()?;
+                if !(seconds > 0.0 && seconds <= 600.0) {
+                    return Err(PyValueError::new_err(
+                        "network['timeout_seconds'] must be above 0 and at most 600",
+                    ));
+                }
+                Some(Duration::from_secs_f64(seconds))
+            }
+            _ => None,
+        };
+
         let credentials = parse_credential_injections(dict.get_item("credentials")?.as_ref())?;
         let credential_placeholders =
             parse_credential_placeholders(dict.get_item("credential_placeholders")?.as_ref())?;
@@ -511,6 +530,7 @@ fn parse_network_config(network: Option<&Bound<'_, PyDict>>) -> PyResult<Option<
             allow,
             allow_all,
             block_private_ips,
+            timeout,
             credentials,
             credential_placeholders,
         }))
@@ -2272,10 +2292,17 @@ impl PyFileSystem {
 
 #[pymethods]
 impl PyFileSystem {
+    /// `FileSystem(fs_limits={"max_file_count": 50_000})` sets quotas over
+    /// the defaults, with the names `Bash(fs_limits=...)` takes (#3163).
     #[new]
-    fn new() -> PyResult<Self> {
+    #[pyo3(signature = (fs_limits=None))]
+    fn new(fs_limits: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
         let rt = make_runtime()?;
-        Ok(Self::from_static(Arc::new(InMemoryFs::new()), rt))
+        let fs = match parse_fs_limits(&FsLimits::default(), fs_limits)? {
+            Some(limits) => InMemoryFs::with_limits(limits),
+            None => InMemoryFs::new(),
+        };
+        Ok(Self::from_static(Arc::new(fs), rt))
     }
 
     // `FileSystem.real()` needs the realfs backend (host FS), and the capsule
@@ -3095,6 +3122,17 @@ struct PyOutputHandler {
     is_awaitable: Py<PyAny>,
 }
 
+// Decision (#3177): a captured Context is a template, never entered directly.
+// `Context.run` refuses a Context that is already entered on any thread, and
+// callbacks of one execute() call start at the same time (`a & b`, `a | b`,
+// `$(a)` beside `b`), while the loop thread may still be inside the
+// scheduling callback of the previous one. Every entry therefore runs in a
+// fresh copy: same ContextVars, its own "entered" flag, and a callback's own
+// `set()` stays inside that callback (a Task copies its context anyway).
+fn entry_context<'py>(context: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    context.call_method0("copy")
+}
+
 fn copy_current_context(py: Python<'_>) -> PyResult<Py<PyAny>> {
     py.import("contextvars")?
         .call_method0("copy_context")
@@ -3415,7 +3453,7 @@ impl PyPrivateAsyncLoop {
                         // ContextVars propagate (asyncio.Task snapshots the
                         // current context at creation), then publish it so
                         // teardown can cancel a long-running callback.
-                        let task = item.context.bind(py).call_method1(
+                        let task = entry_context(item.context.bind(py))?.call_method1(
                             "run",
                             (
                                 event_loop.bind(py).getattr("create_task")?,
@@ -3528,7 +3566,7 @@ def _run(coro, ctx):
     def w():
         loop = asyncio.new_event_loop()
         try:
-            r[0] = ctx.run(loop.run_until_complete, coro)
+            r[0] = ctx.copy().run(loop.run_until_complete, coro)
         except BaseException as ex:
             e[0] = ex
         finally:
@@ -3826,7 +3864,7 @@ fn capture_callback_state(
 fn create_context_callback_caller(py: Python<'_>) -> PyResult<Py<PyAny>> {
     pyo3::types::PyModule::from_code(
         py,
-        c"def _call(ctx, fn, args):\n    return ctx.run(fn, *args)",
+        c"def _call(ctx, fn, args):\n    return ctx.copy().run(fn, *args)",
         c"<bashkit_callback>",
         c"_bashkit_callback",
     )?
@@ -3848,7 +3886,7 @@ fn call_soon_threadsafe_with_context(
     callback: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
     let kwargs = PyDict::new(py);
-    kwargs.set_item("context", locals.context(py))?;
+    kwargs.set_item("context", entry_context(&locals.context(py))?)?;
     locals
         .event_loop(py)
         .call_method("call_soon_threadsafe", (callback,), Some(&kwargs))?;
@@ -4581,8 +4619,8 @@ fn build_python_output_callback(
         }
 
         let callback_result = Python::attach(|py| {
-            // Re-enter the caller's copied ContextVar snapshot for each chunk.
-            let result = on_output.context.bind(py).call_method1(
+            // Each chunk runs in its own copy of the caller's snapshot (see entry_context).
+            let result = entry_context(on_output.context.bind(py))?.call_method1(
                 "run",
                 (
                     on_output.callback.bind(py),
@@ -4985,6 +5023,45 @@ fn prepare_runtime_external_handler(
         .map(Some)
 }
 
+/// `fs_limits={...}`: filesystem quotas over the profile's (#3163), the
+/// same names as `FsLimits` and the Java binding's `Limits.builder()`.
+/// Unknown names and negative values are refused, not ignored.
+fn parse_fs_limits(
+    base: &FsLimits,
+    fs_limits: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Option<FsLimits>> {
+    let Some(dict) = fs_limits else {
+        return Ok(None);
+    };
+    let mut limits = base.clone();
+    for (key, value) in dict.iter() {
+        let name: String = key.extract()?;
+        let value: u64 = value.extract().map_err(|_| {
+            PyValueError::new_err(format!(
+                "fs_limits[{name:?}] must be a non-negative integer"
+            ))
+        })?;
+        let size = usize::try_from(value).unwrap_or(usize::MAX);
+        match name.as_str() {
+            "max_total_bytes" => limits.max_total_bytes = value,
+            "max_file_size" => limits.max_file_size = value,
+            "max_file_count" => limits.max_file_count = value,
+            "max_dir_count" => limits.max_dir_count = value,
+            "max_path_depth" => limits.max_path_depth = size,
+            "max_filename_length" => limits.max_filename_length = size,
+            "max_path_length" => limits.max_path_length = size,
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown fs_limits key {name:?}; expected one of max_total_bytes, \
+                     max_file_size, max_file_count, max_dir_count, max_path_depth, \
+                     max_filename_length, max_path_length"
+                )));
+            }
+        }
+    }
+    Ok(Some(limits))
+}
+
 /// Apply `max_exec_calls` / `max_session_commands` over the profile's
 /// session limits.
 ///
@@ -5170,6 +5247,9 @@ pub struct PyBash {
     /// Whether `import` may load local `.py` modules from the VFS
     /// (`PythonLimits::vfs_imports`, off by default).
     python_imports: bool,
+    /// `fs_limits=`: quotas for the built-in filesystem over the profile's,
+    /// replayed on `reset()` (#3163). `None` keeps the profile's.
+    fs_limits: Option<FsLimits>,
     /// Whether the embedded SQLite (`sqlite`/`sqlite3`) builtin is enabled.
     sqlite: bool,
     /// External function names callable from Monty code via the handler.
@@ -5272,6 +5352,9 @@ impl PyBash {
             limits = limits.timeout(timeout);
         }
         builder = builder.limits(limits);
+        if let Some(ref fs_limits) = self.fs_limits {
+            builder = builder.filesystem_limits(fs_limits.clone());
+        }
         builder = apply_session_limits(
             builder,
             &profile,
@@ -5348,6 +5431,7 @@ impl PyBash {
         max_session_commands=None,
         mcp=None,
         python_imports=false,
+        fs_limits=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -5375,6 +5459,7 @@ impl PyBash {
         max_session_commands: Option<u64>,
         mcp: Option<&Bound<'_, PyList>>,
         python_imports: bool,
+        fs_limits: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let core_profile = profile.core();
         let mut builder = Bash::builder().profile(core_profile.clone());
@@ -5406,6 +5491,10 @@ impl PyBash {
             limits = limits.timeout(timeout);
         }
         builder = builder.limits(limits);
+        let fs_limits = parse_fs_limits(core_profile.filesystem_limits(), fs_limits)?;
+        if let Some(ref fs_limits) = fs_limits {
+            builder = builder.filesystem_limits(fs_limits.clone());
+        }
         builder =
             apply_session_limits(builder, &core_profile, max_exec_calls, max_session_commands);
 
@@ -5493,6 +5582,7 @@ impl PyBash {
             env,
             python,
             python_imports,
+            fs_limits,
             sqlite,
             external_functions: external_functions.unwrap_or_default(),
             external_handler,
@@ -6014,6 +6104,7 @@ impl PyBash {
         max_exec_calls=None,
         max_session_commands=None,
         python_imports=false,
+        fs_limits=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_snapshot(
@@ -6041,6 +6132,7 @@ impl PyBash {
         max_exec_calls: Option<u64>,
         max_session_commands: Option<u64>,
         python_imports: bool,
+        fs_limits: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let bash = Self::new(
             py,
@@ -6067,6 +6159,7 @@ impl PyBash {
             max_session_commands,
             None,
             python_imports,
+            fs_limits,
         )?;
         bash.restore_snapshot(py, data)?;
         Ok(bash)
@@ -6099,6 +6192,7 @@ impl PyBash {
         max_exec_calls=None,
         max_session_commands=None,
         python_imports=false,
+        fs_limits=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_snapshot_keyed(
@@ -6127,6 +6221,7 @@ impl PyBash {
         max_exec_calls: Option<u64>,
         max_session_commands: Option<u64>,
         python_imports: bool,
+        fs_limits: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let bash = Self::new(
             py,
@@ -6153,6 +6248,7 @@ impl PyBash {
             max_session_commands,
             None,
             python_imports,
+            fs_limits,
         )?;
         bash.restore_snapshot_keyed(py, data, key)?;
         Ok(bash)
@@ -6413,6 +6509,9 @@ pub struct BashTool {
     /// Whether `import` may load local `.py` modules from the VFS
     /// (`PythonLimits::vfs_imports`, off by default).
     python_imports: bool,
+    /// `fs_limits=`: quotas for the built-in filesystem over the profile's,
+    /// replayed on `reset()` (#3163). `None` keeps the profile's.
+    fs_limits: Option<FsLimits>,
     typescript: bool,
     external_functions: Vec<String>,
     external_handler: Option<Py<PyAny>>,
@@ -6548,6 +6647,9 @@ impl BashTool {
             limits = limits.timeout(timeout);
         }
         builder = builder.limits(limits);
+        if let Some(ref fs_limits) = self.fs_limits {
+            builder = builder.filesystem_limits(fs_limits.clone());
+        }
         builder = apply_session_limits(
             builder,
             &profile,
@@ -6670,6 +6772,7 @@ impl BashTool {
         max_session_commands=None,
         mcp=None,
         python_imports=false,
+        fs_limits=None,
     ))]
     fn new(
         py: Python<'_>,
@@ -6698,6 +6801,7 @@ impl BashTool {
         max_session_commands: Option<u64>,
         mcp: Option<&Bound<'_, PyList>>,
         python_imports: bool,
+        fs_limits: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let core_profile = profile.core();
         let mut builder = Bash::builder().profile(core_profile.clone());
@@ -6780,6 +6884,10 @@ impl BashTool {
             limits = limits.timeout(timeout);
         }
         builder = builder.limits(limits);
+        let fs_limits = parse_fs_limits(core_profile.filesystem_limits(), fs_limits)?;
+        if let Some(ref fs_limits) = fs_limits {
+            builder = builder.filesystem_limits(fs_limits.clone());
+        }
         builder =
             apply_session_limits(builder, &core_profile, max_exec_calls, max_session_commands);
 
@@ -6836,6 +6944,7 @@ impl BashTool {
             env,
             python,
             python_imports,
+            fs_limits,
             typescript,
             external_functions: fn_names,
             external_handler,
@@ -7260,6 +7369,7 @@ impl BashTool {
         max_exec_calls=None,
         max_session_commands=None,
         python_imports=false,
+        fs_limits=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_snapshot(
@@ -7289,6 +7399,7 @@ impl BashTool {
         max_exec_calls: Option<u64>,
         max_session_commands: Option<u64>,
         python_imports: bool,
+        fs_limits: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let tool = Self::new(
             py,
@@ -7317,6 +7428,7 @@ impl BashTool {
             max_session_commands,
             None,
             python_imports,
+            fs_limits,
         )?;
         tool.restore_snapshot(py, data)?;
         Ok(tool)
@@ -7351,6 +7463,7 @@ impl BashTool {
         max_exec_calls=None,
         max_session_commands=None,
         python_imports=false,
+        fs_limits=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_snapshot_keyed(
@@ -7381,6 +7494,7 @@ impl BashTool {
         max_exec_calls: Option<u64>,
         max_session_commands: Option<u64>,
         python_imports: bool,
+        fs_limits: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let tool = Self::new(
             py,
@@ -7409,6 +7523,7 @@ impl BashTool {
             max_session_commands,
             None,
             python_imports,
+            fs_limits,
         )?;
         tool.restore_snapshot_keyed(py, data, key)?;
         Ok(tool)
@@ -7847,7 +7962,8 @@ impl ScriptedTool {
     /// - async: ``async def callback(params: dict, stdin: str | None) -> str``
     ///
     /// ``contextvars.ContextVar`` values active at ``execute()`` / ``execute_sync()``
-    /// call time are automatically propagated into callbacks.
+    /// call time are automatically propagated into callbacks. Each callback runs
+    /// in its own copy of that snapshot, so its own ``set()`` calls stay local.
     ///
     /// Args:
     ///     name: Command name (becomes a bash builtin)

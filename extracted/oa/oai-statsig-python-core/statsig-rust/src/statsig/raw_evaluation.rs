@@ -269,7 +269,12 @@ impl Statsig {
                     &user_internal,
                     dynamic_config_name,
                     options,
-                    callback,
+                    RawDynamicConfigOptions {
+                        include_local_override: true,
+                        exposure_logging: RawExposureLogging::Immediate,
+                        allow_packaged_fallback: false,
+                    },
+                    |raw, _, _, _| callback(raw),
                     timing,
                 )
                 .await
@@ -292,7 +297,12 @@ impl Statsig {
                     user_internal,
                     dynamic_config_name,
                     options,
-                    callback,
+                    RawDynamicConfigOptions {
+                        include_local_override: true,
+                        exposure_logging: RawExposureLogging::Immediate,
+                        allow_packaged_fallback: false,
+                    },
+                    |raw, _, _, _| callback(raw),
                     timing,
                 )
                 .await
@@ -307,31 +317,39 @@ impl Statsig {
         user_internal: &StatsigUserInternal<'_, '_>,
         dynamic_config_name: &str,
         options: DynamicConfigEvaluationOptions,
-        callback: impl FnOnce(&DynamicConfigRaw<'_>) -> T,
+        raw_options: RawDynamicConfigOptions,
+        callback: impl FnOnce(
+            &DynamicConfigRaw<'_>,
+            &SpecStoreData,
+            Option<&EvaluatorResult>,
+            bool,
+        ) -> T,
         mut timing: Option<AsyncDynamicConfigTimer<'_>>,
     ) -> T {
         let result = if !self.options.lazy_dynamic_configs_enabled()
             && self.remote_id_list_resolver.is_none()
             && self.options.lazy_load_id_lists != Some(true)
         {
-            self.use_raw_dynamic_config_with_options_for_internal_user(
+            self.use_raw_dynamic_config_impl(
                 user_internal,
                 dynamic_config_name,
                 options,
-                |raw| {
+                raw_options,
+                |raw, data, evaluation, eligible| {
                     if let Some(timing) = timing.as_mut() {
                         timing.set_evaluation_details(raw.details);
                     }
-                    callback(raw)
+                    callback(raw, data, evaluation, eligible)
                 },
             )
+            .0
         } else {
             let outcome = self
                 .resolve_dynamic_config_evaluation(
                     user_internal,
                     dynamic_config_name,
                     options.disable_exposure_logging,
-                    true,
+                    raw_options.include_local_override,
                     &mut timing,
                 )
                 .await;
@@ -342,13 +360,9 @@ impl Statsig {
                 user_internal,
                 dynamic_config_name,
                 options,
-                RawDynamicConfigOptions {
-                    include_local_override: true,
-                    exposure_logging: RawExposureLogging::Immediate,
-                    allow_packaged_fallback: false,
-                },
+                raw_options,
                 outcome,
-                |raw, _, _, _| callback(raw),
+                callback,
             )
             .0
         };
@@ -411,6 +425,22 @@ impl Statsig {
             bool,
         ) -> T,
     ) -> (T, Option<String>) {
+        if self.options.lazy_dynamic_configs_enabled() {
+            let outcome = self.wait_for_dynamic_config_evaluation(
+                user_internal,
+                dynamic_config_name,
+                options.disable_exposure_logging,
+                raw_options.include_local_override,
+            );
+            return self.finish_raw_dynamic_config_evaluation(
+                user_internal,
+                dynamic_config_name,
+                options,
+                raw_options,
+                outcome,
+                callback,
+            );
+        }
         let disable_exposure_logging = options.disable_exposure_logging;
         let load = self.ensure_spec_id_lists(dynamic_config_name, &SpecType::DynamicConfig);
         let (details, evaluation, _, data) = self
@@ -575,25 +605,75 @@ impl Statsig {
             |raw, data, evaluation, eligible| {
                 let (source, revisions) =
                     Self::collect_typed_config_metadata(name, data, evaluation);
-                let tier = if eligible {
-                    let explicit_tier = user
-                        .statsig_environment()
-                        .and_then(|environment| environment.get("tier"))
-                        .or_else(|| self.statsig_environment.as_ref()?.get("tier"));
-                    match explicit_tier {
-                        Some(value) => value
-                            .string_value
-                            .as_ref()
-                            .map(|tier| tier.value.to_string()),
-                        None => data.snapshot.default_environment.clone(),
-                    }
-                } else {
-                    None
-                };
+                let tier = self.typed_config_fallback_tier(user, data, eligible);
                 callback(raw, &source, &revisions, eligible, tier)
             },
         )
         .0
+    }
+
+    /// Await the shared resolver and consume typed value, metadata, and fallback
+    /// eligibility from its pinned evaluation. No second evaluation is performed.
+    #[doc(hidden)]
+    pub async fn use_typed_config_with_packaged_fallback_async<T>(
+        &self,
+        user: &StatsigUserInternal<'_, '_>,
+        name: &str,
+        options: DynamicConfigEvaluationOptions,
+        allow_packaged_fallback: bool,
+        callback: impl FnOnce(
+            &DynamicConfigRaw<'_>,
+            &str,
+            &[TypedConfigRevision],
+            bool,
+            Option<String>,
+        ) -> T,
+    ) -> T {
+        self.output_policy
+            .scope(async {
+                let timing = self.dynamic_config_getter_timing.start(&self.ops_stats);
+                self.use_raw_dynamic_config_async_impl(
+                    user,
+                    name,
+                    options,
+                    RawDynamicConfigOptions {
+                        include_local_override: true,
+                        exposure_logging: RawExposureLogging::Immediate,
+                        allow_packaged_fallback,
+                    },
+                    |raw, data, evaluation, eligible| {
+                        let (source, revisions) =
+                            Self::collect_typed_config_metadata(name, data, evaluation);
+                        let tier = self.typed_config_fallback_tier(user, data, eligible);
+                        callback(raw, &source, &revisions, eligible, tier)
+                    },
+                    timing,
+                )
+                .await
+            })
+            .await
+    }
+
+    fn typed_config_fallback_tier(
+        &self,
+        user: &StatsigUserInternal<'_, '_>,
+        data: &SpecStoreData,
+        eligible: bool,
+    ) -> Option<String> {
+        if !eligible {
+            return None;
+        }
+        let explicit_tier = user
+            .statsig_environment()
+            .and_then(|environment| environment.get("tier"))
+            .or_else(|| self.statsig_environment.as_ref()?.get("tier"));
+        match explicit_tier {
+            Some(value) => value
+                .string_value
+                .as_ref()
+                .map(|tier| tier.value.to_string()),
+            None => data.snapshot.default_environment.clone(),
+        }
     }
 
     fn collect_typed_config_metadata(
@@ -1060,7 +1140,9 @@ impl Statsig {
         let mut response = BulkEvaluationResponse::default();
         let resolved = self.resolve_bulk_evaluation_options(options);
         let include_local_override = resolved.include_local_override;
-        let user = self.internalize_user(user).with_membership_deadline(self);
+        let user = self
+            .internalize_user(user)
+            .with_bulk_evaluation_deadlines(self);
 
         macro_rules! insert_bulk_evaluations {
             ($destination:expr, $names:expr, |$name:ident| $evaluate:expr) => {

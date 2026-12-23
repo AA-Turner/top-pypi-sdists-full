@@ -1,5 +1,6 @@
-"""PlansMixin, Client's methods: a project's plan stages -- save the plan, read it, link a run or experiment
-to a stage, add a stage update -- and the stage a run or experiment create carries (twin: app/projects/plans)."""
+"""PlansMixin, Client's methods: a project's plan stages -- save the plan, read it, list every plan, link a run
+or experiment to a stage, add a stage update -- and the stage a run or experiment create carries (twin:
+app/projects/plans)."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from urllib.parse import quote
 from probe.foundation.compat.compat import StrEnum
 
 from .... import errors
+from ....errors import CapabilityUnavailable
 from ....delivery.transport.deadlines import deadline_scope, without_patience
 from ....values.stage_key import (
     PLAN_STAGES_FEATURE,
@@ -26,6 +28,13 @@ STAGE_LOOKUP_SECONDS = 2.0
 #: The server's 409 codes on a plan save.
 PLAN_REVISION_CONFLICT = "plan_revision_conflict"
 PLAN_SOURCE_CONFLICT = "plan_source_conflict"
+
+
+class PlanListUnavailable(CapabilityUnavailable):
+    """The server predates `GET /v1/plans`; one project's plan still reads (`get_plan`)."""
+
+    def __init__(self) -> None:
+        super().__init__("plan list", "this server has no plan list yet")
 
 
 class LinkRole(StrEnum):
@@ -60,6 +69,32 @@ class PlansMixin:
             "plan": None,
             "stages": [],
         }
+
+    def list_plans(
+        self,
+        *,
+        project: str | None = None,
+        state: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """``GET /v1/plans``: ``{plans, next_cursor}``, one page of every plan you can read, last saved first.
+        `project` (id or slug) and `state` (``draft`` or ``approved``) narrow it; a `cursor` only continues the
+        same filters. `PlanListUnavailable` on a server without the route."""
+        filters = {
+            "project": str(project).strip().removeprefix("id:") if project is not None else None,
+            "state": state,
+            "limit": limit,
+            "cursor": cursor,
+        }
+        sent = {name: value for name, value in filters.items() if value is not None}
+        try:
+            answer = self.transport.get("/v1/plans", params=sent or None)
+        except errors.NotFoundError as exc:
+            if errors.is_route_absent(exc):
+                raise PlanListUnavailable() from None
+            raise
+        return answer or {"plans": [], "next_cursor": None}
 
     def list_plan_stage_records(
         self, project_id: str, stage: str, *, cursor: str | None = None

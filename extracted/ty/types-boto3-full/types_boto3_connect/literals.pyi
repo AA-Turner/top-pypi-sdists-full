@@ -30,7 +30,17 @@ __all__ = (
     "AgentStatusTypeType",
     "AiUseCaseType",
     "AllowedUserActionType",
+    "AnalyticsBooleanConditionComparisonType",
+    "AnalyticsDashboardStatusType",
+    "AnalyticsDashboardTypeType",
+    "AnalyticsMetricConditionComparisonType",
     "AnalyticsModeType",
+    "AnalyticsNumberConditionComparisonType",
+    "AnalyticsStringConditionComparisonType",
+    "AnalyticsWidgetSortDirectionType",
+    "AnalyticsWidgetStatusType",
+    "AnalyticsWidgetTypeType",
+    "AnalyticsWidgetUnitType",
     "AnsweringMachineDetectionStatusType",
     "ApplicationTypeType",
     "ArtifactStatusType",
@@ -133,6 +143,8 @@ __all__ = (
     "IvrRecordingTrackType",
     "LexVersionType",
     "ListAgentStatusesPaginatorName",
+    "ListAnalyticsDashboardsPaginatorName",
+    "ListAnalyticsWidgetsPaginatorName",
     "ListApprovedOriginsPaginatorName",
     "ListAttachedFilesConfigurationsPaginatorName",
     "ListAuthenticationProfilesPaginatorName",
@@ -207,6 +219,7 @@ __all__ = (
     "MetricFilterNumberConditionComparisonType",
     "MetricFilterStringConditionComparisonType",
     "MetricStatusType",
+    "MetricThresholdComparisonType",
     "MetricTypeType",
     "MetricUnitType",
     "MonitorCapabilityType",
@@ -271,6 +284,8 @@ __all__ = (
     "RulePublishStatusType",
     "ScreenShareCapabilityType",
     "SearchAgentStatusesPaginatorName",
+    "SearchAnalyticsDashboardsPaginatorName",
+    "SearchAnalyticsWidgetsPaginatorName",
     "SearchAvailablePhoneNumbersPaginatorName",
     "SearchContactFlowModulesPaginatorName",
     "SearchContactFlowsPaginatorName",
@@ -357,7 +372,21 @@ AgentStatusStateType = Literal["DISABLED", "ENABLED"]
 AgentStatusTypeType = Literal["CUSTOM", "OFFLINE", "ROUTABLE"]
 AiUseCaseType = Literal["AgentAssistance", "SelfService"]
 AllowedUserActionType = Literal["CALL", "DISCARD"]
+AnalyticsBooleanConditionComparisonType = Literal["IS_FALSE", "IS_TRUE"]
+AnalyticsDashboardStatusType = Literal["PUBLISHED", "SAVED"]
+AnalyticsDashboardTypeType = Literal["AWS_MANAGED", "CUSTOMER_MANAGED"]
+AnalyticsMetricConditionComparisonType = Literal[
+    "EQUAL", "GREATER", "GREATER_OR_EQUAL", "LESSER", "LESSER_OR_EQUAL", "NOT_APPLICABLE"
+]
 AnalyticsModeType = Literal["AutomatedInteraction", "ContactLens", "PostContact", "RealTime"]
+AnalyticsNumberConditionComparisonType = Literal[
+    "BETWEEN", "EQUAL", "GREATER", "GREATER_OR_EQUAL", "LESSER", "LESSER_OR_EQUAL"
+]
+AnalyticsStringConditionComparisonType = Literal["MATCHES_ANY", "NOT_EXISTS"]
+AnalyticsWidgetSortDirectionType = Literal["ASC", "DESC"]
+AnalyticsWidgetStatusType = Literal["PUBLISHED", "SAVED"]
+AnalyticsWidgetTypeType = Literal["AWS_MANAGED", "CUSTOMER_MANAGED"]
+AnalyticsWidgetUnitType = Literal["DAYS", "HOURS", "MINUTES", "SECONDS"]
 AnsweringMachineDetectionStatusType = Literal[
     "AMD_ERROR",
     "AMD_NOT_APPLICABLE",
@@ -849,6 +878,8 @@ IntervalPeriodType = Literal["DAY", "FIFTEEN_MIN", "HOUR", "THIRTY_MIN", "TOTAL"
 IvrRecordingTrackType = Literal["ALL"]
 LexVersionType = Literal["V1", "V2"]
 ListAgentStatusesPaginatorName = Literal["list_agent_statuses"]
+ListAnalyticsDashboardsPaginatorName = Literal["list_analytics_dashboards"]
+ListAnalyticsWidgetsPaginatorName = Literal["list_analytics_widgets"]
 ListApprovedOriginsPaginatorName = Literal["list_approved_origins"]
 ListAttachedFilesConfigurationsPaginatorName = Literal["list_attached_files_configurations"]
 ListAuthenticationProfilesPaginatorName = Literal["list_authentication_profiles"]
@@ -950,6 +981,7 @@ MetricFilterNumberConditionComparisonType = Literal[
 ]
 MetricFilterStringConditionComparisonType = Literal["MATCHES_ANY", "MATCHES_NONE"]
 MetricStatusType = Literal["PUBLISHED", "SAVED"]
+MetricThresholdComparisonType = Literal["GREATER", "LESSER", "LESSER_OR_EQUAL"]
 MetricTypeType = Literal["AWS_MANAGED", "CUSTOMER_MANAGED"]
 MetricUnitType = Literal["DOUBLE", "INTEGER", "PERCENT", "SECONDS"]
 MonitorCapabilityType = Literal["BARGE", "SILENT_MONITOR"]
@@ -1321,6 +1353,8 @@ RuleCapabilityTierType = Literal["GenerativeAI"]
 RulePublishStatusType = Literal["DRAFT", "PUBLISHED"]
 ScreenShareCapabilityType = Literal["SEND"]
 SearchAgentStatusesPaginatorName = Literal["search_agent_statuses"]
+SearchAnalyticsDashboardsPaginatorName = Literal["search_analytics_dashboards"]
+SearchAnalyticsWidgetsPaginatorName = Literal["search_analytics_widgets"]
 SearchAvailablePhoneNumbersPaginatorName = Literal["search_available_phone_numbers"]
 SearchContactFlowModulesPaginatorName = Literal["search_contact_flow_modules"]
 SearchContactFlowsPaginatorName = Literal["search_contact_flows"]
@@ -1924,6 +1958,8 @@ ResourceServiceName = Literal[
 PaginatorName = Literal[
     "get_metric_data",
     "list_agent_statuses",
+    "list_analytics_dashboards",
+    "list_analytics_widgets",
     "list_approved_origins",
     "list_attached_files_configurations",
     "list_authentication_profiles",
@@ -1988,6 +2024,8 @@ PaginatorName = Literal[
     "list_workspace_pages",
     "list_workspaces",
     "search_agent_statuses",
+    "search_analytics_dashboards",
+    "search_analytics_widgets",
     "search_available_phone_numbers",
     "search_contact_flow_modules",
     "search_contact_flows",

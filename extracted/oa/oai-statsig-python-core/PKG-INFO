@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: oai_statsig_python_core
-Version: 0.50.0
+Version: 0.51.1
 Classifier: Programming Language :: Rust
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
@@ -55,6 +55,36 @@ let options = statsig_rust::StatsigOptions {
 
 When [eligible for fallback](docs/id-list-loading.md#file-downloads), the SDK
 tries `https://statsigcdn.openai.com` once on port 443 without following redirects.
+
+## Reading standard HTTP zstd config specs
+
+To read protobuf responses decoded by the HTTP client, add
+`enable_dcs_standard_zstd` to the instance's experimental flags. In Python,
+use `StatsigOptions(experimental_flags={"enable_dcs_standard_zstd"})`.
+The HTTP adapter checks for this exact name at construction. The feature is
+off by default. To roll back, remove the name and recreate the SDK and any
+custom HTTP adapter. An empty set or a misspelled name leaves it off.
+
+With the flag, protobuf-capable V2 requests offer both `zstd` and
+`statsig-zstd` and prefer `application/x-protobuf`. They also accept
+octet-stream and JSON. JSON-only requests are unchanged.
+
+With the flag, full requests to the implicit default CDN omit the
+`supports_proto=true` query parameter and `statsig-supports-proto` header
+only on the first attempt when the policy allows a retry. Every retry
+and every single-attempt request includes both hints. After HTTP 406, the adapter keeps
+sending both hints until it is recreated. Explicit URLs, fallback routes
+and requests that offer deltas keep both hints.
+
+The SDK and origin can upgrade independently. An older origin may return
+JSON or require a retry with the hints. Retry limits and deadlines still
+apply. Before serving different responses based on `Accept` and
+`Accept-Encoding`, isolate those variants in shared caches or bypass caching.
+
+HTTP-decoded protobuf frames can be up to 64 MiB each. Writable datastores
+save new full snapshots as Brotli so a default SDK can read them after rollback.
+If you already use `enable_dcs_zstd_datastore`, the SDK can keep compressed
+zstd bytes under the existing zstd key. HTTP-decoded snapshots still use Brotli.
 
 ## GNU/Linux heap trimming
 

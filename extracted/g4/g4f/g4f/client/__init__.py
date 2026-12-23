@@ -24,8 +24,6 @@ from typing import (
     cast,
 )
 
-import aiohttp
-
 from .. import debug as _debug
 from ..errors import NoMediaResponseError as _NoMediaResponseError
 from ..image import copy_images as _copy_images
@@ -40,17 +38,33 @@ from . import helper as _helper
 from . import models as _models
 from . import response as _response
 from . import service as _service
-from . import stubs as _stubs
 from . import types as _types
 from .types import Client as _BaseClient
 from .factory import ClientFactory, create_custom_provider
 
 if TYPE_CHECKING:
     from ..models import Model as _Model
+    # The stub models (and pydantic with them) are imported inside the
+    # methods that build a response; importing them here made
+    # ``import g4f`` pay for pydantic before any user code ran.
+    from . import stubs as _stubs
 
 __all__ = ["Client", "AsyncClient", "ClientFactory", "create_custom_provider"]
 
 _T = TypeVar("_T")
+
+
+def _first_and_close_sync(iterator: Iterator[_T]) -> _T:
+    """Sync twin of _first_and_close: first item, then close the stream.
+
+    Taking only ``next(gen)`` abandons the generator suspended at its
+    yield, so its finally (closing the provider) would only run at GC
+    time, possibly after the provider's event loop is gone.
+    """
+    try:
+        return next(iterator)
+    finally:
+        _helper.safe_close(iterator)
 
 
 async def _first_and_close(aiter: AsyncIterator[_T]) -> _T:
@@ -111,6 +125,8 @@ class Completions:
         raw: Optional[bool] = False,
         **kwargs: Any,
     ) -> _stubs.ChatCompletion:
+        from . import stubs as _stubs
+
         if isinstance(messages, str):
             messages = [{"role": "user", "content": messages}]
         _response.resolve_media(kwargs, image, image_name)
@@ -170,29 +186,43 @@ class Completions:
             def raw_response(response: Iterator[Any]) -> Iterator[Any]:
                 chunks: list[Any] = []
                 started = False
-                for chunk in response:
-                    if isinstance(chunk, _provider_response.JsonResponse):
-                        yield chunk
-                        started = True
-                    else:
-                        chunks.append(chunk)
+                try:
+                    for chunk in response:
+                        if isinstance(chunk, _provider_response.JsonResponse):
+                            yield chunk
+                            started = True
+                        else:
+                            chunks.append(chunk)
+                finally:
+                    # Consumer close() / early exit must close the
+                    # provider generator, not abandon it to the GC.
+                    _helper.safe_close(response)
                 if not started:
-                    for chunk in fallback(chunks):
-                        yield chunk
+                    fallback_iter = fallback(chunks)
+                    try:
+                        yield from fallback_iter
+                    finally:
+                        _helper.safe_close(fallback_iter)
 
             # The declared return type covers the non-stream case; with
             # stream=True callers get an iterator of chunks.
             if stream:
                 return cast(_stubs.ChatCompletion, raw_response(response))
-            return cast(_stubs.ChatCompletion, next(raw_response(response)))
+            return cast(
+                _stubs.ChatCompletion, _first_and_close_sync(raw_response(response))
+            )
         if stream:
             return cast(_stubs.ChatCompletion, fallback(response))
-        return cast(_stubs.ChatCompletion, next(fallback(response)))
+        return cast(_stubs.ChatCompletion, _first_and_close_sync(fallback(response)))
 
     def stream(
         self, messages: _Messages, model: str = "", **kwargs: Any
     ) -> _types.IterResponse:
-        return self.create(messages, model, stream=True, **kwargs)
+        # create() is declared to return ChatCompletion, but with
+        # stream=True it returns the chunk iterator (see create()).
+        return cast(
+            _types.IterResponse, self.create(messages, model, stream=True, **kwargs)
+        )
 
 
 class Chat:
@@ -455,6 +485,8 @@ class Images:
         response_format: Optional[str] = None,
         proxy: Optional[str] = None,
     ) -> _stubs.ImagesResponse:
+        from . import stubs as _stubs
+
         if response_format == "url":
             # Return original URLs without saving locally
             images = [
@@ -482,6 +514,8 @@ class Images:
                         return _stubs.Image.model_construct(
                             b64_json=b64_data, revised_prompt=response.alt
                         )
+                import aiohttp
+
                 async with aiohttp.ClientSession(
                     cookies=response.get("cookies")
                 ) as session:
@@ -569,6 +603,8 @@ class AsyncCompletions:
         raw: Optional[bool] = False,
         **kwargs: Any,
     ) -> Awaitable[_stubs.ChatCompletion]:
+        from . import stubs as _stubs
+
         if isinstance(messages, str):
             messages = [{"role": "user", "content": messages}]
         _response.resolve_media(kwargs, image, image_name)
@@ -654,8 +690,10 @@ class AsyncCompletions:
     def stream(
         self, messages: _Messages, model: str = "", **kwargs: Any
     ) -> AsyncIterator[_stubs.ChatCompletionChunk]:
+        # String cast: evaluating _stubs here would load pydantic
+        # before create() has built any response.
         return cast(
-            AsyncIterator[_stubs.ChatCompletionChunk],
+            "AsyncIterator[_stubs.ChatCompletionChunk]",
             self.create(messages, model, stream=True, **kwargs),
         )
 

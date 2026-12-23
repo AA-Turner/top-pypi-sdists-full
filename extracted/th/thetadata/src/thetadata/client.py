@@ -73,6 +73,8 @@ class ThetaClient:
         mdds_host:  Used to override the address of the Thetadata service.
         mdds_port:  Used to override the port of the Thetadata service.
         mdds_type:  The MDDS environment to connect to: "PROD" (default) or "STAGE". Can also be set via the THETADATA_MDDS_TYPE environment variable.
+        timeout:    Default limit in seconds for each request, covering the whole streamed response. None means no limit,
+                    unless existing_authorized_client has one. A timeout passed to a request method overrides it.
     Raises:
         AuthenticationError: If authentication fails.
     """
@@ -89,7 +91,7 @@ class ThetaClient:
             return None
         return None
 
-    def __init__(self, creds_file:Optional[Union[Path|str]]=None, email:Optional[str]=None, password:Optional[str]=None, api_key:Optional[str]=None, existing_authorized_client:Optional[ThetaClient]=None, dataframe_type:Union["pandas", "polars"] = "polars", mdds_host:Optional[str]=None, mdds_port:Optional[str]=None, mdds_type:Optional[str]=None, dotenv_path:Optional[Union[Path|str]]=None, auth_url:Optional[str]=None, insecure_channel:bool=False):
+    def __init__(self, creds_file:Optional[Union[Path|str]]=None, email:Optional[str]=None, password:Optional[str]=None, api_key:Optional[str]=None, existing_authorized_client:Optional[ThetaClient]=None, dataframe_type:Union["pandas", "polars"] = "polars", mdds_host:Optional[str]=None, mdds_port:Optional[str]=None, mdds_type:Optional[str]=None, dotenv_path:Optional[Union[Path|str]]=None, auth_url:Optional[str]=None, insecure_channel:bool=False, timeout:Optional[float]=None):
         if mdds_type is not None:
             self.mdds_type = mdds_type
         elif existing_authorized_client is not None:
@@ -170,6 +172,7 @@ class ThetaClient:
             self.index_subscription = auth_response['user']['indicesSubscription']
 
         self.dataframe_type = dataframe_type
+        self.timeout = timeout if timeout is not None else getattr(existing_authorized_client, 'timeout', None)
 
         # create the gRPC channel and stub
         default_host = "mdds-stage.thetadata.us" if self.mdds_type == "STAGE" else "mdds-01.thetadata.us"
@@ -184,8 +187,12 @@ class ThetaClient:
         grpc_target = f"{self.mdds_host}:{self.mdds_port}"
 
         use_insecure = insecure_channel or os.getenv("THETADATA_INSECURE_CHANNEL", "").lower() in ("1", "true")
-        channel = grpc.insecure_channel(grpc_target) if use_insecure else grpc.secure_channel(grpc_target, grpc.ssl_channel_credentials())
-        self.stub = endpoints_pb2_grpc.BetaThetaTerminalStub(channel)
+        self.channel = grpc.insecure_channel(grpc_target) if use_insecure else grpc.secure_channel(grpc_target, grpc.ssl_channel_credentials())
+        self.stub = endpoints_pb2_grpc.BetaThetaTerminalStub(self.channel)
+
+    def close(self):
+        """Closes the gRPC channel. Requests still running fail with CANCELLED, and the client cannot make new ones."""
+        self.channel.close()
 
     def _convert_response_stream(self, response_stream: List[endpoints_pb2.ResponseData]) -> Dict[str, List[Any]]:
         decompressor = zstandard.ZstdDecompressor()
@@ -249,7 +256,7 @@ class ThetaClient:
     """A symbol can be defined as a unique identifier for a stock / underlying asset. Common terms also include: root, ticker, and underlying. This endpoint returns all traded symbols for stocks. This endpoint is updated overnight.
 
     """
-    def stock_list_symbols(self):
+    def stock_list_symbols(self, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             
@@ -261,7 +268,7 @@ class ThetaClient:
         request = endpoints_pb2.StockListSymbolsRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockListSymbols(request)
+            response_stream = self.stub.GetStockListSymbols(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -272,7 +279,7 @@ class ThetaClient:
     """Lists all dates of data that are available for a stock with a given request type and symbol. This endpoint is updated overnight.
 
     """
-    def stock_list_dates(self, request_type:str, symbol:Union[List[str], str]):
+    def stock_list_dates(self, request_type:str, symbol:Union[List[str], str], *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["request_type"] = str(request_type)
@@ -288,7 +295,7 @@ class ThetaClient:
         request = endpoints_pb2.StockListDatesRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockListDates(request)
+            response_stream = self.stub.GetStockListDates(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -303,7 +310,7 @@ Provides a real-time Open, High, Low, Close for the current day.
 * Returns the latest message for each symbol from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Symbols with no messages in the past 7 calendar days are not returned. Use `current_day_only=true` to return only today's data.
 
     """
-    def stock_snapshot_ohlc(self, symbol:Union[List[str], str], venue:Optional[str]='nqb', min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False):
+    def stock_snapshot_ohlc(self, symbol:Union[List[str], str], venue:Optional[str]='nqb', min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -329,7 +336,7 @@ Provides a real-time Open, High, Low, Close for the current day.
         request = endpoints_pb2.StockSnapshotOhlcRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockSnapshotOhlc(request)
+            response_stream = self.stub.GetStockSnapshotOhlc(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -343,7 +350,7 @@ Returns a real-time last trade from the [Nasdaq Basic feed](/Articles/Data-And-R
 - Returns the latest message for each symbol from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Symbols with no messages in the past 7 calendar days are not returned. Use `current_day_only=true` to return only today's data.
 
     """
-    def stock_snapshot_trade(self, symbol:Union[List[str], str], venue:Optional[str]='nqb', min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False):
+    def stock_snapshot_trade(self, symbol:Union[List[str], str], venue:Optional[str]='nqb', min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -369,7 +376,7 @@ Returns a real-time last trade from the [Nasdaq Basic feed](/Articles/Data-And-R
         request = endpoints_pb2.StockSnapshotTradeRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockSnapshotTrade(request)
+            response_stream = self.stub.GetStockSnapshotTrade(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -382,7 +389,7 @@ Returns a real-time last trade from the [Nasdaq Basic feed](/Articles/Data-And-R
 - Returns the latest message for each symbol from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Symbols with no messages in the past 7 calendar days are not returned. Use `current_day_only=true` to return only today's data.
 
     """
-    def stock_snapshot_quote(self, symbol:Union[List[str], str], venue:Optional[str]='nqb', min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False):
+    def stock_snapshot_quote(self, symbol:Union[List[str], str], venue:Optional[str]='nqb', min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -408,7 +415,7 @@ Returns a real-time last trade from the [Nasdaq Basic feed](/Articles/Data-And-R
         request = endpoints_pb2.StockSnapshotQuoteRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockSnapshotQuote(request)
+            response_stream = self.stub.GetStockSnapshotQuote(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -421,7 +428,7 @@ Returns a real-time last trade from the [Nasdaq Basic feed](/Articles/Data-And-R
 - Returns the latest message for each symbol from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Symbols with no messages in the past 7 calendar days are not returned. Use `current_day_only=true` to return only today's data.
 
     """
-    def stock_snapshot_market_value(self, symbol:Union[List[str], str], venue:Optional[str]='nqb', min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False):
+    def stock_snapshot_market_value(self, symbol:Union[List[str], str], venue:Optional[str]='nqb', min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -447,7 +454,7 @@ Returns a real-time last trade from the [Nasdaq Basic feed](/Articles/Data-And-R
         request = endpoints_pb2.StockSnapshotMarketValueRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockSnapshotMarketValue(request)
+            response_stream = self.stub.GetStockSnapshotMarketValue(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -459,7 +466,7 @@ Returns a real-time last trade from the [Nasdaq Basic feed](/Articles/Data-And-R
 Since [the equity SIPs](/Articles/Data-And-Requests/The-SIPs.html) only generate a partial EOD report, Theta Data generates a national EOD report at 17:15 ET each day. ``created`` represents the datetime the report was generated and ``last_trade`` represents the datetime of the last trade. The quote in the response represents the last NBBO reported by [CTA or UTP](/Articles/Data-And-Requests/The-SIPs.html) at the time of report generation. You can read more about EOD & OHLC data [here](/Articles/Data-And-Requests/OHLC-EOD.html). Theta Data plans to avail SIP EOD reports in the near future.
 
     """
-    def stock_history_eod(self, symbol:str, start_date:datetime.date, end_date:datetime.date):
+    def stock_history_eod(self, symbol:str, start_date:datetime.date, end_date:datetime.date, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -477,7 +484,7 @@ Since [the equity SIPs](/Articles/Data-And-Requests/The-SIPs.html) only generate
         request = endpoints_pb2.StockHistoryEodRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockHistoryEod(request)
+            response_stream = self.stub.GetStockHistoryEod(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -490,7 +497,7 @@ Since [the equity SIPs](/Articles/Data-And-Requests/The-SIPs.html) only generate
 - Multi-day requests are limited to 1 month of data.
 
     """
-    def stock_history_ohlc(self, symbol:str, interval:str='1s', date:Optional[datetime.date]=None, start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), venue:Optional[str]='nqb', start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None):
+    def stock_history_ohlc(self, symbol:str, interval:str='1s', date:Optional[datetime.date]=None, start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), venue:Optional[str]='nqb', start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -530,7 +537,7 @@ Since [the equity SIPs](/Articles/Data-And-Requests/The-SIPs.html) only generate
         request = endpoints_pb2.StockHistoryOhlcRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockHistoryOhlc(request)
+            response_stream = self.stub.GetStockHistoryOhlc(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -542,7 +549,7 @@ Since [the equity SIPs](/Articles/Data-And-Requests/The-SIPs.html) only generate
 - Multi-day requests are limited to 1 month of data.
 
     """
-    def stock_history_trade(self, symbol:str, date:Optional[datetime.date]=None, start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), venue:Optional[str]='nqb', start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None):
+    def stock_history_trade(self, symbol:str, date:Optional[datetime.date]=None, start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), venue:Optional[str]='nqb', start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -580,7 +587,7 @@ Since [the equity SIPs](/Articles/Data-And-Requests/The-SIPs.html) only generate
         request = endpoints_pb2.StockHistoryTradeRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockHistoryTrade(request)
+            response_stream = self.stub.GetStockHistoryTrade(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -594,7 +601,7 @@ Since [the equity SIPs](/Articles/Data-And-Requests/The-SIPs.html) only generate
 - Multi-day requests are limited to 1 month of data.
 
     """
-    def stock_history_quote(self, symbol:str, interval:str='1s', date:Optional[datetime.date]=None, start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), venue:Optional[str]='nqb', start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None):
+    def stock_history_quote(self, symbol:str, interval:str='1s', date:Optional[datetime.date]=None, start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), venue:Optional[str]='nqb', start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -634,7 +641,7 @@ Since [the equity SIPs](/Articles/Data-And-Requests/The-SIPs.html) only generate
         request = endpoints_pb2.StockHistoryQuoteRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockHistoryQuote(request)
+            response_stream = self.stub.GetStockHistoryQuote(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -649,7 +656,7 @@ Since [the equity SIPs](/Articles/Data-And-Requests/The-SIPs.html) only generate
 - To match trades with quotes timestamps that are ``<`` the trade timestamp, specify the ``exclusive``parameter to ``true``. After thorough testing, we have determined that using ``exclusive=true`` might yield better results for various applications.
 
     """
-    def stock_history_trade_quote(self, symbol:str, date:Optional[datetime.date]=None, start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), exclusive:Optional[bool]=True, venue:Optional[str]='nqb', start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, use_time_based_trade_quote:Optional[bool]=False):
+    def stock_history_trade_quote(self, symbol:str, date:Optional[datetime.date]=None, start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), exclusive:Optional[bool]=True, venue:Optional[str]='nqb', start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, use_time_based_trade_quote:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -695,7 +702,7 @@ Since [the equity SIPs](/Articles/Data-And-Requests/The-SIPs.html) only generate
         request = endpoints_pb2.StockHistoryTradeQuoteRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockHistoryTradeQuote(request)
+            response_stream = self.stub.GetStockHistoryTradeQuote(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -712,7 +719,7 @@ Returns the last trade reported by [UTP & CTA feeds](/Articles/Data-And-Requests
 Trade condition mappings can be found [here](/Articles/Errors-Exchanges-Conditions/Trade-Conditions.html).
 
     """
-    def stock_at_time_trade(self, symbol:str, start_date:datetime.date, end_date:datetime.date, time_of_day:Union[datetime.time, str], venue:Optional[str]='nqb'):
+    def stock_at_time_trade(self, symbol:str, start_date:datetime.date, end_date:datetime.date, time_of_day:Union[datetime.time, str], venue:Optional[str]='nqb', *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -736,7 +743,7 @@ Trade condition mappings can be found [here](/Articles/Errors-Exchanges-Conditio
         request = endpoints_pb2.StockAtTimeTradeRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockAtTimeTrade(request)
+            response_stream = self.stub.GetStockAtTimeTrade(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -753,7 +760,7 @@ Trade condition mappings can be found [here](/Articles/Errors-Exchanges-Conditio
   Returns the last NBBO quote reported by [UTP & CTA feeds](/Articles/Data-And-Requests/The-SIPs.html#equities-cta-utp) at a specified millisecond of the day.
 
     """
-    def stock_at_time_quote(self, symbol:str, start_date:datetime.date, end_date:datetime.date, time_of_day:Union[datetime.time, str], venue:Optional[str]='nqb'):
+    def stock_at_time_quote(self, symbol:str, start_date:datetime.date, end_date:datetime.date, time_of_day:Union[datetime.time, str], venue:Optional[str]='nqb', *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -777,7 +784,7 @@ Trade condition mappings can be found [here](/Articles/Errors-Exchanges-Conditio
         request = endpoints_pb2.StockAtTimeQuoteRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockAtTimeQuote(request)
+            response_stream = self.stub.GetStockAtTimeQuote(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -788,7 +795,7 @@ Trade condition mappings can be found [here](/Articles/Errors-Exchanges-Conditio
     """A symbol can be defined as a unique identifier for a stock / underlying asset. Common terms also include: root, ticker, and underlying. This endpoint returns all traded symbols for options. This endpoint is updated overnight.
 
     """
-    def option_list_symbols(self):
+    def option_list_symbols(self, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             
@@ -800,7 +807,7 @@ Trade condition mappings can be found [here](/Articles/Errors-Exchanges-Conditio
         request = endpoints_pb2.OptionListSymbolsRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionListSymbols(request)
+            response_stream = self.stub.GetOptionListSymbols(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -812,7 +819,7 @@ Trade condition mappings can be found [here](/Articles/Errors-Exchanges-Conditio
 This endpoint is updated overnight.
 
     """
-    def option_list_dates(self, request_type:str, symbol:str, expiration:datetime.date, strike:Optional[str]='*', right:Optional[str]='both'):
+    def option_list_dates(self, request_type:str, symbol:str, expiration:datetime.date, strike:Optional[str]='*', right:Optional[str]='both', *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["request_type"] = str(request_type)
@@ -833,7 +840,7 @@ This endpoint is updated overnight.
         request = endpoints_pb2.OptionListDatesRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionListDates(request)
+            response_stream = self.stub.GetOptionListDates(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -845,7 +852,7 @@ This endpoint is updated overnight.
 This endpoint is updated overnight.
 
     """
-    def option_list_expirations(self, symbol:Union[List[str], str]):
+    def option_list_expirations(self, symbol:Union[List[str], str], *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -859,7 +866,7 @@ This endpoint is updated overnight.
         request = endpoints_pb2.OptionListExpirationsRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionListExpirations(request)
+            response_stream = self.stub.GetOptionListExpirations(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -871,7 +878,7 @@ This endpoint is updated overnight.
 This endpoint is updated overnight.
 
     """
-    def option_list_strikes(self, symbol:Union[List[str], str], expiration:datetime.date):
+    def option_list_strikes(self, symbol:Union[List[str], str], expiration:datetime.date, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -887,7 +894,7 @@ This endpoint is updated overnight.
         request = endpoints_pb2.OptionListStrikesRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionListStrikes(request)
+            response_stream = self.stub.GetOptionListStrikes(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -902,7 +909,7 @@ Multiple symbols can be specified by separating them with commas such as ``symbo
 This endpoint is updated real-time.
 
     """
-    def option_list_contracts(self, request_type:str, date:datetime.date, symbol:Union[List[str], str]=None, max_dte:Optional[int]=None):
+    def option_list_contracts(self, request_type:str, date:datetime.date, symbol:Union[List[str], str]=None, max_dte:Optional[int]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["request_type"] = str(request_type)
@@ -926,7 +933,7 @@ This endpoint is updated real-time.
         request = endpoints_pb2.OptionListContractsRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionListContracts(request)
+            response_stream = self.stub.GetOptionListContracts(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -939,7 +946,7 @@ This endpoint is updated real-time.
 - Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_ohlc(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False):
+    def option_snapshot_ohlc(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -974,7 +981,7 @@ This endpoint is updated real-time.
         request = endpoints_pb2.OptionSnapshotOhlcRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotOhlc(request)
+            response_stream = self.stub.GetOptionSnapshotOhlc(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -987,7 +994,7 @@ This endpoint is updated real-time.
 - Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_trade(self, symbol:str, expiration:datetime.date, strike:Optional[str]='*', right:Optional[str]='both', strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False):
+    def option_snapshot_trade(self, symbol:str, expiration:datetime.date, strike:Optional[str]='*', right:Optional[str]='both', strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -1018,7 +1025,7 @@ This endpoint is updated real-time.
         request = endpoints_pb2.OptionSnapshotTradeRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotTrade(request)
+            response_stream = self.stub.GetOptionSnapshotTrade(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1032,7 +1039,7 @@ This endpoint is updated real-time.
 - Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_quote(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False):
+    def option_snapshot_quote(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -1067,7 +1074,7 @@ This endpoint is updated real-time.
         request = endpoints_pb2.OptionSnapshotQuoteRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotQuote(request)
+            response_stream = self.stub.GetOptionSnapshotQuote(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1081,7 +1088,7 @@ This endpoint is updated real-time.
 - Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_open_interest(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False):
+    def option_snapshot_open_interest(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -1116,7 +1123,7 @@ This endpoint is updated real-time.
         request = endpoints_pb2.OptionSnapshotOpenInterestRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotOpenInterest(request)
+            response_stream = self.stub.GetOptionSnapshotOpenInterest(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1128,7 +1135,7 @@ This endpoint is updated real-time.
 * Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_market_value(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False):
+    def option_snapshot_market_value(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -1163,7 +1170,7 @@ This endpoint is updated real-time.
         request = endpoints_pb2.OptionSnapshotMarketValueRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotMarketValue(request)
+            response_stream = self.stub.GetOptionSnapshotMarketValue(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1179,7 +1186,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_greeks_implied_volatility(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None):
+    def option_snapshot_greeks_implied_volatility(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -1242,7 +1249,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionSnapshotGreeksImpliedVolatilityRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotGreeksImpliedVolatility(request)
+            response_stream = self.stub.GetOptionSnapshotGreeksImpliedVolatility(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1256,7 +1263,7 @@ of the option respectively. The underlying price represents whatever the last un
 > Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_greeks_all(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None):
+    def option_snapshot_greeks_all(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -1319,7 +1326,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionSnapshotGreeksAllRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotGreeksAll(request)
+            response_stream = self.stub.GetOptionSnapshotGreeksAll(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1334,7 +1341,7 @@ of the option respectively. The underlying price represents whatever the last un
 > Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_binomial_greeks_all(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote'):
+    def option_snapshot_binomial_greeks_all(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote', *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -1409,7 +1416,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionSnapshotBinomialGreeksAllRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotBinomialGreeksAll(request)
+            response_stream = self.stub.GetOptionSnapshotBinomialGreeksAll(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1423,7 +1430,7 @@ of the option respectively. The underlying price represents whatever the last un
 > Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_greeks_first_order(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None):
+    def option_snapshot_greeks_first_order(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -1486,7 +1493,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionSnapshotGreeksFirstOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotGreeksFirstOrder(request)
+            response_stream = self.stub.GetOptionSnapshotGreeksFirstOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1501,7 +1508,7 @@ of the option respectively. The underlying price represents whatever the last un
 > Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_binomial_greeks_first_order(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote'):
+    def option_snapshot_binomial_greeks_first_order(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote', *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -1576,7 +1583,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionSnapshotBinomialGreeksFirstOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotBinomialGreeksFirstOrder(request)
+            response_stream = self.stub.GetOptionSnapshotBinomialGreeksFirstOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1590,7 +1597,7 @@ of the option respectively. The underlying price represents whatever the last un
 > Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_greeks_second_order(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None):
+    def option_snapshot_greeks_second_order(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -1653,7 +1660,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionSnapshotGreeksSecondOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotGreeksSecondOrder(request)
+            response_stream = self.stub.GetOptionSnapshotGreeksSecondOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1668,7 +1675,7 @@ of the option respectively. The underlying price represents whatever the last un
 > Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_binomial_greeks_second_order(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote'):
+    def option_snapshot_binomial_greeks_second_order(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote', *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -1743,7 +1750,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionSnapshotBinomialGreeksSecondOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotBinomialGreeksSecondOrder(request)
+            response_stream = self.stub.GetOptionSnapshotBinomialGreeksSecondOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1757,7 +1764,7 @@ of the option respectively. The underlying price represents whatever the last un
 > Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_greeks_third_order(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None):
+    def option_snapshot_greeks_third_order(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -1820,7 +1827,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionSnapshotGreeksThirdOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotGreeksThirdOrder(request)
+            response_stream = self.stub.GetOptionSnapshotGreeksThirdOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1835,7 +1842,7 @@ of the option respectively. The underlying price represents whatever the last un
 > Returns the latest message for each contract from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Contracts with no messages in the past 7 calendar days are not returned. Contracts are removed after their expiration date's trading session. Use `current_day_only=true` to return only today's data.
 
     """
-    def option_snapshot_binomial_greeks_third_order(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote'):
+    def option_snapshot_binomial_greeks_third_order(self, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, stock_price:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, min_time:Optional[Union[datetime.time, str]]=None, use_market_value:Optional[bool]=False, current_day_only:Optional[bool]=False, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote', *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -1910,7 +1917,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionSnapshotBinomialGreeksThirdOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionSnapshotBinomialGreeksThirdOrder(request)
+            response_stream = self.stub.GetOptionSnapshotBinomialGreeksThirdOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1924,7 +1931,7 @@ of the option respectively. The underlying price represents whatever the last un
 - You can read more about EOD & OHLC data [here](/Articles/Data-And-Requests/OHLC-EOD.html).
 
     """
-    def option_history_eod(self, start_date:datetime.date, end_date:datetime.date, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None):
+    def option_history_eod(self, start_date:datetime.date, end_date:datetime.date, symbol:str, expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["start_date"] = str(start_date)
@@ -1955,7 +1962,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryEodRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryEod(request)
+            response_stream = self.stub.GetOptionHistoryEod(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -1968,7 +1975,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data, and must specify an expiration.
 
     """
-    def option_history_ohlc(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None):
+    def option_history_ohlc(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -2013,7 +2020,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryOhlcRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryOhlc(request)
+            response_stream = self.stub.GetOptionHistoryOhlc(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -2027,7 +2034,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data, and must specify an expiration.
 
     """
-    def option_history_trade(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None):
+    def option_history_trade(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -2074,7 +2081,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryTradeRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryTrade(request)
+            response_stream = self.stub.GetOptionHistoryTrade(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -2087,7 +2094,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data, and must specify an expiration.
 
     """
-    def option_history_quote(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None):
+    def option_history_quote(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -2136,7 +2143,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryQuoteRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryQuote(request)
+            response_stream = self.stub.GetOptionHistoryQuote(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -2152,7 +2159,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Current-day requests with ``expiration=*`` only return trades matched with the last quote reported before the trade. They require ``use_time_based_trade_quote=false``, ignore ``exclusive``, and return a 400 error otherwise.
 
     """
-    def option_history_trade_quote(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), exclusive:Optional[bool]=True, max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, use_time_based_trade_quote:Optional[bool]=False):
+    def option_history_trade_quote(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), exclusive:Optional[bool]=True, max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, use_time_based_trade_quote:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -2207,7 +2214,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryTradeQuoteRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryTradeQuote(request)
+            response_stream = self.stub.GetOptionHistoryTradeQuote(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -2220,7 +2227,7 @@ of the option respectively. The underlying price represents whatever the last un
 - The reported open interest represents the open interest at the end of the previous trading day.
 
     """
-    def option_history_open_interest(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None):
+    def option_history_open_interest(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -2259,7 +2266,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryOpenInterestRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryOpenInterest(request)
+            response_stream = self.stub.GetOptionHistoryOpenInterest(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -2272,7 +2279,7 @@ of the option respectively. The underlying price represents whatever the last un
 - **Set `expiration` to ``*`` if you want to retrieve data for every option that shares the same ``symbol``. (note: Any ``expiration=*`` must be requested day by day)**
 
     """
-    def option_history_greeks_eod(self, symbol:str, expiration:Union[datetime.date, str], start_date:datetime.date, end_date:datetime.date, strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', underlyer_use_nbbo:Optional[bool]=False, max_dte:Optional[int]=None, strike_range:Optional[int]=None, option_use_nbbo:Optional[bool]=True, annual_dividend_amount:Optional[float]=None):
+    def option_history_greeks_eod(self, symbol:str, expiration:Union[datetime.date, str], start_date:datetime.date, end_date:datetime.date, strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', underlyer_use_nbbo:Optional[bool]=False, max_dte:Optional[int]=None, strike_range:Optional[int]=None, option_use_nbbo:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -2331,7 +2338,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryGreeksEodRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryGreeksEod(request)
+            response_stream = self.stub.GetOptionHistoryGreeksEod(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -2345,7 +2352,7 @@ of the option respectively. The underlying price represents whatever the last un
 - **Set `expiration` to ``*`` if you want to retrieve data for every option that shares the same ``symbol``. (note: Any ``expiration=*`` must be requested day by day)**
 
     """
-    def option_history_binomial_greeks_eod(self, symbol:str, expiration:Union[datetime.date, str], start_date:datetime.date, end_date:datetime.date, strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', underlyer_use_nbbo:Optional[bool]=False, max_dte:Optional[int]=None, strike_range:Optional[int]=None, option_use_nbbo:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote'):
+    def option_history_binomial_greeks_eod(self, symbol:str, expiration:Union[datetime.date, str], start_date:datetime.date, end_date:datetime.date, strike:Optional[str]='*', right:Optional[str]='both', annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', underlyer_use_nbbo:Optional[bool]=False, max_dte:Optional[int]=None, strike_range:Optional[int]=None, option_use_nbbo:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote', *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -2416,7 +2423,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryBinomialGreeksEodRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryBinomialGreeksEod(request)
+            response_stream = self.stub.GetOptionHistoryBinomialGreeksEod(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -2430,7 +2437,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data.
 
     """
-    def option_history_greeks_all(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None):
+    def option_history_greeks_all(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -2495,7 +2502,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryGreeksAllRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryGreeksAll(request)
+            response_stream = self.stub.GetOptionHistoryGreeksAll(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -2510,7 +2517,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data.
 
     """
-    def option_history_binomial_greeks_all(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote'):
+    def option_history_binomial_greeks_all(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote', *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -2587,7 +2594,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryBinomialGreeksAllRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryBinomialGreeksAll(request)
+            response_stream = self.stub.GetOptionHistoryBinomialGreeksAll(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -2601,7 +2608,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data, and must specify an expiration.
 
     """
-    def option_history_trade_greeks_all(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None):
+    def option_history_trade_greeks_all(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -2672,7 +2679,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryTradeGreeksAllRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryTradeGreeksAll(request)
+            response_stream = self.stub.GetOptionHistoryTradeGreeksAll(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -2687,7 +2694,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data, and must specify an expiration.
 
     """
-    def option_history_binomial_trade_greeks_all(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None):
+    def option_history_binomial_trade_greeks_all(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -2766,7 +2773,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryBinomialTradeGreeksAllRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryBinomialTradeGreeksAll(request)
+            response_stream = self.stub.GetOptionHistoryBinomialTradeGreeksAll(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -2780,7 +2787,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data.
 
     """
-    def option_history_greeks_first_order(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None):
+    def option_history_greeks_first_order(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -2845,7 +2852,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryGreeksFirstOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryGreeksFirstOrder(request)
+            response_stream = self.stub.GetOptionHistoryGreeksFirstOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -2860,7 +2867,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data.
 
     """
-    def option_history_binomial_greeks_first_order(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote'):
+    def option_history_binomial_greeks_first_order(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote', *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -2937,7 +2944,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryBinomialGreeksFirstOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryBinomialGreeksFirstOrder(request)
+            response_stream = self.stub.GetOptionHistoryBinomialGreeksFirstOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -2951,7 +2958,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data, and must specify an expiration.
 
     """
-    def option_history_trade_greeks_first_order(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None):
+    def option_history_trade_greeks_first_order(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -3022,7 +3029,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryTradeGreeksFirstOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryTradeGreeksFirstOrder(request)
+            response_stream = self.stub.GetOptionHistoryTradeGreeksFirstOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -3037,7 +3044,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data, and must specify an expiration.
 
     """
-    def option_history_binomial_trade_greeks_first_order(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None):
+    def option_history_binomial_trade_greeks_first_order(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -3116,7 +3123,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryBinomialTradeGreeksFirstOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryBinomialTradeGreeksFirstOrder(request)
+            response_stream = self.stub.GetOptionHistoryBinomialTradeGreeksFirstOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -3130,7 +3137,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data.
 
     """
-    def option_history_greeks_second_order(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None):
+    def option_history_greeks_second_order(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -3195,7 +3202,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryGreeksSecondOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryGreeksSecondOrder(request)
+            response_stream = self.stub.GetOptionHistoryGreeksSecondOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -3210,7 +3217,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data.
 
     """
-    def option_history_binomial_greeks_second_order(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote'):
+    def option_history_binomial_greeks_second_order(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote', *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -3287,7 +3294,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryBinomialGreeksSecondOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryBinomialGreeksSecondOrder(request)
+            response_stream = self.stub.GetOptionHistoryBinomialGreeksSecondOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -3301,7 +3308,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data, and must specify an expiration.
 
     """
-    def option_history_trade_greeks_second_order(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None):
+    def option_history_trade_greeks_second_order(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -3372,7 +3379,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryTradeGreeksSecondOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryTradeGreeksSecondOrder(request)
+            response_stream = self.stub.GetOptionHistoryTradeGreeksSecondOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -3387,7 +3394,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data, and must specify an expiration.
 
     """
-    def option_history_binomial_trade_greeks_second_order(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None):
+    def option_history_binomial_trade_greeks_second_order(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -3466,7 +3473,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryBinomialTradeGreeksSecondOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryBinomialTradeGreeksSecondOrder(request)
+            response_stream = self.stub.GetOptionHistoryBinomialTradeGreeksSecondOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -3480,7 +3487,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data.
 
     """
-    def option_history_greeks_third_order(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None):
+    def option_history_greeks_third_order(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -3545,7 +3552,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryGreeksThirdOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryGreeksThirdOrder(request)
+            response_stream = self.stub.GetOptionHistoryGreeksThirdOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -3560,7 +3567,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data.
 
     """
-    def option_history_binomial_greeks_third_order(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote'):
+    def option_history_binomial_greeks_third_order(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, implied_vol_method:Optional[str]='own_quote', *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -3637,7 +3644,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryBinomialGreeksThirdOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryBinomialGreeksThirdOrder(request)
+            response_stream = self.stub.GetOptionHistoryBinomialGreeksThirdOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -3651,7 +3658,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data, and must specify an expiration.
 
     """
-    def option_history_trade_greeks_third_order(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None):
+    def option_history_trade_greeks_third_order(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -3722,7 +3729,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryTradeGreeksThirdOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryTradeGreeksThirdOrder(request)
+            response_stream = self.stub.GetOptionHistoryTradeGreeksThirdOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -3737,7 +3744,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data, and must specify an expiration.
 
     """
-    def option_history_binomial_trade_greeks_third_order(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None):
+    def option_history_binomial_trade_greeks_third_order(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, binomial_steps:Optional[int]=101, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, exercise_style:Optional[str]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -3816,7 +3823,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryBinomialTradeGreeksThirdOrderRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryBinomialTradeGreeksThirdOrder(request)
+            response_stream = self.stub.GetOptionHistoryBinomialTradeGreeksThirdOrder(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -3829,7 +3836,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data.
 
     """
-    def option_history_greeks_implied_volatility(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None):
+    def option_history_greeks_implied_volatility(self, symbol:str, expiration:Union[datetime.date, str], interval:str='1s', date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -3894,7 +3901,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryGreeksImpliedVolatilityRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryGreeksImpliedVolatility(request)
+            response_stream = self.stub.GetOptionHistoryGreeksImpliedVolatility(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -3907,7 +3914,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data, and must specify an expiration.
 
     """
-    def option_history_trade_greeks_implied_volatility(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None):
+    def option_history_trade_greeks_implied_volatility(self, symbol:str, expiration:Union[datetime.date, str], date:Optional[datetime.date]=None, strike:Optional[str]='*', right:Optional[str]='both', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), annual_dividend:Optional[float]=None, rate_type:Optional[str]='sofr', rate_value:Optional[float]=None, version:Optional[str]='latest', max_dte:Optional[int]=None, strike_range:Optional[int]=None, start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, perf_boost_intraday:Optional[bool]=True, annual_dividend_amount:Optional[float]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -3978,7 +3985,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionHistoryTradeGreeksImpliedVolatilityRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionHistoryTradeGreeksImpliedVolatility(request)
+            response_stream = self.stub.GetOptionHistoryTradeGreeksImpliedVolatility(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -3992,7 +3999,7 @@ of the option respectively. The underlying price represents whatever the last un
 - The ``time_of_day``parameter represents the 00:00:00.000 ET that the trade should be provided for.
 
     """
-    def option_at_time_trade(self, symbol:str, start_date:datetime.date, end_date:datetime.date, time_of_day:Union[datetime.time, str], expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None):
+    def option_at_time_trade(self, symbol:str, start_date:datetime.date, end_date:datetime.date, time_of_day:Union[datetime.time, str], expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -4025,7 +4032,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionAtTimeTradeRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionAtTimeTrade(request)
+            response_stream = self.stub.GetOptionAtTimeTrade(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4038,7 +4045,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Using a sub-minute ``time_of_day`` (e.g. ``09:30:10.000``) will significantly slow the request and may cause it to hang, particularly when using ``expiration=*``. Use a minute-boundary time (e.g. ``09:30:00.000``) instead.
 
     """
-    def option_at_time_quote(self, symbol:str, start_date:datetime.date, end_date:datetime.date, time_of_day:Union[datetime.time, str], expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None):
+    def option_at_time_quote(self, symbol:str, start_date:datetime.date, end_date:datetime.date, time_of_day:Union[datetime.time, str], expiration:Union[datetime.date, str], strike:Optional[str]='*', right:Optional[str]='both', max_dte:Optional[int]=None, strike_range:Optional[int]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -4071,7 +4078,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.OptionAtTimeQuoteRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionAtTimeQuote(request)
+            response_stream = self.stub.GetOptionAtTimeQuote(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4079,10 +4086,10 @@ of the option respectively. The underlying price represents whatever the last un
             else:
                 raise e
 
-    """A symbol can be defined as a unique identifier for a stock / underlying asset. Common terms also include: root, ticker, and underlying. This endpoint returns all traded symbols for options. This endpoint is updated overnight.
+    """Returns all index symbols. This endpoint is updated overnight.
 
     """
-    def index_list_symbols(self):
+    def index_list_symbols(self, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             
@@ -4094,7 +4101,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.IndexListSymbolsRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetIndexListSymbols(request)
+            response_stream = self.stub.GetIndexListSymbols(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4105,7 +4112,7 @@ of the option respectively. The underlying price represents whatever the last un
     """Lists all dates of data that are available for a index with a given request type and symbol. This endpoint is updated overnight.
 
     """
-    def index_list_dates(self, symbol:Union[List[str], str]):
+    def index_list_dates(self, symbol:Union[List[str], str], *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -4119,7 +4126,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.IndexListDatesRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetIndexListDates(request)
+            response_stream = self.stub.GetIndexListDates(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4132,7 +4139,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Returns the latest message for each symbol from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Symbols with no messages in the past 7 calendar days are not returned. Use `current_day_only=true` to return only today's data.
 
     """
-    def index_snapshot_ohlc(self, symbol:Union[List[str], str], min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False):
+    def index_snapshot_ohlc(self, symbol:Union[List[str], str], min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -4154,7 +4161,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.IndexSnapshotOhlcRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetIndexSnapshotOhlc(request)
+            response_stream = self.stub.GetIndexSnapshotOhlc(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4167,7 +4174,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Returns the latest message for each symbol from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Symbols with no messages in the past 7 calendar days are not returned. Use `current_day_only=true` to return only today's data.
 
     """
-    def index_snapshot_price(self, symbol:Union[List[str], str], min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False):
+    def index_snapshot_price(self, symbol:Union[List[str], str], min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -4189,7 +4196,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.IndexSnapshotPriceRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetIndexSnapshotPrice(request)
+            response_stream = self.stub.GetIndexSnapshotPrice(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4202,7 +4209,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Returns the latest message for each symbol from the past 7 days (for example, on a Friday back to the previous Friday). Outside market hours it returns values from the most recent trading session. Symbols with no messages in the past 7 calendar days are not returned. Use `current_day_only=true` to return only today's data.
 
     """
-    def index_snapshot_market_value(self, symbol:Union[List[str], str], min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False):
+    def index_snapshot_market_value(self, symbol:Union[List[str], str], min_time:Optional[Union[datetime.time, str]]=None, current_day_only:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -4224,7 +4231,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.IndexSnapshotMarketValueRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetIndexSnapshotMarketValue(request)
+            response_stream = self.stub.GetIndexSnapshotMarketValue(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4235,7 +4242,7 @@ of the option respectively. The underlying price represents whatever the last un
     """- Since [the indices feeds](/Articles/Data-And-Requests/The-SIPs.html) do not provide a national EOD report, Theta Data generates a national EOD report at 17:15 each day.
 
     """
-    def index_history_eod(self, symbol:str, start_date:datetime.date, end_date:datetime.date):
+    def index_history_eod(self, symbol:str, start_date:datetime.date, end_date:datetime.date, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -4253,7 +4260,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.IndexHistoryEodRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetIndexHistoryEod(request)
+            response_stream = self.stub.GetIndexHistoryEod(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4266,7 +4273,7 @@ of the option respectively. The underlying price represents whatever the last un
 - [Exchanges](/Articles/Data-And-Requests/The-SIPs.html) typically generate a price report every second for popular indices like SPX.
 
     """
-    def index_history_ohlc(self, symbol:str, start_date:datetime.date, end_date:datetime.date, interval:str='1s', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00')):
+    def index_history_ohlc(self, symbol:str, start_date:datetime.date, end_date:datetime.date, interval:str='1s', start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -4294,7 +4301,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.IndexHistoryOhlcRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetIndexHistoryOhlc(request)
+            response_stream = self.stub.GetIndexHistoryOhlc(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4308,7 +4315,7 @@ of the option respectively. The underlying price represents whatever the last un
 - Multi-day requests are limited to 1 month of data.
 
     """
-    def index_history_price(self, symbol:str, interval:str='1s', date:Optional[datetime.date]=None, start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None):
+    def index_history_price(self, symbol:str, interval:str='1s', date:Optional[datetime.date]=None, start_time:Optional[Union[datetime.time, str]]=_fmt_time('09:30:00'), end_time:Optional[Union[datetime.time, str]]=_fmt_time('16:00:00'), start_date:Optional[datetime.date]=None, end_date:Optional[datetime.date]=None, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -4344,7 +4351,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.IndexHistoryPriceRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetIndexHistoryPrice(request)
+            response_stream = self.stub.GetIndexHistoryPrice(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4356,7 +4363,7 @@ of the option respectively. The underlying price represents whatever the last un
 - The ``time_of_day`` parameter represents the 00:00:00.000 ET that the price should be provided for.
 
     """
-    def index_at_time_price(self, symbol:str, start_date:datetime.date, end_date:datetime.date, time_of_day:Union[datetime.time, str]):
+    def index_at_time_price(self, symbol:str, start_date:datetime.date, end_date:datetime.date, time_of_day:Union[datetime.time, str], *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -4376,7 +4383,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.IndexAtTimePriceRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetIndexAtTimePrice(request)
+            response_stream = self.stub.GetIndexAtTimePrice(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4389,7 +4396,7 @@ of the option respectively. The underlying price represents whatever the last un
 - **Some NYSE exchanges will continue late trading until 5:00 PM ET on early close days.
 
     """
-    def calendar_open_today(self):
+    def calendar_open_today(self, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             
@@ -4401,7 +4408,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.CalendarOpenTodayRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetCalendarOpenToday(request)
+            response_stream = self.stub.GetCalendarOpenToday(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4415,7 +4422,7 @@ of the option respectively. The underlying price represents whatever the last un
 - **Some NYSE exchanges will continue late trading until 5:00 PM ET on early close days.
 
     """
-    def calendar_on_date(self, date:datetime.date):
+    def calendar_on_date(self, date:datetime.date, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["date"] = str(date)
@@ -4429,7 +4436,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.CalendarOnDateRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetCalendarOnDate(request)
+            response_stream = self.stub.GetCalendarOnDate(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4443,7 +4450,7 @@ of the option respectively. The underlying price represents whatever the last un
 - **Some NYSE exchanges will continue late trading until 5:00 PM ET on early close days.
 
     """
-    def calendar_year(self, year:str):
+    def calendar_year(self, year:str, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["year"] = str(year)
@@ -4457,7 +4464,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.CalendarYearRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetCalendarYear(request)
+            response_stream = self.stub.GetCalendarYear(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4468,7 +4475,7 @@ of the option respectively. The underlying price represents whatever the last un
     """- Returns the interest rate reported. Depending on the rate, reports can occur in the morning or the afternoon.
 
     """
-    def interest_rate_history_eod(self, symbol:str, start_date:datetime.date, end_date:datetime.date):
+    def interest_rate_history_eod(self, symbol:str, start_date:datetime.date, end_date:datetime.date, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -4486,7 +4493,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.InterestRateHistoryEodRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetInterestRateHistoryEod(request)
+            response_stream = self.stub.GetInterestRateHistoryEod(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4498,7 +4505,7 @@ of the option respectively. The underlying price represents whatever the last un
 - One row per payment, not per tax-character component, so summing `amount` over a period gives that period's total. Where the source published a payment only as its parts, those parts are returned instead and flagged with `is_component`; a payment is never returned both ways.
 
     """
-    def corporate_action_dividend(self, symbol:str, start_date:datetime.date, end_date:datetime.date):
+    def corporate_action_dividend(self, symbol:str, start_date:datetime.date, end_date:datetime.date, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -4516,7 +4523,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.CorporateActionDividendRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetCorporateActionDividend(request)
+            response_stream = self.stub.GetCorporateActionDividend(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4528,7 +4535,7 @@ of the option respectively. The underlying price represents whatever the last un
 - A 4-for-1 forward split reports `before_shares` 1, `after_shares` 4, `split_ratio` 0.25 and `event_code` SD. A 1-for-10 reverse split reports `before_shares` 10, `after_shares` 1, `split_ratio` 10 and `event_code` CONSD.
 
     """
-    def corporate_action_split(self, symbol:str, start_date:datetime.date, end_date:datetime.date):
+    def corporate_action_split(self, symbol:str, start_date:datetime.date, end_date:datetime.date, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["symbol"] = str(symbol)
@@ -4546,7 +4553,7 @@ of the option respectively. The underlying price represents whatever the last un
         request = endpoints_pb2.CorporateActionSplitRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetCorporateActionSplit(request)
+            response_stream = self.stub.GetCorporateActionSplit(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4561,10 +4568,12 @@ Expected response time: ~3 minutes. Expected file size: ~1.2 GB.
 Only the 7 most recent calendar days are available; data for the previous day is typically ready by 12:30-1am ET. See [Flat Files Getting Started](/Flat-Files/Getting-Started) for details, or [contact sales](mailto:sales@thetadata.net) for more history.
 
     """
-    def option_flat_file_trade_quote(self, date:datetime.date):
+    def option_flat_file_trade_quote(self, date:datetime.date, exclusive:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["date"] = str(date)
+            if exclusive is not None:
+                query_parameters["exclusive"] = str(exclusive)
             
         except Exception as query_parameters_error:
             logger.warning("Failed to build query_parameters for logging: %s", query_parameters_error)
@@ -4572,14 +4581,16 @@ Only the 7 most recent calendar days are available; data for the previous day is
         query_info = endpoints_pb2.QueryInfo(auth_token=self.auth_token, email_hint=self.email, query_parameters=query_parameters)
         query = endpoints_pb2.OptionFlatFileTradeQuoteRequestQuery()
         query.date = date.strftime('%Y-%m-%d')
+        if exclusive:
+            query.exclusive = exclusive
         request = endpoints_pb2.OptionFlatFileTradeQuoteRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionFlatFileTradeQuote(request)
+            response_stream = self.stub.GetOptionFlatFileTradeQuote(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
-                raise NoDataFoundError(f"No data found for: option_flat_file_trade_quote({ date })")
+                raise NoDataFoundError(f"No data found for: option_flat_file_trade_quote({ date },{ exclusive })")
             else:
                 raise e
 
@@ -4590,7 +4601,7 @@ Expected response time: ~1 minute. Expected file size: ~150 MB.
 Only the 7 most recent calendar days are available; data for the previous day is typically ready by 12:30-1am ET. See [Flat Files Getting Started](/Flat-Files/Getting-Started) for details, or [contact sales](mailto:sales@thetadata.net) for more history.
 
     """
-    def option_flat_file_eod(self, date:datetime.date):
+    def option_flat_file_eod(self, date:datetime.date, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["date"] = str(date)
@@ -4604,7 +4615,7 @@ Only the 7 most recent calendar days are available; data for the previous day is
         request = endpoints_pb2.OptionFlatFileEodRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionFlatFileEod(request)
+            response_stream = self.stub.GetOptionFlatFileEod(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4619,7 +4630,7 @@ Expected response time: ~1 minute. Expected file size: ~50 MB.
 Only the 7 most recent calendar days are available; data for the previous day is typically ready by 12:30-1am ET. See [Flat Files Getting Started](/Flat-Files/Getting-Started) for details, or [contact sales](mailto:sales@thetadata.net) for more history.
 
     """
-    def option_flat_file_open_interest(self, date:datetime.date):
+    def option_flat_file_open_interest(self, date:datetime.date, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["date"] = str(date)
@@ -4633,7 +4644,7 @@ Only the 7 most recent calendar days are available; data for the previous day is
         request = endpoints_pb2.OptionFlatFileOpenInterestRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionFlatFileOpenInterest(request)
+            response_stream = self.stub.GetOptionFlatFileOpenInterest(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4652,7 +4663,7 @@ A minute in which no new quote arrived is not sent. To reconstruct the full minu
 Only the 7 most recent calendar days are available; data for the previous day is typically ready by 12:30-1am ET. See [Flat Files Getting Started](/Flat-Files/Getting-Started) for details, or [contact sales](mailto:sales@thetadata.net) for more history.
 
     """
-    def option_flat_file_quote(self, date:datetime.date):
+    def option_flat_file_quote(self, date:datetime.date, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["date"] = str(date)
@@ -4666,7 +4677,7 @@ Only the 7 most recent calendar days are available; data for the previous day is
         request = endpoints_pb2.OptionFlatFileQuoteRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetOptionFlatFileQuote(request)
+            response_stream = self.stub.GetOptionFlatFileQuote(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4681,10 +4692,12 @@ Expected response time: ~30 minutes. Expected file size: ~14 GB. Make sure your 
 Only the 7 most recent calendar days are available; data for the previous day is typically ready by 12:30-1am ET. See [Flat Files Getting Started](/Flat-Files/Getting-Started) for details, or [contact sales](mailto:sales@thetadata.net) for more history.
 
     """
-    def stock_flat_file_trade_quote(self, date:datetime.date):
+    def stock_flat_file_trade_quote(self, date:datetime.date, exclusive:Optional[bool]=False, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["date"] = str(date)
+            if exclusive is not None:
+                query_parameters["exclusive"] = str(exclusive)
             
         except Exception as query_parameters_error:
             logger.warning("Failed to build query_parameters for logging: %s", query_parameters_error)
@@ -4692,14 +4705,16 @@ Only the 7 most recent calendar days are available; data for the previous day is
         query_info = endpoints_pb2.QueryInfo(auth_token=self.auth_token, email_hint=self.email, query_parameters=query_parameters)
         query = endpoints_pb2.StockFlatFileTradeQuoteRequestQuery()
         query.date = date.strftime('%Y-%m-%d')
+        if exclusive:
+            query.exclusive = exclusive
         request = endpoints_pb2.StockFlatFileTradeQuoteRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockFlatFileTradeQuote(request)
+            response_stream = self.stub.GetStockFlatFileTradeQuote(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
-                raise NoDataFoundError(f"No data found for: stock_flat_file_trade_quote({ date })")
+                raise NoDataFoundError(f"No data found for: stock_flat_file_trade_quote({ date },{ exclusive })")
             else:
                 raise e
 
@@ -4710,7 +4725,7 @@ Expected response time: ~1 second. Expected file size: ~1.5 MB.
 Only the 7 most recent calendar days are available; data for the previous day is typically ready by 12:30-1am ET. See [Flat Files Getting Started](/Flat-Files/Getting-Started) for details, or [contact sales](mailto:sales@thetadata.net) for more history.
 
     """
-    def stock_flat_file_eod(self, date:datetime.date):
+    def stock_flat_file_eod(self, date:datetime.date, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["date"] = str(date)
@@ -4724,7 +4739,7 @@ Only the 7 most recent calendar days are available; data for the previous day is
         request = endpoints_pb2.StockFlatFileEodRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockFlatFileEod(request)
+            response_stream = self.stub.GetStockFlatFileEod(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4743,7 +4758,7 @@ A minute in which no new quote arrived is not sent. To reconstruct the full minu
 Only the 7 most recent calendar days are available; data for the previous day is typically ready by 12:30-1am ET. See [Flat Files Getting Started](/Flat-Files/Getting-Started) for details, or [contact sales](mailto:sales@thetadata.net) for more history.
 
     """
-    def stock_flat_file_quote(self, date:datetime.date):
+    def stock_flat_file_quote(self, date:datetime.date, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["date"] = str(date)
@@ -4757,7 +4772,7 @@ Only the 7 most recent calendar days are available; data for the previous day is
         request = endpoints_pb2.StockFlatFileQuoteRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetStockFlatFileQuote(request)
+            response_stream = self.stub.GetStockFlatFileQuote(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:
@@ -4772,7 +4787,7 @@ Expected response time: ~1 second. Expected file size: ~1 MB.
 Only the 7 most recent calendar days are available; data for the previous day is typically ready by 12:30-1am ET. See [Flat Files Getting Started](/Flat-Files/Getting-Started) for details, or [contact sales](mailto:sales@thetadata.net) for more history.
 
     """
-    def index_flat_file_eod(self, date:datetime.date):
+    def index_flat_file_eod(self, date:datetime.date, *, timeout:Optional[float]=None):
         try:
             query_parameters = {"client": "python"}
             query_parameters["date"] = str(date)
@@ -4786,7 +4801,7 @@ Only the 7 most recent calendar days are available; data for the previous day is
         request = endpoints_pb2.IndexFlatFileEodRequest(query_info=query_info, params=query)
 
         try:
-            response_stream = self.stub.GetIndexFlatFileEod(request)
+            response_stream = self.stub.GetIndexFlatFileEod(request, timeout=self.timeout if timeout is None else timeout)
             return self._convert_response_stream(response_stream)
         except grpc.RpcError as e:
             if e.code() == grpc.StatusCode.NOT_FOUND:

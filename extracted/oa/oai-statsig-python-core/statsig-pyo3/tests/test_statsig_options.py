@@ -194,3 +194,17 @@ def test_keyword_only_statsig_options():
     assert options.id_list_init_build_concurrency == 8
     assert options.enable_id_list_access_metrics is False
     assert options.lazy_load_id_lists is True
+
+
+@pytest.mark.parametrize("names", [None, [], ["members", "other"]])
+def test_id_lists_to_load_on_init(names):
+    options = StatsigOptions(lazy_load_id_lists=True, id_lists_to_load_on_init=names)
+    assert options.id_lists_to_load_on_init == names
+    options.id_lists_to_load_on_init = []
+    assert options.id_lists_to_load_on_init == []
+
+
+@pytest.mark.parametrize("names", [True, 1, "members", [1], [None]])
+def test_id_lists_to_load_on_init_rejects_invalid_types(names):
+    with pytest.raises(TypeError):
+        StatsigOptions(id_lists_to_load_on_init=names)

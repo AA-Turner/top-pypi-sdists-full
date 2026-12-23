@@ -17,6 +17,7 @@ from muxtower.terminal.ports import PaneRef
 if TYPE_CHECKING:
     from muxtower.agents.account_models import AccountBinding
     from muxtower.infra.bus import EventBus
+    from muxtower.runtimes.errors import Errors
     from muxtower.runtimes.models import AgentState
     from muxtower.sessions.claude_processes import ClaudeProcess
     from muxtower.sessions.models import Conversation, Session
@@ -69,6 +70,10 @@ class SessionRepository(Protocol):
     def save_hook_state(self, session_id: str, state: str | None, at: datetime | None = None) -> None: ...
     def screen_activity(self, session_id: str, at: datetime) -> None: ...
     def load_hook_state(self, session_id: str) -> str | None: ...
+
+    def save_failed_turn(self, session_id: str, failed: str | None) -> None: ...
+
+    def load_failed_turn(self, session_id: str) -> str | None: ...
     def note_remote_ids(self, session_id: str, remote_ids: Iterable[str]) -> None: ...
     def remote_ids(self) -> dict[str, str]: ...
     def note_agent_ids(self, session_id: str, agent_ids: Iterable[str]) -> None: ...
@@ -133,7 +138,8 @@ class PaneThreads(Protocol):
 
     def only_root(self, pane_pid: int, thread: str) -> bool | None:
         """True: `thread`'s complete rollout is open and no other transcript file of the account. False: it is, beside
-        other complete standalone rollouts only. None: not open, or beside a file that is incomplete or not a root."""
+        other complete standalone rollouts only. None: not open, or beside a file that is incomplete or not a root.
+        Nothing read before the call counts."""
         ...
 
 
@@ -202,6 +208,7 @@ class HeadlessStarter(Protocol):
 
     runtime: str
     headless: bool
+    takes_images: bool  # its messages can carry pictures
 
     def start(self, cwd: str, name: str | None) -> Session: ...
 
@@ -221,10 +228,12 @@ class SessionSourcePort(Protocol):
     def get(self, session_id: str) -> Session: ...
     def conversation(self, session_id: str, after: int, limit: int) -> Conversation: ...
     def approve(
-        self, session_id: str, option: str | None, answers: list[list[str]] | None = None, expected: str | None = None
-    ) -> tuple[AgentState, str]:
+        self, session_id: str, option: str | None, answers: list[list[str]] | None = None, expected: str | None = None,
+        typed: list[str | None] | None = None,
+    ) -> tuple[AgentState, str]:  # fmt: skip
         """`expected`: the request the owner saw (`PendingAction.request_id`); a source that holds its own requests
-        answers only that one (else Conflict), one that does not may ignore it."""
+        answers only that one (else Conflict), one that does not may ignore it.
+        `typed`: the owner's own words per question; Invalid from a source that cannot give them."""
 
     def deny(self, session_id: str, expected: str | None = None) -> AgentState: ...
     def send_text(self, session_id: str, text: str, images: list[ImageInput] | None = None) -> None: ...
@@ -248,6 +257,14 @@ class LoopedSource(SessionSourcePort, Protocol):
 
     async def run_loop(self, bus: EventBus) -> None: ...
     def close(self) -> None: ...
+
+
+@runtime_checkable
+class ErrorReadingSource(Protocol):
+    """A source whose sessions can end a turn in an error, read as its runtime says (`runtimes/errors.py`)."""
+
+    runtime: str
+    errors: Errors | None
 
 
 @runtime_checkable

@@ -19,7 +19,7 @@ from ...errors import MissingAuthError, NoValidHarFileError
 from ...cookies import get_cookies_dir
 from ...har import load_har
 from ..base_provider import AsyncAuthedProvider, ProviderModelMixin
-from ..helper import to_string
+from ..helper import fold_system_messages, to_string
 from ..openai.har_file import get_har_files
 from ..openai.new import get_config, get_requirements_token
 from ..openai.proofofwork import generate_proof_token
@@ -91,12 +91,23 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
     # names are advertised so model/provider validation passes (see the
     # ChatGPT provider). Unknown slugs are passed through untouched.
     models = [default_model, *image_models]
+    # Names with a past API shutdown (gpt-5/o3 family 2026-12-11,
+    # o1/o3-mini/o4-mini/gpt-4 2026-10-23) resolve to "auto" instead
+    # of sending a dead slug; live names keep their identity alias.
     model_aliases = {
-        alias: alias for alias in (
-            "gpt-5-2", "gpt-5-1", "gpt-5", "gpt-4.5", "gpt-4.1", "gpt-4.1-mini",
-            "gpt-4o", "gpt-4o-mini", "gpt-4", "o1", "o1-mini", "o3-mini",
-            "o3-mini-high", "o4-mini", "o4-mini-high",
-        )
+        **{
+            alias: alias for alias in (
+                "gpt-5-2", "gpt-5-1", "gpt-4.5", "gpt-4.1", "gpt-4.1-mini",
+                "gpt-4o", "gpt-4o-mini",
+            )
+        },
+        **{
+            alias: "auto" for alias in (
+                "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5-pro", "gpt-4",
+                "o1", "o1-mini", "o3", "o3-pro", "o3-mini", "o3-mini-high",
+                "o4-mini", "o4-mini-high",
+            )
+        },
     }
 
     requirements_prepare_url = "https://chatgpt.com/backend-api/sentinel/chat-requirements/prepare"
@@ -469,6 +480,9 @@ class OpenaiAccount(AccessTokenAuthMixin, AsyncAuthedProvider, ProviderModelMixi
                 else:
                     pending.append(message)
             messages = pending
+        # The web backend ignores client-sent system/developer messages
+        # (#3634); fold them into the following user message instead.
+        messages = fold_system_messages(messages)
         return [
             {
                 "id": str(uuid.uuid4()),

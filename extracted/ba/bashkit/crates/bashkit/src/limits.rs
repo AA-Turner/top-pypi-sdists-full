@@ -31,10 +31,18 @@ use std::time::Duration;
 
 use crate::time_compat::Instant;
 
-// THREAT[TM-DOS-020]: 100 nested interpreter frames overflow a 2 MiB host
-// stack before the configurable counter fires. Keep a hard ceiling even when
-// embedders request a higher logical recursion limit.
-const HARD_MAX_FUNCTION_DEPTH: usize = 16;
+/// Default `max_function_depth`.
+const DEFAULT_MAX_FUNCTION_DEPTH: usize = 16;
+
+// THREAT[TM-DOS-020]: nested interpreter frames can overflow the native stack
+// before the configurable counter fires, so a hard ceiling applies even when
+// embedders ask for more. Natively the stack grows on demand
+// (`interpreter/grow_stack.rs`), which makes 100 levels safe on a 2 MiB
+// stack; wasm cannot grow it and keeps the default as its ceiling.
+#[cfg(not(target_family = "wasm"))]
+const HARD_MAX_FUNCTION_DEPTH: usize = 100;
+#[cfg(target_family = "wasm")]
+const HARD_MAX_FUNCTION_DEPTH: usize = DEFAULT_MAX_FUNCTION_DEPTH;
 
 // Self-delivered trap handlers re-enter the interpreter synchronously, so a
 // small dedicated nesting cap trips before native frames can exhaust small
@@ -82,7 +90,7 @@ pub struct ExecutionLimits {
     pub max_total_loop_iterations: usize,
 
     /// Maximum shared function, source, child-shell, and trap-handler depth
-    /// Default: 16; values above 16 are capped for host stack safety.
+    /// Default: 16; values above 100 (16 on wasm) are capped for host stack safety.
     pub max_function_depth: usize,
 
     /// Execution timeout
@@ -113,12 +121,14 @@ pub struct ExecutionLimits {
 
     /// Maximum stdout capture size in bytes
     /// Default: 1MB (1,048,576 bytes)
-    /// Prevents unbounded output accumulation from runaway commands.
+    /// Caps the stdout `execute()` returns; a cut sets `stdout_truncated`.
+    /// Output on its way to a redirect or a variable (`{ cmd; } > file`,
+    /// `x=$(cmd)`) is bounded by `max_live_intermediate_bytes` instead.
     pub max_stdout_bytes: usize,
 
     /// Maximum stderr capture size in bytes
     /// Default: 1MB (1,048,576 bytes)
-    /// Prevents unbounded error output accumulation.
+    /// Caps the stderr `execute()` returns; a cut sets `stderr_truncated`.
     pub max_stderr_bytes: usize,
 
     // THREAT[TM-DOS-088]: Command substitutions clone the entire interpreter
@@ -169,6 +179,21 @@ pub struct ExecutionLimits {
     /// Default: 64
     pub max_background_jobs: usize,
 
+    // THREAT[TM-DOS-058]: `seq 1 999999999` is a tiny script with huge output.
+    /// Maximum lines one `seq` prints. Reaching it is an error, status 1.
+    /// Default: 100,000
+    pub max_seq_lines: usize,
+
+    /// Maximum bytes one `seq` prints; raise it together with `max_seq_lines`.
+    /// Default: 1MB (1,048,576 bytes)
+    pub max_seq_output_bytes: usize,
+
+    /// Maximum bytes one `awk` prints, to stdout, files and commands together.
+    /// awk holds its output in memory until it ends. Reaching the limit is a
+    /// fatal awk error, status 2.
+    /// Default: 10MB (10,000,000 bytes)
+    pub max_awk_output_bytes: usize,
+
     /// Whether to capture the final environment state in ExecResult.
     /// Default: false (opt-in to avoid cloning cost when not needed)
     pub capture_final_env: bool,
@@ -183,7 +208,7 @@ impl Default for ExecutionLimits {
             max_commands: 10_000,
             max_loop_iterations: 10_000,
             max_total_loop_iterations: 1_000_000,
-            max_function_depth: HARD_MAX_FUNCTION_DEPTH,
+            max_function_depth: DEFAULT_MAX_FUNCTION_DEPTH,
             timeout: Duration::from_secs(30),
             parser_timeout: Duration::from_secs(5),
             max_input_bytes: 10_000_000, // 10MB
@@ -200,6 +225,9 @@ impl Default for ExecutionLimits {
             max_word_split_fields: 100_000,
             max_word_split_bytes: 10_000_000,
             max_background_jobs: 64,
+            max_seq_lines: 100_000,
+            max_seq_output_bytes: 1_048_576, // 1MB
+            max_awk_output_bytes: 10_000_000,
             capture_final_env: false,
         }
     }
@@ -246,6 +274,8 @@ impl ExecutionLimits {
             max_stdout_bytes: 10_485_760,               // 10 MB
             max_stderr_bytes: 10_485_760,               // 10 MB
             max_history_output_bytes: 10_485_760,       // 10 MB
+            max_seq_lines: usize::MAX,
+            max_seq_output_bytes: 10_485_760, // 10 MB
             ..Self::default()
         }
     }
@@ -280,8 +310,30 @@ impl ExecutionLimits {
 
     /// Set the shared function, source, child-shell, and trap-handler depth.
     /// A value of 0 prevents entry into any of these execution frames.
+    ///
+    /// The default is 16. Values above 100 (16 on wasm, where the native
+    /// stack cannot grow) act as that ceiling. Nested child shells, `eval` and
+    /// trap handlers have lower fixed ceilings of their own.
     pub fn max_function_depth(mut self, depth: usize) -> Self {
         self.max_function_depth = depth;
+        self
+    }
+
+    /// Set the maximum lines one `seq` prints.
+    pub fn max_seq_lines(mut self, count: usize) -> Self {
+        self.max_seq_lines = count;
+        self
+    }
+
+    /// Set the maximum bytes one `seq` prints.
+    pub fn max_seq_output_bytes(mut self, bytes: usize) -> Self {
+        self.max_seq_output_bytes = bytes;
+        self
+    }
+
+    /// Set the maximum bytes one `awk` prints.
+    pub fn max_awk_output_bytes(mut self, bytes: usize) -> Self {
+        self.max_awk_output_bytes = bytes;
         self
     }
 
@@ -1136,6 +1188,23 @@ impl ExecutionBudget {
         }))
     }
 
+    /// Live bytes still free under the ceiling (a snapshot; other leases
+    /// may take them first, so a reservation can still fail).
+    fn live_room(&self) -> u64 {
+        self.inner
+            .max_live_bytes
+            .saturating_sub(self.inner.live_bytes.load(Ordering::Relaxed))
+    }
+
+    /// Geometric growth target `grown`, clipped to what the budget can still
+    /// admit for a buffer already holding `held` leased bytes, but never
+    /// below `required`. Doubling a buffer near the ceiling used to fail
+    /// although the bytes themselves fit, halving what a collected input
+    /// could hold (#3164).
+    pub(crate) fn affordable_growth(&self, held: u64, required: u64, grown: u64) -> u64 {
+        grown.min(held.saturating_add(self.live_room()).max(required))
+    }
+
     fn reserve_live_bytes(&self, bytes: u64) -> Result<(), u64> {
         reserve_atomic(&self.inner.live_bytes, bytes, self.inner.max_live_bytes).map(|_| ())
     }
@@ -1312,7 +1381,22 @@ impl<T> BudgetedVec<T> {
             .capacity()
             .checked_mul(2)
             .map(|grown| grown.max(required))
+            .map(|grown| self.affordable(required, grown))
             .ok_or_else(|| LimitExceeded::Memory("intermediate buffer size overflow".into()))
+    }
+
+    /// Clip a growth target (in elements) to the budget's free room.
+    fn affordable(&self, required: usize, grown: usize) -> usize {
+        let Some(lease) = &self.lease else {
+            return grown;
+        };
+        let size = std::mem::size_of::<T>().max(1) as u64;
+        let bytes = lease.budget.affordable_growth(
+            lease.bytes,
+            (required as u64).saturating_mul(size),
+            (grown as u64).saturating_mul(size),
+        );
+        usize::try_from(bytes / size).map_or(grown, |n| n.max(required))
     }
 
     fn try_reserve_capacity(&mut self, capacity: usize) -> Result<(), LimitExceeded> {
@@ -1469,6 +1553,15 @@ impl BudgetedString {
             .capacity()
             .checked_mul(2)
             .map(|grown| grown.max(required))
+            .map(|grown| match &self.lease {
+                Some(lease) => usize::try_from(lease.budget.affordable_growth(
+                    lease.bytes,
+                    required as u64,
+                    grown as u64,
+                ))
+                .map_or(grown, |n| n.max(required)),
+                None => grown,
+            })
             .ok_or_else(|| LimitExceeded::Memory("intermediate string size overflow".into()))
     }
 
@@ -1895,7 +1988,7 @@ mod tests {
         assert_eq!(limits.max_commands, 10_000);
         assert_eq!(limits.max_loop_iterations, 10_000);
         assert_eq!(limits.max_total_loop_iterations, 1_000_000);
-        assert_eq!(limits.max_function_depth, HARD_MAX_FUNCTION_DEPTH);
+        assert_eq!(limits.max_function_depth, DEFAULT_MAX_FUNCTION_DEPTH);
         assert_eq!(limits.timeout, Duration::from_secs(30));
         assert_eq!(limits.parser_timeout, Duration::from_secs(5));
         assert_eq!(limits.max_input_bytes, 10_000_000);
@@ -2366,10 +2459,11 @@ mod tests {
 
         bytes.try_extend_from_slice(b"1234").unwrap();
         assert_eq!(&*bytes, b"1234");
+        // Out of room, doubling is clipped to the one byte required.
         assert!(matches!(
             bytes.try_push(b'5'),
             Err(LimitExceeded::ExecutionBudget(
-                ExecutionBudgetExceeded::LiveBytes { used: 8, limit: 4 }
+                ExecutionBudgetExceeded::LiveBytes { used: 5, limit: 4 }
             ))
         ));
         assert_eq!(&*bytes, b"1234", "failed growth must not mutate");

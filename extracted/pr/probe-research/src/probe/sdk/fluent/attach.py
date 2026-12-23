@@ -1,6 +1,8 @@
 """attach to the run a launcher exported (PROBE_RUN_ID, per-run token), and read this process's global rank."""
 
 from __future__ import annotations
+import hashlib
+import multiprocessing
 import os
 import uuid
 import warnings
@@ -44,8 +46,46 @@ _CREATOR_FLAG_KWARGS = ("hidden", "email_alerts")
 #: init() under another token never reads it as the user's choice.
 _EXPORTED_RUN_ID: str | None = None
 
+#: This process could not join the run PROBE_RUN_ID named and opened its own (`fluent._start_new_run_instead`, which
+#: unsets the variable): a later init still has leftover attach arguments, and stopping then would lose the training done.
+_has_unjoined_run = False
 
-def _adopt_run_token(run_id: str, client: Client) -> str:
+
+def mark_unjoined_run() -> None:
+    """Remember it here and, for the workers `multiprocessing` starts without this memory, in the environment."""
+    global _has_unjoined_run
+    from ..run.launch.execute import UNJOINED_RUN_ENV
+
+    _has_unjoined_run = True
+    os.environ[UNJOINED_RUN_ENV] = f"{os.getpid()}:{_get_job_digest()}"
+
+
+def has_unjoined_run() -> bool:
+    """Whether this process, or the job it is a worker of, could not join its launcher's run."""
+    from ..run.launch.execute import UNJOINED_RUN_ENV
+
+    return _has_unjoined_run or _is_worker_of(os.environ.get(UNJOINED_RUN_ENV, ""))
+
+
+def _get_job_digest() -> str:
+    """Names this job: `multiprocessing` makes one random key per job and hands it to every worker, theirs included,
+    before the worker imports the script. Never the key itself."""
+    return hashlib.sha256(multiprocessing.current_process().authkey).hexdigest()[:16]
+
+
+def _is_worker_of(mark: str) -> bool:
+    """Whether the job that left ``mark`` is this process's own. Any other process that inherits the environment (a job
+    it submits, one it becomes by `exec`) has another key; a pid alone repeats between those and between containers."""
+    pid, _, digest = mark.partition(":")
+    if digest == _get_job_digest():
+        return True
+    # A forkserver imports the script before it has the job's key. It keeps the first process's name; a worker does not.
+    process = multiprocessing.current_process()
+    is_forkserver = getattr(process, "_inheriting", False) and process.name == "MainProcess"
+    return is_forkserver and str(os.getppid()) == pid
+
+
+def _adopt_run_token(run_id: str, client: Client | None) -> str:
     """The run to attach to, given a per-run token (`probe_run_`).
 
     A per-run token records one run, so it names that run itself: a job given
@@ -71,6 +111,14 @@ def _adopt_run_token(run_id: str, client: Client) -> str:
             "`probe exec` printed for its own run."
         )
     return run_id
+
+
+def _has_run_to_join(client: Client | None) -> bool:
+    """Whether `_join_from_env` has a run to join, asked before any request (``client`` None: the one init builds)."""
+    try:
+        return bool(_adopt_run_token(os.environ.get("PROBE_RUN_ID", "").strip(), client))
+    except errors.ValidationError:
+        return True  # PROBE_RUN_ID and the token name two runs: the join says so
 
 
 def _should_join_launchers_run(conflicting: list[str], run_id: str, *, stacklevel: int = 4) -> bool:
@@ -388,14 +436,14 @@ def _refuse_join_without_token(client: Client, run_id: str) -> None:
     )
 
 
-def _get_sent_token_run_id(client: Client) -> str | None:
+def _get_sent_token_run_id(client: Client | None) -> str | None:
     """The run the credential this client SENDS records, when it is a per-run token
     (`Settings.get_bearer_run_id`): a team key that outranks a run token on `token` restricts
     nothing, as in the transport and the journal. A client without real settings reads
-    PROBE_TOKEN."""
-    from ..settings.settings import run_token_run_id
+    PROBE_TOKEN; None is the client `probe.init()` would build."""
+    from ..settings.settings import resolve, run_token_run_id
 
-    settings = getattr(client, "settings", None)
+    settings = resolve() if client is None else getattr(client, "settings", None)
     if callable(getattr(settings, "get_bearer_run_id", None)):
         return settings.get_bearer_run_id()
     return run_token_run_id(getattr(settings, "token", None) or os.environ.get("PROBE_TOKEN"))

@@ -5,12 +5,12 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "iminuit"
 description = "Jupyter-friendly Python frontend for MINUIT2 in C++"
-version = "2.33.0"
+version = "2.34.0"
 maintainers = [{ name = "Hans Dembinski", email = "hans.dembinski@gmail.com" }]
 readme = "README.rst"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = "MIT AND LGPL-2.1-or-later"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "extern/Minuit2/LICENSE", "extern/Minuit2/LGPL2_1.txt"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
@@ -19,6 +19,12 @@ classifiers = [
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
     "Topic :: Software Development",
@@ -29,7 +35,7 @@ classifiers = [
     "Operating System :: Unix",
     "Operating System :: MacOS",
 ]
-dependencies = ["numpy >=1.21"]
+dependencies = ["numpy >=1.21.3"]
 
 [project.optional-dependencies]
 scipy = ["scipy >=1.9"]
@@ -71,7 +77,14 @@ test = [
     "unicodeitplus",
     "pydantic",
     "annotated_types",
-    "nox",
+]
+# Packages that bench/ imports; ROOT is optional
+bench = [
+    "numba",
+    "numba-stats",
+    "pytest",
+    "pytest-benchmark",
+    "scipy",
 ]
 doc = [
     "sphinx-rtd-theme", # installs correct sphinx as well
@@ -82,7 +95,6 @@ doc = [
     "ipykernel",
     "jax",
     "jaxlib",
-    "pytest-xdist",
     "sphinx-llm",
 ]
 dev = [{ include-group = "test" }, { include-group = "doc" }]
@@ -90,15 +102,14 @@ dev = [{ include-group = "test" }, { include-group = "doc" }]
 [tool.scikit-build]
 minimum-version = "build-system.requires"
 build-dir = "build/{wheel_tag}"
-sdist.exclude = ["extern/root"]
-sdist.include = [
-    "extern/root/math/minuit2/inc",
-    "extern/root/math/minuit2/src",
-    "extern/root/math/mathcore/inc/Math/Util.h",
-    "extern/root/math/mathcore/inc/Math/Types.h",
-    "extern/root/math/mathcore/src/Util.cxx",
-    "extern/root/core/foundation/inc",
+sdist.exclude = [
+    "extern/Minuit2/.ci",
+    "extern/Minuit2/.github",
+    "extern/Minuit2/doc",
+    "extern/Minuit2/examples",
+    "extern/Minuit2/test",
 ]
+install.components = ["python"]
 ## Uncomment to debug C++
 # cmake.build-type = "DEBUG"
 ## Uncomment to debug C++ build
@@ -111,65 +122,117 @@ template = '''
 version = "${version}"
 '''
 
-[tool.pytest.ini_options]
-minversion = "6.0"
-addopts = ["-q", "-ra", "--ff", "--strict-config", "--strict-markers"]
+[tool.uv]
+# Rebuild when the C++ code changes
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "CMakeLists.txt" },
+    { file = "src/**/*.{cpp,hpp,h}" },
+    { file = "extern/Minuit2/**/*.{cxx,h,txt,cmake}" },
+]
+
+[tool.pytest]
+minversion = "9.0"
+addopts = ["-q", "-ra", "--ff"]
+strict = true
 log_level = "INFO"
 testpaths = ["tests"]
-xfail_strict = true
 filterwarnings = [
     "error::PendingDeprecationWarning",
     "error::DeprecationWarning",
     "error::FutureWarning",
 ]
 
+[tool.coverage.run]
+source = ["src/iminuit"]
+relative_files = true
+
+[tool.coverage.report]
+fail_under = 100
+exclude_lines = ["pragma: no cover"]
+
 [tool.ruff]
 show-fixes = true
 extend-exclude = ["extern/*"]
 lint.extend-select = [
     "B", # flake8-bugbear
+    "I", # isort
     "D", # pydocstyle
+    "ANN201", # return types of public functions
+    "ANN205", # return types of static methods
+    "ANN206", # return types of class methods
 ]
 lint.ignore = [
-    "D212", # multi-line-summary-first-line
-    "I", # TODO
-    "UP", # TODO
-    "PL", # TODO
-    "SIM", # TODO
-    "BLE001", # TODO
-    "C401", # TODO
-    "DTZ011", # TODO
-    "FA100", # TODO
-    "FLY002", # TODO
-    "PIE790", # TODO
-    "PT031", # TODO
-    "RUF013", # TODO
-    "RUF046", # TODO
-    "RUF059", # TODO
-    "RUF023", # TODO
-    "RUF022", # TODO
-    "RUF010", # TODO
-    "S110", # TODO
-    "TRY004", # TODO
+    "TRY004", # ValueError to TypeError would break code that catches ValueError
 ]
 lint.pydocstyle.convention = "numpy"
 
 [tool.ruff.lint.per-file-ignores]
-"test_*.py" = ["B", "D"]
-"conftest.py" = ["B", "D"]
-"*.ipynb" = ["B", "D"]
+# no docstrings and type hints needed in tests, benchmarks and examples
+"tests/*" = ["ANN", "D"]
+"bench/*" = ["ANN", "D"]
+"doc/*.py" = ["ANN", "D"]
+"*.ipynb" = ["ANN", "B", "D"]
+"python_releases.py" = ["ANN"]
+# names defined by cell magics
 "automatic_differentiation.ipynb" = ["F821"]
 "cython.ipynb" = ["F821"]
-".ci/*.py" = ["D"]
-"bench/*.py" = ["D"]
-"doc/*.py" = ["B", "D"]
 
 [tool.mypy]
 ignore_missing_imports = true
 allow_redefinition = true
+warn_unused_ignores = true
 pretty = true
-files = ["src"]
-no_implicit_optional = false
+mypy_path = "src"
+files = ["src", "tests/test_typing.py"]
+
+[tool.pyrefly]
+project-includes = ["src/iminuit", "tests/test_typing.py"]
+search-path = ["src"]
+# optional dependencies
+ignore-missing-imports = [
+    "IPython.*",
+    "ipykernel.*",
+    "ipywidgets.*",
+    "matplotlib.*",
+    "numba.*",
+    "numba_stats.*",
+    "PySide6.*",
+    "scipy.*",
+    "unicodeitplus.*",
+]
+# editors report this if scipy is installed, because scipy has no type hints
+errors = { untyped-import = false }
+
+[tool.ty.src]
+include = ["src/iminuit", "tests/test_typing.py"]
+
+[tool.ty.analysis]
+# optional dependencies
+allowed-unresolved-imports = [
+    "IPython.**",
+    "ipykernel.**",
+    "ipywidgets.**",
+    "matplotlib.**",
+    "numba.**",
+    "numba_stats.**",
+    "PySide6.**",
+    "scipy.**",
+    "unicodeitplus.**",
+]
+
+# pybind11 declares __eq__ for the own class only, which the checkers report
+[[tool.mypy.overrides]]
+module = "iminuit._core"
+ignore_errors = true
+
+[[tool.pyrefly.sub-config]]
+matches = "src/iminuit/_core.pyi"
+errors = { bad-override = false }
+
+[[tool.ty.overrides]]
+include = ["src/iminuit/_core.pyi"]
+rules = { incompatible-method-override = "ignore" }
 
 [tool.cibuildwheel]
 build-frontend = "build[uv]"
@@ -184,6 +247,11 @@ test-command = "python -m pytest {package}/tests"
 # this makes sure that we build only on platforms that have a corresponding numpy wheel
 UV_ONLY_BINARY = ":all:"
 PIP_ONLY_BINARY = ":all:"
+# CI and release builds treat compiler warnings as errors
+CMAKE_ARGS = "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON"
+
+[tool.cibuildwheel.pyodide]
+config-settings = { "cmake.define.PYBIND11_USE_CROSSCOMPILING" = "ON" }
 
 [tool.cibuildwheel.ios]
 build-frontend = "build"
@@ -194,10 +262,11 @@ test-command = "python -m pytest tests"
 [tool.cibuildwheel.ios.environment]
 UV_ONLY_BINARY = ":all:"
 PIP_ONLY_BINARY = ":all:"
+CMAKE_ARGS = "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON"
 # beeware hosts the iOS wheels for numpy
 PIP_EXTRA_INDEX_URL = "https://pypi.anaconda.org/beeware/simple/"
 
 [[tool.cibuildwheel.overrides]]
-# to match numpy, we use manylinux2014 for cp310 (and 3.9, since manylinux2010 is dead)
-select = "cp3{9,10}-manylinux*"
+# to match numpy, we use manylinux2014 for cp310
+select = "cp310-manylinux*"
 manylinux-x86_64-image = "manylinux2014"

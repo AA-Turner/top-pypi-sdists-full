@@ -1,6 +1,6 @@
 // This is the support for QJSValue.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -38,11 +38,6 @@ int qpyqml_canConvertTo_QJSValue(PyObject *py)
 
     if (PyLong_Check(py))
         return 1;
-
-#if PY_MAJOR_VERSION < 3
-    if (PyInt_Check(py))
-        return 1;
-#endif
 
     if (PyFloat_Check(py))
         return 1;
@@ -86,15 +81,6 @@ int qpyqml_convertTo_QJSValue(PyObject *py, PyObject *transferObj,
 
         return sipGetState(transferObj);
     }
-
-#if PY_MAJOR_VERSION < 3
-    if (PyInt_Check(py))
-    {
-        *cpp = new QJSValue((int)PyInt_AS_LONG(py));
-
-        return sipGetState(transferObj);
-    }
-#endif
 
     if (PyFloat_Check(py))
     {

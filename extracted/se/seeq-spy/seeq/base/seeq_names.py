@@ -627,6 +627,7 @@ class SeeqNames:
     class Logging:
         class RemoteAgents:
             m_d_c_filename_key = 'agentlogfilename'
+            m_d_c_original_name_key = 'agentlogname'
         
         class Appserver:
             m_d_c_filename_key = 'logfilename'
@@ -1220,6 +1221,7 @@ class SeeqNames:
         context_numeric = 'ContextNumeric'
         context_label = 'ContextLabel'
         context_partition = 'ContextPartition'
+        capture = 'Capture'
         item = 'Item'
         item_with_owner = 'ItemWithOwner'
         # DEPRECATED, Deprecated. See SeeqNames.java for more info
@@ -1571,6 +1573,7 @@ class SeeqNames:
         first_run_look_back = 'First Run Look Back'
         capsule_event_types = 'Capsule Event Types'
         uncertain_capsule_limit_per_condition = 'Uncertain Capsule Limit Per Condition'
+        adjust_context_on_capsule_change = 'Adjust Context On Capsule Change'
         sample_event_types = 'Sample Event Types'
         removed_monitored_series = 'Removed Monitored Series'
         added_monitored_series = 'Added Monitored Series'

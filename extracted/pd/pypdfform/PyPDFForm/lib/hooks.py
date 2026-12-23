@@ -1,6 +1,4 @@
 # -*- coding: utf-8 -*-
-# pyright: reportArgumentType=error, reportIndexIssue=error, reportOperatorIssue=error
-# pyright: reportGeneralTypeIssues=error, reportAttributeAccessIssue=error
 """
 This module defines widget hooks that allow for dynamic modification of PDF form fields.
 
@@ -37,6 +35,7 @@ from .constants import (
     DEFAULT_APPEARANCE_HOOKS,
     HIDDEN,
     JS,
+    KEY_I,
     MULTILINE,
     READ_ONLY,
     REQUIRED,
@@ -50,7 +49,6 @@ from .constants import (
     F,
     Ff,
     Fo,
-    I,
     JavaScript,
     MaxLen,
     Opt,
@@ -77,13 +75,14 @@ from .errors import (
     name_field,
     naming_field,
 )
-from .middleware import WIDGET_TYPES
+from .middleware import WidgetType
 from .middleware.base import FontChange
 from .middleware.dropdown import Dropdown, DropdownOption
 from .middleware.rules import Choice
 from .middleware.text import Text
 from .patterns import (
     check_field_flag,
+    clear_variable_text,
     get_dropdown_choices,
     get_field_rect,
     get_field_tooltip,
@@ -110,7 +109,7 @@ class _HookTarget(NamedTuple):
 
     annot: DictionaryObject
     key: str | None
-    widget: WIDGET_TYPES
+    widget: WidgetType
     drawn: tuple | None
 
 
@@ -170,7 +169,7 @@ def check_cleared_selections(pdf: bytes, cleared: list[ClearedSelection]) -> Non
     inheriting = set()
     for page in read_pdf(pdf).pages:
         for annot in page.get(Annots, []):
-            annot = cast(DictionaryObject, annot.get_object())
+            annot = cast("DictionaryObject", annot.get_object())
             if (
                 get_widget_type(annot) is Dropdown
                 and get_entry(get_widget_field(annot), V) is None
@@ -184,7 +183,7 @@ def check_cleared_selections(pdf: bytes, cleared: list[ClearedSelection]) -> Non
 
 def trigger_widget_hooks(
     pdf: bytes,
-    widgets: Mapping[str | None, WIDGET_TYPES],
+    widgets: Mapping[str | None, WidgetType],
     use_full_widget_name: bool,
     generate_appearance_streams: bool = False,
     cleared: Optional[list[ClearedSelection]] = None,
@@ -212,7 +211,9 @@ def trigger_widget_hooks(
     field share the entries that its hooks change, such as `/Q` on the field.
     A change to the value the PDF already has, or to its position, flags,
     tooltip, or JavaScript, keeps it. When appearance streams are generated,
-    only a size change removes it.
+    a change that keeps the annotation's size empties the value its
+    appearance draws instead, as `clear_variable_text` describes, so the
+    generator draws it again.
     Annotations of other types keep theirs, since their appearances hold
     their states. Widget hook queues are left
     unchanged, so the caller can clear them once the modified PDF is returned,
@@ -220,9 +221,7 @@ def trigger_widget_hooks(
 
     Args:
         pdf (bytes): The PDF file data as bytes.
-        widgets (Mapping[str | None, WIDGET_TYPES]): A dictionary of widgets, where keys are widget identifiers
-            and values are widget objects containing information about the widget
-            and its associated hooks.
+        widgets (Mapping[str | None, WidgetType]): Widgets and their hooks by field name.
         use_full_widget_name (bool): Whether to use the full widget name when
             looking up widgets in the widgets dictionary.
         generate_appearance_streams (bool): Whether appearance streams are
@@ -246,18 +245,89 @@ def trigger_widget_hooks(
 
 def apply_widget_hooks(
     output: PdfWriter,
-    widgets: Mapping[str | None, WIDGET_TYPES],
+    widgets: Mapping[str | None, WidgetType],
     use_full_widget_name: bool,
     generate_appearance_streams: bool,
     cleared: Optional[list[ClearedSelection]],
 ) -> None:
     """Apply the queued hooks to a working writer without serializing it."""
     acroform = get_dictionary(output.root_object, AcroForm) or DictionaryObject()
+    targets = _find_hook_targets(output, widgets, use_full_widget_name, acroform)
+    selections = _read_selections(targets)
 
+    for annot, key, widget, _ in targets:
+        with naming_field(field_label(key, widget)):
+            for hook, value in widget.hooks_to_trigger:
+                function = getattr(sys.modules[__name__], hook)
+                if hook in DEFAULT_APPEARANCE_HOOKS:
+                    function(annot, value, acroform)
+                else:
+                    function(annot, value)
+
+    _move_selections(selections, targets, cleared)
+
+    for annot, key, widget, before in targets:
+        if before is None:
+            continue
+        with naming_field(field_label(key, widget)):
+            after = _get_drawn_state(annot, acroform)
+        _update_drawn_appearance(annot, before, after, generate_appearance_streams)
+
+
+def _update_drawn_appearance(
+    annot: DictionaryObject,
+    before: tuple,
+    after: tuple,
+    generate_appearance_streams: bool,
+) -> None:
+    """
+    Updates the appearance of a text field or dropdown after its hooks ran.
+
+    An appearance that draws what it drew before is kept. Otherwise, it is
+    removed, as `remove_appearance` describes, or, when appearance streams
+    are generated and its size is the same, its value is emptied, as
+    `clear_variable_text` describes, so the generator draws it again in the
+    old appearance, which has the old size.
+
+    Args:
+        annot (DictionaryObject): The widget annotation.
+        before (tuple): What it drew before the hooks ran, as
+            `_get_drawn_state` reads it.
+        after (tuple): What it draws after the hooks ran.
+        generate_appearance_streams (bool): Whether appearance streams are
+            generated.
+    """
+    if before == after:
+        return
+    if generate_appearance_streams and before[0] == after[0]:
+        clear_variable_text(annot)
+    else:
+        remove_appearance(annot)
+
+
+def _find_hook_targets(
+    output: PdfWriter,
+    widgets: Mapping[str | None, WidgetType],
+    use_full_widget_name: bool,
+    acroform: DictionaryObject,
+) -> list[_HookTarget]:
+    """Find the annotations that queued hooks change, in page order.
+
+    Args:
+        output (PdfWriter): The working writer.
+        widgets (Mapping[str | None, WidgetType]): The widgets by key.
+        use_full_widget_name (bool): Whether widgets are keyed by full name.
+        acroform (DictionaryObject): The AcroForm, or an empty dictionary.
+
+    Returns:
+        list[_HookTarget]: Each annotation with its key, its widget and, for
+            a drawn field whose appearance a hook changes, its drawn state
+            before any hook runs.
+    """
     targets: list[_HookTarget] = []
     for page in output.pages:
         for annot in page.get(Annots, []):
-            annot = cast(DictionaryObject, annot.get_object())
+            annot = cast("DictionaryObject", annot.get_object())
             key = get_widget_key(annot, use_full_widget_name)
 
             widget = widgets.get(key)
@@ -277,35 +347,9 @@ def apply_widget_hooks(
             # read before any hook runs, since the widgets of a field share
             # the entries that a hook changes on the field
             with naming_field(field_label(key, widget)):
-                before = (
-                    _get_drawn_state(annot, acroform, generate_appearance_streams)
-                    if drawn
-                    else None
-                )
+                before = _get_drawn_state(annot, acroform) if drawn else None
             targets.append(_HookTarget(annot, key, widget, before))
-
-    selections = _read_selections(targets)
-
-    for annot, key, widget, _ in targets:
-        with naming_field(field_label(key, widget)):
-            for hook, value in widget.hooks_to_trigger:
-                function = getattr(sys.modules[__name__], hook)
-                if hook in DEFAULT_APPEARANCE_HOOKS:
-                    function(annot, value, acroform)
-                else:
-                    function(annot, value)
-
-    _move_selections(selections, targets, cleared)
-
-    for annot, key, widget, before in targets:
-        if before is None:
-            continue
-        with naming_field(field_label(key, widget)):
-            changed = before != _get_drawn_state(
-                annot, acroform, generate_appearance_streams
-            )
-        if changed:
-            remove_appearance(annot)
+    return targets
 
 
 def _read_selections(targets: list[_HookTarget]) -> dict[int, _Selection]:
@@ -384,32 +428,26 @@ def _move_selections(
             )
 
 
-def _get_drawn_state(
-    annot: DictionaryObject, acroform: DictionaryObject, size_only: bool
-) -> tuple:
+def _get_drawn_state(annot: DictionaryObject, acroform: DictionaryObject) -> tuple:
     """
     Reads what the appearance of a text field or dropdown draws.
 
-    This is its size and, unless only the size is asked for, its font, font
-    size, and font color, alignment, multiline and comb flags, maximum
-    length, options, and a dropdown's selected option, which new choices can
-    move or clear, read as reopening the PDF reads them, so a hook that sets
-    the value the PDF already has changes none of them.
+    This is its size, font, font size, and font color, alignment, multiline
+    and comb flags, maximum length, options, and a dropdown's selected
+    option, which new choices can move or clear, read as reopening the PDF
+    reads them, so a hook that sets the value the PDF already has changes
+    none of them.
 
     Args:
         annot (DictionaryObject): The widget annotation.
         acroform (DictionaryObject): The AcroForm dictionary, for its default
             appearance.
-        size_only (bool): Whether only the size is read, for appearance
-            streams that are generated in the existing appearance.
 
     Returns:
-        tuple: The entries, to compare before and after hooks are applied.
+        tuple: The entries, starting with the size, to compare before and
+            after hooks are applied.
     """
     size = get_field_rect(annot)[2:]
-    if size_only:
-        return size
-
     return (
         size,
         get_text_field_style(annot, acroform),
@@ -802,7 +840,7 @@ def update_check_radio_size(annot: DictionaryObject, val: int | float) -> None:
         val (int | float): The new size (width and height) for the check box or radio button.
     """
     val = _normalize_geometry_value(val)
-    rect = cast(ArrayObject, annot[Rect])
+    rect = cast("ArrayObject", annot[Rect])
     # scale from bottom left
     new_rect = [
         rect[0],
@@ -884,7 +922,7 @@ def _move_dropdown_selection(
     field = get_widget_field(annot)
     if before.value is not None and index is None:
         # a new list doesn't have the selected option
-        field.pop(NameObject(I), None)
+        field.pop(NameObject(KEY_I), None)
         _remove_field_entry(
             annot, V, lambda widget: resolve_inherited_entry(widget, V, None).value
         )
@@ -898,7 +936,7 @@ def _move_dropdown_selection(
         return
 
     export = after.options[index].export
-    indices = get_entry(field, I)
+    indices = get_entry(field, KEY_I)
     if (
         after.value != index
         or get_field_value(field) != export
@@ -908,7 +946,7 @@ def _move_dropdown_selection(
         )
     ):
         field[NameObject(V)] = TextStringObject(export)
-        field[NameObject(I)] = ArrayObject([NumberObject(index)])
+        field[NameObject(KEY_I)] = ArrayObject([NumberObject(index)])
 
 
 def update_field_readonly(annot: DictionaryObject, val: bool) -> None:
@@ -945,7 +983,7 @@ def update_field_x(annot: DictionaryObject, val: int | float) -> None:
         val (int | float): The new X-coordinate for the left edge of the field.
     """
     val = _normalize_geometry_value(val)
-    rect = cast(ArrayObject, annot[Rect])
+    rect = cast("ArrayObject", annot[Rect])
     diff = val - rect[0]
     rect[0] = FloatObject(val)
     rect[2] = FloatObject(rect[2] + diff)
@@ -965,7 +1003,7 @@ def update_field_y(annot: DictionaryObject, val: int | float) -> None:
         val (int | float): The new Y-coordinate for the bottom edge of the field.
     """
     val = _normalize_geometry_value(val)
-    rect = cast(ArrayObject, annot[Rect])
+    rect = cast("ArrayObject", annot[Rect])
     diff = val - rect[1]
     rect[1] = FloatObject(val)
     rect[3] = FloatObject(rect[3] + diff)
@@ -985,7 +1023,7 @@ def update_field_width(annot: DictionaryObject, val: int | float) -> None:
         val (int | float): The new width of the field.
     """
     val = _normalize_geometry_value(val)
-    rect = cast(ArrayObject, annot[Rect])
+    rect = cast("ArrayObject", annot[Rect])
     rect[2] = FloatObject(rect[0] + val)
 
 
@@ -1003,7 +1041,7 @@ def update_field_height(annot: DictionaryObject, val: int | float) -> None:
         val (int | float): The new height of the field.
     """
     val = _normalize_geometry_value(val)
-    rect = cast(ArrayObject, annot[Rect])
+    rect = cast("ArrayObject", annot[Rect])
     rect[3] = FloatObject(rect[1] + val)
 
 
@@ -1015,8 +1053,9 @@ def update_field_tooltip(annot: DictionaryObject, val: str | None) -> None:
     used as a tooltip for the field, on the widget when it has a tooltip of its
     own, which `get_field_tooltip` reads first, and otherwise on the field it
     belongs to, as `get_widget_field` describes. None or an empty string
-    removes the tooltip from the annotation and its own field. A tooltip isn't inherited, as `get_field_tooltip` describes, so
-    fields above the widget's own field are neither read nor changed.
+    removes the tooltip from the annotation and its own field. A tooltip isn't inherited, as
+    `get_field_tooltip` describes, so fields above the widget's own field are neither read nor
+    changed.
 
     Args:
         annot (DictionaryObject): The annotation dictionary for the form field.
@@ -1090,7 +1129,7 @@ def _update_field_javascript(
     if AA not in annot:
         annot[NameObject(AA)] = DictionaryObject()
 
-    actions = cast(DictionaryObject, annot[AA])
+    actions = cast("DictionaryObject", annot[AA])
     action = DictionaryObject()
     actions[NameObject(trigger_event)] = action
     action[NameObject(Type)] = NameObject(Action)

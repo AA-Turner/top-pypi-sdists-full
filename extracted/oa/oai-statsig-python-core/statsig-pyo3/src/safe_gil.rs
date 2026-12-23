@@ -58,7 +58,7 @@ impl SafeGil {
         })
     }
 
-    pub fn wait_for_membership(wait: &mut (dyn FnMut() + Send)) {
+    pub fn wait_for_io(wait: &mut (dyn FnMut() + Send)) {
         if IN_DETACHED_GATE_CHECK.get() {
             wait();
             return;

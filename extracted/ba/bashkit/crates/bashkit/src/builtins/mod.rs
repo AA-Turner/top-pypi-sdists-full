@@ -31,6 +31,7 @@ mod awk;
 mod base64;
 mod basenc;
 mod bc;
+mod byte_text;
 mod caller;
 mod cat;
 mod checksum;
@@ -374,6 +375,109 @@ pub(crate) async fn read_stream_file(
         })?)
 }
 
+/// Warning of a text tool whose non-UTF-8 input was changed (L-STREAM-001).
+pub(crate) fn replaced_input_warning(cmd: &str) -> String {
+    format!("{cmd}: warning: input is not valid UTF-8; invalid bytes were replaced with U+FFFD")
+}
+
+/// Read file operand `operand` (as typed; resolved against `cwd`). A
+/// failure is reported with the operand as the user wrote it
+/// (`wc: nope: No such file or directory`), not the resolved VFS path.
+pub(crate) async fn read_operand(
+    fs: &dyn FileSystem,
+    cwd: &Path,
+    operand: &str,
+    cmd_name: &str,
+) -> std::result::Result<crate::StreamData, Box<ExecResult>> {
+    let path = crate::fs::vfs_join(cwd, operand);
+    fs.read_file(&path)
+        .await
+        .map(crate::StreamData::from)
+        .map_err(|e| {
+            Box::new(ExecResult::err(
+                format!(
+                    "{cmd_name}: {operand}: {}\n",
+                    crate::error::io_error_reason(&e)
+                ),
+                1,
+            ))
+        })
+}
+
+/// Failures on file operands, for commands that take several.
+///
+/// Decision (#3158): like GNU coreutils, a command reports an operand it
+/// cannot use (missing, unreadable, a directory) on stderr and goes on
+/// with the others; the operands that work still produce their output or
+/// side effect, and the status is 1 at the end. Never return early on one
+/// operand's failure: collect it here and call `finish`.
+#[derive(Default)]
+pub(crate) struct OperandErrors {
+    stderr: String,
+    exit_code: i32,
+    /// A gzip-style warning was reported: status 2 unless an error (1) was.
+    warned: bool,
+}
+
+impl OperandErrors {
+    /// Record a failed operand's diagnostic (its stderr and status).
+    pub(crate) fn add(&mut self, failed: ExecResult) {
+        self.stderr.push_str(&failed.stderr);
+        if self.exit_code == 0 {
+            self.exit_code = if failed.exit_code == 0 {
+                1
+            } else {
+                failed.exit_code
+            };
+        }
+    }
+
+    /// Record a failure whose status ranks by size, as bzip2's do: the
+    /// largest status of all operands is the command's.
+    pub(crate) fn add_ranked(&mut self, failed: ExecResult) {
+        self.stderr.push_str(&failed.stderr);
+        self.exit_code = self.exit_code.max(failed.exit_code.max(1));
+    }
+
+    /// Record a diagnostic line (`msg` without its newline), status 1.
+    pub(crate) fn note(&mut self, msg: impl AsRef<str>) {
+        self.stderr.push_str(msg.as_ref());
+        self.stderr.push('\n');
+        if self.exit_code == 0 {
+            self.exit_code = 1;
+        }
+    }
+
+    /// Record a warning line (gzip's "-- ignored" family): status 2, which
+    /// any error recorded before or after takes precedence over.
+    pub(crate) fn warn(&mut self, msg: impl AsRef<str>) {
+        self.stderr.push_str(msg.as_ref());
+        self.stderr.push('\n');
+        self.warned = true;
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.exit_code == 0 && !self.warned
+    }
+
+    /// Merge into the command's result: diagnostics first, and a failing
+    /// status if the command itself succeeded.
+    pub(crate) fn finish(mut self, mut result: ExecResult) -> ExecResult {
+        if self.exit_code == 0 && self.warned {
+            self.exit_code = 2;
+        }
+        if self.exit_code != 0 {
+            let mut stderr = crate::StreamData::from(self.stderr);
+            stderr.append(&result.stderr);
+            result.stderr = stderr;
+            if result.exit_code == 0 {
+                result.exit_code = self.exit_code;
+            }
+        }
+        result
+    }
+}
+
 /// Check args for `--help` and optionally `--version`.
 ///
 /// Returns `Some(ExecResult)` when the flag is found, `None` otherwise.
@@ -400,6 +504,35 @@ pub(crate) fn check_help_version(
             }
             // Stop checking after first non-flag argument
             s if !s.starts_with('-') => break,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `check_help_version` for commands that permute their arguments as GNU
+/// getopt does, where `--help` counts anywhere before `--` (`grep x --help`).
+/// `valued` lists the options whose value is the next word (`-e --help`
+/// searches for "--help").
+pub(crate) fn check_help_version_permuted(
+    args: &[String],
+    help_text: &str,
+    version: Option<&str>,
+    valued: &[&str],
+) -> Option<ExecResult> {
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--" => break,
+            "--help" => return Some(ExecResult::ok(help_text.to_string())),
+            "--version" => {
+                if let Some(ver) = version {
+                    return Some(ExecResult::ok(format!("{ver}\n")));
+                }
+            }
+            a if valued.contains(&a) => {
+                it.next();
+            }
             _ => {}
         }
     }
@@ -631,6 +764,11 @@ impl ExecutionDeadline {
         self.started_at.elapsed() >= self.timeout
     }
 }
+
+/// Longest wait passed to a timer: 24 days, just under the 2^31 ms where a
+/// JavaScript host timer overflows and fires at once. An `exec` timeout above
+/// it, such as the unlimited profile's, counts as no deadline.
+pub(crate) const MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(24 * 24 * 60 * 60);
 
 /// A sub-command that a builtin wants the interpreter to execute.
 ///
@@ -1213,6 +1351,89 @@ impl StdoutStream {
 }
 
 impl<'a> Context<'a> {
+    /// Analyze a script against the live shell this builtin runs in.
+    ///
+    /// Same report as [`Bash::analyze`](crate::Bash::analyze), from inside
+    /// a running command: it uses this shell's parser limits and sees the
+    /// traps, functions, aliases, prompt variables and builtins in effect
+    /// right now, including ones the running script defined. A builtin that
+    /// plans or gates a script (a `tools plan`-style command) therefore sees
+    /// exactly what a host gate on the same shell would see. Nothing is
+    /// executed and no shell state changes.
+    ///
+    /// Advisory only, like [`Bash::analyze`](crate::Bash::analyze); see
+    /// [`ScriptAnalysis::is_opaque`](crate::ScriptAnalysis::is_opaque).
+    ///
+    /// # Errors
+    ///
+    /// - A parse error if `script` is not valid bash. Treat it as "deny or
+    ///   prompt", never as "no commands".
+    /// - [`Error::ResourceLimit`](crate::Error::ResourceLimit) if `script`
+    ///   is over the shell's input limit or the parse work is over budget.
+    /// - [`Error::Execution`](crate::Error::Execution) if the context has
+    ///   no live shell (a context built by hand, outside dispatch).
+    ///
+    /// ```
+    /// use bashkit::{Bash, Builtin, BuiltinContext, ExecResult, async_trait};
+    ///
+    /// struct Plan;
+    ///
+    /// #[async_trait]
+    /// impl Builtin for Plan {
+    ///     async fn execute(&self, ctx: BuiltinContext<'_>) -> bashkit::Result<ExecResult> {
+    ///         let script = ctx.args.join(" ");
+    ///         let analysis = ctx.analyze(&script)?;
+    ///         let verdict = if analysis.is_opaque() { "opaque" } else { "clear" };
+    ///         Ok(ExecResult::ok(format!(
+    ///             "{verdict}: {}\n",
+    ///             analysis.command_names().join(" ")
+    ///         )))
+    ///     }
+    /// }
+    ///
+    /// # tokio_test::block_on(async {
+    /// let mut bash = Bash::builder().builtin("plan", Box::new(Plan)).build();
+    /// let out = bash.exec("plan 'cat a | grep b'").await?;
+    /// assert_eq!(out.stdout, "clear: cat grep\n");
+    /// // A function the running script defined is code `plan` cannot see.
+    /// let out = bash.exec("cat() { :; }; plan cat a").await?;
+    /// assert_eq!(out.stdout, "opaque: cat\n");
+    /// # Ok::<_, bashkit::Error>(())
+    /// # }).unwrap();
+    /// ```
+    pub fn analyze(&self, script: &str) -> Result<crate::ScriptAnalysis> {
+        let Some(shell) = self.shell.as_ref() else {
+            return Err(crate::Error::Execution(
+                "analyze: builtin context has no live shell".to_string(),
+            ));
+        };
+        let limits = shell.limits();
+        // Same input gate as `Bash::analyze` and `exec`.
+        if script.len() > limits.max_input_bytes {
+            return Err(crate::Error::ResourceLimit(
+                crate::LimitExceeded::InputTooLarge(script.len(), limits.max_input_bytes),
+            ));
+        }
+        // THREAT[TM-DOS-096]: parse work is charged to this request's budget,
+        // so a builtin analyzing in a loop cannot parse for free.
+        shell
+            .execution_budget
+            .consume_work(1 + u64::try_from(script.len() / 1024).unwrap_or(u64::MAX))?;
+        let mut analysis = crate::analysis::analyze_with_limits(
+            script,
+            limits.max_ast_depth,
+            limits.max_parser_operations,
+        )?;
+        // THREAT[TM-ESC-032]: same hidden-code check as `Bash::analyze`.
+        if shell
+            .session_code(self.variables, self.env)
+            .hides_code(&analysis.command_names(), &analysis.functions)
+        {
+            analysis.has_interpreter_reentry = true;
+        }
+        Ok(analysis)
+    }
+
     /// Exact pipeline stdin bytes.
     pub fn stdin_bytes(&self) -> Option<&[u8]> {
         self.stdin.map(crate::StreamData::as_bytes)
@@ -1221,6 +1442,13 @@ impl<'a> Context<'a> {
     /// Pipeline stdin decoded for a text-only builtin.
     pub fn stdin_text_lossy(&self) -> Option<std::borrow::Cow<'_, str>> {
         self.stdin.map(crate::StreamData::text_lossy)
+    }
+
+    /// This request's limits, or the defaults outside an interpreter.
+    pub(crate) fn execution_limits(&self) -> crate::limits::ExecutionLimits {
+        self.execution_extension::<crate::limits::ExecutionLimits>()
+            .and_then(|limits| limits.try_with(Clone::clone).ok())
+            .unwrap_or_default()
     }
 
     /// Aggregate budget shared by this request's commands and runtimes.
@@ -1350,6 +1578,28 @@ impl<'a> Context<'a> {
             data,
             _storage: storage,
         })
+    }
+
+    /// The timer the shell's sleeps and timeouts wait on. A builtin outside
+    /// the shell gets the target's own.
+    pub(crate) fn timer(&self) -> crate::time_compat::InstanceTimer {
+        self.shell
+            .as_ref()
+            .map(|shell| shell.timer.clone())
+            .unwrap_or_default()
+    }
+
+    /// Longest a script may ask to wait: any time under an `exec` deadline,
+    /// which ends the wait itself, else `without_deadline`.
+    ///
+    /// Only whether a deadline exists matters, not how much is left: terminal
+    /// sessions do not count input waits against it.
+    /// THREAT[TM-DOS-057]: without a deadline nothing else ends the wait.
+    pub(crate) fn wait_cap(&self, without_deadline: std::time::Duration) -> std::time::Duration {
+        match self.remaining_deadline() {
+            Some(left) if left < MAX_WAIT => MAX_WAIT,
+            _ => without_deadline,
+        }
     }
 
     /// Remaining wall-clock budget of the current `exec*` call, if limited.
@@ -1799,6 +2049,46 @@ fn strip_ansi(text: &str) -> String {
     out
 }
 
+/// A clap parse failure of a bundled coreutils-style builtin, as GNU reports
+/// it: `NAME: unrecognized option '--x'` / `invalid option -- 'x'` and a
+/// `Try 'NAME --help'` hint, with the tool's usage status (1 for most, 2 for
+/// `ls`). Help and version go to stdout with status 0. Found by the operand
+/// matrix (`scripts/compat-matrix`): clap's own text and status 2 differed
+/// from GNU on every clap-parsed tool.
+pub(crate) fn coreutils_usage_error(name: &str, error: clap::Error, status: i32) -> ExecResult {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    let kind = error.kind();
+    if matches!(kind, ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
+        return ExecResult::ok(strip_ansi(&error.render().to_string()));
+    }
+    let context = |k: ContextKind| match error.get(k) {
+        Some(ContextValue::String(s)) => Some(s.clone()),
+        Some(ContextValue::Strings(v)) => v.first().cloned(),
+        _ => None,
+    };
+    let first = match kind {
+        ErrorKind::UnknownArgument => match context(ContextKind::InvalidArg) {
+            Some(arg) if arg.starts_with("--") => format!("unrecognized option '{arg}'"),
+            Some(arg) if arg.starts_with('-') && arg.len() > 1 => {
+                format!("invalid option -- '{}'", &arg[1..2])
+            }
+            Some(arg) => format!("extra operand '{arg}'"),
+            None => "invalid option".to_string(),
+        },
+        ErrorKind::MissingRequiredArgument => "missing operand".to_string(),
+        _ => {
+            // clap's first line without its `error: ` prefix.
+            let text = strip_ansi(&error.render().to_string());
+            let line = text.lines().next().unwrap_or("invalid usage").to_string();
+            line.trim_start_matches("error: ").to_string()
+        }
+    };
+    ExecResult::err(
+        format!("{name}: {first}\nTry '{name} --help' for more information.\n"),
+        status,
+    )
+}
+
 fn clap_error_to_exec_result(error: clap::Error) -> ExecResult {
     let text = strip_ansi(&error.to_string());
     if matches!(
@@ -1855,6 +2145,25 @@ pub(crate) use crate::testing as debug_leak_check;
 mod tests {
     use super::*;
     use crate::fs::{FileSystem, InMemoryFs};
+
+    #[test]
+    fn analyze_without_a_live_shell_is_an_error() {
+        // Never silently fall back to a stateless analysis: that would miss
+        // the shell's functions, aliases and traps.
+        let args = Vec::new();
+        let env = HashMap::new();
+        let mut variables = HashMap::new();
+        let mut cwd = PathBuf::from("/");
+        let ctx = Context::new_for_test(
+            &args,
+            &env,
+            &mut variables,
+            &mut cwd,
+            Arc::new(InMemoryFs::new()),
+            None,
+        );
+        assert!(matches!(ctx.analyze("ls"), Err(crate::Error::Execution(_))));
+    }
 
     struct PanicWhileCreatingFuture {
         plan: bool,

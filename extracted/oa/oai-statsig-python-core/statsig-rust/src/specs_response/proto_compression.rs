@@ -1,4 +1,4 @@
-use crate::networking::ResponseData;
+use crate::{StatsigErr, networking::ResponseData};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProtoCompression {
@@ -7,7 +7,7 @@ pub(crate) enum ProtoCompression {
 }
 
 impl ProtoCompression {
-    pub(crate) fn from_response(data: &ResponseData) -> Option<Self> {
+    fn from_legacy_headers(data: &ResponseData) -> Option<Self> {
         let content_type = data.get_header_ref("content-type")?;
         if !content_type.contains("application/octet-stream") {
             return None;
@@ -33,74 +33,159 @@ impl ProtoCompression {
     }
 }
 
-pub(crate) fn is_compressed_protobuf_response(data: &ResponseData) -> bool {
-    ProtoCompression::from_response(data).is_some()
+#[derive(Clone, Copy)]
+pub(crate) enum ProtobufBody {
+    Compressed {
+        wire: ProtoCompression,
+        storage: ProtoCompression,
+    },
+    Decoded {
+        delta: bool,
+    },
+}
+
+impl ProtobufBody {
+    pub(crate) fn from_response(data: &ResponseData) -> Option<Self> {
+        data.dcs_protobuf.or_else(|| {
+            ProtoCompression::from_legacy_headers(data).map(|wire| Self::Compressed {
+                wire,
+                storage: wire,
+            })
+        })
+    }
+
+    pub(crate) fn storage_codec(self) -> ProtoCompression {
+        match self {
+            Self::Compressed { storage, .. } => storage,
+            Self::Decoded { .. } => ProtoCompression::Brotli,
+        }
+    }
+}
+
+pub(crate) async fn prepare_data_store_bytes(
+    mut data: ResponseData,
+) -> Result<Vec<u8>, StatsigErr> {
+    if let Some(bytes) = data.take_data_store_protobuf_bytes() {
+        return Ok(bytes);
+    }
+    let decode_zstd = match data.dcs_protobuf {
+        Some(ProtobufBody::Decoded { .. }) => false,
+        Some(ProtobufBody::Compressed {
+            wire: ProtoCompression::Zstd,
+            storage: ProtoCompression::Brotli,
+        }) => true,
+        _ => return data.read_to_bytes(),
+    };
+
+    // Compress straight from the rewindable response. Only the compressed bytes
+    // are collected for set_bytes; there is no second full-sized decoded buffer.
+    tokio::task::spawn_blocking(move || {
+        data.rewind()?;
+        let mut decoder;
+        let source: &mut dyn std::io::Read = if decode_zstd {
+            decoder = zstd::stream::read::Decoder::new(data.get_stream_mut())
+                .map_err(|error| StatsigErr::SerializationError(error.to_string()))?;
+            &mut decoder
+        } else {
+            data.get_stream_mut()
+        };
+        let mut compressed = Vec::new();
+        std::io::copy(
+            &mut brotli::CompressorReader::new(source, 32 * 1024, 2, 22),
+            &mut compressed,
+        )
+        .map_err(|error| StatsigErr::SerializationError(error.to_string()))?;
+        Ok(compressed)
+    })
+    .await
+    .map_err(|error| StatsigErr::SerializationError(error.to_string()))?
+}
+
+/// Only DCS requests offering the explicit protobuf media type opt into these formats.
+pub(crate) fn classify_dcs_response(
+    data: &mut ResponseData,
+    allow_zstd_passthrough: bool,
+) -> Result<(), StatsigErr> {
+    let compressed = |wire| ProtobufBody::Compressed {
+        wire,
+        storage: if allow_zstd_passthrough {
+            wire
+        } else {
+            ProtoCompression::Brotli
+        },
+    };
+    // Preserve private octet-stream header rules and apply the same storage policy.
+    if let Some(wire) = ProtoCompression::from_legacy_headers(data) {
+        data.dcs_protobuf = Some(compressed(wire));
+        return Ok(());
+    }
+    let first_two = |name| {
+        let mut values = data.header_values(name);
+        (values.next(), values.next())
+    };
+    let (Some(content_type), None) = first_two("content-type") else {
+        return Ok(());
+    };
+    let mime = content_type.split(';').next().unwrap_or_default().trim();
+    let explicit_proto = mime.eq_ignore_ascii_case("application/x-protobuf");
+    if !explicit_proto && !mime.eq_ignore_ascii_case("application/octet-stream") {
+        return Ok(());
+    }
+    let delta = match first_two("x-deltas-used") {
+        (None, None) => false,
+        (Some("true"), None) => true,
+        _ => return Ok(()),
+    };
+    match first_two("content-encoding") {
+        // HTTP decoders strip Content-Encoding. Only the generic MIME needs a JSON probe.
+        (None, None) => {
+            if explicit_proto || !could_be_json_object(data)? {
+                data.dcs_protobuf = Some(ProtobufBody::Decoded { delta });
+            }
+        }
+        // A custom HTTP provider may leave standard zstd on the wire.
+        (Some(coding), None) => {
+            let coding = coding.trim();
+            let wire = if coding.eq_ignore_ascii_case("zstd")
+                || coding.eq_ignore_ascii_case("statsig-zstd")
+            {
+                ProtoCompression::Zstd
+            } else if coding.eq_ignore_ascii_case("statsig-br") {
+                ProtoCompression::Brotli
+            } else {
+                return Ok(());
+            };
+            data.dcs_protobuf = Some(compressed(wire));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+// A generic binary MIME can also label JSON from an existing custom endpoint.
+// Ask the JSON parser whether a bounded prefix could be an *object*, not just
+// whether a protobuf length delimiter looks like an ASCII digit or brace.
+fn could_be_json_object(data: &mut ResponseData) -> Result<bool, StatsigErr> {
+    use serde::de::{Deserializer, IgnoredAny};
+    use std::io::Read;
+
+    let mut prefix = data.get_stream_mut().take(256);
+    let result = serde_json::Deserializer::from_reader(&mut prefix).deserialize_map(IgnoredAny);
+    let hit_limit = prefix.limit() == 0;
+    data.rewind()?;
+    match result {
+        Ok(_) => Ok(true),
+        Err(error) if error.is_io() => Err(StatsigErr::SerializationError(error.to_string())),
+        // A number cut off at the decimal point is a syntax error, not EOF.
+        // If we consumed the entire budget, let the normal JSON reader decide.
+        Err(_) => Ok(hit_limit),
+    }
+}
+
+pub(crate) fn is_protobuf_response(data: &ResponseData) -> bool {
+    ProtobufBody::from_response(data).is_some()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{ProtoCompression, is_compressed_protobuf_response};
-    use crate::networking::ResponseData;
-    use std::collections::HashMap;
-
-    fn response(content_encoding: &str, deltas_used: Option<&str>) -> ResponseData {
-        let mut headers = HashMap::from([
-            (
-                "content-type".to_string(),
-                "application/octet-stream".to_string(),
-            ),
-            ("content-encoding".to_string(), content_encoding.to_string()),
-        ]);
-        if let Some(deltas_used) = deltas_used {
-            headers.insert("x-deltas-used".to_string(), deltas_used.to_string());
-        }
-
-        ResponseData::from_bytes_with_headers(Vec::new(), Some(headers))
-    }
-
-    #[test]
-    fn recognizes_existing_statsig_brotli() {
-        let data = response("statsig-br", None);
-
-        assert_eq!(
-            ProtoCompression::from_response(&data),
-            Some(ProtoCompression::Brotli)
-        );
-        assert!(is_compressed_protobuf_response(&data));
-    }
-
-    #[test]
-    fn recognizes_statsig_zstd_for_delta_and_full_responses() {
-        let delta = response("statsig-zstd", Some("true"));
-        let full = response("statsig-zstd", None);
-        let stacked = response("statsig-zstd, gzip", Some("true"));
-
-        assert_eq!(
-            ProtoCompression::from_response(&delta),
-            Some(ProtoCompression::Zstd)
-        );
-        assert_eq!(
-            ProtoCompression::from_response(&full),
-            Some(ProtoCompression::Zstd)
-        );
-        assert_eq!(ProtoCompression::from_response(&stacked), None);
-    }
-
-    #[test]
-    fn rejects_standard_zstd_and_non_proto_content_type() {
-        let standard_zstd = response("zstd", Some("true"));
-        let mut headers = HashMap::from([
-            ("content-type".to_string(), "application/json".to_string()),
-            ("content-encoding".to_string(), "statsig-zstd".to_string()),
-            ("x-deltas-used".to_string(), "true".to_string()),
-        ]);
-        let json = ResponseData::from_bytes_with_headers(Vec::new(), Some(headers.clone()));
-
-        assert_eq!(ProtoCompression::from_response(&standard_zstd), None);
-        assert_eq!(ProtoCompression::from_response(&json), None);
-
-        headers.insert("x-deltas-used".to_string(), "false".to_string());
-        let false_delta = ResponseData::from_bytes_with_headers(Vec::new(), Some(headers));
-        assert_eq!(ProtoCompression::from_response(&false_delta), None);
-    }
-}
+#[path = "__tests__/proto_compression_tests.rs"]
+mod tests;

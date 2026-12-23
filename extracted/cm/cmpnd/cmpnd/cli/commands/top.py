@@ -479,6 +479,8 @@ def _render_status(d: dict[str, Any], endpoints: Endpoints) -> None:
     program_id = d.get("program_id")
     if program_id:
         print(f"  Program id:    {program_id}")
+    if commit := d.get("git_commit"):
+        print(f"  API commit:    {commit}")
     print(f"  Status:        {_status(d.get('status', '—'))}  ({age})")
     if "worker" in d:
         _render_worker(d["worker"])
@@ -1051,6 +1053,18 @@ def kernel_line_for_dspy(client: api_client.ApiClient, dspy: str | None) -> Any:
         raise api_client.CliError(f"--dspy {dspy}: {exc}") from exc
 
 
+def cmd_checkout(client: api_client.ApiClient, args: Any) -> None:
+    from .. import git_source
+
+    result = git_source.checkout(client, args.program)
+    if args.json:
+        print(json.dumps(result))
+    else:
+        print(f"Checked out {result['directory']}")
+        if result.get("warning"):
+            print(result["warning"], file=sys.stderr)
+
+
 def cmd_deploy(client: api_client.ApiClient, args: Any) -> None:
     """Stage authored Python and deploy the checked bundle.
 
@@ -1073,6 +1087,40 @@ def cmd_deploy(client: api_client.ApiClient, args: Any) -> None:
     from pathlib import Path
 
     from ... import authored, deployment
+
+    if args.source and Path(args.source).is_dir():
+        from .. import git_source
+
+        if (
+            any(
+                getattr(args, key, None)
+                for key in (
+                    "run",
+                    "include",
+                    "source_root",
+                    "metadata",
+                    "provider",
+                    "credential",
+                    "lm_override",
+                    "dspy",
+                    "from_candidate",
+                )
+            )
+            or args.entrypoint != "program"
+        ):
+            raise api_client.CliError("Directory deploys use the settings and files in the reviewed Git tree.")
+        answer = git_source.deploy(
+            client,
+            Path(args.source),
+            _program_args(args, "deploy", needs_name=False),
+            frontend=args.frontend,
+            dry_run=args.dry_run,
+            yes=args.yes,
+        )
+        print(json.dumps(answer, indent=None if args.json else 2))
+        return
+    if any(getattr(args, key, False) for key in ("frontend", "dry_run", "yes")):
+        raise api_client.CliError("--frontend, --dry-run and --yes require a program directory.")
 
     lm_overrides = _lm_overrides(getattr(args, "lm_override", None))
     program_name = _program_args(args, "deploy")
@@ -1475,12 +1523,17 @@ def cmd_run(client: api_client.ApiClient, args: Any) -> None:
         deployment_runs.RunSubmissionUncertain,
         deployment_runs.RunWaitTimeout,
         deployment_runs.RunResultExpired,
+        deployment_runs.RunResultLost,
     ) as exc:
         if args.json:
             answer = {"deployment_run_id": getattr(exc, "_cmpnd_deployment_run_id", None), "error": str(exc)}
+            if isinstance(exc, (deployment_runs.RunResultExpired, deployment_runs.RunResultLost)):
+                answer["error_code"] = exc.error_code
             # A run that is still running has a trace that streams as it goes.
             if isinstance(exc, deployment_runs.RunWaitTimeout) and exc.trace_id:
                 answer["trace_id"] = exc.trace_id
+            if isinstance(exc, deployment_runs.RunWaitTimeout) and exc.cancel_requested_at:
+                answer["cancel_requested_at"] = exc.cancel_requested_at
             print(json.dumps(answer))
         raise
     except RuntimeError as exc:
@@ -1730,6 +1783,11 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
     )
     rn.set_defaults(func=_handler("run"))
 
+    checkout = subparsers.add_parser("checkout", help="Check out the latest accepted program source locally")
+    checkout.add_argument("program", help="Program name or ID")
+    checkout.add_argument("--json", action="store_true", help="Print the checkout as JSON")
+    checkout.set_defaults(func=_handler("checkout"))
+
     dp = subparsers.add_parser(
         "deploy",
         help="Deploy authored Python source (file or stdin)",
@@ -1808,7 +1866,10 @@ def register(subparsers: _SubParsersAction[ArgumentParser]) -> None:
         "it. The deployment records the run and the candidate and reads as optimized. The platform refuses "
         "the upload when an instruction the candidate names differs from the source's",
     )
-    dp.add_argument("--json", action="store_true", help="Emit --run output as JSON")
+    dp.add_argument("--frontend", action="store_true", help="Publish only the frontend from a directory")
+    dp.add_argument("--dry-run", action="store_true", help="Fetch main and review a directory deploy without pushing")
+    dp.add_argument("--yes", action="store_true", help="Confirm the directory deploy and share all reachable history")
+    dp.add_argument("--json", action="store_true", help="Emit the directory review or --run output as JSON")
     dp.set_defaults(func=_handler("deploy"))
 
     opt = subparsers.add_parser(

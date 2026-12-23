@@ -68,6 +68,11 @@ class ResellerServiceDetail:
             bandwidth_used_bytes (int | None | Unset): Outbound bandwidth this billing period, or null.
             usage_measured_at (datetime.datetime | None | Unset): When the reading was taken. Null alongside null usage — so
                 "we have not measured this" is never mistaken for "it used nothing".
+            client_site_count (int | Unset): The client's sites that are not deleted.
+            mailbox_count (int | Unset): Mailboxes on this site's domain that are not being deleted.
+            cdn_traffic_bytes (int | None | Unset): CDN traffic served for this site since the start of this calendar month
+                (UTC), in bytes. Null when the site has no CDN reading this month, so "not on the CDN" is never read as "served
+                nothing".
     """
 
     site_id: UUID
@@ -89,6 +94,9 @@ class ResellerServiceDetail:
     disk_used_bytes: int | None | Unset = UNSET
     bandwidth_used_bytes: int | None | Unset = UNSET
     usage_measured_at: datetime.datetime | None | Unset = UNSET
+    client_site_count: int | Unset = UNSET
+    mailbox_count: int | Unset = UNSET
+    cdn_traffic_bytes: int | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -178,6 +186,16 @@ class ResellerServiceDetail:
         else:
             usage_measured_at = self.usage_measured_at
 
+        client_site_count = self.client_site_count
+
+        mailbox_count = self.mailbox_count
+
+        cdn_traffic_bytes: int | None | Unset
+        if isinstance(self.cdn_traffic_bytes, Unset):
+            cdn_traffic_bytes = UNSET
+        else:
+            cdn_traffic_bytes = self.cdn_traffic_bytes
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -216,6 +234,12 @@ class ResellerServiceDetail:
             field_dict["bandwidth_used_bytes"] = bandwidth_used_bytes
         if usage_measured_at is not UNSET:
             field_dict["usage_measured_at"] = usage_measured_at
+        if client_site_count is not UNSET:
+            field_dict["client_site_count"] = client_site_count
+        if mailbox_count is not UNSET:
+            field_dict["mailbox_count"] = mailbox_count
+        if cdn_traffic_bytes is not UNSET:
+            field_dict["cdn_traffic_bytes"] = cdn_traffic_bytes
 
         return field_dict
 
@@ -356,6 +380,19 @@ class ResellerServiceDetail:
 
         usage_measured_at = _parse_usage_measured_at(d.pop("usage_measured_at", UNSET))
 
+        client_site_count = d.pop("client_site_count", UNSET)
+
+        mailbox_count = d.pop("mailbox_count", UNSET)
+
+        def _parse_cdn_traffic_bytes(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        cdn_traffic_bytes = _parse_cdn_traffic_bytes(d.pop("cdn_traffic_bytes", UNSET))
+
         reseller_service_detail = cls(
             site_id=site_id,
             client_org_id=client_org_id,
@@ -376,6 +413,9 @@ class ResellerServiceDetail:
             disk_used_bytes=disk_used_bytes,
             bandwidth_used_bytes=bandwidth_used_bytes,
             usage_measured_at=usage_measured_at,
+            client_site_count=client_site_count,
+            mailbox_count=mailbox_count,
+            cdn_traffic_bytes=cdn_traffic_bytes,
         )
 
         reseller_service_detail.additional_properties = d

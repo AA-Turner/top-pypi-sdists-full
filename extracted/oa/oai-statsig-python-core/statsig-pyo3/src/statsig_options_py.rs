@@ -145,10 +145,17 @@ pub struct StatsigOptionsPy {
     pub event_logging_max_pending_batch_queue_size: Option<u32>,
     /// When true, fetch the manifest at startup and load all lists
     /// reachable from a spec before evaluation. Synchronous getters wait up to
-    /// 30 ms. On timeout, they return a partial result while loading continues.
+    /// 120 ms by default. On timeout, they return a partial result while loading continues.
+    /// Set STATSIG_LAZY_ID_LIST_LOAD_TIMEOUT_MS before SDK construction to override
+    /// the wait with 1..=4294967295 milliseconds; missing/invalid values use 120.
     /// False or None selects eager loading. Recreate the SDK to switch modes.
     #[pyo3(get, set)]
     pub lazy_load_id_lists: Option<bool>,
+    /// Exact list names to load at initialization even in lazy mode. Unset/empty keeps
+    /// all lists lazy; eager mode still loads everything. Missing names retry on polls,
+    /// remote lists stay remote, and selected lists stay refreshed. Recreate the SDK to change.
+    #[pyo3(get, set)]
+    pub id_lists_to_load_on_init: Option<Vec<String>>,
     /// Enabled ID lists use Elias–Fano by default and request snapshots from a compatible
     /// download_id_list_file_api. Set to False for raw downloads and hash storage.
     #[pyo3(get, set)]
@@ -287,6 +294,7 @@ impl StatsigOptionsPy {
         enable_id_list_access_metrics=None,
         lazy_load_id_lists=None,
         enable_lazy_load_dc_to_lazy_load=None,
+        id_lists_to_load_on_init=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -346,6 +354,7 @@ impl StatsigOptionsPy {
         enable_id_list_access_metrics: Option<bool>,
         lazy_load_id_lists: Option<bool>,
         enable_lazy_load_dc_to_lazy_load: Option<bool>,
+        id_lists_to_load_on_init: Option<Vec<String>>,
     ) -> Self {
         Self {
             specs_url,
@@ -361,6 +370,7 @@ impl StatsigOptionsPy {
             event_logging_max_queue_size,
             event_logging_max_pending_batch_queue_size,
             lazy_load_id_lists,
+            id_lists_to_load_on_init,
             enable_id_list_elias_fano,
             id_list_init_build_concurrency,
             enable_id_list_access_metrics,
@@ -532,6 +542,7 @@ fn create_inner_statsig_options(
         event_logging_max_queue_size: opts.event_logging_max_queue_size,
         event_logging_max_pending_batch_queue_size: opts.event_logging_max_pending_batch_queue_size,
         lazy_load_id_lists: opts.lazy_load_id_lists,
+        id_lists_to_load_on_init: opts.id_lists_to_load_on_init,
         enable_id_list_elias_fano: opts.enable_id_list_elias_fano,
         id_list_init_build_concurrency: opts
             .id_list_init_build_concurrency

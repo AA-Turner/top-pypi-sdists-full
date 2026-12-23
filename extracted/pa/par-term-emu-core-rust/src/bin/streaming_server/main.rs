@@ -95,7 +95,10 @@ use clap::Parser;
 use par_term_emu_core_rust::{
     macros::{KeyParser, Macro, MacroEvent, MacroPlayback},
     pty_session::PtySession,
-    streaming::{HttpBasicAuthConfig, SessionFactory, StreamingConfig, StreamingServer, TlsConfig},
+    streaming::{
+        HttpBasicAuthConfig, OutputProducer, SessionFactory, StreamingConfig, StreamingServer,
+        TlsConfig,
+    },
 };
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -318,6 +321,20 @@ fn streamer_update_binary() -> par_term_emu_core::self_update::Binary {
 mod update_target_tests {
     use par_term_emu_core::self_update::Binary;
 
+    /// RC-109: a non-UTF-8 variable must not panic startup.
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_environment_is_tolerated() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let bad = || OsString::from_vec(vec![0xff]);
+        let mut bad_name = b"PAR_TERM_".to_vec();
+        bad_name.push(0xff);
+        let vars = vec![(bad(), bad()), (OsString::from_vec(bad_name), bad())];
+        let unknown = super::unknown_par_term_env(vars.into_iter(), &Default::default());
+        assert_eq!(unknown, ["PAR_TERM_\u{fffd}"]);
+    }
+
     /// Only the active feature side compiles, so each gate run pins exactly
     /// the selection its build makes.
     #[cfg(feature = "mux")]
@@ -522,6 +539,43 @@ mod tls_eager_validation_tests {
     }
 }
 
+#[cfg(test)]
+mod panic_hook_tests {
+    const CHILD: &str = "STREAMER_PANIC_HOOK_CHILD";
+
+    /// The panic message can quote terminal output; only its location is
+    /// reported. Runs in a child process because the hook is process-wide.
+    #[test]
+    fn panic_report_omits_the_message() {
+        if std::env::var_os(CHILD).is_some() {
+            super::install_panic_hook();
+            let worker = std::thread::Builder::new()
+                .name("pty-reader".to_string())
+                .spawn(|| panic!("{}", "secret-marker"));
+            assert!(worker.expect("spawn").join().is_err());
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().expect("exe"))
+            .args([
+                "--exact",
+                "panic_hook_tests::panic_report_omits_the_message",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("child");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "{text}");
+        assert!(text.contains("thread 'pty-reader' panicked at "), "{text}");
+        assert!(text.contains("main.rs:"), "{text}");
+        assert!(!text.contains("secret-marker"), "{text}");
+    }
+}
+
 /// ST-026: bootstrap thread-creation failure must produce a clean,
 /// path-free diagnostic and a non-zero exit instead of the tokio panic's
 /// registry-path location line.
@@ -674,8 +728,9 @@ mod mux_socket_triage_tests {
             .tempdir()
             .expect("temp dir");
         let path = dir.path().join("stale.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&path).expect("bind unix socket");
-        drop(listener);
+        // Never a listener: a test spawning a process in parallel can hold
+        // a dropped listener open in the child until it execs.
+        drop(std::os::unix::net::UnixDatagram::bind(&path).expect("bind unix socket"));
         assert!(matches!(
             check_mux_socket(&path),
             MuxSocketCheck::NoListener
@@ -737,7 +792,26 @@ use bootstrap::{run_macro_mode, BinarySessionFactory, RunMode};
 use cli::Args;
 use theme::Theme;
 
+/// Report a panic by thread and source location only. A panic message can
+/// quote terminal output (a string-slicing panic prints the string), which
+/// must not reach the server log.
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info: &std::panic::PanicHookInfo<'_>| {
+        let thread = std::thread::current();
+        let location = info
+            .location()
+            .map_or_else(|| "an unknown location".to_string(), ToString::to_string);
+        // A failed write must not panic inside the hook.
+        let _ = writeln!(
+            std::io::stderr(),
+            "thread '{}' panicked at {location} (message withheld)",
+            thread.name().unwrap_or("<unnamed>")
+        );
+    }));
+}
+
 fn main() -> Result<()> {
+    install_panic_hook();
     tune_glibc_allocator();
     bootstrap_runtime()?.block_on(run())
 }
@@ -863,6 +937,19 @@ fn note_env_value_source(err: &clap::Error) {
     );
 }
 
+/// The `PAR_TERM_*` names in `vars` that are not in `known`, sorted.
+fn unknown_par_term_env(
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    known: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    let mut unknown: Vec<String> = vars
+        .map(|(k, _)| k.to_string_lossy().into_owned())
+        .filter(|k| k.starts_with("PAR_TERM_") && !known.contains(k))
+        .collect();
+    unknown.sort();
+    unknown
+}
+
 /// IMP-009: warn about PAR_TERM_* variables this binary does not
 /// understand, instead of ignoring them silently. `PAR_TERM_READ_WRITE`
 /// lands here on purpose: the env twin is deliberately not honored (a
@@ -883,11 +970,8 @@ fn warn_unknown_par_term_env() {
             "PAR_TERM_MUX_CONTROL".to_string(),
         ])
         .collect();
-    let mut unknown: Vec<String> = std::env::vars()
-        .map(|(k, _)| k)
-        .filter(|k| k.starts_with("PAR_TERM_") && !known.contains(k))
-        .collect();
-    unknown.sort();
+    // `vars_os`: `vars` panics on any non-UTF-8 variable.
+    let unknown = unknown_par_term_env(std::env::vars_os(), &known);
     if !unknown.is_empty() {
         log::warn!(
             "ignoring unknown PAR_TERM_* environment variables: {}",
@@ -1030,12 +1114,18 @@ async fn run() -> Result<()> {
         assemble_server(&args, &run_mode, &theme, &addr, config, restart_shell);
 
     // Check if we should play back a macro or run a shell
+    let mut macro_producer = None;
     if let RunMode::Macro {
         macro_file,
         pty_session: macro_pty,
     } = &run_mode
     {
-        start_macro_playback(&args, macro_file, macro_pty, &streaming_server)?;
+        macro_producer = Some(start_macro_playback(
+            &args,
+            macro_file,
+            macro_pty,
+            &streaming_server,
+        )?);
     } else {
         // Shell mode: create the "default" session via factory
         info!("Creating default session via factory");
@@ -1061,6 +1151,7 @@ async fn run() -> Result<()> {
     let served = serve_until_ctrl_c(
         streaming_server,
         &run_mode,
+        macro_producer,
         factory.as_ref(),
         &args,
         pre_bound,
@@ -1395,16 +1486,19 @@ fn enforce_bind_security(
     Ok(())
 }
 
-/// Load the macro file, start its playback task against the macro PTY, and
-/// forward the PTY's output to the streaming server's default session.
+/// Load the macro file, start the shell it plays into with its output going
+/// to the default session, and start the playback task. After the last event
+/// without `--macro-loop` the shell and the server stay up.
 fn start_macro_playback(
     args: &Args,
     macro_file: &str,
     macro_pty: &Arc<Mutex<PtySession>>,
     streaming_server: &StreamingServer,
-) -> Result<()> {
-    // Get output sender for the callback
-    let output_sender = streaming_server.get_output_sender();
+) -> Result<Arc<OutputProducer>> {
+    let session = streaming_server
+        .get_session("default")
+        .context("the streaming server has no default session")?;
+    let producer = session.output_producer();
 
     info!("Loading macro file: {}", bootstrap::escape_ctl(macro_file));
     let macro_data = Macro::load_yaml(macro_file).context(format!(
@@ -1422,9 +1516,19 @@ fn start_macro_playback(
         info!("Loop: enabled");
     }
 
+    // The keys need a process to go to.
+    {
+        let mut pty = macro_pty.lock();
+        bootstrap::forward_output(&mut pty, &producer);
+        match &args.shell {
+            Some(shell) => pty.spawn(shell, &[]),
+            None => pty.spawn_shell(),
+        }
+        .context("Failed to start the shell for macro playback")?;
+    }
+
     // Spawn macro playback task
     let pty_session_clone = Arc::clone(macro_pty);
-    let output_sender_clone = output_sender.clone();
     let macro_speed = args.macro_speed;
     let macro_loop = args.macro_loop;
     tokio::spawn(async move {
@@ -1473,17 +1577,7 @@ fn start_macro_playback(
         }
     });
 
-    // Set up output callback to send PTY output to streaming server
-    {
-        let mut session = macro_pty.lock();
-        session.set_output_callback(Arc::new(move |data| {
-            let text = String::from_utf8_lossy(data).to_string();
-            let _ = output_sender_clone
-                .try_send(par_term_emu_core_rust::streaming::session::OutputChunk::plain(text));
-        }));
-    }
-
-    Ok(())
+    Ok(producer)
 }
 
 /// Print the startup banner: endpoints, auth state, terminal and theme
@@ -1596,12 +1690,13 @@ fn print_startup_banner(
     println!("\nPress Ctrl+C to stop the server\n");
 }
 
-/// Start the streaming server, serve until CTRL+C (shell mode) or end of
-/// macro playback (macro mode), then tear everything down: server shutdown,
+/// Start the streaming server, serve until CTRL+C (in macro mode, also until
+/// the macro's shell exits), then tear everything down: server shutdown,
 /// factory session teardown, macro PTY exit, and server-task cancellation.
 async fn serve_until_ctrl_c(
     streaming_server: Arc<StreamingServer>,
     run_mode: &RunMode,
+    macro_producer: Option<Arc<OutputProducer>>,
     factory: Option<&Arc<BinarySessionFactory>>,
     args: &Args,
     pre_bound: Option<std::net::TcpListener>,
@@ -1617,6 +1712,7 @@ async fn serve_until_ctrl_c(
         run_macro_mode(
             Arc::clone(macro_pty),
             Arc::clone(&streaming_server),
+            macro_producer.context("macro mode has no output producer")?,
             args.shell.clone(),
         )
         .await?;
@@ -1648,22 +1744,12 @@ async fn serve_until_ctrl_c(
     stop_server(&streaming_server, server_handle, || {
         // Teardown all factory sessions
         if let Some(factory) = factory {
-            let session_ids: Vec<String> = factory.pty_sessions.read().keys().cloned().collect();
-            for id in session_ids {
-                factory.teardown_session(&id);
-            }
+            factory.teardown_all();
         }
 
         // Stop macro mode PTY
         if let RunMode::Macro { pty_session, .. } = run_mode {
-            let session = pty_session.lock();
-            if session.is_running() {
-                if let Some(writer) = session.get_writer() {
-                    let mut w = writer.lock();
-                    let _ = w.write_all(b"exit\n");
-                    let _ = w.flush();
-                }
-            }
+            bootstrap::end_processes(std::slice::from_ref(pty_session));
         }
     })
     .await;

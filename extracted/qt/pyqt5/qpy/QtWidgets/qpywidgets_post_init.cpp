@@ -1,6 +1,6 @@
 // This is the initialisation support code for the QtWidgets module.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -29,6 +29,7 @@ void qpywidgets_post_init()
 {
     // Import the Chimera helper registration functions.
     void (*register_to_qvariant_convertor)(ToQVariantConvertorFn);
+    // TODO ABI v14: Deregistration
     register_to_qvariant_convertor = (void (*)(ToQVariantConvertorFn))sipImportSymbol("pyqt5_register_to_qvariant_convertor");
     Q_ASSERT(register_to_qvariant_convertor);
     register_to_qvariant_convertor(qpywidgets_to_qvariant_convertor);

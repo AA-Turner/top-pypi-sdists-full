@@ -1,1 +1,0 @@
-function e(e){if(`state`in e)throw Error(`the daemon asks for a confirmation first`);return e}export{e as t};

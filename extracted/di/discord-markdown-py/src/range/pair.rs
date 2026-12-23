@@ -89,7 +89,33 @@ pub struct Matches {
 	matched: Vec<Matched>,
 }
 
+/// Sequential access for a pass that visits every delimiter of a scope in document order.
+pub(super) struct MatchCursor<'a> {
+	matches: &'a Matches,
+	next: usize,
+}
+
+impl<'a> MatchCursor<'a> {
+	pub(super) fn take(&mut self, delim: &Delim) -> &'a Matched {
+		let index = self.next;
+		debug_assert_eq!(self.matches.starts[index], delim.start);
+		self.next += 1;
+		&self.matches.matched[index]
+	}
+
+	pub(super) fn assert_finished(&self) {
+		debug_assert_eq!(self.next, self.matches.matched.len());
+	}
+}
+
 impl Matches {
+	pub(super) fn cursor(&self) -> MatchCursor<'_> {
+		MatchCursor {
+			matches: self,
+			next: 0,
+		}
+	}
+
 	/// What became of `delim`.
 	///
 	/// # Panics
@@ -225,7 +251,7 @@ pub fn pair(tokens: &[Token], allowed: SyntaxSet) -> (Matches, RangeTree) {
 				depth: 0,
 			});
 			// an opener's innermost range is matched first and sits nearest its content
-			matched[opener.token].opens.insert(0, id);
+			matched[opener.token].opens.push(id);
 			matched[index].closes.push(id);
 
 			let stack = openers.get_mut(&ch);
@@ -247,6 +273,10 @@ pub fn pair(tokens: &[Token], allowed: SyntaxSet) -> (Matches, RangeTree) {
 		}
 	}
 
+	// Nesting and reconstruction read each opener from outermost to innermost.
+	for token in &mut matched {
+		token.opens.reverse();
+	}
 	nest(&mut matched, &mut ranges);
 
 	for (token, matched) in tokens.iter().zip(&mut matched) {

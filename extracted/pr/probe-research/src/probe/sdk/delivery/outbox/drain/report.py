@@ -356,6 +356,11 @@ class CredentialNotHere(OpHeldHere):
         self.permanent = permanent
 
 
+class CredentialUnconfirmed(CredentialNotHere):
+    """A key that may send the op is saved here, but this pass could not use it: the account check got no answer, Probe
+    refused that login a moment ago, or this shell names another server. It waits, as any `CredentialNotHere`."""
+
+
 class CredentialNotRead(CredentialNotHere):
     """The home did not answer the op's credential lookup (`home_look.HomeNotAnswering`): it waits, as any
     `CredentialNotHere`, and its drainer looks again after a transient stop's backoff instead of leaving."""

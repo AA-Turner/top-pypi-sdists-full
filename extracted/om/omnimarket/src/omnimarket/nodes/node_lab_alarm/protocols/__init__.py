@@ -12,12 +12,16 @@ from omnimarket.models.lab_alarm_delivery import (
     ModelLabAlarmDeliveryRequest,
     ModelLabAlarmDeliveryResult,
 )
+from omnimarket.models.model_repo_write_io import ModelRepoWriteRunner
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_delegation_chain_canary import (
     ModelCanaryRun,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_effects_held import (
     ModelEffectsGroupReading,
     ModelEscalationBrief,
+)
+from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_idle_runner import (
+    ModelQueuedJobsReading,
 )
 from omnimarket.nodes.node_lab_alarm.models.model_lab_alarm_onex_dev_image_stale import (
     ModelDevImageReadings,
@@ -185,6 +189,26 @@ class ProtocolDevImageSource(Protocol):
         ...
 
 
+class RunnersUnreadableError(Exception):
+    """The registered runners could not be listed: the write node did not answer or refused."""
+
+
+class QueuedJobsUnreadableError(Exception):
+    """A repository's queued jobs could not be read through the gateway."""
+
+
+class ProtocolRunnerReader(Protocol):
+    def read(self, repository: str) -> tuple[ModelRepoWriteRunner, ...]:
+        """Every runner of the repository's organization; raises RunnersUnreadableError."""
+        ...
+
+
+class ProtocolQueuedJobReader(Protocol):
+    def read(self, repository: str) -> ModelQueuedJobsReading:
+        """The queued jobs of one repository; raises QueuedJobsUnreadableError."""
+        ...
+
+
 class CanaryRunsUnreadableError(Exception):
     """The canary workflow's runs could not be read: the gateway did not answer or answered something untyped."""
 
@@ -236,6 +260,16 @@ class ProtocolContainerRestartReader(Protocol):
 
     def crash_line(self, container: str, timeout: float) -> str:
         """The last crash line in the container's logs (a fault, abort or assert), or an empty string when none is found."""
+        ...
+
+
+class JobsUnreadableError(Exception):
+    """The cluster could not answer for a namespace, or the answer is not a Kubernetes Job list."""
+
+
+class ProtocolJobReader(Protocol):
+    def read(self, namespace: str, timeout: float) -> str:
+        """The namespace's Jobs as one ``kubectl get jobs -o json`` document, or raise JobsUnreadableError."""
         ...
 
 
@@ -319,6 +353,7 @@ __all__ = [
     "GroupUnreadableError",
     "HeartbeatUnreadableError",
     "HygieneSourceUnreadableError",
+    "JobsUnreadableError",
     "LaneDispatchError",
     "LedgerUnreadableError",
     "ListenerRefusedError",
@@ -340,6 +375,7 @@ __all__ = [
     "ProtocolHeartbeatSource",
     "ProtocolHeldStateStore",
     "ProtocolHygieneLastRunSource",
+    "ProtocolJobReader",
     "ProtocolLabPassReceiptSource",
     "ProtocolLaneDispatcher",
     "ProtocolLedgerNewestReader",
@@ -347,17 +383,21 @@ __all__ = [
     "ProtocolManifestCache",
     "ProtocolManifestSource",
     "ProtocolProjectionNewestReader",
+    "ProtocolQueuedJobReader",
     "ProtocolRestartBoundSource",
     "ProtocolRunRecordReader",
     "ProtocolRunRecordStore",
+    "ProtocolRunnerReader",
     "ProtocolSampleStore",
     "ProtocolUnitStateSource",
+    "QueuedJobsUnreadableError",
     "ReceiptAbsentError",
     "ReceiptMalformedError",
     "ReceiptSurfaceUnreadableError",
     "RestartBoundsUnreadableError",
     "RunRecordUnreadableError",
     "RunRecordUnwritableError",
+    "RunnersUnreadableError",
     "ShaUnresolvedError",
     "UnitStateUnreadableError",
 ]

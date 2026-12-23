@@ -51,6 +51,11 @@ UPLOADER_SESSION_KEY = "uploader_session"
 COMMAND_WRITE_TAG = "command_write"
 #: An op's `tag` for a write the daemon kept from a jailed command (`daemon/.../handoff`): a command write too.
 HANDOFF_TAG = "daemon_handoff"
+#: An op's `tag` for the log copy a process sends at exit with what printed after its run finished (B2). The run
+#: already has its whole log, so nothing waits for this copy and nobody is told it is pending (`is_after_finish`).
+AFTER_FINISH_TAG = "after_finish"
+#: How long such a copy waits for a key it can go out with (`outbox/after_finish`, D-B2.2).
+AFTER_FINISH_KEEP_SECONDS = 24 * 3600.0
 #: On a command write's dead letter: the 403 refusal code of a team setting only an admin changes
 #: (`classify.SETTING_REFUSALS`, `decisions_off`). Never sent again by itself (`auto_retries.get_next_retry_at`):
 #: the same 403 would come back until the setting changes. `probe outbox retry` sends it again.
@@ -194,6 +199,21 @@ def is_http_op(op: Any) -> bool:
     return isinstance(op, dict) and op.get("kind") in ("http", KEYED_HTTP)
 
 
+#: Every name a run's own log is saved under (`capture/outputs`): ``probe/run.log``, ``probe/run.rank3.log``, ...
+_RUN_LOG_NAME = re.compile(r"probe/run(\.[A-Za-z0-9_-]+)*\.log")
+
+
+def is_after_finish(op: Any) -> bool:
+    """Whether ``op`` is a finished run's exit-time log copy: tagged one (`AFTER_FINISH_TAG`), and a non-blocking upload
+    named as a run's log, so no other write ever gets its laxer rules. One queued before the tag is an ordinary write."""
+    if not isinstance(op, dict) or op.get("tag") != AFTER_FINISH_TAG:
+        return False
+    upload = op.get("upload")
+    name = upload.get("name") if isinstance(upload, dict) else None
+    return (op.get("kind") == "upload" and op.get("blocking") is False
+            and isinstance(name, str) and _RUN_LOG_NAME.fullmatch(name) is not None)
+
+
 def is_unfinished_rename(op: dict) -> bool:
     """Whether a stopped `probe outbox rename` still owns this dead letter (`RENAME_PENDING_KEY`). Not once it may
     have reached Probe since (an older CLI requeued it): it is an ordinary letter again, auto-retried as one."""
@@ -230,12 +250,12 @@ def _is_uuid(ref: str) -> bool:
     return True
 
 
-def _meta_of(op: dict) -> tuple[int, str | None]:
-    """What a status recount needs from one op: (size_bytes, enqueued_at)."""
-    return int((op.get("upload") or {}).get("size_bytes") or 0), op.get("enqueued_at")
+def _meta_of(op: dict) -> tuple[int, str | None, bool]:
+    """What a status recount needs from one op: (size_bytes, enqueued_at, `is_after_finish`)."""
+    return int((op.get("upload") or {}).get("size_bytes") or 0), op.get("enqueued_at"), is_after_finish(op)
 
 
-def op_meta(ops: list[tuple[Path, dict]]) -> dict[str, tuple[int, str | None]]:
+def op_meta(ops: list[tuple[Path, dict]]) -> dict[str, tuple[int, str | None, bool]]:
     """name -> (size_bytes, enqueued_at) for ops already parsed, so a status
     recount under the append lock need not parse them again."""
     out: dict[str, tuple[int, str | None]] = {}

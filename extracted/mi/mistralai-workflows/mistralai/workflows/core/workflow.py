@@ -865,17 +865,28 @@ class workflow:
         The value refreshes when the workflow runs a workflow task, so an idle workflow sees
         the change on its next signal, update, timer or activity result.
 
+        Some Temporal servers also return True to a run already on the target version. A run
+        that continues as new whenever this returns True then continues as new forever, one
+        run per workflow task, and never handles its inbox. So move only once the run has
+        finished a unit of work or is old enough, as below.
+
         Returns:
             bool: True if the target worker version changed, False otherwise
 
         Example:
+            started = workflow.now()
+            handled_one = False
+
+            def may_move() -> bool:
+                old_enough = workflow.now() - started >= timedelta(hours=1)
+                return (handled_one or old_enough) and workflow.is_target_version_changed()
+
             while True:
-                await workflow.wait_condition(
-                    lambda: self.inbox or workflow.should_continue_as_new() or workflow.is_target_version_changed()
-                )
-                if workflow.should_continue_as_new() or workflow.is_target_version_changed():
+                await workflow.wait_condition(lambda: self.inbox or workflow.should_continue_as_new() or may_move())
+                if workflow.should_continue_as_new() or may_move():
                     workflow.continue_as_new(AgentState(inbox=self.inbox), auto_upgrade=True)
                 await handle(self.inbox.pop(0))
+                handled_one = True
         """
         if not temporalio.workflow.in_workflow():
             return False

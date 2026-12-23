@@ -55,6 +55,10 @@ paths:
 
 
 _WHITESPACE_DELIMITED_OPTIONS = [
+    pytest.param("paths", "/evidences", ["/evidences"]),
+    pytest.param("include", "/evid.* /missing", ["/evid.*", "/missing"]),
+    pytest.param("exclude", "/missing /other", ["/missing", "/other"]),
+    pytest.param("methods", "get post", ["get", "post"]),
     pytest.param("http-methods-order", "head get", ["head", "get"]),
     pytest.param(
         "response-examples-for", "200 201 2XX 404", ["200", "201", "2XX", "404"]
@@ -107,6 +111,12 @@ def build(tmpdir, build_warnings):
         return re.sub(r"<[^>]+>", "", html)
 
     return build
+
+
+def test_group_flag_renders_section(tmpdir, build_warnings):
+    assert "unknown option" not in build_warnings({"group": True})
+    html = tmpdir.join("out", "index.html").read_text(encoding="utf-8")
+    assert 'id="default"' in html
 
 
 @pytest.mark.parametrize(["option", "value", "expected"], _WHITESPACE_DELIMITED_OPTIONS)
@@ -203,6 +213,33 @@ def test_request_example_preference_is_effective(build, option, expected):
 
     assert expected not in build({"http-methods-order": "post"})
     assert expected in build({option: "text/plain application/json"})
+
+
+def test_programmatic_order_and_media_preferences(fakestate, oas_fragment):
+    renderer = renderers.HttpdomainRenderer(
+        fakestate,
+        {
+            "http-methods-order": "POST GET",
+            "request-parameters-order": "QUERY HEADER",
+            "example-preference": "application/json text/plain",
+            "request-example-preference": "text/plain application/json",
+            "response-example-preference": "text/plain application/json",
+        },
+    )
+    text = "\n".join(renderer.render_restructuredtext_markup(oas_fragment(_SPEC)))
+    assert text.index(".. http:post::") < text.index(".. http:get::")
+    assert text.index(":queryparam q:") < text.index(":reqheader X-Evidence-Token:")
+    assert "plain-request" in text
+    assert "plain-response" in text
+
+
+def test_programmatic_shared_example_preference(fakestate, oas_fragment):
+    renderer = renderers.HttpdomainRenderer(
+        fakestate, {"example-preference": "text/plain application/json"}
+    )
+    text = "\n".join(renderer.render_restructuredtext_markup(oas_fragment(_SPEC)))
+    assert "plain-request" in text
+    assert "plain-response" in text
 
 
 def test_request_example_preference_takes_precedence(build):

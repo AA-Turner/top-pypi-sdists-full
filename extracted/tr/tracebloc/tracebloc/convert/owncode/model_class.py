@@ -24,6 +24,8 @@ MODULE_BASE_PREFIXES = ("torch.nn.",)
 
 #: Lightning's module class, which wraps a model and is never shipped.
 LIGHTNING_SUFFIX = "LightningModule"
+#: Bases that add no attribute a class could be sized by.
+PLAIN_BASES = {"torch.nn.Module", "torch.nn.modules.module.Module"}
 
 #: Calls that make the model class at train time from a registry config.
 REGISTRY_CALLS = ("build_detector", "build_model", "build_backbone", "build_segmentor")
@@ -107,6 +109,24 @@ class ClassIndex:
             for b in cls.node.bases
         ]
         return [b for b in found if b]
+
+    def foreign_bases(self, key: str) -> bool:
+        """Whether ``key`` has a base the tree cannot read: not a class of the tree,
+        and not plain ``nn.Module``, ``object`` or a ``LightningModule``. Such a base
+        can read or write any attribute, so nothing the class stores is proven."""
+        cls = self.classes[key]
+        if cls.node.keywords:
+            return True
+        for base in cls.node.bases:
+            qualified = self.tree.qualify(cls.module, base)
+            if _local_class(self.tree, qualified):
+                continue
+            # ``qualify`` leaves the builtin ``object`` unresolved: read the name.
+            plain = qualified is None and dotted(base) == ["object"]
+            if plain or qualified in PLAIN_BASES or (qualified or "").endswith(LIGHTNING_SUFFIX):
+                continue
+            return True
+        return False
 
     def uses(self, key: str) -> set[str]:
         """The model classes ``key``'s body names, its bases left out."""

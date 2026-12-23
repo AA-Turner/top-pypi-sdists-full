@@ -464,6 +464,13 @@ class TestUnsolvableReason:
         scope = self._scope(reviewers=["*"], author_value=1)
         assert scope.author_points("alice") == 0
 
+    def test_author_points_wildcard_with_named_alternate(self):
+        """Under a wildcard, only the people the scope lists earn author
+        credit -- the same as `reviewers = ["*", "alice"]`."""
+        scope = self._scope(reviewers=["*"], alternates=["alice"], author_value=1)
+        assert scope.author_points("alice") == 1
+        assert scope.author_points("dave") == 0
+
     def test_author_value_makes_alternate_author_solvable(self):
         scope = self._scope(
             reviewers=["bob"], alternates=["alice"], require=2, author_value=1

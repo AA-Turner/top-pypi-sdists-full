@@ -49,10 +49,13 @@ from bitfab.integration_fixture import (
 )
 from bitfab.livekit_import import (
     HANDOFF_MARKER,
+    CallInputs,
     ImportedCall,
     ImportedToolCall,
     ImportedTurn,
+    call_inputs,
     call_output,
+    checked_agent_expectations,
     checked_call_direction,
     content_hash,
     job_metadata_text,
@@ -60,6 +63,7 @@ from bitfab.livekit_import import (
     recorded_tool_error,
     tool_recording,
 )
+from bitfab.livekit_redaction import LiveKitRedactor
 from bitfab.livekit_simulate import (
     MAX_CONCURRENT_SCENARIOS,
     REPLAY_USERDATA_KEY,
@@ -69,8 +73,10 @@ from bitfab.livekit_simulate import (
     recorded_call_scenario,
     sandbox_settings_for_job,
 )
-from bitfab.mock_matching import MATCHER
+from bitfab.livekit_verdicts import given_expectations
+from bitfab.mock_matching import MATCHER, answers_from_recording, model_arguments
 from bitfab.mock_override import SpanNodeMeta
+from bitfab.redact_text import RedactedError
 from bitfab.replay import (
     ReplayConcurrency,
     ReplayItem,
@@ -86,6 +92,7 @@ from bitfab.unrecorded_tools import (
     RECORDED_OR_PLACEHOLDER,
     MockToolsOnReplay,
     mocks_tool,
+    no_recorded_result,
     placeholder_when_unrecorded,
 )
 from bitfab.voice_turn import (
@@ -99,6 +106,7 @@ from bitfab.warn_once import warn_once
 INSTRUMENTATION = "livekit-agents"
 _INSTRUCTIONS_ID_PREFIX = "lk.agent_task.instructions"
 _RECORDER_ATTRIBUTE = "_bitfab_livekit_recorder"
+_LIVEKIT_TASK_INFO = "__livekit_agents_activity_task"
 USER_LATENCY_FIELDS = (
     "transcription_delay",
     "end_of_turn_delay",
@@ -179,11 +187,14 @@ def _recorded_room() -> dict[str, str] | None:
     return {"sid": room.sid, "name": room.name}
 
 
-def _room_metadata() -> dict[str, str]:
+def _room_metadata(redactor: LiveKitRedactor) -> dict[str, str]:
     room = _recorded_room()
     if room is None or _replay_context.get() is not None:
         return {}
-    return {"livekit.room_sid": room["sid"], "livekit.room_name": room["name"]}
+    return {
+        "livekit.room_sid": room["sid"],
+        "livekit.room_name": redactor.value(room["name"], "job"),
+    }
 
 
 def _recorded_job() -> dict[str, Any] | None:
@@ -287,7 +298,7 @@ def _write_replay_result(path: str, serialized: str) -> None:
     partial_path.replace(result_path)
 
 
-def _simulation_metadata() -> dict[str, str]:
+def _simulation_metadata(redactor: LiveKitRedactor) -> dict[str, str]:
     job_context = get_job_context(required=False)
     simulation = job_context.simulation_context() if job_context is not None else None
     if simulation is None:
@@ -298,7 +309,7 @@ def _simulation_metadata() -> dict[str, str]:
             "" if run_id == RUN_CALL_SIMULATION_RUN_ID else run_id
         ),
         "livekit.scenario_id": simulation.scenario.id,
-        "livekit.scenario_label": simulation.scenario.label,
+        "livekit.scenario_label": redactor.value(simulation.scenario.label, "scenario"),
     }
     return {name: value for name, value in values.items() if value}
 
@@ -313,7 +324,7 @@ def _recorded_scenario() -> dict[str, Any] | None:
         "id": scenario.id,
         "label": scenario.label,
         "instructions": scenario.instructions,
-        "agent_expectations": scenario.agent_expectations,
+        "agent_expectations": given_expectations(scenario.agent_expectations),
         "tags": dict(scenario.tags),
         "userdata": simulation.userdata(),
     }
@@ -375,6 +386,16 @@ def _tool_arguments(
     }
 
 
+def _arguments_the_model_sent(tool_name: str) -> dict[str, Any] | None:
+    task = asyncio.current_task()
+    info = getattr(task, _LIVEKIT_TASK_INFO, None)
+    function_call = getattr(info, "function_call", None)
+    if getattr(function_call, "name", None) != tool_name:
+        return None
+    arguments = parse_json(getattr(function_call, "arguments", None))
+    return arguments if isinstance(arguments, dict) else None
+
+
 def _recorded_chunk(recorded: Any) -> lk_llm.ChatChunk:
     value = recorded if isinstance(recorded, dict) else {}
     text = value.get("text")
@@ -409,6 +430,18 @@ async def _replayed_stream(result: Awaitable[Any]) -> AsyncIterator[Any]:
             yield chunk
         return
     yield _recorded_chunk(value)
+
+
+async def _with_original_errors(stream: AsyncIterator[Any]) -> AsyncIterator[Any]:
+    original: BaseException | None = None
+    async with contextlib.aclosing(stream) as chunks:
+        try:
+            async for chunk in chunks:
+                yield chunk
+        except RedactedError as stand_in:
+            original = stand_in.original
+    if original is not None:
+        raise original
 
 
 def _encode_tool_output(value: Any) -> Any:
@@ -477,12 +510,11 @@ class _Turn:
     def output(self) -> dict[str, Any]:
         return turn_output(self.messages, self.tool_calls, self.interrupted)
 
-    def recorded_output(self) -> dict[str, Any]:
+    def recorded_output(self, redactor: LiveKitRedactor) -> dict[str, Any]:
+        output = redactor.turn_output(self.output())
         if self.failure is not None:
-            raise StreamFinalizationError(
-                f"The turn failed: {self.failure}", self.output()
-            )
-        return self.output()
+            raise StreamFinalizationError(f"The turn failed: {self.failure}", output)
+        return output
 
     def finish(self) -> None:
         if not self.done.done():
@@ -534,6 +566,7 @@ class _SessionRecorder:
         self.live_tools = False
         self.replays_call = False
         self.replay_userdata: dict[str, Any] | None = None
+        self.redactor = LiveKitRedactor(integration._redact)
         session.on("conversation_item_added", self._on_item_added)
         session.on("function_tools_executed", self._on_tools_executed)
         session.on("error", self._on_error)
@@ -647,14 +680,19 @@ class _SessionRecorder:
         if _active_trace_function_key() is None or not self._client._should_record():
             return await _call_tool(tool, args, kwargs)
         should_mock = not self.live_tools and self._integration._should_mock(name)
+        arguments = _arguments_the_model_sent(name)
+        if arguments is None:
+            arguments = model_arguments(_tool_arguments(signature, args, kwargs))
+        arguments = self.redactor.arguments(name, arguments)
         try:
             if not self.live_tools:
-                self._integration._assert_replay_tool_call_is_safe(
+                await self._integration._assert_replay_tool_call_is_safe(
                     name,
                     should_mock,
+                    arguments,
                     self._span_key if self.replays_call else None,
                 )
-        except RuntimeError as error:
+        except Exception as error:
             self.replay_errors.append(error)
             raise
 
@@ -664,14 +702,30 @@ class _SessionRecorder:
             type="function",
             capture_when="nested",
             mock_on_replay=should_mock,
-            finalize=_encode_tool_output,
+            finalize=lambda value: self.redactor.result(
+                name, _encode_tool_output(value)
+            ),
             instrumentation=INSTRUMENTATION,
             placeholder_when_unrecorded=self._integration._placeholder_when_unrecorded(),
+            match_arguments=True,
         )
         async def execute(_arguments: dict[str, Any]) -> Any:
-            return await _call_tool(tool, args, kwargs)
+            try:
+                return await _call_tool(tool, args, kwargs)
+            except Exception as error:
+                stand_in = self.redactor.error(error, name)
+                if stand_in is None:
+                    raise
+                raise stand_in from None
 
-        value = await execute(_tool_arguments(signature, args, kwargs))
+        try:
+            value = await execute(arguments)
+        except RedactedError as stand_in:
+            tool_error = stand_in.original
+        else:
+            tool_error = None
+        if tool_error is not None:
+            raise tool_error
         if _is_handoff(value):
             return await _call_tool(tool, args, kwargs)
         error = recorded_tool_error(value)
@@ -739,7 +793,10 @@ class _SessionRecorder:
         model = agent.llm if isinstance(agent.llm, lk_llm.LLM) else self._session.llm
 
         def finalize(_chunks: Any) -> dict[str, Any]:
-            return {"text": "".join(text), "toolCalls": tool_calls}
+            return {
+                "text": self.redactor.value("".join(text), "message"),
+                "toolCalls": self.redactor.tool_calls(tool_calls),
+            }
 
         def record_chunk(chunk: Any) -> None:
             if isinstance(chunk, str):
@@ -766,7 +823,10 @@ class _SessionRecorder:
                     yield chunk
             except Exception as error:
                 self.note_failure(error)
-                raise
+                stand_in = self.redactor.error(error)
+                if stand_in is None:
+                    raise
+                raise stand_in from None
             context = _usage_context(model, usage[-1] if usage else None)
             if context:
                 get_current_span().add_context(context)
@@ -789,12 +849,12 @@ class _SessionRecorder:
             return [chunk async for chunk in stream_original()]
 
         request = {
-            "chatContext": items,
+            "chatContext": self.redactor.history(items),
             "tools": sorted(lk_llm.ToolContext(tools).function_tools),
         }
         if _replay_context.get() is None:
-            return llm_call(request)
-        return _replayed_stream(replayed_llm_call(request))
+            return _with_original_errors(llm_call(request))
+        return _with_original_errors(_replayed_stream(replayed_llm_call(request)))
 
     async def _enter_turn(
         self, agent: Agent, chat_ctx: lk_llm.ChatContext
@@ -847,7 +907,7 @@ class _SessionRecorder:
             self._span_key,
             name=self._key,
             type="agent",
-            finalize=lambda _value: turn.recorded_output(),
+            finalize=lambda _value: turn.recorded_output(self.redactor),
             instrumentation=INSTRUMENTATION,
             nests_as_own_trace=True,
             waits_for_simulation_plan=False,
@@ -864,7 +924,8 @@ class _SessionRecorder:
                         agent, turn, _items_before(items, user_message.id)
                     )
 
-        turn.task = loop.create_task(turn_root(user_message.text_content or ""))
+        user_text = self.redactor.value(user_message.text_content or "", "message")
+        turn.task = loop.create_task(turn_root(user_text))
         if self._call is not None:
             self._call.turn_tasks.append(turn.task)
         await asyncio.wait(
@@ -889,8 +950,8 @@ class _SessionRecorder:
                 "livekit.conversation_id": self._conversation(),
                 "livekit.turn_index": turn.index,
                 "livekit.agent": _agent_name(agent),
-                **_simulation_metadata(),
-                **_room_metadata(),
+                **_simulation_metadata(self.redactor),
+                **_room_metadata(self.redactor),
             }
         )
 
@@ -902,7 +963,7 @@ class _SessionRecorder:
         name = history_fixture_name(self._key)
         if root is None or has_integration_fixture(root, name):
             return
-        kept, dropped = most_recent_within_budget(history)
+        kept, dropped = most_recent_within_budget(self.redactor.history(history))
         if dropped:
             warn_once(
                 f"livekit-conversation-too-large:{self._key}",
@@ -914,7 +975,7 @@ class _SessionRecorder:
         value: dict[str, Any] = {"items": kept, "agent": _agent_name(agent)}
         if dropped:
             value["droppedItems"] = dropped
-        job = _recorded_job()
+        job = self.redactor.job(_recorded_job())
         if job is not None:
             value["job"] = job
         CurrentSpan(root).add_context(create_integration_fixture_context(name, value))
@@ -957,7 +1018,7 @@ class _SessionRecorder:
             await asyncio.gather(*call.turn_tasks, return_exceptions=True)
             if self.replay_errors:
                 raise self.replay_errors[0]
-            return call.output()
+            return self.redactor.call_output(call.output())
 
         replay = loop.create_task(self._replay_call(replayed_call, assignment))
         call.task = replay
@@ -1016,7 +1077,7 @@ class _SessionRecorder:
             key,
             name=key,
             type="agent",
-            finalize=lambda _value: call.output(),
+            finalize=lambda _value: self.redactor.call_output(call.output()),
             instrumentation=INSTRUMENTATION,
             nests_as_own_trace=True,
             waits_for_simulation_plan=False,
@@ -1031,8 +1092,8 @@ class _SessionRecorder:
                 {
                     "livekit.conversation_id": self._conversation(),
                     "livekit.agent": _agent_name(agent),
-                    **_simulation_metadata(),
-                    **_room_metadata(),
+                    **_simulation_metadata(self.redactor),
+                    **_room_metadata(self.redactor),
                 }
             )
             scope_ready.set_result(_current_turn_scope())
@@ -1043,7 +1104,9 @@ class _SessionRecorder:
         job = _recorded_job()
         if job is not None and scenario is None and self.replay_userdata:
             job["replay_userdata"] = self.replay_userdata
-        call.task = loop.create_task(call_root(scenario, job))
+        call.task = loop.create_task(
+            call_root(self.redactor.scenario(scenario), self.redactor.job(job))
+        )
         with contextlib.suppress(RuntimeError):
             get_job_context().add_shutdown_callback(self.wait_for_call)
         await asyncio.wait(
@@ -1097,7 +1160,7 @@ class _SessionRecorder:
         self.note_failure(error)
 
     def note_failure(self, error: Any) -> None:
-        description = _describe_failure(error)
+        description = self.redactor.value(_describe_failure(error), "error")
         if _replay_context.get() is not None:
             self.replay_errors.append(RuntimeError(f"The turn failed: {description}"))
             return
@@ -1122,10 +1185,12 @@ class BitfabLiveKitIntegration:
         *,
         client: Any,
         trace_function_key: str,
-        mock_tools_on_replay: MockToolsOnReplay = True,
+        mock_tools_on_replay: MockToolsOnReplay = False,
         call_trace_function_key: str | None = None,
+        redact: Callable[..., str] | None = None,
     ) -> None:
         self._client = client
+        self._redact = redact
         self._trace_function_key = trace_function_key
         self._mock_tools_on_replay = mock_tools_on_replay
         self._call_trace_function_key = call_trace_function_key
@@ -1202,11 +1267,11 @@ class BitfabLiveKitIntegration:
         conversation recorded before the turn, starts the session with no room
         or audio, and runs the user's words through ``session.run``, so your
         agent's current instructions, tools, ``llm_node`` and LLM produce a new
-        reply. Tool calls return their recorded results without running
-        (configure with ``mock_tools_on_replay``); a tool call with no
-        recording fails the replay item, unless ``mock_tools_on_replay`` is
-        ``"recorded-or-placeholder"``, which answers it with a placeholder
-        result. The agent's ``on_enter`` does not run
+        reply. Tool calls run live unless ``mock_tools_on_replay`` mocks them,
+        which returns their recorded results without running; a mocked tool
+        call with no recording fails the replay item, unless
+        ``mock_tools_on_replay`` is ``"recorded-or-placeholder"``, which answers
+        it with a placeholder result. The agent's ``on_enter`` does not run
         during a replay. A turn recorded inside a LiveKit job replays inside a
         stand-in job with the recorded job ID and dispatch metadata, so
         builders that read ``get_job_context().job.metadata`` get the same call
@@ -1255,7 +1320,7 @@ class BitfabLiveKitIntegration:
                 await session.aclose()
             if recorder.replay_errors:
                 raise recorder.replay_errors[0]
-            return run_result_output(result)
+            return recorder.redactor.turn_output(run_result_output(result))
 
         replay_turn.__name__ = "run_turn"
         replay_turn._bitfab_trace_function_key = self._trace_function_key  # type: ignore[attr-defined]
@@ -1339,7 +1404,9 @@ class BitfabLiveKitIntegration:
                 job_context.job.attributes[ATTRIBUTE_SIMULATOR_DISPATCH] = (
                     _dispatch_attribute(scenario, job_id)
                 )
-                get_current_trace().set_metadata(_simulation_metadata())
+                get_current_trace().set_metadata(
+                    _simulation_metadata(LiveKitRedactor(integration._redact))
+                )
                 return await integration._simulate_call(
                     job_context.simulation_context(),
                     build_session=build_session,
@@ -1349,14 +1416,6 @@ class BitfabLiveKitIntegration:
                     on_simulation_end=on_simulation_end,
                 )
 
-        traced_simulate = self._client._integration_span(
-            call_key,
-            name=call_key,
-            type="agent",
-            instrumentation=INSTRUMENTATION,
-            nests_as_own_trace=True,
-        )(simulate)
-
         async def call(
             scenario: dict[str, Any], job: dict[str, str] | None = None
         ) -> dict[str, Any]:
@@ -1364,7 +1423,22 @@ class BitfabLiveKitIntegration:
             args = (scenario,) if job is None else (scenario, job)
             if _active_trace_function_key() == call_key:
                 return await simulate(*args)
-            return await traced_simulate(*args)
+            redactor = LiveKitRedactor(integration._redact)
+            recorded_args = (redactor.scenario(scenario), redactor.job(job))
+
+            @integration._client._integration_span(
+                call_key,
+                name=call_key,
+                type="agent",
+                instrumentation=INSTRUMENTATION,
+                nests_as_own_trace=True,
+            )
+            async def traced_simulate(
+                scenario: dict[str, Any], job: dict[str, str] | None = None
+            ) -> dict[str, Any]:
+                return await simulate(*args)
+
+            return await traced_simulate(*recorded_args[: len(args)])
 
         call.__name__ = "run_call"
         call._bitfab_trace_function_key = call_key  # type: ignore[attr-defined]
@@ -1409,16 +1483,25 @@ class BitfabLiveKitIntegration:
         it was not recorded.
 
         The session that ``instrument()`` traces in that job runs as this
-        replay's item: it records one trace into the replay's experiment, and
-        tool calls of a recorded call are answered from the recording
-        (configure with ``mock_tools_on_replay``). A tool call with no
-        recording fails the item unless ``mock_tools_on_replay`` is
+        replay's item: it records one trace into the replay's experiment.
+        Tool calls run live unless ``mock_tools_on_replay`` mocks them, which
+        answers those of a recorded call from the recording. A mocked tool call
+        with no recording fails the item unless ``mock_tools_on_replay`` is
         ``"recorded-or-placeholder"``. Seeded scenarios have no recording, so
         their tools run live. Needs the LiveKit CLI (``lk``) signed in to the
         agent's project. On Python below 3.12 the call trace does not hold the
         turns' tool calls, so there is nothing to answer them from. This API
         may change before it is stable.
 
+        LiveKit grades each call against its scenario's ``agent_expectations``.
+        Bitfab saves that text on the recorded trace as a confirmed external
+        assertion, and LiveKit's pass or fail on it with LiveKit's reason, so
+        it shows in the experiment. Bitfab never writes expectations itself: a
+        real call has none unless ``import_call`` or ``adapt_scenario`` gave it
+        some, and a scenario without any gets no assertion and no verdict. Nor
+        does a seeded scenario with no trace of its own, a call that did not
+        finish, or an assertion someone rejected. When a verdict
+        cannot be saved, the replay still finishes, with a warning.
         LiveKit grading a scenario as failed does not fail its item: an item
         fails when its call did not run to the end or raised. If ``lk`` goes 30
         minutes with no call starting or finishing, it is stopped, the calls
@@ -1518,8 +1601,8 @@ class BitfabLiveKitIntegration:
         ``--scenario-ids``, ``--dataset-ids``, ``--only-with-assertions``,
         ``--attempts``, ``--resume``, ``--retry-errored``, and ``--cloud``.
         ``--concurrency`` sets how many calls LiveKit runs at once, overriding
-        ``max_concurrency``. Tool calls of a recorded call are answered from the
-        recording per ``mock_tools_on_replay``. A registry ``adapt_inputs``
+        ``max_concurrency``. Tool calls run live unless ``mock_tools_on_replay``
+        answers those of a recorded call from the recording. A registry ``adapt_inputs``
         option is called with each call's recorded inputs, ``[scenario, job]``,
         and returns them with the scenario to run, which is how a registry
         fills in ``userdata`` at replay time; it may not change the job, and a
@@ -1585,9 +1668,11 @@ class BitfabLiveKitIntegration:
         job_metadata: str | Mapping[str, Any] | None = None,
         replay_userdata: Mapping[str, Any] | None = None,
         call_direction: str | None = None,
+        agent_expectations: str | None = None,
         name: str | None = None,
         external_id: str | None = None,
         turns: bool = False,
+        inputs: CallInputs | None = None,
     ) -> str:
         """Record a LiveKit call Bitfab did not record, from its session report, as a call trace.
 
@@ -1595,8 +1680,8 @@ class BitfabLiveKitIntegration:
         the shape ``instrument()`` records a real call, so ``simulate_call()``,
         ``replay_calls()``, and ``run_call()`` replay it like any recorded call:
         the replay's scenario is written from the imported transcript, and
-        every tool the call used is answered with the result or error the
-        report holds, per ``mock_tools_on_replay``. Its root input carries the
+        every tool ``mock_tools_on_replay`` mocks is answered with the result or
+        error the report holds. Its root input carries the
         job (job ID, room, ``job_metadata``, ``replay_userdata``), its output
         the transcript, ``toolCalls``, ``endedBy`` (from the report's close
         reason), and ``callDirection``, and each user turn is a span beneath it
@@ -1625,6 +1710,10 @@ class BitfabLiveKitIntegration:
             call_direction: ``"outbound"`` when the agent placed the call, so a
                 replay casts the simulated person as the party it called;
                 ``"inbound"`` or omitted casts them as the caller.
+            agent_expectations: What the agent should have done in this call,
+                in your words. A replay gives it to LiveKit to grade the call
+                against, and saves LiveKit's verdict on it. Omitted, LiveKit's
+                grading is not saved.
             name: The trace's title. Defaults to ``LiveKit conversation <id>``,
                 with the report's job ID, else its room ID.
             external_id: Your name for this call, so importing it again finds
@@ -1639,6 +1728,13 @@ class BitfabLiveKitIntegration:
                 answered from the report. Each turn's trace links to its span
                 in the call's trace, and importing again finds the same turn
                 traces. Off by default, which records only the call's trace.
+            inputs: Called with the report as a dict, returning this call's
+                ``job_metadata``, ``replay_userdata``, ``call_direction``, and
+                ``agent_expectations`` in a dict, with any of them left out, or None. What it returns
+                wins over the arguments of the same names. One function then
+                serves every call: ``bitfab-import-livekit --inputs
+                module:function`` runs it on each. The integration's
+                ``redact`` is applied to what it returns.
 
         Returns:
             The trace ID, usable with ``bitfab-replay --trace-ids``.
@@ -1646,7 +1742,9 @@ class BitfabLiveKitIntegration:
         Raises:
             ValueError: Without a ``call_trace_function_key``, for a report
                 with no chat history, a ``call_direction`` other than
-                ``"inbound"`` or ``"outbound"``, or a blank ``external_id``.
+                ``"inbound"`` or ``"outbound"``, an ``agent_expectations`` that
+                is not a string, a blank ``external_id``, or
+                an ``inputs`` that returns anything else.
             RuntimeError: When called inside a running event loop.
         """
         return self._import_call(
@@ -1654,9 +1752,11 @@ class BitfabLiveKitIntegration:
             job_metadata=job_metadata,
             replay_userdata=replay_userdata,
             call_direction=call_direction,
+            agent_expectations=agent_expectations,
             name=name,
             external_id=external_id,
             turns=turns,
+            inputs=inputs,
         )["id"]
 
     def _import_call(
@@ -1666,22 +1766,39 @@ class BitfabLiveKitIntegration:
         job_metadata: str | Mapping[str, Any] | None = None,
         replay_userdata: Mapping[str, Any] | None = None,
         call_direction: str | None = None,
+        agent_expectations: str | None = None,
         name: str | None = None,
         external_id: str | None = None,
         turns: bool = False,
+        inputs: CallInputs | None = None,
+        unnamed_external_id: str | None = None,
     ) -> dict[str, Any]:
         call_key = self._required_call_key("import_call()")
-        direction = checked_call_direction(call_direction)
         if external_id is not None and not external_id.strip():
             raise ValueError(
                 "import_call needs an external_id with text when one is passed."
             )
-        call = read_report(report)
+        redactor = LiveKitRedactor(self._redact)
+        call = redactor.imported_call(read_report(report))
+        given = call_inputs(
+            inputs,
+            report,
+            {
+                "job_metadata": job_metadata,
+                "replay_userdata": replay_userdata,
+                "call_direction": call_direction,
+                "agent_expectations": agent_expectations,
+            },
+        )
+        direction = checked_call_direction(given["call_direction"])
+        replay_userdata = given["replay_userdata"]
         external = external_id if external_id is not None else call.room_sid
+        if external is None and unnamed_external_id is not None:
+            external = call.job_id or unnamed_external_id
         conversation = call.job_id or call.room_sid or external or str(uuid.uuid4())
         job: dict[str, Any] = {
             "id": call.job_id or "",
-            "metadata": job_metadata_text(job_metadata),
+            "metadata": job_metadata_text(given["job_metadata"]),
         }
         if call.room_sid is not None:
             job["room"] = {"sid": call.room_sid, "name": call.room_name or ""}
@@ -1692,6 +1809,10 @@ class BitfabLiveKitIntegration:
         )
         if userdata:
             job["replay_userdata"] = userdata
+        expectations = checked_agent_expectations(given["agent_expectations"])
+        if expectations:
+            job["agent_expectations"] = expectations
+        job = redactor.job(job)
         metadata = {
             "livekit.conversation_id": conversation,
             "livekit.agent": call.agent_name,
@@ -1702,7 +1823,7 @@ class BitfabLiveKitIntegration:
             call=call,
             job=job,
             output=call_output(call, direction),
-            name=name or f"LiveKit conversation {conversation}",
+            name=redactor.value(name, "job") or f"LiveKit conversation {conversation}",
             conversation=conversation,
             metadata={key: value for key, value in metadata.items() if value},
         )
@@ -2048,6 +2169,7 @@ class BitfabLiveKitIntegration:
                 on_item_start=replay_options.get("on_item_start"),
                 on_item_finish=replay_options.get("on_item_finish")
                 or replay_options.get("on_progress"),
+                redact_text=LiveKitRedactor(self._redact).value,
             ),
             **replay_options,
         }
@@ -2074,7 +2196,9 @@ class BitfabLiveKitIntegration:
             log.add(await session.start(agent, capture_run=True))
             user_turns = 0
             while not _is_ending(session) and user_turns < max_user_turns:
-                reply = await self._simulated_user_reply(user_llm, instructions, log)
+                reply = await self._simulated_user_reply(
+                    user_llm, instructions, log, recorder.redactor
+                )
                 line = reply["text"]
                 if line:
                     user_turns += 1
@@ -2098,18 +2222,28 @@ class BitfabLiveKitIntegration:
             await _built(on_simulation_end(simulation))
             if simulation.user_verdict is not None:
                 output["failedCheck"] = simulation.user_verdict.reason
-        return output
+        return recorder.redactor.call_output(output)
 
     async def _simulated_user_reply(
-        self, user_llm: lk_llm.LLM, instructions: str, log: _CallLog
+        self,
+        user_llm: lk_llm.LLM,
+        instructions: str,
+        log: _CallLog,
+        redactor: LiveKitRedactor,
     ) -> dict[str, Any]:
+        request = {"instructions": instructions, "transcript": list(log.transcript)}
+
         @self._client._integration_span(
             self._call_key,
             name=SIMULATED_USER_SPAN_NAME,
             type="llm",
+            finalize=lambda reply: {
+                **reply,
+                "text": redactor.value(reply["text"], "message"),
+            },
             instrumentation=INSTRUMENTATION,
         )
-        async def simulated_user(request: dict[str, Any]) -> dict[str, Any]:
+        async def simulated_user(_recorded: dict[str, Any]) -> dict[str, Any]:
             text: list[str] = []
             hung_up = False
             async with user_llm.chat(
@@ -2127,7 +2261,10 @@ class BitfabLiveKitIntegration:
             return {"text": "".join(text).strip(), "hungUp": hung_up}
 
         return await simulated_user(
-            {"instructions": instructions, "transcript": list(log.transcript)}
+            {
+                "instructions": redactor.value(instructions, "scenario"),
+                "transcript": redactor.transcript(request["transcript"]),
+            }
         )
 
     @property
@@ -2186,26 +2323,26 @@ class BitfabLiveKitIntegration:
         session = subtree.current_session()
         return session.label if session is not None else self._trace_function_key
 
-    def _assert_replay_tool_call_is_safe(
+    async def _assert_replay_tool_call_is_safe(
         self,
         tool_name: str,
         should_mock: bool,
+        arguments: dict[str, Any],
         trace_function_key: str | None = None,
     ) -> None:
         replay_context = _replay_context.get()
         if not replay_context or replay_context.get("mock_tree") is None:
             return
         trace_function_key = trace_function_key or self._recording_trace_function_key()
-        counter_key = MATCHER.key_for(
+        recordings = MATCHER.key_for(
             replay_context,
             trace_function_key=trace_function_key,
             span_name=tool_name,
             variant_chain=self._client._current_variant_chain(),
         )
-        call_index = replay_context.get("call_counters", {}).get(counter_key, 0)
-        mock_entry = replay_context.get("mock_tree", {}).get(
-            f"{counter_key}:{call_index}"
-        )
+        if answers_from_recording(replay_context, should_mock):
+            await MATCHER.load_recorded_arguments_async(replay_context, recordings)
+        call_index, mock_entry = MATCHER.peek(replay_context, recordings, arguments)
         node = SpanNodeMeta(
             trace_function_key=trace_function_key,
             span_name=tool_name,
@@ -2226,8 +2363,7 @@ class BitfabLiveKitIntegration:
             and self._mock_tools_on_replay != RECORDED_OR_PLACEHOLDER
         ):
             raise RuntimeError(
-                f'No recorded LiveKit tool result for "{tool_name}" at call '
-                f"{call_index + 1}; refusing to run the live tool during replay."
+                no_recorded_result("LiveKit", tool_name, call_index + 1, arguments)
             )
 
 

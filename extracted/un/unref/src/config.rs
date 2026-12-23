@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
+use serde::Serialize;
 use toml::{Table, Value};
 
 use crate::models::{DEFAULT_DUMMY_VARIABLE_RGX, Framework, Level, Override, Rule};
@@ -13,7 +14,7 @@ const PYPROJECT: &str = "pyproject.toml";
 const SELECTORS: [&str; 4] = ["paths", "base-classes", "class-decorators", "class-names"];
 
 /// How the findings are printed, named as ruff's `output-format` option names them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, clap::ValueEnum, Serialize)]
 pub(crate) enum OutputFormat {
     /// One line for each finding: `path:line:column: code 'name'`.
     #[default]
@@ -23,7 +24,7 @@ pub(crate) enum OutputFormat {
 }
 
 /// The configuration of a check.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub(crate) struct Config {
     /// The names, as patterns, of the definitions that count as used.
     pub used_names: Vec<String>,
@@ -64,7 +65,7 @@ pub(crate) struct Config {
     /// The patterns of the files and directories that are run or imported from outside the project,
     /// which are entry points besides those that are found. Only with `strict_entry_points`.
     pub extra_entry_points: Vec<String>,
-    /// The directory of the cache, or None when caching is disabled.
+    /// The configured cache directory. The CLI applies the default and --no-cache.
     pub cache_dir: Option<PathBuf>,
     /// The directory that the paths of the configuration are relative to, and that is checked when no
     /// paths are given: the directory of a `pyproject.toml` that is found, or else the current one.

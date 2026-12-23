@@ -1,3 +1,5 @@
+use super::file_format::KeyEncoding;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -5,10 +7,51 @@ use std::sync::Arc;
 
 use super::shared_id_list_format::IdListImage;
 
+use crate::hashing::IdListFingerprintWidth as Width;
+
+mod build;
+
+/// A packed key’s spelling is available on the stack during a walk.
+/// Only a consumer retaining &str needs to populate the image’s spelling cache.
+pub(super) enum ImageKey<'image, 'temp> {
+    Text(&'image str),
+    Packed {
+        spelling: &'temp str,
+        image: &'image IdListImage,
+        index: usize,
+    },
+}
+
+impl AsRef<str> for ImageKey<'_, '_> {
+    fn as_ref(&self) -> &str {
+        match self {
+            Self::Text(text) => text,
+            Self::Packed { spelling, .. } => spelling,
+        }
+    }
+}
+
+impl<'a> ImageKey<'a, '_> {
+    fn retain(self) -> &'a str {
+        match self {
+            Self::Text(text) => text,
+            Self::Packed { image, index, .. } => image.cached_packed_key(index),
+        }
+    }
+}
+
 /// Exact membership, with a bounded cumulative delta for immutable bases.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct IdListIds {
     storage: Storage,
+    // The file encoding belongs to this membership across storage rebuilds.
+    encoding: KeyEncoding,
+}
+
+impl Default for IdListIds {
+    fn default() -> Self {
+        Self::for_encoding(KeyEncoding::Legacy)
+    }
 }
 
 #[derive(Clone)]
@@ -208,6 +251,24 @@ fn batch_compaction_limits(base_memberships: usize) -> (usize, usize) {
 }
 
 impl IdListIds {
+    fn key_width(&self) -> Width {
+        self.encoding.key_width().unwrap_or(Width::Bits48)
+    }
+    pub(super) fn for_encoding(encoding: KeyEncoding) -> Self {
+        Self {
+            encoding,
+            storage: Storage::default(),
+        }
+    }
+    pub(super) fn encoding(&self) -> KeyEncoding {
+        self.encoding
+    }
+    fn with_storage(&self, storage: Storage) -> Self {
+        Self { storage, ..*self }
+    }
+    fn repacked(&self, image: IdListImage) -> Self {
+        self.with_storage(Storage::Image(image.into()))
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -238,36 +299,33 @@ impl IdListIds {
         self.set(value, false, CompactionPolicy::Immediate)
     }
 
-    /// Build an initial mixed image while the raw body still owns the
-    /// variable-length keys. Release both scratch tables before encoding.
+    /// Try a direct add-only build first. For mixed input, release the
+    /// borrowed replay tables before allocating the packed image.
     pub(super) fn try_initial_image<'a>(
         self: &mut Arc<Self>,
         name: &str,
-        edits: impl Iterator<Item = (&'a str, bool)>,
-    ) -> bool {
-        let Storage::Owned(current) = &self.storage else {
-            return false;
-        };
+        body: Cow<'a, str>,
+    ) -> Result<(), Cow<'a, str>> {
         if !self.is_empty() {
-            return false;
+            return Err(body);
         }
-        let mut ids = OwnedIds::<&str>::default();
-        ids.replay(edits);
-        if ids.inline.is_empty() && ids.other.is_empty() {
-            if current.inline.capacity() != 0 || current.other.capacity() != 0 {
-                *self = Arc::new(Self::new());
+        let body = match self.image_from_adds(name, body) {
+            Ok(image) => {
+                *self = Arc::new(self.repacked(image));
+                return Ok(());
             }
-            return true;
-        }
-        let keys = (
-            ids.inline.into_iter().map(|key| key.0).collect(),
-            ids.other.into_iter().collect(),
-        );
-        let Ok(image) = IdListImage::build_heap(&[0; 32], name, keys) else {
-            return false;
+            Err(body) => body,
         };
-        *self = Arc::new(Self::from_image(image));
-        true
+        let Storage::Owned(current) = &self.storage else {
+            return Err(body);
+        };
+        let Some(ids) = self.replay_initial(name, &body) else {
+            return Err(body);
+        };
+        if !ids.is_empty() || current.inline.capacity() != 0 || current.other.capacity() != 0 {
+            *self = Arc::new(ids);
+        }
+        Ok(())
     }
 
     pub(super) fn replay<'a>(
@@ -323,7 +381,11 @@ impl IdListIds {
             }
         };
         if materialize {
-            self.materialize();
+            if let Some(image) = self.merged_image(None) {
+                self.storage = Storage::Image(image.into());
+            } else {
+                self.materialize();
+            }
         }
         true
     }
@@ -352,14 +414,10 @@ impl IdListIds {
                 ids.inline.insert(InlineKey(key));
             },
             |key| {
-                ids.other.insert(key.to_owned());
+                ids.other.insert(key.as_ref().to_owned());
             },
         );
         self.storage = Storage::Owned(ids);
-    }
-    #[cfg(test)]
-    pub(super) fn has_compact_base(&self) -> bool {
-        self.base_image().is_some_and(|image| image.is_compact())
     }
     pub fn len(&self) -> usize {
         if let Storage::Image(image) = &self.storage {
@@ -384,14 +442,14 @@ impl IdListIds {
         let (inline_count, other_count) = self.partition_counts();
         let mut inline = Vec::with_capacity(inline_count);
         let mut other = Vec::with_capacity(other_count);
-        self.visit_image_keys(|key| inline.push(key), |key| other.push(key));
+        self.visit_image_keys(|key| inline.push(key), |key| other.push(key.retain()));
         (inline, other)
     }
 
     fn visit_image_keys<'a>(
         &'a self,
         mut inline: impl FnMut([u8; 8]),
-        mut other: impl FnMut(&'a str),
+        mut other: impl FnMut(ImageKey<'a, '_>),
     ) {
         self.all_image_keys(
             |key| {
@@ -408,18 +466,18 @@ impl IdListIds {
     fn all_image_keys<'a>(
         &'a self,
         mut inline: impl FnMut([u8; 8]) -> bool,
-        mut other: impl FnMut(&'a str) -> bool,
+        mut other: impl FnMut(ImageKey<'a, '_>) -> bool,
     ) -> bool {
         match &self.storage {
             Storage::Owned(ids) => {
                 ids.inline.iter().all(|key| inline(key.0))
-                    && ids.other.iter().map(String::as_str).all(other)
+                    && ids.other.iter().all(|k| other(ImageKey::Text(k)))
             }
             Storage::Image(image) => image.all_image_keys(inline, other),
             Storage::Pending(p) => {
                 let base_matches = p.base.all_image_keys(
                     |key| p.changes.inline.get(&InlineKey(key)) == Some(&false) || inline(key),
-                    |key| p.changes.other.get(key) == Some(&false) || other(key),
+                    |key| p.changes.other.get(key.as_ref()) == Some(&false) || other(key),
                 );
                 base_matches
                     && p.changes
@@ -429,7 +487,7 @@ impl IdListIds {
                     && p.changes
                         .other
                         .iter()
-                        .all(|(key, present)| !*present || other(key))
+                        .all(|(key, present)| !*present || other(ImageKey::Text(key)))
             }
         }
     }
@@ -457,7 +515,7 @@ impl IdListIds {
     }
     pub(super) fn finish_private_batch(self: &mut Arc<Self>, name: &str) {
         if self.is_empty() {
-            *Arc::make_mut(self) = Self::new();
+            Arc::make_mut(self).storage = Storage::default();
             return;
         }
         match &self.storage {
@@ -469,45 +527,30 @@ impl IdListIds {
                 }
                 return;
             }
-            Storage::Pending(p) if p.changes.other.is_empty() => {
-                if let Some(image) = p.base.try_merge_heap(
-                    name,
-                    p.counts.0,
-                    p.changes.inline.iter().map(|(key, &op)| (&key.0, op)),
-                ) {
-                    *self = Arc::new(Self::from_image(image));
+            Storage::Pending(_) => {
+                if let Some(image) = self.merged_image(Some(name)) {
+                    *self = Arc::new(self.repacked(image));
                     return;
                 }
             }
             _ => {}
         }
         // Keep current storage if encoding fails.
-        if let Ok(image) = IdListImage::build_heap(&[0; 32], name, self.collect_image_keys()) {
-            *Arc::make_mut(self) = Self::from_image(image);
+        if let Some(image) = self.build_image(name, self.collect_image_keys()) {
+            *Arc::make_mut(self) = self.repacked(image);
         }
     }
     pub(crate) fn from_image(image: IdListImage) -> Self {
+        // Only the 48-bit snapshot formats are adopted without replay.
+        debug_assert!(image.key_bytes().is_none_or(|n| n == Width::Bits48.bytes()));
         Self {
+            encoding: KeyEncoding::Legacy,
             storage: Storage::Image(Arc::new(image)),
         }
     }
-    #[cfg(test)]
-    pub(super) fn pending(&self) -> Option<&PendingDelta> {
-        if let Storage::Pending(p) = &self.storage {
-            Some(p)
-        } else {
-            None
-        }
-    }
-    #[cfg(test)]
-    pub(super) fn base_digest(&self) -> Option<[u8; 32]> {
-        self.base_image()
-            .filter(|image| image.is_mapped())
-            .map(|image| image.content_digest())
-    }
     pub(super) fn packed_ef_section(&self) -> Option<&[u8]> {
         match &self.storage {
-            Storage::Image(image) => image.packed_ef_section(),
+            Storage::Image(image) if self.key_width() == Width::Bits48 => image.packed_ef_section(),
             _ => None,
         }
     }
@@ -517,29 +560,13 @@ impl IdListIds {
     pub(crate) fn is_mapped(&self) -> bool {
         self.mapped_bytes() > 0
     }
-
-    #[cfg(test)]
-    pub(crate) fn owned_capacities_for_test(&self) -> Option<(usize, usize)> {
-        if let Storage::Owned(ids) = &self.storage {
-            Some((ids.inline.capacity(), ids.other.capacity()))
-        } else {
-            None
-        }
-    }
-    #[cfg(test)]
-    pub(super) fn delta_len_for_test(&self) -> usize {
-        match &self.storage {
-            Storage::Pending(p) => p.changes.len(),
-            _ => 0,
-        }
-    }
 }
 impl PartialEq for IdListIds {
     fn eq(&self, other: &Self) -> bool {
         self.len() == other.len()
             && self.all_image_keys(
                 |key| other.contains(std::str::from_utf8(&key).expect("valid inline key")),
-                |key| other.contains(key),
+                |key| other.contains(key.as_ref()),
             )
     }
 }
@@ -575,3 +602,6 @@ mod pending_ahash_tests;
 #[cfg(test)]
 #[path = "private_id_list_tests.rs"]
 mod private_id_list_tests;
+
+#[cfg(test)]
+mod tests;

@@ -17,7 +17,9 @@ assert err.retryable and err.code == "overloaded_error"
 # - title: Structured API errors
 
 from fastcore.utils import AttrDict, patch
-import asyncio, httpx2, json
+from datetime import timezone
+from email.utils import parsedate_to_datetime
+import asyncio, httpx2, json, math, time
 
 __all__ = ['APIError', 'api_error_from_event', 'ContextWindowExceededError', 'model_error', 'retry_model_call', 'retry_model_stream']
 
@@ -77,6 +79,19 @@ class APIError(Exception):
         if any(h in t or h in c for h in hints): return True
         return any(h in m for h in ("try again", "server error", "temporar", "timeout", "overloaded", "unavailable", "rate limit"))
 
+    def retry_after(self, now=None):
+        "Seconds to wait from the HTTP `Retry-After` header, or `None` if absent or invalid. Pass `now` as a Unix timestamp for HTTP dates."
+        if self.response is None: return
+        if not (value := self.response.headers.get('retry-after')): return
+        try: seconds = float(value)
+        except ValueError: pass
+        else: return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
+        try: when = parsedate_to_datetime(value)
+        except (TypeError, ValueError, OverflowError): return
+        if when.tzinfo is None: when = when.replace(tzinfo=timezone.utc)
+        return max(0, when.timestamp() - (time.time() if now is None else now))
+
     def with_context(
         self, *,
         provider:str="", # Fallback provider name if currently empty
@@ -121,7 +136,10 @@ def _attempts(retries):
 
 async def _raise_if_done(e, n, retries, retry_delay, yielded=False):
     if yielded or not e.retryable or n == retries: raise model_error(e)
-    await asyncio.sleep(retry_delay*2**n)
+    delay = e.retry_after()
+    if delay is None: delay = retry_delay*2**n
+    if delay > 300: raise model_error(e)
+    await asyncio.sleep(delay)
 
 
 async def retry_model_call(
@@ -129,14 +147,14 @@ async def retry_model_call(
     retries:int=2, # Maximum retry attempts after the initial call
     retry_delay:float=0.5, # Initial backoff delay in seconds, doubled per retry
 ):
-    "Await `f()`, retrying retryable `APIError`s with exponential backoff."
+    "Retry transient `APIError`s after `Retry-After` or exponential backoff. Re-raise instead of waiting longer than 300 seconds."
     for n in _attempts(retries):
         try: return await f()
         except APIError as e: await _raise_if_done(e, n, retries, retry_delay)
 
 
 async def retry_model_stream(mk_gen, retries=2, retry_delay=0.5):
-    "Retry a model stream only until its first item. Later failures propagate without replaying earlier output."
+    "Use `retry_model_call` delays until the first item. Later failures propagate without replaying earlier output."
     for n in _attempts(retries):
         yielded = False
         try:

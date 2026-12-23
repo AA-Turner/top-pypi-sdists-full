@@ -13,6 +13,7 @@ from ..logs import stream as _logstream
 from ....foundation.safe_warn import safe_warn as _diagnostics
 from ....foundation.process_rank import read_process_rank, read_world_size
 from ... import secret_gate
+from ...delivery.ops.ops import AFTER_FINISH_TAG
 from ...own_credentials import redact_own_credentials
 from ..logs import early as _early
 from ..logs.logs import live_dir
@@ -318,10 +319,11 @@ class LogTeeMixin:
         (`_send_after_finish`). A log the helper has not finished (no ``stats``)
         goes up as it is, flagged, and the whole of it follows once the helper is
         done (`_ask_for_complete_log`, T21)."""
+        is_read = True
         try:
             raw = Path(log_path).read_bytes()
         except OSError:
-            raw = b""
+            raw, is_read = b"", False
         queued = None
         if raw:
             meta = self._log_meta(stats, shared)
@@ -333,11 +335,13 @@ class LogTeeMixin:
                     # would leave the file behind for the 30-day prune.
                     self._log_bytes_sent = raw
                 _discard_local_log(log_path)
+        # Whole and queued, or read and empty: only then does the exit copy repeat a log the run has (B2).
+        self._is_log_saved = is_read and bool(stats) and (bool(queued) if raw else not stats.get("total_bytes"))
         if not stats and queued is not False:
             self._ask_for_complete_log(log_path, shared)  # after the head: its version comes first
         return queued
 
-    def _queue_log_bytes(self, raw: bytes, meta: dict, log_path: str) -> bool | None:
+    def _queue_log_bytes(self, raw: bytes, meta: dict, log_path: str, tag: str | None = None) -> bool | None:
         # The TERMINAL and the local file get the program's exact bytes. The
         # uploaded copy is valid UTF-8 first, because the gate can only redact
         # text: a credential printed beside one stray binary byte would
@@ -354,7 +358,7 @@ class LogTeeMixin:
                 f"probe: replaced credentials in {self.log_name} before upload; "
                 f"the local copy is unchanged."
             )
-        return self._queue_generated(self.log_name, data, meta=meta)
+        return self._queue_generated(self.log_name, data, meta=meta, tag=tag)
 
     def defer_token_end(self, send: Any) -> bool:
         """Audit 12-13 T3b: hold the job's token end (``send(client)``) until what printed after this run
@@ -399,7 +403,10 @@ class LogTeeMixin:
             else:
                 meta["log_incomplete"] = True
             joint = b"" if not head or head.endswith(b"\n") else b"\n"
-            if self._queue_log_bytes(head + joint + AFTER_FINISH_MARKER + tail, meta, rest_path):
+            whole = head + joint + AFTER_FINISH_MARKER + tail
+            # Else this may be the run's only log: an ordinary write.
+            tag = AFTER_FINISH_TAG if getattr(self, "_is_log_saved", False) else None
+            if self._queue_log_bytes(whole, meta, rest_path, tag=tag):
                 is_sent = self._send_before_exit()
         except Exception:  # noqa: BLE001 -- at exit, best effort
             pass

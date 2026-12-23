@@ -23,7 +23,7 @@ use crate::{
 	util::ByteSet,
 };
 
-use super::{Link, ParsedLink, Scope, auto, detection, is_suspicious_whitespace};
+use super::{Link, LinkKind, ParsedLink, Scope, auto, detection, is_suspicious_whitespace};
 
 mod link;
 mod text;
@@ -150,7 +150,7 @@ pub fn masked<'data, S: Span>(
 
 	let start = *input;
 	let (text, text_syntax) = text::segment::<S>(input, context)?;
-	let (url, title, link_syntax) = link::segment::<S>(input, context)?;
+	let (url, bracketed, title, link_syntax) = link::segment::<S>(input, context)?;
 	// Guarded only once the whole link has been read, so a spoof is known to span all of it.
 	let spoof = !text::segment_is_not_whitespace(&text)
 		|| !text::segment_has_no_link(&text, context)?
@@ -165,6 +165,8 @@ pub fn masked<'data, S: Span>(
 		)
 	} else {
 		let link = Link {
+			kind: LinkKind::Masked,
+			bracketed,
 			text: Some(text),
 			url,
 			title,
@@ -181,7 +183,7 @@ mod test {
 	use crate::Input;
 	use crate::context::{Context, Options, fuel::OutOfFuel};
 	use crate::error::{Fail, PResult};
-	use crate::node::inline::link::{Link, ParsedLink};
+	use crate::node::inline::link::{Link, LinkKind, ParsedLink};
 	use crate::node::{Element, Inline};
 	use crate::test_utils::{inline_content, resolved_inlines, run};
 
@@ -210,6 +212,8 @@ mod test {
 	/// Resolve the delimiters in a link's text, as a whole parse would.
 	fn resolved_link(link: Link<(), Element<'_, ()>>) -> Link<(), Inline<'_, ()>> {
 		Link {
+			kind: link.kind,
+			bracketed: link.bracketed,
 			text: link.text.map(resolved_inlines),
 			url: link.url,
 			title: link.title,
@@ -435,6 +439,8 @@ mod test {
 				spanned_vec![
 					text!("["),
 					Inline::Link(Link {
+						kind: LinkKind::Detected,
+						bracketed: false,
 						text: None,
 						url: Url::parse(url).unwrap(),
 						title: None,
@@ -451,7 +457,7 @@ mod test {
 	fn delimited_link_runs_through_the_destination_opener() {
 		assert_eq!(
 			inline_content("<https://example.com/](x)>"),
-			spanned_vec![link!("https://example.com/](x)")]
+			spanned_vec![link!(kind = Auto, "https://example.com/](x)")]
 		);
 		let s = "[text](https://example.com/](x))";
 		let (rem, (res, ())) = masked_link(s).expect("unable to parse");
@@ -515,6 +521,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: false,
 				url: Url::parse("https://good.com").unwrap(),
 				text: Some(spanned_vec![text!("foo")]),
 				title: Some("my discord server".to_string()),
@@ -538,6 +546,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: false,
 				url: Url::parse("https://discord.gg/abc").unwrap(),
 				text: Some(spanned_vec![text!("join")]),
 				title: None,
@@ -560,6 +570,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: false,
 				url: Url::parse("https://wnelson.dev").unwrap(),
 				text: Some(spanned_vec![text!("test")]),
 				title: None,
@@ -575,6 +587,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: false,
 				url: Url::parse("https://wnelson.dev").unwrap(),
 				text: Some(spanned_vec![italic!("foo"), text!(" "), bold!("bar")]),
 				title: None,
@@ -590,6 +604,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: false,
 				url: Url::parse("https://wnelson.dev").unwrap(),
 				text: Some(spanned_vec![text!("foo\nbar")]),
 				title: None,
@@ -612,6 +628,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: false,
 				url: Url::parse("https://wnelson.dev").unwrap(),
 				text: Some(spanned_vec![text!("<:abcd:1234>")]),
 				title: None,
@@ -628,6 +646,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: false,
 				url: Url::parse("https://wnelson.dev").unwrap(),
 				text: Some(spanned_vec![text!("foo")]),
 				title: Some("Will Nelson's website".to_string()),
@@ -643,6 +663,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: true,
 				url: Url::parse("https://wnelson.dev").unwrap(),
 				text: Some(spanned_vec![text!("foo")]),
 				title: Some("Will Nelson's website".to_string()),
@@ -745,6 +767,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: false,
 				url: Url::parse("https://en.wikipedia.org/wiki/Endemic_(epidemiology)").unwrap(),
 				text: Some(spanned_vec![text!("Endemic")]),
 				title: None,
@@ -771,6 +795,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: false,
 				url: Url::parse("https://wnelson.dev").unwrap(),
 				text: Some(spanned_vec![
 					text!("foo "),
@@ -790,6 +816,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: false,
 				url: Url::parse("sms:+18005882300").unwrap(),
 				text: Some(spanned_vec![text!("test")]),
 				title: None,
@@ -805,6 +833,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: false,
 				url: Url::parse("mailto:tim@apple.com").unwrap(),
 				text: Some(spanned_vec![text!("test")]),
 				title: None,
@@ -821,6 +851,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: false,
 				url: Url::parse("https://wnelson.dev").unwrap(),
 				text: Some(spanned_vec![text!("[foo] bar")]),
 				title: None,
@@ -837,6 +869,8 @@ mod test {
 		assert_eq!(
 			resolved_link(res),
 			Link {
+				kind: LinkKind::Masked,
+				bracketed: false,
 				url: Url::parse("https://wnelson.dev").unwrap(),
 				text: Some(spanned_vec![text!("foo [bar_baz]")]),
 				title: None,

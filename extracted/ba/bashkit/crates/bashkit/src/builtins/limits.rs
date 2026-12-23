@@ -8,7 +8,9 @@
 //! Tunable runtime limits that are part of a public config surface
 //! (e.g. `PythonLimits`, `TypeScriptLimits`, `SqliteLimits`, ssh
 //! defaults) live on their own config types and are intentionally
-//! NOT mirrored here.
+//! NOT mirrored here. So do caps that hosts may raise: `seq` and awk output
+//! are `ExecutionLimits::{max_seq_lines, max_seq_output_bytes,
+//! max_awk_output_bytes}`.
 
 /// Max width/precision for printf-style format specifiers to prevent
 /// memory exhaustion. Shared by `printf` and `awk`.
@@ -23,8 +25,6 @@ pub(crate) const AWK_MAX_PARSER_DEPTH: usize = 100;
 pub(crate) const AWK_MAX_MULTI_SUBSCRIPTS: usize = 100;
 /// awk: max user-function call depth at runtime.
 pub(crate) const AWK_MAX_CALL_DEPTH: usize = 64;
-/// awk: total output byte cap per invocation.
-pub(crate) const AWK_MAX_OUTPUT_BYTES: usize = 10_000_000;
 /// awk: max distinct output redirection targets per invocation.
 pub(crate) const AWK_MAX_OUTPUT_TARGETS: usize = 1_024;
 /// awk: max distinct files held open by `getline < file`.
@@ -45,6 +45,17 @@ pub(crate) const RUNTIME_REGEX_CACHE_ENTRIES: usize = 64;
 /// Max search-scratch heap retained between conditional regex queries.
 /// Larger searches use the normal engine limits, then release their scratch.
 pub(crate) const RUNTIME_REGEX_RETAINED_SCRATCH_BYTES: usize = 64 * 1024;
+
+/// bc: largest `scale`, bounding what one short division can print.
+pub(crate) const BC_MAX_SCALE: usize = 1024;
+/// bc: max digits of a number, also inside a calculation. THREAT[TM-DOS-162].
+pub(crate) const BC_MAX_DIGITS: usize = 100_000;
+/// bc: max nesting of parentheses, unary signs and `^`. THREAT[TM-DOS-162].
+pub(crate) const BC_MAX_NESTING: usize = 100;
+/// bc: max bytes held by variables. THREAT[TM-DOS-162].
+pub(crate) const BC_MAX_VARIABLE_BYTES: usize = 10_000_000;
+/// bc: max output bytes per invocation. THREAT[TM-DOS-162].
+pub(crate) const BC_MAX_OUTPUT_BYTES: usize = 10_000_000;
 
 /// curl: max number of HTTP redirects to follow.
 #[cfg(feature = "http_client")]
@@ -88,23 +99,18 @@ pub(crate) const SED_MAX_GROUP_NESTING_DEPTH: usize = 128;
 /// THREAT[TM-DOS]: sed scripts are untrusted text and `:a;ba` never terminates.
 pub(crate) const SED_MAX_CYCLE_STEPS: usize = 1_000;
 
-/// sleep: max sleep duration.
+/// sleep: max sleep duration when `exec` has no deadline to end it.
 pub(crate) const SLEEP_MAX_SECONDS: f64 = 60.0;
 
 /// template: max template-expansion recursion depth.
 pub(crate) const TEMPLATE_MAX_DEPTH: usize = 100;
 
-/// timeout: max timeout duration in seconds (5 minutes).
+/// timeout: max duration in seconds (5 minutes) when `exec` has no deadline.
 pub(crate) const TIMEOUT_MAX_SECONDS: u64 = 300;
 
 /// yes: max lines and total output bytes per invocation.
 pub(crate) const YES_MAX_LINES: usize = 10_000;
 pub(crate) const YES_MAX_OUTPUT_BYTES: usize = 1_048_576;
-
-/// seq: max lines per invocation.
-pub(crate) const SEQ_MAX_LINES: usize = 100_000;
-/// seq: max output bytes per invocation.
-pub(crate) const SEQ_MAX_OUTPUT_BYTES: usize = 1_048_576;
 
 /// dd: max bytes one invocation moves (THREAT[TM-DOS-003]: `/dev/zero`
 /// and `/dev/urandom` are unbounded sources).

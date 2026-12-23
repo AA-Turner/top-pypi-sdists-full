@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: sumy
-Version: 0.15.1
+Version: 0.15.2
 Summary: Module for automatic summarization of text documents and HTML pages.
 Project-URL: Homepage, https://github.com/miso-belica/sumy
 Project-URL: Repository, https://github.com/miso-belica/sumy
@@ -75,7 +75,8 @@ Requires-Dist: numpy>=1.17.3; extra == 'lsa'
 Provides-Extra: polish
 Requires-Dist: pystempel>=2.0.0; extra == 'polish'
 Provides-Extra: thai
-Requires-Dist: pythainlp>=5.0.0; extra == 'thai'
+Requires-Dist: pythainlp<5.0.5,>=5.0.1; (python_version < '3.9') and extra == 'thai'
+Requires-Dist: pythainlp>=5.0.1; (python_version >= '3.9') and extra == 'thai'
 Description-Content-Type: text/markdown
 
 # Automatic text summarizer

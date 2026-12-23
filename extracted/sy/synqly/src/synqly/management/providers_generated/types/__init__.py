@@ -69,9 +69,11 @@ if typing.TYPE_CHECKING:
     from .assets_ivanti_neurons_dataset import AssetsIvantiNeuronsDataset
     from .assets_ivanti_neurons_mock import AssetsIvantiNeuronsMock
     from .assets_jupiter_one import AssetsJupiterOne
+    from .assets_lansweeper import AssetsLansweeper
     from .assets_nozomi_vantage import AssetsNozomiVantage
     from .assets_nozomi_vantage_dataset import AssetsNozomiVantageDataset
     from .assets_nozomi_vantage_mock import AssetsNozomiVantageMock
+    from .assets_orca import AssetsOrca
     from .assets_qualys_cloud import AssetsQualysCloud
     from .assets_qualys_cloud_dataset import AssetsQualysCloudDataset
     from .assets_qualys_cloud_mock import AssetsQualysCloudMock
@@ -141,6 +143,13 @@ if typing.TYPE_CHECKING:
     from .chat_microsoft_teams import ChatMicrosoftTeams
     from .chat_open_ai_chat_gpt import ChatOpenAiChatGpt
     from .chat_slack import ChatSlack
+    from .check_point_credential import (
+        CheckPointCredential,
+        CheckPointCredential_Basic,
+        CheckPointCredential_BasicId,
+        CheckPointCredential_Token,
+        CheckPointCredential_TokenId,
+    )
     from .cisco_asa_credential import CiscoAsaCredential, CiscoAsaCredential_Basic, CiscoAsaCredential_BasicId
     from .cisco_fmc_credential import CiscoFmcCredential, CiscoFmcCredential_Basic, CiscoFmcCredential_BasicId
     from .claroty_apiurl import ClarotyApiurl
@@ -279,6 +288,11 @@ if typing.TYPE_CHECKING:
         ExchangeOnlineCredential_OAuthClientId,
     )
     from .freshdesk_credential import FreshdeskCredential, FreshdeskCredential_Token, FreshdeskCredential_TokenId
+    from .freshservice_credential import (
+        FreshserviceCredential,
+        FreshserviceCredential_Token,
+        FreshserviceCredential_TokenId,
+    )
     from .gcs_credential import GcsCredential, GcsCredential_Aws, GcsCredential_AwsId
     from .gcs_json_credential import GcsJsonCredential, GcsJsonCredential_Token, GcsJsonCredential_TokenId
     from .git_hub_credential import GitHubCredential, GitHubCredential_Token, GitHubCredential_TokenId
@@ -372,6 +386,7 @@ if typing.TYPE_CHECKING:
     from .identity_ping_one import IdentityPingOne
     from .identity_ping_one_dataset import IdentityPingOneDataset
     from .identity_ping_one_mock import IdentityPingOneMock
+    from .identity_rippling import IdentityRippling
     from .identity_workday import IdentityWorkday
     from .incident_io_credential import IncidentIoCredential, IncidentIoCredential_Token, IncidentIoCredential_TokenId
     from .incident_response_incident_io import IncidentResponseIncidentIo
@@ -397,6 +412,7 @@ if typing.TYPE_CHECKING:
     from .jupiter_one_credential import JupiterOneCredential, JupiterOneCredential_Token, JupiterOneCredential_TokenId
     from .know_be_4_credential import KnowBe4Credential, KnowBe4Credential_Token, KnowBe4Credential_TokenId
     from .know_be_4_region import KnowBe4Region
+    from .lansweeper_credential import LansweeperCredential, LansweeperCredential_Token, LansweeperCredential_TokenId
     from .linear_credential import LinearCredential, LinearCredential_Token, LinearCredential_TokenId
     from .malwarebytes_credential import (
         MalwarebytesCredential,
@@ -413,6 +429,7 @@ if typing.TYPE_CHECKING:
     )
     from .network_security_aws import NetworkSecurityAws
     from .network_security_azure import NetworkSecurityAzure
+    from .network_security_check_point import NetworkSecurityCheckPoint
     from .network_security_cisco_asa import NetworkSecurityCiscoAsa
     from .network_security_cisco_fmc import NetworkSecurityCiscoFmc
     from .network_security_google import NetworkSecurityGoogle
@@ -510,8 +527,10 @@ if typing.TYPE_CHECKING:
         ProviderConfig_AssetsIvantiNeurons,
         ProviderConfig_AssetsIvantiNeuronsMock,
         ProviderConfig_AssetsJupiterone,
+        ProviderConfig_AssetsLansweeper,
         ProviderConfig_AssetsNozomiVantage,
         ProviderConfig_AssetsNozomiVantageMock,
+        ProviderConfig_AssetsOrca,
         ProviderConfig_AssetsQualysCloud,
         ProviderConfig_AssetsQualysCloudMock,
         ProviderConfig_AssetsServicenow,
@@ -588,11 +607,13 @@ if typing.TYPE_CHECKING:
         ProviderConfig_IdentityOpenaiPlatform,
         ProviderConfig_IdentityPingone,
         ProviderConfig_IdentityPingoneMock,
+        ProviderConfig_IdentityRippling,
         ProviderConfig_IdentityWorkday,
         ProviderConfig_IncidentresponseIncidentio,
         ProviderConfig_IncidentresponsePagerduty,
         ProviderConfig_NetworksecurityAws,
         ProviderConfig_NetworksecurityAzure,
+        ProviderConfig_NetworksecurityCheckpoint,
         ProviderConfig_NetworksecurityCiscoAsa,
         ProviderConfig_NetworksecurityCiscoFmc,
         ProviderConfig_NetworksecurityGoogle,
@@ -654,6 +675,7 @@ if typing.TYPE_CHECKING:
         ProviderConfig_TicketingAzureDevops,
         ProviderConfig_TicketingBmchelix,
         ProviderConfig_TicketingFreshdesk,
+        ProviderConfig_TicketingFreshservice,
         ProviderConfig_TicketingGithub,
         ProviderConfig_TicketingIvanti,
         ProviderConfig_TicketingIvantiMock,
@@ -678,6 +700,7 @@ if typing.TYPE_CHECKING:
         ProviderConfig_VulnerabilitiesHorizon3,
         ProviderConfig_VulnerabilitiesIru,
         ProviderConfig_VulnerabilitiesNucleus,
+        ProviderConfig_VulnerabilitiesOrca,
         ProviderConfig_VulnerabilitiesPentera,
         ProviderConfig_VulnerabilitiesQualysCloud,
         ProviderConfig_VulnerabilitiesQualysCloudMock,
@@ -704,6 +727,7 @@ if typing.TYPE_CHECKING:
         Rapid7InsightCloudCredential_Token,
         Rapid7InsightCloudCredential_TokenId,
     )
+    from .rippling_credential import RipplingCredential, RipplingCredential_Token, RipplingCredential_TokenId
     from .secureframe_credential import (
         SecureframeCredential,
         SecureframeCredential_Basic,
@@ -850,6 +874,7 @@ if typing.TYPE_CHECKING:
     from .ticketing_azure_dev_ops import TicketingAzureDevOps
     from .ticketing_bmchelix import TicketingBmchelix
     from .ticketing_freshdesk import TicketingFreshdesk
+    from .ticketing_freshservice import TicketingFreshservice
     from .ticketing_git_hub import TicketingGitHub
     from .ticketing_ivanti import TicketingIvanti
     from .ticketing_ivanti_dataset import TicketingIvantiDataset
@@ -914,6 +939,7 @@ if typing.TYPE_CHECKING:
     from .vulnerabilities_horizon_3 import VulnerabilitiesHorizon3
     from .vulnerabilities_iru import VulnerabilitiesIru
     from .vulnerabilities_nucleus import VulnerabilitiesNucleus
+    from .vulnerabilities_orca import VulnerabilitiesOrca
     from .vulnerabilities_pentera import VulnerabilitiesPentera
     from .vulnerabilities_qualys_cloud import VulnerabilitiesQualysCloud
     from .vulnerabilities_qualys_cloud_dataset import VulnerabilitiesQualysCloudDataset
@@ -995,9 +1021,11 @@ _dynamic_imports: typing.Dict[str, str] = {
     "AssetsIvantiNeuronsDataset": ".assets_ivanti_neurons_dataset",
     "AssetsIvantiNeuronsMock": ".assets_ivanti_neurons_mock",
     "AssetsJupiterOne": ".assets_jupiter_one",
+    "AssetsLansweeper": ".assets_lansweeper",
     "AssetsNozomiVantage": ".assets_nozomi_vantage",
     "AssetsNozomiVantageDataset": ".assets_nozomi_vantage_dataset",
     "AssetsNozomiVantageMock": ".assets_nozomi_vantage_mock",
+    "AssetsOrca": ".assets_orca",
     "AssetsQualysCloud": ".assets_qualys_cloud",
     "AssetsQualysCloudDataset": ".assets_qualys_cloud_dataset",
     "AssetsQualysCloudMock": ".assets_qualys_cloud_mock",
@@ -1059,6 +1087,11 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ChatMicrosoftTeams": ".chat_microsoft_teams",
     "ChatOpenAiChatGpt": ".chat_open_ai_chat_gpt",
     "ChatSlack": ".chat_slack",
+    "CheckPointCredential": ".check_point_credential",
+    "CheckPointCredential_Basic": ".check_point_credential",
+    "CheckPointCredential_BasicId": ".check_point_credential",
+    "CheckPointCredential_Token": ".check_point_credential",
+    "CheckPointCredential_TokenId": ".check_point_credential",
     "CiscoAsaCredential": ".cisco_asa_credential",
     "CiscoAsaCredential_Basic": ".cisco_asa_credential",
     "CiscoAsaCredential_BasicId": ".cisco_asa_credential",
@@ -1186,6 +1219,9 @@ _dynamic_imports: typing.Dict[str, str] = {
     "FreshdeskCredential": ".freshdesk_credential",
     "FreshdeskCredential_Token": ".freshdesk_credential",
     "FreshdeskCredential_TokenId": ".freshdesk_credential",
+    "FreshserviceCredential": ".freshservice_credential",
+    "FreshserviceCredential_Token": ".freshservice_credential",
+    "FreshserviceCredential_TokenId": ".freshservice_credential",
     "GcsCredential": ".gcs_credential",
     "GcsCredential_Aws": ".gcs_credential",
     "GcsCredential_AwsId": ".gcs_credential",
@@ -1273,6 +1309,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "IdentityPingOne": ".identity_ping_one",
     "IdentityPingOneDataset": ".identity_ping_one_dataset",
     "IdentityPingOneMock": ".identity_ping_one_mock",
+    "IdentityRippling": ".identity_rippling",
     "IdentityWorkday": ".identity_workday",
     "IncidentIoCredential": ".incident_io_credential",
     "IncidentIoCredential_Token": ".incident_io_credential",
@@ -1310,6 +1347,9 @@ _dynamic_imports: typing.Dict[str, str] = {
     "KnowBe4Credential_Token": ".know_be_4_credential",
     "KnowBe4Credential_TokenId": ".know_be_4_credential",
     "KnowBe4Region": ".know_be_4_region",
+    "LansweeperCredential": ".lansweeper_credential",
+    "LansweeperCredential_Token": ".lansweeper_credential",
+    "LansweeperCredential_TokenId": ".lansweeper_credential",
     "LinearCredential": ".linear_credential",
     "LinearCredential_Token": ".linear_credential",
     "LinearCredential_TokenId": ".linear_credential",
@@ -1324,6 +1364,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "MimecastCloudGatewayCredential_OAuthClientId": ".mimecast_cloud_gateway_credential",
     "NetworkSecurityAws": ".network_security_aws",
     "NetworkSecurityAzure": ".network_security_azure",
+    "NetworkSecurityCheckPoint": ".network_security_check_point",
     "NetworkSecurityCiscoAsa": ".network_security_cisco_asa",
     "NetworkSecurityCiscoFmc": ".network_security_cisco_fmc",
     "NetworkSecurityGoogle": ".network_security_google",
@@ -1419,8 +1460,10 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ProviderConfig_AssetsIvantiNeurons": ".provider_config",
     "ProviderConfig_AssetsIvantiNeuronsMock": ".provider_config",
     "ProviderConfig_AssetsJupiterone": ".provider_config",
+    "ProviderConfig_AssetsLansweeper": ".provider_config",
     "ProviderConfig_AssetsNozomiVantage": ".provider_config",
     "ProviderConfig_AssetsNozomiVantageMock": ".provider_config",
+    "ProviderConfig_AssetsOrca": ".provider_config",
     "ProviderConfig_AssetsQualysCloud": ".provider_config",
     "ProviderConfig_AssetsQualysCloudMock": ".provider_config",
     "ProviderConfig_AssetsServicenow": ".provider_config",
@@ -1497,11 +1540,13 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ProviderConfig_IdentityOpenaiPlatform": ".provider_config",
     "ProviderConfig_IdentityPingone": ".provider_config",
     "ProviderConfig_IdentityPingoneMock": ".provider_config",
+    "ProviderConfig_IdentityRippling": ".provider_config",
     "ProviderConfig_IdentityWorkday": ".provider_config",
     "ProviderConfig_IncidentresponseIncidentio": ".provider_config",
     "ProviderConfig_IncidentresponsePagerduty": ".provider_config",
     "ProviderConfig_NetworksecurityAws": ".provider_config",
     "ProviderConfig_NetworksecurityAzure": ".provider_config",
+    "ProviderConfig_NetworksecurityCheckpoint": ".provider_config",
     "ProviderConfig_NetworksecurityCiscoAsa": ".provider_config",
     "ProviderConfig_NetworksecurityCiscoFmc": ".provider_config",
     "ProviderConfig_NetworksecurityGoogle": ".provider_config",
@@ -1563,6 +1608,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ProviderConfig_TicketingAzureDevops": ".provider_config",
     "ProviderConfig_TicketingBmchelix": ".provider_config",
     "ProviderConfig_TicketingFreshdesk": ".provider_config",
+    "ProviderConfig_TicketingFreshservice": ".provider_config",
     "ProviderConfig_TicketingGithub": ".provider_config",
     "ProviderConfig_TicketingIvanti": ".provider_config",
     "ProviderConfig_TicketingIvantiMock": ".provider_config",
@@ -1587,6 +1633,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "ProviderConfig_VulnerabilitiesHorizon3": ".provider_config",
     "ProviderConfig_VulnerabilitiesIru": ".provider_config",
     "ProviderConfig_VulnerabilitiesNucleus": ".provider_config",
+    "ProviderConfig_VulnerabilitiesOrca": ".provider_config",
     "ProviderConfig_VulnerabilitiesPentera": ".provider_config",
     "ProviderConfig_VulnerabilitiesQualysCloud": ".provider_config",
     "ProviderConfig_VulnerabilitiesQualysCloudMock": ".provider_config",
@@ -1609,6 +1656,9 @@ _dynamic_imports: typing.Dict[str, str] = {
     "Rapid7InsightCloudCredential": ".rapid_7_insight_cloud_credential",
     "Rapid7InsightCloudCredential_Token": ".rapid_7_insight_cloud_credential",
     "Rapid7InsightCloudCredential_TokenId": ".rapid_7_insight_cloud_credential",
+    "RipplingCredential": ".rippling_credential",
+    "RipplingCredential_Token": ".rippling_credential",
+    "RipplingCredential_TokenId": ".rippling_credential",
     "SecureframeCredential": ".secureframe_credential",
     "SecureframeCredential_Basic": ".secureframe_credential",
     "SecureframeCredential_BasicId": ".secureframe_credential",
@@ -1749,6 +1799,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "TicketingAzureDevOps": ".ticketing_azure_dev_ops",
     "TicketingBmchelix": ".ticketing_bmchelix",
     "TicketingFreshdesk": ".ticketing_freshdesk",
+    "TicketingFreshservice": ".ticketing_freshservice",
     "TicketingGitHub": ".ticketing_git_hub",
     "TicketingIvanti": ".ticketing_ivanti",
     "TicketingIvantiDataset": ".ticketing_ivanti_dataset",
@@ -1813,6 +1864,7 @@ _dynamic_imports: typing.Dict[str, str] = {
     "VulnerabilitiesHorizon3": ".vulnerabilities_horizon_3",
     "VulnerabilitiesIru": ".vulnerabilities_iru",
     "VulnerabilitiesNucleus": ".vulnerabilities_nucleus",
+    "VulnerabilitiesOrca": ".vulnerabilities_orca",
     "VulnerabilitiesPentera": ".vulnerabilities_pentera",
     "VulnerabilitiesQualysCloud": ".vulnerabilities_qualys_cloud",
     "VulnerabilitiesQualysCloudDataset": ".vulnerabilities_qualys_cloud_dataset",
@@ -1926,9 +1978,11 @@ __all__ = [
     "AssetsIvantiNeuronsDataset",
     "AssetsIvantiNeuronsMock",
     "AssetsJupiterOne",
+    "AssetsLansweeper",
     "AssetsNozomiVantage",
     "AssetsNozomiVantageDataset",
     "AssetsNozomiVantageMock",
+    "AssetsOrca",
     "AssetsQualysCloud",
     "AssetsQualysCloudDataset",
     "AssetsQualysCloudMock",
@@ -1990,6 +2044,11 @@ __all__ = [
     "ChatMicrosoftTeams",
     "ChatOpenAiChatGpt",
     "ChatSlack",
+    "CheckPointCredential",
+    "CheckPointCredential_Basic",
+    "CheckPointCredential_BasicId",
+    "CheckPointCredential_Token",
+    "CheckPointCredential_TokenId",
     "CiscoAsaCredential",
     "CiscoAsaCredential_Basic",
     "CiscoAsaCredential_BasicId",
@@ -2117,6 +2176,9 @@ __all__ = [
     "FreshdeskCredential",
     "FreshdeskCredential_Token",
     "FreshdeskCredential_TokenId",
+    "FreshserviceCredential",
+    "FreshserviceCredential_Token",
+    "FreshserviceCredential_TokenId",
     "GcsCredential",
     "GcsCredential_Aws",
     "GcsCredential_AwsId",
@@ -2204,6 +2266,7 @@ __all__ = [
     "IdentityPingOne",
     "IdentityPingOneDataset",
     "IdentityPingOneMock",
+    "IdentityRippling",
     "IdentityWorkday",
     "IncidentIoCredential",
     "IncidentIoCredential_Token",
@@ -2241,6 +2304,9 @@ __all__ = [
     "KnowBe4Credential_Token",
     "KnowBe4Credential_TokenId",
     "KnowBe4Region",
+    "LansweeperCredential",
+    "LansweeperCredential_Token",
+    "LansweeperCredential_TokenId",
     "LinearCredential",
     "LinearCredential_Token",
     "LinearCredential_TokenId",
@@ -2255,6 +2321,7 @@ __all__ = [
     "MimecastCloudGatewayCredential_OAuthClientId",
     "NetworkSecurityAws",
     "NetworkSecurityAzure",
+    "NetworkSecurityCheckPoint",
     "NetworkSecurityCiscoAsa",
     "NetworkSecurityCiscoFmc",
     "NetworkSecurityGoogle",
@@ -2350,8 +2417,10 @@ __all__ = [
     "ProviderConfig_AssetsIvantiNeurons",
     "ProviderConfig_AssetsIvantiNeuronsMock",
     "ProviderConfig_AssetsJupiterone",
+    "ProviderConfig_AssetsLansweeper",
     "ProviderConfig_AssetsNozomiVantage",
     "ProviderConfig_AssetsNozomiVantageMock",
+    "ProviderConfig_AssetsOrca",
     "ProviderConfig_AssetsQualysCloud",
     "ProviderConfig_AssetsQualysCloudMock",
     "ProviderConfig_AssetsServicenow",
@@ -2428,11 +2497,13 @@ __all__ = [
     "ProviderConfig_IdentityOpenaiPlatform",
     "ProviderConfig_IdentityPingone",
     "ProviderConfig_IdentityPingoneMock",
+    "ProviderConfig_IdentityRippling",
     "ProviderConfig_IdentityWorkday",
     "ProviderConfig_IncidentresponseIncidentio",
     "ProviderConfig_IncidentresponsePagerduty",
     "ProviderConfig_NetworksecurityAws",
     "ProviderConfig_NetworksecurityAzure",
+    "ProviderConfig_NetworksecurityCheckpoint",
     "ProviderConfig_NetworksecurityCiscoAsa",
     "ProviderConfig_NetworksecurityCiscoFmc",
     "ProviderConfig_NetworksecurityGoogle",
@@ -2494,6 +2565,7 @@ __all__ = [
     "ProviderConfig_TicketingAzureDevops",
     "ProviderConfig_TicketingBmchelix",
     "ProviderConfig_TicketingFreshdesk",
+    "ProviderConfig_TicketingFreshservice",
     "ProviderConfig_TicketingGithub",
     "ProviderConfig_TicketingIvanti",
     "ProviderConfig_TicketingIvantiMock",
@@ -2518,6 +2590,7 @@ __all__ = [
     "ProviderConfig_VulnerabilitiesHorizon3",
     "ProviderConfig_VulnerabilitiesIru",
     "ProviderConfig_VulnerabilitiesNucleus",
+    "ProviderConfig_VulnerabilitiesOrca",
     "ProviderConfig_VulnerabilitiesPentera",
     "ProviderConfig_VulnerabilitiesQualysCloud",
     "ProviderConfig_VulnerabilitiesQualysCloudMock",
@@ -2540,6 +2613,9 @@ __all__ = [
     "Rapid7InsightCloudCredential",
     "Rapid7InsightCloudCredential_Token",
     "Rapid7InsightCloudCredential_TokenId",
+    "RipplingCredential",
+    "RipplingCredential_Token",
+    "RipplingCredential_TokenId",
     "SecureframeCredential",
     "SecureframeCredential_Basic",
     "SecureframeCredential_BasicId",
@@ -2680,6 +2756,7 @@ __all__ = [
     "TicketingAzureDevOps",
     "TicketingBmchelix",
     "TicketingFreshdesk",
+    "TicketingFreshservice",
     "TicketingGitHub",
     "TicketingIvanti",
     "TicketingIvantiDataset",
@@ -2744,6 +2821,7 @@ __all__ = [
     "VulnerabilitiesHorizon3",
     "VulnerabilitiesIru",
     "VulnerabilitiesNucleus",
+    "VulnerabilitiesOrca",
     "VulnerabilitiesPentera",
     "VulnerabilitiesQualysCloud",
     "VulnerabilitiesQualysCloudDataset",

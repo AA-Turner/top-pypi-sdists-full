@@ -1,25 +1,18 @@
 Metadata-Version: 2.4
 Name: clevercsv
-Version: 0.8.5
+Version: 0.9.0
 Summary: A Python package for handling messy CSV files
 Author-email: Gertjan van den Burg <gertjanvandenburg@gmail.com>
-License: MIT
+License-Expression: MIT
 Project-URL: homepage, https://github.com/alan-turing-institute/CleverCSV/
 Project-URL: documentation, https://clevercsv.readthedocs.io/en/latest/
 Project-URL: changelog, https://github.com/alan-turing-institute/CleverCSV/blob/master/CHANGELOG.md
 Keywords: csv
 Classifier: Programming Language :: Python
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.9
-Classifier: Programming Language :: Python :: 3.10
-Classifier: Programming Language :: Python :: 3.11
-Classifier: Programming Language :: Python :: 3.12
-Classifier: Programming Language :: Python :: 3.13
-Classifier: Programming Language :: Python :: 3.14
 Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
-Classifier: License :: OSI Approved :: MIT License
-Requires-Python: >=3.9.0
+Requires-Python: >=3.11.0
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: chardet>=3.0
@@ -40,9 +33,10 @@ Requires-Dist: pytest>=2.6; extra == "test"
 Provides-Extra: dev
 Requires-Dist: clevercsv[docs]; extra == "dev"
 Requires-Dist: clevercsv[test]; extra == "dev"
+Requires-Dist: colorama; extra == "dev"
 Requires-Dist: pytest>=2.6; extra == "dev"
 Requires-Dist: termcolor; extra == "dev"
-Requires-Dist: mypy; extra == "dev"
+Requires-Dist: ty>=1.0.0; extra == "dev"
 Requires-Dist: setuptools; extra == "dev"
 Requires-Dist: build; extra == "dev"
 Provides-Extra: precommit
@@ -129,7 +123,7 @@ For the Python package:
 
 And for the command line interface:
 
-```python
+```text
 # Install the full version of CleverCSV (this includes the command line interface)
 $ pip install clevercsv[full]
 
@@ -219,6 +213,13 @@ or you can install a lighter, core version of CleverCSV with
 $ pip install clevercsv
 ```
 
+CleverCSV is also available from [conda-forge on Anaconda.org](https://anaconda.org/conda-forge/clevercsv).
+You can install it with conda using
+
+```bash
+$ conda install -c conda-forge clevercsv
+```
+
 ## Usage
 
 CleverCSV consists of a Python library and a command line tool called 
@@ -257,6 +258,12 @@ easier. We currently have the following helper functions:
   the first row contains the headers. A streaming version called 
   [stream_dicts](https://clevercsv.readthedocs.io/en/latest/source/clevercsv.html#clevercsv.wrappers.stream_dicts) 
   is also available.
+* [standardize](https://clevercsv.readthedocs.io/en/latest/source/clevercsv.html#clevercsv.standardization.standardize):
+  convert a CSV file to the [RFC-4180](https://tools.ietf.org/html/rfc4180)
+  format, matching the `standardize` CLI command. Pass a destination file path
+  or writable text stream (e.g., `clevercsv.standardize("input.csv",
+  "output.csv")`), or pass `in_place=True` to overwrite the input file only
+  when its contents change.
 * [write_table](https://clevercsv.readthedocs.io/en/latest/source/clevercsv.html#clevercsv.wrappers.write_table): 
   write a table (a list of lists) to a file using the 
   [RFC-4180](https://tools.ietf.org/html/rfc4180) dialect.

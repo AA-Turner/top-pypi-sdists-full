@@ -10,7 +10,7 @@ from dlt.common.typing import TDataItems, TTableHintTemplate
 from dlt.common import logger, json
 from dlt.common.typing import TDataItem
 from dlt.common.schema.typing import TTableSchema
-from dlt.common.exceptions import MissingDependencyException
+from dlt.common.libs import is_arrow_object, is_instance_lib
 from dlt.common.schema.typing import (
     TAnySchemaColumns,
     TWriteDispositionConfig,
@@ -38,16 +38,6 @@ from dlthub.transformations.configuration import TransformationConfiguration
 from dlthub.common.license.decorators import (
     require_license,
 )
-
-try:
-    from dlt.helpers.ibis import Expr as IbisExpr
-except (ImportError, MissingDependencyException):
-    IbisExpr = None
-
-try:
-    from dlt.common.libs.pyarrow import pyarrow
-except (ImportError, MissingDependencyException):
-    pyarrow = None
 
 
 class DltTransformationResource(DltResource):
@@ -107,12 +97,7 @@ class DltTransformationResource(DltResource):
             schema = item.schema
 
         # extract resource hints from arrow metadata if available
-        if (
-            pyarrow
-            and isinstance(item, (pyarrow.Table, pyarrow.RecordBatch))
-            and item.schema
-            and item.schema.metadata
-        ):
+        if is_arrow_object(item) and item.schema and item.schema.metadata:
             _h = item.schema.metadata.get(DLT_HINTS_METADATA_KEY.encode("utf-8"))
             if _h:
                 schema = json.loads(_h.decode("utf-8"))
@@ -364,7 +349,7 @@ def make_transformation_resource(
                         "Invalid SQL query in transformation function. Please supply a valid SQL"
                         " query via transform function arguments.",
                     ) from e
-            elif IbisExpr and isinstance(item, IbisExpr):
+            elif is_instance_lib(item, class_ref="ibis.Expr"):
                 relation = datasets[0](item)
             else:
                 nonlocal tables_unknown

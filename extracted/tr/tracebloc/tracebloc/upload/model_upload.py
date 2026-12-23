@@ -178,6 +178,10 @@ class Model(WeightsCheckMixin, WeightsAveragingMixin, LossConfigMixin):
         # can surface it instead of the generic "server did not return a
         # model id." When a step succeeds this stays at None. See issue #118.
         self.failure_reason: str | None = None
+        # True once the platform has been contacted (weights sent in parts, or
+        # the check-model request): a failure before that is the SDK's own
+        # refusal and must not be worded as the server's.
+        self.request_sent: bool = False
         self.model_check_class: Any = None
         self.progress_bar_2: Any = None
         self.model: Any = None
@@ -293,6 +297,9 @@ class Model(WeightsCheckMixin, WeightsAveragingMixin, LossConfigMixin):
             return None
         return True
 
+    def _mark_request_sent(self) -> None:
+        self.request_sent = True
+
     def upload_model(self) -> str | None:
         model_file = None
         model_weights = None
@@ -309,7 +316,13 @@ class Model(WeightsCheckMixin, WeightsAveragingMixin, LossConfigMixin):
             if self.weights:
                 # Raises ModelValidationError on any weights-load failure.
                 self.check_weights()
-                model_weights = attach_weights(self._client, self.weights_path, files, values)
+                model_weights = attach_weights(
+                    self._client,
+                    self.weights_path,
+                    files,
+                    values,
+                    on_contact=self._mark_request_sent,
+                )
             # Attach a contributor-supplied tokenizer.json as a model artifact
             # (issue #748). The backend stores it against the model and ships
             # it to every client with the weights; ``upload_tokenizer`` mirrors
@@ -320,6 +333,7 @@ class Model(WeightsCheckMixin, WeightsAveragingMixin, LossConfigMixin):
                 files["upload_tokenizer"] = tokenizer_file
             # call check-model API to do functional test. The client
             # handles URL resolution, auth header, and raise_on_error.
+            self._mark_request_sent()
             r = _post_check_model(self._client, files, values)
             if r.status_code == 202:
                 body_unicode = r.content.decode("utf-8")

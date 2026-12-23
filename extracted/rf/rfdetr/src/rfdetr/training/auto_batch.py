@@ -37,21 +37,19 @@ import torch
 import torch.distributed as dist
 from pytorch_lightning import Callback, LightningModule, Trainer
 
-from rfdetr.config import (
-    ModelConfig,
-    MultiScale,
-    TrainConfig,
+from rfdetr._config_resolve import (
     _cuda_bf16_supported_on_devices,
     _cuda_native_bf16_on_devices,
     _cuda_training_device_indices,
-    _resolve_amp_dtype,
 )
+from rfdetr.config import ModelConfig, MultiScale, TrainConfig, _resolve_amp_dtype
 from rfdetr.datasets.coco import compute_multi_scale_scales
 from rfdetr.models import build_criterion_from_config
-from rfdetr.training.module_model import _is_builtin_fused_adamw
+from rfdetr.training._optimizer_factory import _is_builtin_fused_adamw
 from rfdetr.training.trainer import _accelerator_resolves_to_xla
 from rfdetr.utilities.distributed import _launcher_local_rank
 from rfdetr.utilities.logger import get_logger
+from rfdetr.utilities.shapes import as_pair
 from rfdetr.utilities.tensors import NestedTensor
 
 if TYPE_CHECKING:
@@ -84,7 +82,7 @@ def _is_cuda_oom(exc: BaseException) -> bool:
 
 def _make_synthetic_batch(
     micro_batch_size: int,
-    resolution: int,
+    resolution: int | tuple[int, int],
     device: torch.device,
     num_classes: int,
     segmentation_head: bool = False,
@@ -98,11 +96,10 @@ def _make_synthetic_batch(
 
     Args:
         micro_batch_size: Number of images in the batch.
-        resolution: Square image size in pixels.
+        resolution: Image size in pixels: a side length (square) or a ``(height, width)`` pair.
         device: Device the batch is allocated on.
         num_classes: Number of classes; picks the synthetic label when there is no keypoint schema.
-        segmentation_head: If True, each target includes "masks" of shape (max_targets_per_image, resolution,
-            resolution).
+        segmentation_head: If True, each target includes "masks" of shape (max_targets_per_image, height, width).
         max_targets_per_image: Number of synthetic targets per image.
         num_channels: Number of image channels.
         num_keypoints_per_class: The criterion's keypoint schema, or ``None`` for a model without keypoints. When
@@ -119,8 +116,9 @@ def _make_synthetic_batch(
         >>> targets[0]["labels"].tolist(), tuple(targets[0]["keypoints"].shape)
         ([1], (1, 17, 3))
     """
-    tensors = torch.randn(micro_batch_size, num_channels, resolution, resolution, device=device)
-    mask = torch.zeros(micro_batch_size, resolution, resolution, dtype=torch.bool, device=device)
+    height, width = as_pair(resolution)
+    tensors = torch.randn(micro_batch_size, num_channels, height, width, device=device)
+    mask = torch.zeros(micro_batch_size, height, width, dtype=torch.bool, device=device)
     samples = NestedTensor(tensors, mask)
 
     max_label = max(0, num_classes - 1)
@@ -146,13 +144,13 @@ def _make_synthetic_batch(
             "boxes": boxes,
             "labels": labels,
             "image_id": torch.tensor(idx, dtype=torch.int64, device=device),
-            "orig_size": torch.tensor([resolution, resolution], dtype=torch.int64, device=device),
-            "size": torch.tensor([resolution, resolution], dtype=torch.int64, device=device),
+            "orig_size": torch.tensor([height, width], dtype=torch.int64, device=device),
+            "size": torch.tensor([height, width], dtype=torch.int64, device=device),
             "iscrowd": iscrowd,
             "area": area,
         }
         if segmentation_head:
-            t["masks"] = torch.zeros(n, resolution, resolution, dtype=torch.bool, device=device)
+            t["masks"] = torch.zeros(n, height, width, dtype=torch.bool, device=device)
         if keypoints is not None:
             t["keypoints"] = keypoints
         targets.append(t)
@@ -162,10 +160,10 @@ def _make_synthetic_batch(
 def _is_adamw_shaped(optimizer_cfg: object) -> bool:
     """Return whether a configured optimizer allocates the same per-parameter state as ``torch.optim.AdamW``.
 
-    Deliberately broader than ``module_model._is_builtin_fused_adamw``, which answers a different question (does this
-    config select RF-DETR's managed fused-kernel path?) and must stay narrow. For a memory estimate the only thing that
-    matters is whether the real optimizer keeps ``exp_avg``/``exp_avg_sq`` per parameter, which a dotted path importing
-    ``torch.optim.AdamW`` does just as much as the built-in ``"adamw"`` short name.
+    Deliberately broader than ``_optimizer_factory._is_builtin_fused_adamw``, which answers a different question (does
+    this config select RF-DETR's managed fused-kernel path?) and must stay narrow. For a memory estimate the only
+    thing that matters is whether the real optimizer keeps ``exp_avg``/``exp_avg_sq`` per parameter, which a dotted
+    path importing ``torch.optim.AdamW`` does just as much as the built-in ``"adamw"`` short name.
 
     Args:
         optimizer_cfg: The ``TrainConfig.optimizer`` value; a callable's state layout is unknowable here, so it
@@ -215,7 +213,7 @@ def _build_shadow_optimizer(
     parameters that real training never holds. On the non-fused path (amp off, fp16, or
     ``fused_optimizer=False``) there is a second, transient divergence: the shadow optimizer steps a
     single parameter group, so ``_foreach_sqrt`` builds one whole-model-sized temporary, where real
-    training's per-layer-group parameter dicts (``get_param_dict``, ``module_model.py``) keep that
+    training's per-layer-group parameter dicts (``get_param_dict``, ``_module_optim.py``) keep that
     temporary per-group. Both make the probe stricter than the run it sizes rather than more
     permissive, and the transient one does not arise at all whenever the probe runs fused -- the
     common bf16-on-CUDA default.
@@ -230,9 +228,9 @@ def _build_shadow_optimizer(
             kwargs are AdamW-specific and would raise for a different optimizer class. Keys given here override
             ``lr``/``weight_decay``/``fused`` below: on the dotted-path config (``"torch.optim.AdamW"``)
             ``configure_optimizers`` builds the real optimizer from this dict alone, injecting no lr or
-            weight_decay of its own (``module_model.py``), so this dict is where that run's real values live.
+            weight_decay of its own (``_module_optim.py``), so this dict is where that run's real values live.
         fused: Whether to build a fused AdamW, matching ``RFDETRModelModule._use_fused_optimizer`` for the real
-            optimizer (``module_model.py``). The fused and foreach/single-tensor implementations differ in
+            optimizer (``_module_optim.py``). The fused and foreach/single-tensor implementations differ in
             step-time temporary memory, so leaving this unset (``None``, torch's own default selection) can
             make the probe's memory profile diverge from the real optimizer's -- in either direction.
 
@@ -265,7 +263,7 @@ def _probe_step(
     model: torch.nn.Module,
     criterion: torch.nn.Module,
     micro_batch_size: int,
-    resolution: int,
+    resolution: int | tuple[int, int],
     device: torch.device,
     num_classes: int,
     amp: bool,
@@ -299,7 +297,7 @@ def _probe_step(
         criterion: The loss criterion (must match model output and target format). When it runs the "keypoints"
             loss, the synthetic targets carry keypoints in its ``num_keypoints_per_class`` schema.
         micro_batch_size: Per-device batch size to attempt in this single step.
-        resolution: Input spatial size (square) for the synthetic images.
+        resolution: Input spatial size for the synthetic images: a side length (square) or ``(height, width)``.
         device: CUDA device the synthetic batch is allocated on.
         num_classes: Number of classes; picks the synthetic label when the criterion has no keypoint schema.
         amp: Whether to run the forward under autocast.
@@ -401,7 +399,7 @@ def _probe_step(
 def probe_max_micro_batch(
     model: torch.nn.Module,
     criterion: torch.nn.Module,
-    resolution: int,
+    resolution: int | tuple[int, int],
     device: torch.device,
     num_classes: int,
     amp: bool,
@@ -431,7 +429,7 @@ def probe_max_micro_batch(
     Args:
         model: The model to probe (will be set to train mode).
         criterion: The loss criterion (must match model output and target format).
-        resolution: Input spatial size (square).
+        resolution: Input spatial size: a side length (square) or ``(height, width)``.
         device: CUDA device to run on.
         num_classes: Number of classes; picks the synthetic label when the criterion has no keypoint schema.
         amp: Whether to use autocast for the forward.
@@ -717,8 +715,9 @@ def resolve_auto_batch_config(
 
     # Use max multi-scale resolution when multi_scale is True so probe reflects worst-case.
     # Both "batch" and "sample" modes can hit the largest scale, so probe it for either.
-    # The probe is square; with square_resize_div_64=False the aspect-preserving resize lets the long side reach
-    # 1333 px and collate pads per axis, so a mixed portrait/landscape batch can exceed this probe's footprint.
+    # The probe has the model resolution's shape; with square_resize_div_64=False the aspect-preserving resize lets
+    # the long side reach 1333 px and collate pads per axis, so a mixed portrait/landscape batch can exceed this
+    # probe's footprint.
     multi_scale = MultiScale.from_value(getattr(train_config, "multi_scale", False))
     if multi_scale is not MultiScale.OFF:
         expanded_scales = getattr(train_config, "expanded_scales", True)
@@ -730,7 +729,10 @@ def resolve_auto_batch_config(
             patch_size,
             num_windows,
         )
-        probe_resolution = max(scales) if scales else model_config.resolution
+        # The worst case is the scale with the largest area, whether scales are side lengths or (height, width).
+        probe_resolution = (
+            max(scales, key=lambda scale: math.prod(as_pair(scale))) if scales else model_config.resolution
+        )
     else:
         probe_resolution = model_config.resolution
 
@@ -749,7 +751,7 @@ def resolve_auto_batch_config(
     # never being eligible for the managed fused path.
     is_adamw_shaped = _is_adamw_shaped(optimizer_cfg)
     if is_adamw_shaped:
-        # Same kwargs configure_optimizers passes to the real AdamW (module_model.py); forwarding
+        # Same kwargs configure_optimizers passes to the real AdamW (_module_optim.py); forwarding
         # them here matters because some (e.g. amsgrad=True) add a third per-parameter state buffer
         # that the shadow optimizer would otherwise silently miss.
         shadow_optimizer_kwargs = getattr(train_config, "optimizer_kwargs", {})
@@ -785,7 +787,7 @@ def resolve_auto_batch_config(
     else:
         probe_autocast_dtype = None
 
-    # Mirrors RFDETRModelModule._use_fused_optimizer (module_model.py), which build_trainer's
+    # Mirrors RFDETRModelModule._use_fused_optimizer (_module_optim.py), which build_trainer's
     # real AdamW reads at construction time -- but that Lightning module doesn't exist yet at
     # probe time, so re-derive its two conditions instead of calling it directly: (1) the
     # built-in "adamw" path, which is _is_builtin_fused_adamw's own narrow question and stays on
@@ -898,7 +900,7 @@ class _DistributedAutoBatch(Callback):
         if stage != "fit" or config.batch_size != "auto":
             return
 
-        from rfdetr.detr import _save_dataset_grids, _save_training_config
+        from rfdetr.detr._training import _save_dataset_grids, _save_training_config
 
         device = trainer.strategy.root_device
         if device.type != "cuda" or not dist.is_initialized() or trainer.world_size < 2:

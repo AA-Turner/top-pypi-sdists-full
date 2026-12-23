@@ -4,8 +4,8 @@
 // ---------------------------------------------------------------------------
 // Constraint plugins — umbrella header
 // ---------------------------------------------------------------------------
-// One component per file under constraints/, named after its struct
-// (FacilityCapacityCost -> constraints/facility_capacity_cost.hpp); common.hpp
+// One component per file under score/constraint/, named after its struct
+// (FacilityCapacityCost -> score/constraint/facility_capacity_cost.hpp); common.hpp
 // holds what all of them need (the calculator aliases and the "prepare() has
 // run" guard) and carries the pattern's documentation.
 //
@@ -13,10 +13,10 @@
 // to change. Adding a component is a file plus a line here (and a line in
 // defaultConstraints below when it belongs to the default assembly).
 
-#include "fl/constraints/common.hpp"
-#include "fl/constraints/distance_from_facility_cost.hpp"
-#include "fl/constraints/facility_capacity_cost.hpp"
-#include "fl/constraints/facility_setup_cost.hpp"
+#include "fl/score/constraint/common.hpp"
+#include "fl/score/constraint/distance_from_facility_cost.hpp"
+#include "fl/score/constraint/facility_capacity_cost.hpp"
+#include "fl/score/constraint/facility_setup_cost.hpp"
 
 namespace fl {
 
@@ -29,11 +29,11 @@ namespace fl {
 //   facilitySetupCost          soft, weight 2
 //   distanceFromFacilityCost   soft, weight 6
 //
-// This assembly scores bit-for-bit like ScoreCalculator::score and
-// the monolithic incremental calculator (both read the same kDefaultWeight
-// constants). It is also the domain's constraint catalog: constraint_info()
-// reads the defaults off it, so they live in the component constructors and
-// nowhere else.
+// A default solve searches on this assembly, and it scores bit-for-bit like
+// ScoreCalculator::score (which reads the same kDefaultWeight constants). It
+// is also the domain's constraint catalog: constraint_info() reads the
+// defaults off it, so they live in the component constructors and nowhere
+// else.
 //
 // `defaultConstraints()` hands the whole set back as a ConstraintAssembly, so
 // a caller states only what differs from it:

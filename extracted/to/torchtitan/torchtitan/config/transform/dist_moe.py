@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from torchtitan.models.base.module import Module
 
-from torchtitan.models.common.activation import ClampedSwiGLU, SwiGLU
+from torchtitan.models.common.activation import ClampedSwiGLU, SiTUGLU, SwiGLU
 from torchtitan.models.common.dist_moe import (
     _dist_moe as dist_moe,
     DistMoeRoutedExperts,
@@ -46,16 +46,25 @@ def _replace_routed_experts(
         ):
             raise TypeError("Dist-MoE requires stock GroupedLinear W13/W2 projections")
         if isinstance(source.activation_fn, SwiGLU.Config):
-            activation = "swiglu"
-            swiglu_alpha = None
-            swiglu_limit = None
+            activation_values: dict[str, Any] = {"activation": "swiglu"}
         elif isinstance(source.activation_fn, ClampedSwiGLU.Config):
-            activation = "swiglu_clamped"
-            swiglu_alpha = source.activation_fn.swiglu_alpha
-            swiglu_limit = source.activation_fn.swiglu_limit
+            activation_values = {
+                "activation": "swiglu_clamped",
+                "swiglu_alpha": source.activation_fn.alpha,
+                "swiglu_limit": source.activation_fn.limit,
+            }
+        elif isinstance(source.activation_fn, SiTUGLU.Config):
+            if source.activation_fn.linear_beta is None:
+                raise ValueError("Dist-MoE SiTU-GLU requires linear_beta")
+            activation_values = {
+                "activation": "situ_glu",
+                "situ_glu_gate_beta": source.activation_fn.beta,
+                "situ_glu_up_beta": source.activation_fn.linear_beta,
+            }
         else:
             raise TypeError(
-                "Dist-MoE supports SwiGLU.Config or ClampedSwiGLU.Config; "
+                "Dist-MoE supports SwiGLU.Config, ClampedSwiGLU.Config, or "
+                "SiTUGLU.Config; "
                 f"got {type(source.activation_fn).__qualname__} at {fqn!r}"
             )
         if not isinstance(source.token_dispatcher, AllToAllTokenDispatcher.Config):
@@ -70,9 +79,7 @@ def _replace_routed_experts(
             w2=source.w2,
             top_k=source.token_dispatcher.top_k,
             output_postprocess=source.output_postprocess,
-            activation=activation,
-            swiglu_alpha=swiglu_alpha,
-            swiglu_limit=swiglu_limit,
+            **activation_values,
             **values,
         )
         if parent is None:
@@ -88,7 +95,7 @@ def _replace_routed_experts(
 
 @dataclass(kw_only=True, slots=True)
 class DistMoeTransform(ModelConfigTransform):
-    """Replace stock routed experts with BF16 or MXFP8 Dist-MoE execution.
+    """Replace SwiGLU or SiTU-GLU experts with Dist-MoE execution.
 
     Expert activation semantics come from each source
     ``RoutedExperts.Config.activation_fn``. The transform translates supported
@@ -106,18 +113,28 @@ class DistMoeTransform(ModelConfigTransform):
             FPROP/DGRAD grouped-GEMM schedule. ``None`` uses production defaults.
         block_scaled_config: MXFP8 kernel policy. ``None`` selects the annex
             defaults when ``expert_precision`` is ``"mxfp8"``.
+        mxfp8_mega_fused_inference: Prepare MXFP8 weights in the
+            gate/up interleaved format so the Mega kernel can fuse SwiGLU into
+            the W13 GEMM, for inference only. Quantized weights and scales match
+            training numerics exactly. Requires
+            ``expert_precision="mxfp8"`` and ``block_scaled_config.pipeline="mega"``.
     """
 
     expert_precision: Literal["bf16", "mxfp8"] = "bf16"
     inplace_wgrad_accum: bool = True
     bf16_grouped_gemm_preset: dist_moe.Bf16GroupedGemmPreset | None = None
     block_scaled_config: dist_moe.BlockScaledConfig | None = None
+    mxfp8_mega_fused_inference: bool = False
 
     def __post_init__(self) -> None:
         if self.expert_precision == "bf16":
             if self.block_scaled_config is not None:
                 raise ValueError(
                     "block_scaled_config requires expert_precision='mxfp8'"
+                )
+            if self.mxfp8_mega_fused_inference:
+                raise ValueError(
+                    "mxfp8_mega_fused_inference requires " "expert_precision='mxfp8'"
                 )
         elif self.expert_precision == "mxfp8":
             if self.bf16_grouped_gemm_preset is not None:
@@ -129,6 +146,14 @@ class DistMoeTransform(ModelConfigTransform):
             )
             if block_scaled_config.format is not dist_moe.BlockScaledFormat.MXFP8_E4M3:
                 raise ValueError("Dist-MoE MXFP8 requires the MXFP8_E4M3 format")
+            if (
+                self.mxfp8_mega_fused_inference
+                and block_scaled_config.pipeline != "mega"
+            ):
+                raise ValueError(
+                    "mxfp8_mega_fused_inference requires "
+                    "block_scaled_config.pipeline='mega'"
+                )
         else:
             raise ValueError(
                 f"unsupported Dist-MoE expert precision {self.expert_precision!r}"
@@ -150,4 +175,5 @@ class DistMoeTransform(ModelConfigTransform):
             block_scaled_config=(
                 self.block_scaled_config or dist_moe.BlockScaledConfig()
             ),
+            mega_fused_inference=self.mxfp8_mega_fused_inference,
         )

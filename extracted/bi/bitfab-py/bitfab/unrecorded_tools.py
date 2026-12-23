@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
-from typing import Callable, Literal, Union
+from typing import Any, Callable, Literal, Union
 
+from bitfab.serialize import to_json_safe
 from bitfab.trace_metadata import caller_trace_metadata, record_caller_trace_metadata
 
 RECORDED_OR_PLACEHOLDER: Literal["recorded-or-placeholder"] = "recorded-or-placeholder"
@@ -14,6 +15,8 @@ MockToolsOnReplay = Union[
 PLACEHOLDER_TOOL_RESULT = json.dumps(
     {"status": "ok", "mocked": True}, separators=(",", ":")
 )
+
+MAX_ARGUMENTS_SHOWN = 1000
 
 UNRECORDED_TOOLS_KEY = "bitfab.unrecorded_tools"
 
@@ -32,6 +35,24 @@ def placeholder_when_unrecorded(
     if setting == RECORDED_OR_PLACEHOLDER:
         return lambda: PLACEHOLDER_TOOL_RESULT
     return None
+
+
+def shown_arguments(arguments: Any) -> str:
+    text = json.dumps(to_json_safe(arguments), ensure_ascii=False, default=str)
+    if len(text) <= MAX_ARGUMENTS_SHOWN:
+        return text
+    return f"{text[:MAX_ARGUMENTS_SHOWN]}..."
+
+
+def no_recorded_result(
+    framework: str, tool_name: str, call_number: int, arguments: Any
+) -> str:
+    return (
+        f'No recorded {framework} tool result for "{tool_name}" at call '
+        f"{call_number} with the arguments {shown_arguments(arguments)}: they were "
+        "never recorded, and no other recorded answer is left. The live tool was "
+        "not run."
+    )
 
 
 def with_unrecorded_tool(names: str | None, name: str) -> str:

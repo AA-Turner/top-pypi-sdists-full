@@ -277,6 +277,7 @@ _HOMES = {
     "PLAN_LIMITS": "probe.sdk.values.stage_key",
     "PLAN_REVISION_CONFLICT": "probe.sdk.client.resources.plans.plans",
     "PLAN_SOURCE_CONFLICT": "probe.sdk.client.resources.plans.plans",
+    "PlanListUnavailable": "probe.sdk.client.resources.plans.plans",
     "StageStatus": "probe.sdk.values.stage_key",
     "get_error_code": "probe.sdk.client.resources.plans.plans",
     # probe.sdk.client.resources.projects.summaries

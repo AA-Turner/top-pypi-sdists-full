@@ -11,24 +11,19 @@ import codecs
 import itertools
 import unicodedata
 
-from typing import Dict
-from typing import Iterable
-from typing import List
-from typing import Optional
-from typing import Set
+from collections.abc import Iterable
 
 from ._regexes import PATTERN_URL
 from .dialect import SimpleDialect
 from .escape import is_potential_escapechar
-from .utils import pairwise
 
 
 def get_dialects(
     data: str,
     encoding: str = "UTF-8",
-    delimiters: Optional[List[str]] = None,
+    delimiters: list[str] | None = None,
     test_masked_by_quotes: bool = False,
-) -> List[SimpleDialect]:
+) -> list[SimpleDialect]:
     """Return the possible dialects for the given data.
 
     We consider as escape characters those characters for which
@@ -76,10 +71,10 @@ def get_dialects(
     for delim, quotechar in itertools.product(delims, quotechars):
         escapechars[(delim, quotechar)] = set([""])
 
-    is_escapechar_cache: Dict[str, bool] = {}
+    is_escapechar_cache: dict[str, bool] = {}
 
     # escapechars are those that precede a delimiter or quotechar
-    for u, v in pairwise(data):
+    for u, v in itertools.pairwise(data):
         if u not in is_escapechar_cache:
             is_escapechar_cache[u] = is_potential_escapechar(u, encoding)
         if not is_escapechar_cache[u]:
@@ -133,10 +128,10 @@ def filter_urls(data: str) -> str:
 def get_delimiters(
     data: str,
     encoding: str,
-    delimiters: Optional[List[str]] = None,
-    block_cat: Optional[List[str]] = None,
-    block_char: Optional[List[str]] = None,
-) -> Set[str]:
+    delimiters: list[str] | None = None,
+    block_cat: list[str] | None = None,
+    block_char: list[str] | None = None,
+) -> set[str]:
     """Get potential delimiters
 
     The set of potential delimiters is constructed as follows. For each unique
@@ -212,8 +207,8 @@ def get_delimiters(
 
 
 def get_quotechars(
-    data: str, quote_chars: Optional[Iterable[str]] = None
-) -> Set[str]:
+    data: str, quote_chars: Iterable[str] | None = None
+) -> set[str]:
     """Get potential quote characters
 
     Quote characters are those that occur in the ``quote_chars`` set and are
@@ -282,10 +277,13 @@ def masked_by_quotechar(
     i = 0
     while i < len(data):
         s = data[i]
-        if s == quotechar:
-            if escape_next:
-                i += 1
-                continue
+        if escape_next:
+            escape_next = False
+            i += 1
+            continue
+        if s == escapechar:
+            escape_next = True
+        elif s == quotechar:
             if not in_quotes:
                 in_quotes = True
             else:
@@ -295,7 +293,5 @@ def masked_by_quotechar(
                     in_quotes = False
         elif s == test_char and not in_quotes:
             return False
-        elif s == escapechar:
-            escape_next = True
         i += 1
     return True

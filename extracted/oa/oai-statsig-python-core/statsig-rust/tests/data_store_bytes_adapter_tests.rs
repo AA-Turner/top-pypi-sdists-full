@@ -25,7 +25,7 @@ pub mod data_store_bytes_adapter_tests {
             setup_statsig_with_data_store_http("secret-ds-empty-http-fallback", data_store.clone())
                 .await;
 
-        stub_dcs_with_proto(&mock_scrapi, EVAL_PROJ_PROTO_BYTES).await;
+        stub_binary_dcs(&mock_scrapi, EVAL_PROJ_PROTO_BYTES, "statsig-br").await;
 
         let init_details = statsig.initialize_with_details().await.unwrap();
         assert!(init_details.init_success);
@@ -81,7 +81,7 @@ pub mod data_store_bytes_adapter_tests {
         let (mock_scrapi, statsig) =
             setup_statsig_with_data_store_http("secret-ds-json-to-proto", data_store.clone()).await;
 
-        stub_dcs_with_proto(&mock_scrapi, EVAL_PROJ_PROTO_BYTES).await;
+        stub_binary_dcs(&mock_scrapi, EVAL_PROJ_PROTO_BYTES, "statsig-br").await;
 
         let init_details = statsig.initialize_with_details().await.unwrap();
         assert!(init_details.init_success);
@@ -105,7 +105,7 @@ pub mod data_store_bytes_adapter_tests {
         let (mock_scrapi, statsig) =
             setup_statsig_with_data_store_http("secret-ds-bytes-failure", data_store.clone()).await;
 
-        stub_dcs_with_proto(&mock_scrapi, EVAL_PROJ_PROTO_BYTES).await;
+        stub_binary_dcs(&mock_scrapi, EVAL_PROJ_PROTO_BYTES, "statsig-br").await;
 
         let init_details = statsig.initialize_with_details().await.unwrap();
         assert!(init_details.init_success);
@@ -119,7 +119,7 @@ pub mod data_store_bytes_adapter_tests {
 
     #[tokio::test]
     async fn test_zstd_proto_data_store_initializes() {
-        let zstd_bytes = recompress_brotli_as_zstd(EVAL_PROJ_PROTO_BYTES);
+        let zstd_bytes = zstd_fixture();
         let data_store = Arc::new(MockDataStore::with_zstd_proto_cache(&zstd_bytes));
         let (_mock_scrapi, statsig) =
             setup_statsig_with_data_store_http_and_zstd("secret-ds-zstd-proto", data_store.clone())
@@ -137,7 +137,7 @@ pub mod data_store_bytes_adapter_tests {
 
     #[tokio::test]
     async fn test_network_zstd_is_cached_under_zstd_key() {
-        let zstd_bytes = recompress_brotli_as_zstd(EVAL_PROJ_PROTO_BYTES);
+        let zstd_bytes = zstd_fixture();
         let data_store = Arc::new(MockDataStore::new_with_byte_cache(false));
         let (mock_scrapi, statsig) = setup_statsig_with_data_store_http_and_zstd(
             "secret-ds-network-zstd",
@@ -145,7 +145,7 @@ pub mod data_store_bytes_adapter_tests {
         )
         .await;
 
-        stub_dcs_with_zstd_proto(&mock_scrapi, &zstd_bytes).await;
+        stub_binary_dcs(&mock_scrapi, &zstd_bytes, "statsig-zstd").await;
 
         let init_details = statsig.initialize_with_details().await.unwrap();
         assert!(init_details.init_success);
@@ -154,6 +154,101 @@ pub mod data_store_bytes_adapter_tests {
             || data_store.stored_zstd_proto_bytes().as_deref() == Some(zstd_bytes.as_slice())
         );
         assert!(data_store.stored_proto_bytes().is_none());
+    }
+
+    #[tokio::test]
+    async fn http_zstd_octet_stream_json_stays_json() {
+        let json = dcs_json_with_time_and_checksum(1_999_999_999_999, "known-json");
+        let wire = zstd::encode_all(json.as_bytes(), 1).unwrap();
+        for flags in [None, Some(["enable_dcs_standard_zstd".into()].into())] {
+            let store = Arc::new(MockDataStore::new_with_byte_cache(false));
+            let (server, sdk) = setup_statsig_with_data_store_http_options(
+                "secret-mislabeled-json",
+                store.clone(),
+                flags,
+            )
+            .await;
+            stub_binary_dcs(&server, &wire, "zstd").await;
+            assert_eq!(
+                sdk.initialize_with_details().await.unwrap().source,
+                SpecsSource::Network
+            );
+            assert_eventually!(|| store.stored_json_bytes().as_deref() == Some(json.as_bytes()));
+            assert!(store.stored_proto_bytes().is_none());
+            sdk.shutdown().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn http_zstd_full_restarts_from_default_datastore_without_network() {
+        let sdk_key = "secret-standard-http-zstd-cache";
+        let wire = zstd_fixture();
+        let store = Arc::new(MockDataStore::new_with_byte_cache(false));
+        let (server, writer) = setup_statsig_with_data_store_http_options(
+            sdk_key,
+            store.clone(),
+            Some(["enable_dcs_standard_zstd".into()].into()),
+        )
+        .await;
+        stub_binary_dcs(&server, &wire, "zstd").await;
+
+        // The same SDK key does not share the writer's opt-in.
+        for flags in [
+            None,
+            Some(HashSet::new()),
+            Some(["ENABLE_DCS_STANDARD_ZSTD".into()].into()),
+        ] {
+            let empty = Arc::new(MockDataStore::new_with_byte_cache(false));
+            let (server, sdk) =
+                setup_statsig_with_data_store_http_options(sdk_key, empty.clone(), flags.clone())
+                    .await;
+            stub_binary_dcs(&server, &wire, "zstd").await;
+            assert_eq!(
+                sdk.initialize_with_details().await.unwrap().source,
+                SpecsSource::NoValues,
+                "flags={flags:?}"
+            );
+            assert_eq!(empty.num_set_bytes_calls(), 0);
+            sdk.shutdown().await.unwrap();
+        }
+
+        assert_offline_restart(sdk_key, store, writer).await;
+    }
+
+    #[tokio::test]
+    async fn negotiated_private_zstd_full_restarts_from_default_datastore_without_network() {
+        let sdk_key = "secret-private-http-zstd-cache";
+        let store = Arc::new(MockDataStore::new_with_byte_cache(false));
+        let (server, writer) = setup_statsig_with_data_store_http_options(
+            sdk_key,
+            store.clone(),
+            Some(["enable_dcs_standard_zstd".into()].into()),
+        )
+        .await;
+        stub_binary_dcs(&server, &zstd_fixture(), "statsig-zstd").await;
+        assert_offline_restart(sdk_key, store, writer).await;
+    }
+
+    async fn assert_offline_restart(sdk_key: &str, store: Arc<MockDataStore>, writer: Statsig) {
+        let init = writer.initialize_with_details().await.unwrap();
+        assert_eq!(init.source, SpecsSource::Network);
+        let configs = writer.get_dynamic_config_list();
+        assert_eq!(configs.len(), 9);
+
+        assert_eventually!(|| store.stored_proto_bytes().is_some());
+        writer.shutdown().await.unwrap();
+        assert!(store.stored_json_bytes().is_none());
+        assert!(store.stored_zstd_proto_bytes().is_none());
+        let cached = store.stored_proto_bytes().unwrap();
+        assert_eq!(decode_brotli(&cached), decode_brotli(EVAL_PROJ_PROTO_BYTES));
+
+        // New SDK, no DCS stub and no opt-ins. Only the bytes just written
+        // to the default datastore key can initialize it.
+        let (_offline, reader) = setup_statsig_with_data_store_http(sdk_key, store).await;
+        let restart = reader.initialize_with_details().await.unwrap();
+        assert_eq!(restart.source, SpecsSource::Adapter("DataStore".into()));
+        assert_eq!(reader.get_dynamic_config_list().len(), configs.len());
+        reader.shutdown().await.unwrap();
     }
 
     async fn setup_statsig_with_data_store_http(
@@ -220,26 +315,6 @@ pub mod data_store_bytes_adapter_tests {
         (mock_scrapi, statsig)
     }
 
-    async fn stub_dcs_with_proto(mock_scrapi: &MockScrapi, data: &[u8]) {
-        mock_scrapi.clear_stubs().await;
-        stub_log_event(mock_scrapi).await;
-
-        mock_scrapi
-            .stub(EndpointStub {
-                method: Method::GET,
-                response: StubData::Bytes(data.to_vec()),
-                res_headers: Some(HashMap::from([
-                    (
-                        "Content-Type".to_string(),
-                        "application/octet-stream".to_string(),
-                    ),
-                    ("Content-Encoding".to_string(), "statsig-br".to_string()),
-                ])),
-                ..EndpointStub::with_endpoint(Endpoint::DownloadConfigSpecs)
-            })
-            .await;
-    }
-
     async fn stub_dcs_with_json(mock_scrapi: &MockScrapi, data: String) {
         mock_scrapi.clear_stubs().await;
         stub_log_event(mock_scrapi).await;
@@ -257,7 +332,7 @@ pub mod data_store_bytes_adapter_tests {
             .await;
     }
 
-    async fn stub_dcs_with_zstd_proto(mock_scrapi: &MockScrapi, data: &[u8]) {
+    async fn stub_binary_dcs(mock_scrapi: &MockScrapi, data: &[u8], coding: &str) {
         mock_scrapi.clear_stubs().await;
         stub_log_event(mock_scrapi).await;
 
@@ -270,7 +345,7 @@ pub mod data_store_bytes_adapter_tests {
                         "Content-Type".to_string(),
                         "application/octet-stream".to_string(),
                     ),
-                    ("Content-Encoding".to_string(), "statsig-zstd".to_string()),
+                    ("Content-Encoding".to_string(), coding.to_string()),
                 ])),
                 ..EndpointStub::with_endpoint(Endpoint::DownloadConfigSpecs)
             })
@@ -296,11 +371,15 @@ pub mod data_store_bytes_adapter_tests {
         serde_json::to_string(&dcs).unwrap()
     }
 
-    fn recompress_brotli_as_zstd(brotli_bytes: &[u8]) -> Vec<u8> {
+    fn zstd_fixture() -> Vec<u8> {
+        zstd::encode_all(decode_brotli(EVAL_PROJ_PROTO_BYTES).as_slice(), 3).unwrap()
+    }
+
+    fn decode_brotli(brotli_bytes: &[u8]) -> Vec<u8> {
         let mut decoded = Vec::new();
         brotli::Decompressor::new(brotli_bytes, 4096)
             .read_to_end(&mut decoded)
             .unwrap();
-        zstd::stream::encode_all(decoded.as_slice(), 3).unwrap()
+        decoded
     }
 }

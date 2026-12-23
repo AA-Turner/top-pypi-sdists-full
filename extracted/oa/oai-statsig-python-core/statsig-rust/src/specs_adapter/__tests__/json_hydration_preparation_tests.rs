@@ -604,7 +604,11 @@ fn json_hydration_store_preserves_full_response_recursion_boundary() {
     let blob = Blob::new(br#"{"remote":"hydrated"}"#);
     let hydrator = test_hydrator("json-hydration-root-depth");
     let source_url = "https://example.com/v2/download_config_specs/key.json";
-    let downloaded_bodies = HashMap::from([(blob.sha.clone(), Arc::new(blob.body.clone()))]);
+    let metadata = super::super::tests::valid_metadata(blob.sha.clone(), blob.body.len() as u64);
+    let downloaded_bodies = HashMap::from([(
+        blob.sha.clone(),
+        VerifiedBody::for_test(&blob.body, &metadata),
+    )]);
     let incoming_configs = serde_json::to_string(&json!({
         "remote": remote_config(&blob),
         "ordinary": config(json!({"kept": true}), Vec::new()),

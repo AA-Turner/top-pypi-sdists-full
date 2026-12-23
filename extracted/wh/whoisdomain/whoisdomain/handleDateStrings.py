@@ -88,7 +88,7 @@ _DATE_FORMATS = [
     "%m-%d-%Y",  # 03-28-2013 # is ambivalent for all days <=12
 ]
 
-# CLAUDE_TODO:
+# Open item (docs/planning/Plan.md):
 # More importantly: "%m/%d/%Y" (line 65) and "%d/%m/%Y" (line 27) are both present
 #  — any input like 03/04/2025 matches whichever wins the loop,
 #  which depends on order rather than the source TLD.
@@ -130,8 +130,6 @@ def str_to_date(
     text = text.replace("(jst)", "(+0900)")
     text = re.sub(r"(\+[0-9]{2}):([0-9]{2})", "\\1\\2", text)
 
-    # text = re.sub(r"(\+[0-9]{2})$", "\\1:00", text)
-    # text = re.sub(r"(\+[0-9]{2})$", "\\100", text) # python 3.6 does not parse : in the timezone offset
     if re.search(r"(\+[0-9]{2})$", text):
         text += "00"
 

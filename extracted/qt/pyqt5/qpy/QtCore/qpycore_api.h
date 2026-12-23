@@ -1,6 +1,6 @@
 // This defines the API provided by this library.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -82,11 +82,9 @@ PyObject *qpycore_qobject_staticmetaobject(PyObject *type_obj);
 void qpycore_qmetaobject_connectslotsbyname(QObject *qobj,
         PyObject *qobj_wrapper);
 
-// Support for pyqt[Set]PickleProtocol().
-extern PyObject *qpycore_pickle_protocol;
-
 // Support for qDebug() etc.
-int qpycore_current_context(const char **file, const char **function);
+int qpycore_current_context(const char **file_p, PyObject **file_obj_p,
+        const char **function_p, PyObject **function_obj_p);
 
 // Support for QObject.disconnect().
 PyObject *qpycore_qobject_disconnect(const QObject *q_obj);
@@ -105,9 +103,7 @@ int qpycore_convertTo_QJsonValue(PyObject *py, PyObject *transferObj,
 bool qpycore_qt_conf();
 
 // Utilities.
-#if PY_MAJOR_VERSION >= 3
 void qpycore_Unicode_ConcatAndDel(PyObject **string, PyObject *newpart);
-#endif
 
 // Initialisation.
 void qpycore_init();

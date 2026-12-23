@@ -68,8 +68,11 @@ const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 // `StreamingServer` by concern (ARC-003): client/session bookkeeping,
 // listeners, per-message handlers, the WebSocket session loop, and the
 // `send_*` broadcast API. Construction and `start` stay here.
+mod busy_ids;
 mod listen;
 mod messages;
+#[cfg(feature = "streaming")]
+mod page_session;
 mod send;
 mod sessions;
 mod ws_session;
@@ -244,10 +247,17 @@ fn is_valid_session_id(id: &str) -> bool {
 impl ConnectionParams {
     /// Parse connection parameters from a query string map
     pub fn from_query(params: &HashMap<String, String>) -> Self {
+        let preset = params.get("preset").cloned();
+        // A preset runs in a session of its own unless one is named: joining
+        // `default` would hand the client the shared shell instead.
         let session_id = params
             .get("session")
+            .filter(|id| !id.is_empty())
             .cloned()
-            .unwrap_or_else(|| "default".to_string());
+            .unwrap_or_else(|| match preset {
+                Some(_) => format!("preset-{}", uuid::Uuid::new_v4().simple()),
+                None => "default".to_string(),
+            });
         // SEC-011: session ids are registry keys and factory arguments —
         // restrict them to a bounded `[A-Za-z0-9_-]` charset so malformed
         // ids (path-ish strings, oversized values) never reach the session
@@ -267,7 +277,6 @@ impl ConnectionParams {
             .get("readonly")
             .map(|v| v == "true" || v == "1")
             .unwrap_or(false);
-        let preset = params.get("preset").cloned();
 
         Self {
             session_id,
@@ -315,8 +324,9 @@ struct SessionClientGuard {
 
 impl Drop for SessionClientGuard {
     fn drop(&mut self) {
-        let _lifecycle = self.server.session_lifecycle.lock();
+        let lifecycle = self.server.session_lifecycle.lock();
         self.session.remove_client();
+        let mut closed = None;
         if self.session.client_count() == 0
             && self
                 .server
@@ -328,8 +338,14 @@ impl Drop for SessionClientGuard {
                 .as_ref()
                 .is_some_and(|f| f.close_on_last_disconnect())
         {
-            self.server
-                .close_session(&self.session.id, "Last viewer disconnected".to_string());
+            closed = self
+                .server
+                .remove_session(&self.session.id, "Last viewer disconnected".to_string());
+        }
+        // The factory call can take long; other ids must not wait for it.
+        drop(lifecycle);
+        if let Some(closed) = closed {
+            self.server.tear_down(closed);
         }
     }
 }
@@ -530,15 +546,23 @@ pub struct StreamingServer {
     sessions: SessionRegistry,
     /// Serializes viewer admission with last-viewer teardown.
     session_lifecycle: Mutex<()>,
+    /// Ids whose factory teardown is pending
+    busy_ids: Arc<busy_ids::BusyIds>,
     /// Factory for creating new sessions on demand
     session_factory: Option<Arc<dyn SessionFactory>>,
     /// Optional theme information to send to clients
     theme: Option<ThemeInfo>,
-    /// Global shutdown signal
-    shutdown: Arc<tokio::sync::Notify>,
+    /// Handshakes in progress on the WebSocket-only listeners, oldest first
+    pending_handshakes: Mutex<std::collections::VecDeque<tokio::sync::oneshot::Sender<()>>>,
+    /// Global shutdown signal: `Some(reason)` once [`StreamingServer::shutdown`]
+    /// ran. Terminal: a shut down server never serves again.
+    shutdown: tokio::sync::watch::Sender<Option<String>>,
     /// Failed-auth throttle shared by the HTTP middleware and the WS
     /// handshake callback (SEC-004)
     auth_throttle: Arc<Mutex<http::AuthFailureThrottle>>,
+    /// Cookie sessions for the web page's WebSocket (RC-031)
+    #[cfg(feature = "streaming")]
+    page_sessions: page_session::PageSessions,
     /// par-mux roster watcher; when set, every client receives the roster on connect
     #[cfg(feature = "mux")]
     roster: std::sync::OnceLock<Arc<crate::streaming::RosterWatcher>>,
@@ -593,10 +617,14 @@ impl StreamingServer {
             config,
             sessions,
             session_lifecycle: Mutex::new(()),
+            busy_ids: Arc::default(),
             session_factory: None,
             theme: None,
-            shutdown: Arc::new(tokio::sync::Notify::new()),
+            pending_handshakes: Mutex::default(),
+            shutdown: tokio::sync::watch::Sender::new(None),
             auth_throttle: Arc::new(Mutex::new(http::AuthFailureThrottle::default())),
+            #[cfg(feature = "streaming")]
+            page_sessions: page_session::PageSessions::default(),
         }
     }
 
@@ -618,10 +646,14 @@ impl StreamingServer {
             config,
             sessions,
             session_lifecycle: Mutex::new(()),
+            busy_ids: Arc::default(),
             session_factory: Some(factory),
             theme: None,
-            shutdown: Arc::new(tokio::sync::Notify::new()),
+            pending_handshakes: Mutex::default(),
+            shutdown: tokio::sync::watch::Sender::new(None),
             auth_throttle: Arc::new(Mutex::new(http::AuthFailureThrottle::default())),
+            #[cfg(feature = "streaming")]
+            page_sessions: page_session::PageSessions::default(),
         }
     }
 
@@ -712,19 +744,53 @@ impl StreamingServer {
                  Prefer the Authorization or X-API-Key header where the client allows it."
             );
         }
+        // An empty key would accept an empty X-API-Key header.
+        if self
+            .config
+            .api_key
+            .as_ref()
+            .is_some_and(|key| key.trim().is_empty())
+        {
+            return Err(StreamingError::ServerError(
+                "API key is empty: set a non-empty key or remove it".to_string(),
+            ));
+        }
         let use_tls = self.config.tls.is_some();
 
+        // Returning from the serve future drops its listener, which is what
+        // closes the port on shutdown.
         if self.config.enable_http {
             if use_tls {
                 self.start_with_https(pre_bound).await
             } else {
                 self.start_with_http(pre_bound).await
             }
-        } else if use_tls {
-            self.start_websocket_only_tls(pre_bound).await
         } else {
-            self.start_websocket_only(pre_bound).await
+            let server = Arc::clone(&self);
+            let serve = async move {
+                if use_tls {
+                    server.start_websocket_only_tls(pre_bound).await
+                } else {
+                    server.start_websocket_only(pre_bound).await
+                }
+            };
+            tokio::select! {
+                biased;
+                _ = self.shutdown_requested() => Ok(()),
+                result = serve => result,
+            }
         }
+    }
+
+    /// Resolves once [`StreamingServer::shutdown`] has been called.
+    async fn shutdown_requested(&self) {
+        // The sender lives in `self`, so the channel cannot close under us.
+        let _ = self.shutdown.subscribe().wait_for(Option::is_some).await;
+    }
+
+    /// The reason given to [`StreamingServer::shutdown`], once it has run.
+    fn shutdown_reason(&self) -> Option<String> {
+        self.shutdown.borrow().clone()
     }
 
     // -- Backward-compatible send helpers (route to default session) --
@@ -974,3 +1040,12 @@ impl std::fmt::Debug for StreamingServer {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod pass2_tests;
+
+#[cfg(test)]
+pub(crate) mod refresh_tests;
+
+#[cfg(test)]
+mod teardown_tests;

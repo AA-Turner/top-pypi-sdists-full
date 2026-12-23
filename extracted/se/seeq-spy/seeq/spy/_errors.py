@@ -10,7 +10,8 @@ from seeq.sdk.rest import ApiException
 from seeq.spy import _datalab
 
 __all__ = ['SPyDependencyNotFound', 'SPyException', 'SPyKeyboardInterrupt', 'SPyRuntimeError',
-           'SPyValueError', 'SPyTypeError', 'SchedulePostingError', 'ApiException', 'get_api_exception_message']
+           'SPyValueError', 'SPyColumnNotFoundError', 'SPyTypeError', 'SchedulePostingError', 'ApiException',
+           'get_api_exception_message']
 
 
 class SPyDependencyNotFound(Exception):
@@ -74,6 +75,13 @@ class SPyRuntimeError(SPyException, RuntimeError):
 class SPyValueError(SPyException, ValueError):
     """
     Raised when a SPy operation or function receives an argument that has the right type but an inappropriate value
+    """
+    pass
+
+
+class SPyColumnNotFoundError(SPyValueError):
+    """
+    Raised when a table column operation names a column that is not in the table
     """
     pass
 

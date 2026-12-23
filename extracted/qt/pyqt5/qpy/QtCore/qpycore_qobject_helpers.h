@@ -1,6 +1,6 @@
 // This defines the interfaces of the helpers for QObject.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -30,11 +30,11 @@
 
 
 const QMetaObject *qpycore_qobject_metaobject(sipSimpleWrapper *pySelf,
-        sipTypeDef *base);
-int qpycore_qobject_qt_metacall(sipSimpleWrapper *pySelf, sipTypeDef *base,
+        sipTypeID base);
+int qpycore_qobject_qt_metacall(sipSimpleWrapper *pySelf, sipTypeID base,
         QMetaObject::Call _c, int _id, void **_a);
-bool qpycore_qobject_qt_metacast(sipSimpleWrapper *pySelf,
-        const sipTypeDef *base, const char *_clname, void **);
+bool qpycore_qobject_qt_metacast(sipSimpleWrapper *pySelf, sipTypeID base,
+        const char *_clname, void **);
 
 
 #endif

@@ -30,7 +30,8 @@ Preprocessor::MacroDef Preprocessor::findMacro(Token directive) {
     return it->second;
 }
 
-void Preprocessor::createBuiltInMacro(std::string_view name, int value, std::string_view valueStr) {
+void Preprocessor::createBuiltInMacro(std::string_view name, int value, std::string_view valueStr,
+                                      bool builtIn) {
 #define NL SourceLocation::NoLocation
 
     if (valueStr.empty()) {
@@ -50,7 +51,7 @@ void Preprocessor::createBuiltInMacro(std::string_view name, int value, std::str
     MacroDef def;
     def.syntax = alloc.emplace<DefineDirectiveSyntax>(directive, nameTok, nullptr,
                                                       syntax::TokenList(alloc, body));
-    def.builtIn = true;
+    def.builtIn = builtIn;
     macros[name] = def;
 
 #undef NL
@@ -174,10 +175,12 @@ private:
 
     bool handleConcatOp(Token token, std::span<Token const> inputTokens, size_t index) {
         // Paste together previous token and next token; a macro paste on either end
-        // of the buffer or one that borders whitespace should be ignored.
+        // of the buffer, one that borders whitespace, or one that is immediately
+        // followed by another paste (i.e. pasting nothing) should be ignored.
         // This isn't specified in the standard so I'm just guessing.
         if (index == 0 || index == inputTokens.size() - 1 || !token.trivia().empty() ||
-            !inputTokens[index + 1].trivia().empty() || !emptyArgTrivia.empty()) {
+            !inputTokens[index + 1].trivia().empty() || !emptyArgTrivia.empty() ||
+            inputTokens[index + 1].kind == TokenKind::MacroPaste) {
 
             pp.addDiag(diag::IgnoredMacroPaste, token.location());
 
@@ -311,6 +314,14 @@ private:
         SmallVector<Token> results;
         if (!Lexer::concatenateTokens(pp.alloc, pp.sourceManager, pp.lexerOptions, targetBuf.back(),
                                       right, results)) {
+            return false;
+        }
+
+        // If the tokens re-lex back into the same two tokens then nothing was joined.
+        // Treat that as no concatenation; otherwise a macro usage on the right would be
+        // reported as newly formed on every pass and argument expansion would never end.
+        if (results.size() == 2 && results[0].rawText() == targetBuf.back().rawText() &&
+            results[1].rawText() == right.rawText()) {
             return false;
         }
 
@@ -1022,9 +1033,12 @@ void Preprocessor::splitTokens(Token sourceToken, size_t offset, SmallVectorBase
                        getCurrentKeywordVersion(), results);
 }
 
-static bool isSameToken(Token left, Token right) {
+static bool isSameToken(Token left, Token right, bool ignoreTrivia = false) {
     if (left.kind != right.kind || left.rawText() != right.rawText())
         return false;
+
+    if (ignoreTrivia)
+        return true;
 
     auto lt = left.trivia();
     auto rt = right.trivia();
@@ -1038,13 +1052,16 @@ static bool isSameToken(Token left, Token right) {
     return true;
 }
 
-static bool isSameTokenList(const TokenList& left, const TokenList& right) {
+static bool isSameTokenList(const TokenList& left, const TokenList& right,
+                            bool ignoreLeadingTrivia = false) {
     if (left.size() != right.size())
         return false;
 
+    bool first = true;
     for (auto lit = left.begin(), rit = right.begin(); lit != left.end(); lit++, rit++) {
-        if (!isSameToken(*lit, *rit))
+        if (!isSameToken(*lit, *rit, ignoreLeadingTrivia && first))
             return false;
+        first = false;
     }
     return true;
 }
@@ -1077,7 +1094,8 @@ bool Preprocessor::isSameMacro(const DefineDirectiveSyntax& left,
         }
     }
 
-    return isSameTokenList(left.body, right.body);
+    // Whitespace between the macro name and its body isn't part of the body.
+    return isSameTokenList(left.body, right.body, /* ignoreLeadingTrivia */ true);
 }
 
 } // namespace slang::parsing

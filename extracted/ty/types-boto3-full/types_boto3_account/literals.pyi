@@ -27,10 +27,14 @@ __all__ = (
     "AlternateContactTypeType",
     "AwsAccountStateType",
     "ListRegionsPaginatorName",
+    "OperationType",
     "PaginatorName",
     "PhoneNumberVerificationStatusType",
+    "PrimaryEmailMpaSessionStatusType",
     "PrimaryEmailUpdateStatusType",
+    "ProtectedActionsVersionType",
     "RegionOptStatusType",
+    "RequestStatusType",
     "ResourceServiceName",
     "ServiceName",
 )
@@ -39,9 +43,15 @@ AccountStateType = Literal["ACTIVE", "CLOSED", "PENDING_ACTIVATION", "SUSPENDED"
 AlternateContactTypeType = Literal["BILLING", "OPERATIONS", "SECURITY"]
 AwsAccountStateType = Literal["ACTIVE", "CLOSED", "PENDING_ACTIVATION", "SUSPENDED"]
 ListRegionsPaginatorName = Literal["list_regions"]
+OperationType = Literal["DeleteMpaConfiguration", "PutMpaConfiguration"]
 PhoneNumberVerificationStatusType = Literal["NOT_SUPPORTED", "PENDING", "UNVERIFIED", "VERIFIED"]
-PrimaryEmailUpdateStatusType = Literal["ACCEPTED", "COMPLETED", "FAILED", "PENDING"]
+PrimaryEmailMpaSessionStatusType = Literal["APPROVED", "CANCELLED", "FAILED", "PENDING_APPROVAL"]
+PrimaryEmailUpdateStatusType = Literal[
+    "ACCEPTED", "COMPLETED", "FAILED", "PENDING", "PENDING_APPROVAL"
+]
+ProtectedActionsVersionType = Literal["V1"]
 RegionOptStatusType = Literal["DISABLED", "DISABLING", "ENABLED", "ENABLED_BY_DEFAULT", "ENABLING"]
+RequestStatusType = Literal["APPROVED", "CANCELLED", "FAILED", "PENDING"]
 AccountServiceName = Literal["account"]
 ServiceName = Literal[
     "abuse-signal",

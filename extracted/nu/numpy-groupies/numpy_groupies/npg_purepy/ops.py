@@ -1,41 +1,47 @@
-"""The operations of the pure python implementation: one per function of the
-package, computed with python numbers and sequences - no numpy in sight."""
+"""The operations of the pure python implementation, one per function, computed with python numbers."""
 
 from __future__ import annotations
 
+import functools
 import itertools
 import math
-import numbers
 import operator
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from numpy_groupies.functions import QUANTILE_METHODS
-from numpy_groupies.registry import (
-    Registry,
-    Resolved,
-    custom_callable,
-    funcs_no_separate_nan,
+from numpy_groupies.interpolation import interpolate
+from numpy_groupies.npg_purepy.helpers import (
+    OrderKey,
+    compose_value_key,
+    compute_deviations,
+    divide_floats,
+    extract_values_of_pairs,
+    is_complex,
+    is_preceding,
+    multiply,
+    power,
+    propagate_nan,
+    retry_in_numpy_order,
+    select_sum_start,
+    sum_squared_magnitudes,
 )
-from numpy_groupies.registry import (
-    aliasing_py as aliasing,
-)
-from numpy_groupies.validation import MOMENTS_NOT_FOR_COMPLEX
+from numpy_groupies.python_arithmetic import divide
+from numpy_groupies.validation import check_quantile_arguments
+
+# the warnings of numpy scalars about a nan or an infinity their arithmetic makes
+ARITHMETIC_WARNINGS = "(invalid value|overflow|divide by zero) encountered"
 
 
 def _sum(x: Sequence[Any]) -> Any:
-    # python ints do not wrap, numpy integer scalars do (np.bool_ is not Integral)
-    if all(isinstance(val, numbers.Integral) for val in x):
-        return sum(int(val) for val in x)
-    return sum(x)
+    return sum(x, select_sum_start(x))
 
 
 def _nunique(x: Sequence[Any]) -> int:
-    """The number of distinct values of the group, the nans as one value."""
+    """The number of distinct values of the group; all nans count as one."""
     distinct: set[Any] = set()
     nans = 0
     for val in x:
-        if val != val:  # val != val - np.isnan does not cover ints and objects
+        if val != val:
             nans = 1
         else:
             distinct.add(val)
@@ -55,99 +61,68 @@ def _array(x: Sequence[Any]) -> Sequence[Any]:
 
 
 def _mean(x: Sequence[Any]) -> Any:
-    # python ints stay exact, numpy integer scalars would wrap (NEP 50)
-    if all(isinstance(val, numbers.Integral) for val in x):
-        return sum(int(val) for val in x) / len(x)
-    return sum(x) / len(x)
+    return divide(_sum(x), len(x))
 
 
 def _median(x: Sequence[Any]) -> Any:
     if any(v != v for v in x):
-        # any nan poisons the whole group, shaped like the values (x[0] * nan
-        # answers a complex group with a complex nan, as np.median does)
-        return x[0] * math.nan
-    srt = sorted(x)
+        # a nan poisons the group, shaped like the values (complex for a complex group)
+        return multiply(x[0], math.nan)
+    srt = _sorted_values(x)
     mid = len(srt) // 2
     if len(srt) % 2 == 1:
         return srt[mid]
-    lo, hi = srt[mid - 1], srt[mid]
-    if isinstance(lo, (bool, int)) or getattr(getattr(lo, "dtype", None), "kind", None) in ("b", "i", "u"):
-        # np.median promotes to float before dividing; do the same
-        return (float(lo) + float(hi)) / 2
-    return (lo + hi) / 2
-
-
-def _deviations(values: list[float]) -> list[float]:
-    """The deviations of the values of one group from their mean.
-
-    The group is centered on its first value first, the mean of those
-    deviations is taken off as well - the raw mean would leave the moments
-    of a group without spread as the noise of an ulp instead of zero.
-    """
-    origin = values[0]
-    devs = [val - origin for val in values]
-    mean = sum(devs) / len(devs)
-    return [dev - mean for dev in devs]
-
-
-def _is_complex(value: Any) -> bool:
-    """Whether the value is a complex one - of numpy's as well, whose narrow
-    complex64 is no python complex."""
-    return isinstance(value, complex) or getattr(getattr(value, "dtype", None), "kind", None) == "c"
+    # the middle of the two middles, exact for integers (``interpolation``)
+    return interpolate(srt[mid - 1], srt[mid], 0.5)
 
 
 def _skew(x: Sequence[Any]) -> Any:
-    """The skewness of the values of one group, pandas-corrected for size."""
-    if any(_is_complex(val) for val in x):
-        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
+    """The skewness of the values of one group, pandas-corrected for size. Of python ints also where the other
+    implementations refuse them, beyond 2**53: their deviations from the mean are exact (``compute_deviations``)."""
     n = len(x)
     if n < 3:
         return float("nan")
-    devs = _deviations([float(val) for val in x])
+    devs = compute_deviations(x)
     s2 = sum(dev * dev for dev in devs)
     if s2 == 0:
         return 0.0
-    s3 = sum(dev**3 for dev in devs)
-    return n * math.sqrt(n - 1) / (n - 2) * s3 / s2**1.5
+    # (a power or a quotient beyond the floats is their infinity or nan, as in numpy, not an error of python)
+    s3 = sum(power(dev, 3) for dev in devs)
+    return divide_floats(n * math.sqrt(n - 1) / (n - 2) * s3, power(s2, 1.5))
 
 
 def _kurt(x: Sequence[Any]) -> Any:
-    """The excess kurtosis of the values of one group, pandas-corrected."""
-    if any(_is_complex(val) for val in x):
-        raise TypeError(MOMENTS_NOT_FOR_COMPLEX)
+    """The excess kurtosis of the values of one group, pandas-corrected; of python ints as ``_skew``."""
     n = len(x)
     if n < 4:
         return float("nan")
-    devs = _deviations([float(val) for val in x])
+    devs = compute_deviations(x)
     s2 = sum(dev * dev for dev in devs)
     if s2 == 0:
         return 0.0
-    s4 = sum(dev**4 for dev in devs)
-    return n * (n + 1) * (n - 1) * s4 / ((n - 2) * (n - 3) * s2**2) - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
+    s4 = sum(power(dev, 4) for dev in devs)
+    excess = divide_floats(n * (n + 1) * (n - 1) * s4, (n - 2) * (n - 3) * power(s2, 2))
+    return excess - 3 * (n - 1) ** 2 / ((n - 2) * (n - 3))
 
 
-def _trapezoid(x: Sequence[Any], dx: float = 1.0) -> float:
-    # trapezoidal integration over the group, in array order
-    s = 0.0
+def _trapezoid(x: Sequence[Any], dx: float = 1.0) -> Any:
+    s: Any = select_sum_start(x, 0.0)
     for prev, cur in itertools.pairwise(x):
-        s += 0.5 * (prev + cur)
-    return s * dx
+        # (the half of the sum of two python ints exact, beyond the floats the infinity of its sign)
+        s += divide(prev + cur, 2)
+    return multiply(s, dx)
 
 
 def _var(x: Sequence[Any], ddof: int = 0) -> Any:
-    # squared magnitude, so complex values give a real result like np.var;
-    # integer input is centered on its first value in python ints, which
-    # keeps the deviations exact
+    # squared magnitudes give a real result like np.var; integers are centered on their first value, exactly
     if len(x) - ddof <= 0:
-        # no degrees of freedom - the group takes the fill value
+        # no degrees of freedom: the group takes the fill
         return None
-    if all(isinstance(val, numbers.Integral) for val in x):
-        origin = int(x[0])
-        devs = [int(val) - origin for val in x]
-        mean = sum(devs) / len(devs)
-        return sum(abs(dev - mean) ** 2 for dev in devs) / (len(x) - ddof)
-    mean = _mean(x)
-    return sum(abs(xx - mean) ** 2 for xx in x) / (len(x) - ddof)
+    values = x
+    if all(isinstance(val, int) for val in x):
+        values = [val - x[0] for val in x]
+    mean = _mean(values)
+    return sum_squared_magnitudes(val - mean for val in values) / (len(x) - ddof)
 
 
 def _std(x: Sequence[Any], ddof: int = 0) -> Any:
@@ -158,23 +133,15 @@ def _std(x: Sequence[Any], ddof: int = 0) -> Any:
 
 
 def _sum_of_squares(x: Sequence[Any]) -> Any:
-    """The sum of the squared values of one group, exact for python ints."""
-    if all(isinstance(val, numbers.Integral) for val in x):
-        return sum(int(val) * int(val) for val in x)
-    return sum(abs(xx) ** 2 for xx in x)
+    """The sum of the squared magnitudes of the group, exact for python ints."""
+    return sum_squared_magnitudes(x)
 
 
 def _prod(x: Sequence[Any]) -> Any:
-    # the multiplicative counterpart of _sum: python ints do not wrap
-    if all(isinstance(val, numbers.Integral) for val in x):
-        r = 1
-        for xx in x:
-            r *= int(xx)
-        return r
-    r = x[0]
-    for xx in x[1:]:
-        r *= xx
-    return r
+    # numpy's complex product starts at 1+0j (``multiply``); python ints do not wrap
+    if any(is_complex(val) for val in x):
+        return functools.reduce(multiply, x, 1 + 0j)
+    return math.prod(x)
 
 
 def _anynan(x: Sequence[Any]) -> bool:
@@ -185,16 +152,29 @@ def _allnan(x: Sequence[Any]) -> bool:
     return all(xx != xx for xx in x)
 
 
-def _argmax(x_and_idx: Sequence[tuple[Any, Any]]) -> Any:
-    return max(x_and_idx, key=operator.itemgetter(1))[0]
+def _min_in(x: Sequence[Any], order: OrderKey | None) -> Any:
+    return min(x, key=order)
 
 
-def _argmin(x_and_idx: Sequence[tuple[Any, Any]]) -> Any:
-    return min(x_and_idx, key=operator.itemgetter(1))[0]
+def _max_in(x: Sequence[Any], order: OrderKey | None) -> Any:
+    return max(x, key=order)
 
 
-# the two that name a position take the index of the value as their first
-# argument - the aggregate asks for it
+def _argmax_in(x_and_idx: Sequence[tuple[Any, Any]], order: OrderKey | None) -> Any:
+    return max(x_and_idx, key=compose_value_key(order))[0]
+
+
+def _argmin_in(x_and_idx: Sequence[tuple[Any, Any]], order: OrderKey | None) -> Any:
+    return min(x_and_idx, key=compose_value_key(order))[0]
+
+
+_min = retry_in_numpy_order(_min_in)
+_max = retry_in_numpy_order(_max_in)
+_argmax = retry_in_numpy_order(_argmax_in, extract_values_of_pairs)
+_argmin = retry_in_numpy_order(_argmin_in, extract_values_of_pairs)
+
+
+# the position functions take (position, value) pairs
 _TAKES_INDEX_FIRST = (_argmax, _argmin)
 
 
@@ -202,19 +182,18 @@ def _sort(group_idx: Sequence[int], a: Sequence[Any], reverse: bool = False) -> 
     def _argsort(unordered: Sequence[Any]) -> list[int]:
         return sorted(range(len(unordered)), key=lambda k: unordered[k])
 
-    # a descending key is not order reversing for the integral dtypes, and
-    # plain lists cannot be negated at all - so sort ascending and flip
-    # each group's run afterwards
-    # a nan compares neither smaller nor greater, so sorted() would leave it
-    # wherever it sits; asking for the nan before the value settles every
-    # comparison and moves the nans behind the values of the group
+    # sorted ascending, each group's run reversed after; the nan flag is asked before the value (a nan
+    # compares neither smaller nor greater), which moves the nans behind the values of their group
     poisoned = [val != val for val in a]
-    sortidx = _argsort(list(zip(group_idx, poisoned, a)))
+
+    def _argsort_in(values: Sequence[Any], order: OrderKey | None) -> list[int]:
+        keyed = values if order is None else [order(val) for val in values]
+        return _argsort(list(zip(group_idx, poisoned, keyed)))
+
+    sortidx = retry_in_numpy_order(_argsort_in)(a)
     revidx = _argsort(_argsort(group_idx))
     a_srt = [a[si] for si in sortidx]
     if reverse:
-        # flip each group's run of values (the labels are sorted, so every
-        # group is one contiguous run)
         labels = [group_idx[si] for si in sortidx]
         trailing = [poisoned[si] for si in sortidx]
         begin = 0
@@ -222,8 +201,7 @@ def _sort(group_idx: Sequence[int], a: Sequence[Any], reverse: bool = False) -> 
             end = begin
             while end + 1 < len(a_srt) and labels[end + 1] == labels[begin]:
                 end += 1
-            # only the ordered part of the run is flipped: the nan stays
-            # where the ascending order put it
+            # the nans stay last
             last = end + 1
             while last > begin and trailing[last - 1]:
                 last -= 1
@@ -233,13 +211,9 @@ def _sort(group_idx: Sequence[int], a: Sequence[Any], reverse: bool = False) -> 
 
 
 def _topk(x: Sequence[Any], k: int, largest: bool, fill_value: Any) -> list[Any]:
-    """The k largest (or the k smallest) values of the group.
-
-    The nans are in no selection; a group with fewer than k values fills
-    the places it has none with the fill value.
-    """
+    """The k largest (or smallest) values of the group, nans left out; places beyond its values hold the fill."""
     values = [val for val in x if val == val]
-    ordered = sorted(values)
+    ordered = _sorted_values(values)
     if largest:
         ordered = ordered[::-1]
     if len(ordered) < k:
@@ -248,150 +222,123 @@ def _topk(x: Sequence[Any], k: int, largest: bool, fill_value: Any) -> list[Any]
 
 
 def _mode(x: Sequence[Any]) -> Any:
-    """The most frequent value of the group - the smallest on a tie, nans aside.
-
-    A group of nothing but nans has no mode: the None leaves it at the fill
-    value.
-    """
+    """The most frequent value of the group, the smallest on a tie, nans left out; None (the fill) for only nans."""
     counts: dict[Any, int] = {}
     for val in x:
-        if val != val:  # val != val - np.isnan does not cover ints and objects
+        if val != val:
             continue
         counts[val] = counts.get(val, 0) + 1
+    return _most_frequent(counts)
+
+
+def _most_frequent_in(counts: dict[Any, int], order: OrderKey | None) -> Any:
+    """The value counted most often, the smallest on a tie."""
     best_value = None
     best_count = 0
     for value, count in counts.items():
-        if count > best_count or (count == best_count and value < best_value):  # smallest on a tie
+        if count > best_count or (count == best_count and is_preceding(value, best_value, order)):
             best_value, best_count = value, count
     return best_value
 
 
-def _propagate_nan(reduction: Callable[[Sequence[Any]], Any]) -> Callable[[Sequence[Any]], Any]:
-    """Let a nan of the group win over its other values, like np.min and np.max do.
+_most_frequent = retry_in_numpy_order(_most_frequent_in)
 
-    The builtin reductions only do that when the nan is the first value.
+
+def _sorted_values_in(x: Sequence[Any], order: OrderKey | None) -> list[Any]:
+    return sorted(x, key=order)
+
+
+# the values of a group in numpy's order
+_sorted_values = retry_in_numpy_order(_sorted_values_in)
+
+
+def _quantile_neighbours(count: int, q: float, method: str) -> tuple[int, int, float]:
+    """The indices of the two sorted values a quantile falls between and the fraction between them; one index
+    twice where the method picks a value.
     """
-
-    def reduction_with_nan(values: Sequence[Any]) -> Any:
-        for val in values:
-            if val != val:  # val != val - np.isnan does not cover ints and objects
-                return val
-        return reduction(values)
-
-    return reduction_with_nan
-
-
-def _sorted_values(x: Sequence[Any]) -> list[Any]:
-    """the values of a group, ordered like numpy does - complexes lexicographically."""
-    if any(_is_complex(val) for val in x):
-        return sorted(x, key=lambda val: (val.real, val.imag))
-    return sorted(x)
-
-
-def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
-    """The quantile of the values of one group, the way numpy computes it:
-
-    sorted values, the position ``q * (n - 1)`` interpolated per method
-    (linear, lower, higher, midpoint, nearest).  A nan poisons the whole
-    group, like it poisons the median.
-    """
-    if method not in QUANTILE_METHODS:
-        raise ValueError(f"unknown interpolation method '{method}' - use one of {sorted(QUANTILE_METHODS)}")
-    if not 0.0 <= q <= 1.0:
-        raise ValueError("Quantiles must be in the range [0, 1]")
-    if any(val != val for val in x):
-        # any nan poisons the whole group, shaped like the values
-        return x[0] * math.nan
-    values = _sorted_values(x)
-    count = len(values)
-    # the virtual index of the quantile in the sorted group
     pos = q * (count - 1)
     lower_index = math.floor(pos)
     upper_index = math.ceil(pos)
-    lower = values[lower_index]
-    upper = values[upper_index]
     if method == "nearest":
-        # numpy rounds to the nearest element, halves to even
-        return values[min(round(pos), count - 1)]
+        # numpy rounds half to even
+        nearest = min(round(pos), count - 1)
+        return nearest, nearest, 0.0
     if method == "lower":
-        return lower
+        return lower_index, lower_index, 0.0
     if method == "higher":
-        return upper
-    if method == "midpoint":
-        return (lower + upper) / 2
+        return upper_index, upper_index, 0.0
+    return lower_index, upper_index, 0.5 if method == "midpoint" else pos - lower_index
+
+
+def _quantile(x: Sequence[Any], q: float = 0.5, method: str = "linear") -> Any:
+    """The quantile of the group as numpy computes it; a nan poisons the group."""
+    check_quantile_arguments("quantile", q, method)
+    if any(val != val for val in x):
+        # any nan poisons the whole group, shaped like the values
+        return multiply(x[0], math.nan)
+    values = _sorted_values(x)
+    lower_index, upper_index, gamma = _quantile_neighbours(len(values), q, method)
     if lower_index == upper_index:
-        return lower
-    return lower + (upper - lower) * (pos - lower_index)
+        # a value of the group, as a float like the other implementations answer it
+        return multiply(values[lower_index], 1.0)
+    # exact for integers (``interpolation``)
+    return interpolate(values[lower_index], values[upper_index], gamma)
 
 
 def _percentile(x: Sequence[Any], q: float = 50.0, method: str = "linear") -> Any:
-    """The percentile is the quantile in percent."""
+    """The percentile of the values of a group: the quantile with ``q`` in percent."""
     return _quantile(x, q / 100.0, method=method)
 
 
-def _widened(x: Sequence[Any]) -> list[Any]:
-    """the values of a group, the integers as python numbers, which do not wrap."""
-    if all(isinstance(val, numbers.Integral) for val in x):
-        return [int(val) for val in x]
-    return list(x)
-
-
 def _cumsum(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
-    """The running sum of the values of one group; a nan poisons from there on."""
-    out: list[Any] = []
-    running: Any = 0
-    for val in _widened(x):
-        # the addition carries the poison: a nan in one part of a complex
-        # value poisons that part alone, the way numpy's cumsum carries it
-        running = running + val
-        out.append(running)
-    return out
+    """The running sum of the group; a nan carries."""
+    # the first value starts the sum as it is (0 + -0.0 is 0.0)
+    return list(itertools.accumulate(x))
 
 
 def _nancumsum(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
-    """The running sum of the values of one group, the nans left out."""
-    out: list[Any] = []
-    running: Any = 0
-    for val in _widened(x):
-        if val == val:
-            running = running + val
-        out.append(running)
-    return out
+    """The running sum of the group, a nan counted as 0 (as ``np.nancumsum``)."""
+    zero = select_sum_start(x)
+    return list(itertools.accumulate(val if val == val else zero for val in x))
 
 
 def _cumprod(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
-    """The running product of the values of one group."""
-    out: list[Any] = []
-    running: Any = 1
-    for val in _widened(x):
-        running = running * val
-        out.append(running)
-    return out
+    """The running product of the group, started by its first value (``multiply``)."""
+    return list(itertools.accumulate(x, multiply))
 
 
 def _nancumprod(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
-    """The running product of the values of one group, the nans left out."""
+    """The running product of the group, nans left out; places before the first value hold 1."""
     out: list[Any] = []
     running: Any = 1
-    for val in _widened(x):
+    seen = False
+    for val in x:
         if val == val:
-            running = running * val
+            running = multiply(running, val) if seen else val
+            seen = True
         out.append(running)
     return out
 
 
 def _cum_extreme(kind: str, skip_nan: bool) -> Callable[..., list[Any]]:
-    """The running extreme of the values of one group, starting at the fill value.
-
-    The nan variant leaves the nan out: it neither wins nor clears the
-    "seen" flag, so the places before the first value hold the fill value.
+    """The running extreme of a group; the nan form skips nans, so rows before the first value hold the
+    fill.
     """
 
     def one_group(x: Sequence[Any], fill_value: Any = 0, **kwargs: Any) -> list[Any]:
+        return running_extremes((x, fill_value))
+
+    def running_extremes_in(x_and_fill: tuple[Sequence[Any], Any], order: OrderKey | None) -> list[Any]:
+        x, fill_value = x_and_fill
+        is_max = kind == "max"
         out: list[Any] = []
         running: Any = fill_value
         seen = False
         for val in x:
+            if seen and running != running:
+                # a nan carries: 3+0j > 2+nanj in numpy's complex order
+                out.append(running)
+                continue
             if val != val:
                 if skip_nan:
                     out.append(running)
@@ -400,12 +347,18 @@ def _cum_extreme(kind: str, skip_nan: bool) -> Callable[..., list[Any]]:
                 seen = True
                 out.append(running)
                 continue
-            if not seen or (val > running if kind == "max" else val < running):
+            if not seen:
+                running = val
+            elif order is None:
+                if val > running if is_max else val < running:
+                    running = val
+            elif order(val) > order(running) if is_max else order(val) < order(running):
                 running = val
             seen = True
             out.append(running)
         return out
 
+    running_extremes = retry_in_numpy_order(running_extremes_in, operator.itemgetter(0))
     one_group.__name__ = f"{'nan' if skip_nan else ''}cum{kind}"
     return one_group
 
@@ -416,11 +369,10 @@ _nancummin = _cum_extreme("min", skip_nan=True)
 _nancummax = _cum_extreme("max", skip_nan=True)
 
 
-# the reductions hand out a scalar, the sorting and the collecting function a
-# sequence - hence Any
-_op_dict: dict[str, Callable[..., Any]] = {
-    "min": _propagate_nan(min),
-    "max": _propagate_nan(max),
+# the operations by function name
+OPS: dict[str, Callable[..., Any]] = {
+    "min": propagate_nan(_min),
+    "max": propagate_nan(_max),
     "sum": _sum,
     "prod": _prod,
     "last": _last,
@@ -443,8 +395,8 @@ _op_dict: dict[str, Callable[..., Any]] = {
     "nancummin": _nancummin,
     "cummax": _cummax,
     "nancummax": _nancummax,
-    "skew": _propagate_nan(_skew),
-    "kurt": _propagate_nan(_kurt),
+    "skew": propagate_nan(_skew),
+    "kurt": propagate_nan(_kurt),
     "anynan": _anynan,
     "allnan": _allnan,
     "sort": _sort,
@@ -456,19 +408,6 @@ _op_dict: dict[str, Callable[..., Any]] = {
     "nunique": _nunique,
     "mode": _mode,
 }
-# nan variants are only generated for the functions without one of their own
-_op_dict.update(
-    ("nan" + k, v) for k, v in list(_op_dict.items()) if k not in funcs_no_separate_nan and ("nan" + k) not in _op_dict
-)
 
-# one value per input item, in the order of the input - not one per group
+# the running functions: one value per input item, in input order
 _ONE_PER_ITEM = (_cumsum, _nancumsum, _cumprod, _nancumprod, _cummin, _cummax, _nancummin, _nancummax)
-
-
-def _custom_operation(func: Any) -> Resolved:
-    """The operation of a func that missed the table: a callable, run as it is."""
-    callable_ = custom_callable(func)
-    return Resolved(callable_, callable_)
-
-
-dispatch = Registry(_op_dict, aliasing, _custom_operation)

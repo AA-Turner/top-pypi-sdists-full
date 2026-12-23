@@ -1,6 +1,7 @@
 use crate::StatsigErr;
 use crate::networking::proxy_config::ProxyConfig;
 use crate::sdk_diagnostics::marker::KeyType;
+use crate::specs_response::proto_compression::ProtobufBody;
 use async_trait::async_trait;
 use chrono::Utc;
 use serde::de::DeserializeOwned;
@@ -295,9 +296,10 @@ pub struct ResponseData {
     headers: Option<HashMap<String, String>>,
     repeated_headers: Vec<(String, String)>,
     shared_bytes: Option<Arc<[u8]>>,
+    pub(crate) dcs_protobuf: Option<ProtobufBody>,
     prepared_protobuf_stream: Option<Arc<Vec<u8>>>,
     // The parser keeps the original stream for normal response semantics but
-    // may attach a hydrated same-codec copy for durable datastore writes.
+    // may attach a hydrated compressed copy for durable datastore writes.
     data_store_protobuf_bytes: Option<Vec<u8>>,
 }
 
@@ -395,6 +397,7 @@ impl ResponseData {
             headers,
             repeated_headers: Vec::new(),
             shared_bytes: None,
+            dcs_protobuf: None,
             prepared_protobuf_stream: None,
             data_store_protobuf_bytes: None,
         }
@@ -500,6 +503,7 @@ impl ResponseData {
         self.confirmed_no_update = false;
         self.shared_bytes = None;
         self.prepared_protobuf_stream = None;
+        self.dcs_protobuf = None;
         self.data_store_protobuf_bytes = None;
     }
 

@@ -18,6 +18,7 @@
 # PortAudio. The executing half lives in A11_FLOW_RUNTIME_SOURCES and links
 # the node and action layers.
 set(A11_FLOW_LANG_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/casefold.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/catalogue.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/complete.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/contract.cc
@@ -27,6 +28,7 @@ set(A11_FLOW_LANG_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/escape.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/emit_json.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/format.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/fuzzy.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/generate.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/graph.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/highlight.cc
@@ -43,8 +45,12 @@ set(A11_FLOW_LANG_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/service.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/temporal.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/syntax.cc
-    ${CMAKE_CURRENT_SOURCE_DIR}/vocabulary.cc
-    PARENT_SCOPE)
+    ${CMAKE_CURRENT_SOURCE_DIR}/vocabulary.cc)
+if(WIN32)
+  list(APPEND A11_FLOW_LANG_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/file_modules_windows.cc)
+endif()
+set(A11_FLOW_LANG_SOURCES ${A11_FLOW_LANG_SOURCES} PARENT_SCOPE)
 
 # The executing half: the value model and the runtime that drives A11's nodes
 # and actions with it. Separate from the language because it is the only part
@@ -55,7 +61,6 @@ set(A11_FLOW_RUNTIME_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/action_declaration.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/interactive.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/interactive_actions.cc
-    ${CMAKE_CURRENT_SOURCE_DIR}/casefold.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/runtime.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/runtime_calls.cc
     ${CMAKE_CURRENT_SOURCE_DIR}/runtime_destination.cc

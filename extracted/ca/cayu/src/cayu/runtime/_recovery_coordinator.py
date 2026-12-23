@@ -16,7 +16,6 @@ import contextlib
 import logging
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from hashlib import sha256
@@ -40,6 +39,7 @@ from cayu._validation import (
     copy_durable_record,
     copy_json_value,
 )
+from cayu.approvals.actors import resolution_decision_fields
 from cayu.approvals.review import (
     HumanReviewCall,
     HumanReviewConflict,
@@ -55,7 +55,6 @@ from cayu.approvals.review import (
     require_current_review,
     require_review_authority,
 )
-from cayu.approvals.revisions import validate_approval_revision_metadata
 from cayu.approvals.tools import (
     PendingToolApproval,
     PendingToolCallApproval,
@@ -88,6 +87,7 @@ from cayu.approvals.user_input import (
     pending_user_input_identity,
     pending_user_input_interruption_payload,
     require_resolution_intent_matches_pending,
+    restates_answer_only,
     user_input_answer_request_digest,
     user_input_decision_reason,
     user_input_lifecycle_authority_from_checkpoint,
@@ -146,10 +146,12 @@ from cayu.runtime import _tool_execution as tool_execution
 from cayu.runtime import _tool_results as tool_results
 from cayu.runtime import _tool_round_recovery as tool_round_recovery
 from cayu.runtime import _transcript as transcript_helpers
+from cayu.runtime._approval_knowledge import approval_knowledge_coverage_for
 from cayu.runtime._approval_support import (
     _checkpoint_with_legacy_approval_round,
     _pending_approval_and_round_for_atomic_claim,
     _require_unstaged_approval_call,
+    public_resolution_audit_fields,
 )
 from cayu.runtime._approved_tool_arguments import (
     admit_approved_tool_arguments,
@@ -264,6 +266,18 @@ from cayu.runtime._recovery_claims import (
     _IncompleteRecoveryClaimLost,
     _require_live_incomplete_recovery_claim_acknowledgement,
 )
+from cayu.runtime._recovery_outcomes import (
+    _FinalizedToolEffectRejection,
+    _ManualRecoveryCascadePending,
+    _ManualRecoveryEventDelivery,
+    _ManualRecoveryInterrupted,
+    _ManualRecoveryInterruptionFence,
+    _ManualRecoveryInterruptionReplay,
+    _ManualRecoveryStreamOutcome,
+    _ManualRecoverySupervisorResult,
+    _ReconciledToolEffectReplay,
+    _ToolEffectObservationReplay,
+)
 from cayu.runtime._recovery_ownership import (
     RecoveryOwnership,
     _authoritative_recovery_ownership_failure,
@@ -317,6 +331,7 @@ from cayu.runtime._terminal_finalization_lifetime import _terminal_finalization_
 from cayu.runtime._tool_effect_reconciliation import (
     ToolEffectReconciliationOwner,
     project_accepted_reconciliation,
+    reconciliation_attribution,
     reconciliation_request_digest,
 )
 from cayu.runtime._tool_effect_state import (
@@ -336,6 +351,10 @@ from cayu.runtime._tool_invocation.context import (
 )
 from cayu.runtime._tool_invocation.invocation import ToolInvocation
 from cayu.runtime._transcript_view import DurableTranscript
+from cayu.runtime._user_input_recovery_answer import (
+    admitted_recovery_answer_digest,
+    recovery_answer_digest,
+)
 from cayu.runtime._user_input_recovery_evidence import UserInputRecoveryEvidence
 from cayu.runtime.execution_profiles import ExecutionProfileMismatchError
 from cayu.runtime.loop_policies import LoopPolicy
@@ -438,64 +457,6 @@ _TOOL_ROUND_RECOVERABLE_SESSION_STATUSES = {
 }
 
 
-_MANUAL_RECOVERY_SECRET_SCOPE_UNAVAILABLE = (
-    "Externally verified tool output is unavailable because the invocation "
-    "secret scope could not be reconstructed."
-)
-
-
-def _public_manual_recovery_result(
-    result: ToolResult,
-    *,
-    secret_resolution_scope: invocation_secrets.SecretResolutionScope,
-) -> ToolResult:
-    """Fail closed when recovery cannot positively prove a static secret scope."""
-
-    if secret_resolution_scope == "static":
-        return result.model_copy(deep=True)
-    return ToolResult(
-        content=_MANUAL_RECOVERY_SECRET_SCOPE_UNAVAILABLE,
-        structured={
-            "error": "invalid_tool_output",
-            "manual_recovery": True,
-            "outcome_unknown": False,
-            "reason": "invocation_secret_scope_unavailable",
-        },
-        is_error=result.is_error,
-    )
-
-
-def _approval_revision_field(metadata: dict[str, Any]) -> dict[str, Any]:
-    """Publish a declared approval revision outside the bounded audit metadata.
-
-    The request validated the declaration as digest tokens, so it carries no
-    content and is published whatever the secret scope or metadata size.
-    """
-
-    revision = validate_approval_revision_metadata(metadata)
-    return {} if revision is None else {"approval_revision": revision.model_dump(mode="json")}
-
-
-def _public_resolution_audit_fields(
-    *,
-    secret_resolution_scope: invocation_secrets.SecretResolutionScope,
-    reason: str | None,
-    metadata: dict[str, Any],
-    redactor: SecretRedactor,
-) -> dict[str, Any]:
-    """Project operator audit text only with positive static-scope evidence."""
-
-    if secret_resolution_scope != "static":
-        return {"reason": None, "metadata": {}}
-    return {
-        "reason": reason,
-        **approval_support.bounded_resolution_metadata_payload(
-            metadata,
-            redactor=redactor,
-        ),
-    }
-
-
 def _optional_exception_type_name(
     error: BaseException | None,
     *,
@@ -550,77 +511,14 @@ def _authoritative_expired_recovery_claim_failure(
     return _authoritative_recovery_ownership_failure(operation_failure, lease_failure)
 
 
-class _ManualRecoveryInterrupted(RuntimeError):
-    """A durable interruption won before manual recovery could claim the session."""
-
-
-class _ManualRecoveryCascadePending(RuntimeError):
-    """Descendant interruption must finish before manual recovery can continue."""
-
-
-@dataclass(frozen=True)
-class _ManualRecoveryInterruptionFence:
-    session: Session
-    claim_id: str
-    error: BaseException | None
-    invocation_context: InvocationContext
-    authority: _IncompleteRecoveryClaimAuthority
-
-    def __post_init__(self) -> None:
-        if (
-            self.authority.session_id != self.session.id
-            or self.authority.claim_id != self.claim_id
-            or self.authority.run_epoch != self.session.run_epoch
-        ):
-            raise ValueError("Interrupted recovery authority does not match its session.")
-
-
-@dataclass(frozen=True)
-class _ManualRecoveryInterruptionReplay:
-    event: Event
-
-
-@dataclass(frozen=True)
-class _ManualRecoveryEventDelivery:
-    event: Event
-    consumed: asyncio.Event
-
-
-@dataclass(frozen=True)
-class _ManualRecoveryStreamOutcome:
-    error: BaseException | None
-    interrupted_event: Event | None = None
-
-
-@dataclass(frozen=True)
-class _ManualRecoverySupervisorResult:
-    error: BaseException | None
-    cleanup_failure: BaseException | None
-
-
-@dataclass(frozen=True)
-class _ReconciledToolEffectReplay:
-    record: ToolEffectRecord
-    terminal_event: Event
-    consumption_receipt: RuntimePublicationReceipt | None
-
-
-@dataclass(frozen=True)
-class _ToolEffectObservationReplay:
-    record: ToolEffectRecord
-    event: Event
-
-
-class _FinalizedToolEffectRejection(ToolEffectConflict):
-    """The receipt owner published interruption before rejecting its observation."""
-
-
 RegisteredProviderResolver = Callable[[str], runtime_records.RegisteredProvider]
 BudgetPolicyResolver = Callable[[], BudgetPolicy | None]
 
 
 class RecoveryCoordinator:
     """Continue paused work and repair incomplete sessions from durable state."""
+
+    approval_knowledge: Callable[..., Awaitable[dict[str, Any] | None]] | None = None
 
     def __init__(
         self,
@@ -1609,12 +1507,20 @@ class RecoveryCoordinator:
         if effect_reconciliation is not None and candidate_intent is None:
             raise ToolEffectConflict("Receipt recovery lost the original user-input answer intent.")
         if candidate_intent is not None:
+            if foreground_gate is None:
+                answer_request_digest = user_input_answer_request_digest(
+                    response, claimed=candidate_intent.answer_request_digest
+                )
             if candidate_intent.answer_request_digest != answer_request_digest:
                 raise SessionRuntimePublicationConflict(
                     "User input was already claimed with a different resolution request."
                 )
             if candidate_intent.resolution_stage == "answer":
-                if candidate_intent.resolution_request_digest != resolution_request_digest:
+                # A receipt recovery restating only the answer (who and what, matched above,
+                # without the caller's unrecorded claims) continues under the answer's claim.
+                if effect_reconciliation is not None and restates_answer_only(response):
+                    resolution_request_digest = candidate_intent.resolution_request_digest
+                elif candidate_intent.resolution_request_digest != resolution_request_digest:
                     raise SessionRuntimePublicationConflict(
                         "User input was already claimed with a different resolution request."
                     )
@@ -1989,23 +1895,13 @@ class RecoveryCoordinator:
         )
         if task_id != pending.task_id:
             raise TaskClaimLost("Pending user input lost its attached task identity.")
-        answer_request_digest = user_input_answer_request_digest(
-            _user_input_recovery_answer_request(request, pending)
+        answer_request_digest = admitted_recovery_answer_digest(
+            request,
+            pending,
+            candidate_intent,
+            session=loaded_session,
+            resolution_request_digest=resolution_request_digest,
         )
-        if candidate_intent is not None and (
-            candidate_intent.answer_request_digest != answer_request_digest
-            or (
-                candidate_intent.resolution_stage == "manual-recovery"
-                and candidate_intent.resolution_request_digest != resolution_request_digest
-            )
-            or (
-                candidate_intent.resolution_stage == "answer"
-                and loaded_session.status is not SessionStatus.INTERRUPTED
-            )
-        ):
-            raise SessionRuntimePublicationConflict(
-                "User input was already claimed with a different resolution request."
-            )
         expired_replay: Event | None = None
         if (
             loaded_session.status is SessionStatus.INTERRUPTED
@@ -2609,6 +2505,9 @@ class RecoveryCoordinator:
                 admission=self._tool_invocation.admission,
                 redactor=self._secret_redactor,
             )
+        covered = await approval_knowledge_coverage_for(
+            self, request, candidate_decision, loaded_session
+        )
         pending_approval: PendingToolApproval | None = None
         pending_round: pending_rounds.PendingToolRound | None = None
         claimed_intent: pending_approval_reader.ApprovalResolutionIntent | None = None
@@ -2724,6 +2623,7 @@ class RecoveryCoordinator:
                 ),
                 runtime_session=_current_session,
                 approved_arguments=approved_arguments,
+                knowledge_coverage=covered,
             )
             claimed_intent = pending_approval_reader.approval_resolution_intent_from_checkpoint(
                 claimed_checkpoint,
@@ -3079,6 +2979,7 @@ class RecoveryCoordinator:
         self,
         request: ToolApprovalRecoveryRequest | ToolEffectReconciliationRequest,
         *,
+        task_id: str | None,
         before_mutation: RecoveryMutationHook | None = None,
         after_admission: RecoveryMutationHook | None = None,
         participant_context: CollaborationAccessContext | None = None,
@@ -3138,6 +3039,8 @@ class RecoveryCoordinator:
             redactor=self._secret_redactor,
             runtime_session=loaded_session,
         )
+        if task_id != candidate_approval.task_id:
+            raise RuntimeError("Tool approval changed its attached task identity.")
         candidate_intent = pending_approval_reader.approval_resolution_intent_from_checkpoint(
             checkpoint,
             redactor=self._secret_redactor,
@@ -3425,7 +3328,9 @@ class RecoveryCoordinator:
                     session=session,
                     input_id=record.intent.pause_id,
                     receipt=consumption,
-                    expected_answer_request_digest=user_input_answer_request_digest(response),
+                    expected_answer_request_digest=user_input_answer_request_digest(
+                        response, claimed=consumption.intent.get("answer_request_digest")
+                    ),
                 )
             call_ids = consumption.intent.get("tool_call_ids")
             if (
@@ -3526,6 +3431,7 @@ class RecoveryCoordinator:
                 async with _close_delegated_event_stream(
                     self.recover_tool_approval_request(
                         request,
+                        task_id=task_id,
                         before_mutation=before_mutation,
                         after_admission=after_admission,
                         participant_context=participant_context,
@@ -4103,7 +4009,9 @@ class RecoveryCoordinator:
         ):
             raise RuntimeError("User-input recovery lost frozen invocation authority.")
         answer_request_digest = (
-            user_input_answer_request_digest(response)
+            user_input_answer_request_digest(
+                response, claimed=resolution_intent.answer_request_digest
+            )
             if foreground_gate is None
             else foreground_gate.answer_digest
         )
@@ -4227,6 +4135,11 @@ class RecoveryCoordinator:
                         session=session,
                         invocation_context=environment.invocation_context,
                         pending_tool_call=recovered_call,
+                        secret_resolution_scope=(
+                            "unknown"
+                            if pending.assistant_publication is None
+                            else pending.assistant_publication.secret_resolution_scope
+                        ),
                     )
                 ) as settlement_stream:
                     async for item in settlement_stream:
@@ -4306,7 +4219,7 @@ class RecoveryCoordinator:
                                     "input_id": pending.input_id,
                                     "tool_call_id": pending.tool_call_id,
                                     "resolved_by": resolution_actor_payload(response.resolved_by),
-                                    "reason": _public_resolution_audit_fields(
+                                    "reason": public_resolution_audit_fields(
                                         secret_resolution_scope=invocation_secrets.continuation_secret_resolution_scope(
                                             "unknown"
                                             if pending.assistant_publication is None
@@ -4799,7 +4712,7 @@ class RecoveryCoordinator:
                             payload={
                                 "checkpoint": PENDING_USER_INPUT_CHECKPOINT_KEY,
                                 "transition": "answered",
-                                "reason": _public_resolution_audit_fields(
+                                "reason": public_resolution_audit_fields(
                                     secret_resolution_scope=pause_secret_resolution_scope,
                                     reason=user_input_decision_reason(response.metadata),
                                     metadata={},
@@ -5344,7 +5257,7 @@ class RecoveryCoordinator:
                         decision=request.decision,
                         resolved_by=request.resolved_by,
                         expired=expired,
-                        reason=_public_resolution_audit_fields(
+                        reason=public_resolution_audit_fields(
                             secret_resolution_scope=invocation_secrets.continuation_secret_resolution_scope(
                                 pending_approval.secret_resolution_scope,
                                 environment.registered_environment,
@@ -5525,7 +5438,7 @@ class RecoveryCoordinator:
                 pending_approval.secret_resolution_scope,
                 environment.registered_environment,
             )
-            public_resolution_audit = _public_resolution_audit_fields(
+            public_resolution_audit = public_resolution_audit_fields(
                 secret_resolution_scope=pause_secret_resolution_scope,
                 reason=request.reason,
                 metadata=request.metadata,
@@ -5813,6 +5726,7 @@ class RecoveryCoordinator:
                 if policy_evidence is not ToolPolicyEvidence.AUTHORITATIVE:
                     raise RuntimeError("Pending tool call has no executable policy authority.")
 
+                await self._session_control.raise_if_interrupted(session.id)
                 async for event, outcome in paused_round.execute(
                     tool_call=tool_call,
                     approved_arguments=approval_support.approved_arguments_for_call(
@@ -6560,13 +6474,13 @@ class RecoveryCoordinator:
                                 if pending_approval.execution_profile_fingerprint is not None
                                 else {}
                             ),
-                            **_public_resolution_audit_fields(
+                            **public_resolution_audit_fields(
                                 secret_resolution_scope=(pending_approval.secret_resolution_scope),
                                 reason=reason,
                                 metadata=metadata,
                                 redactor=self._secret_redactor,
                             ),
-                            **_approval_revision_field(metadata),
+                            **approval_support.approval_revision_field(metadata),
                             **(
                                 {}
                                 if approved_arguments is None
@@ -6717,8 +6631,8 @@ class RecoveryCoordinator:
             or invocation_context.budget_policy is not budget_policy
         ):
             raise RuntimeError("User-input manual recovery lost frozen invocation authority.")
-        answer_request_digest = user_input_answer_request_digest(
-            _user_input_recovery_answer_request(request, pending)
+        answer_request_digest = recovery_answer_digest(
+            request, pending, claimed=resolution_intent.answer_request_digest
         )
         resolution_request_digest = user_input_resolution_request_digest(request)
         if closure_request_digest != resolution_request_digest:
@@ -6772,7 +6686,7 @@ class RecoveryCoordinator:
                 if pending.assistant_publication is None
                 else pending.assistant_publication.secret_resolution_scope
             )
-            public_recovered_result = _public_manual_recovery_result(
+            public_recovered_result = approval_support.public_manual_recovery_result(
                 recovered_result,
                 secret_resolution_scope=recovery_secret_resolution_scope,
             )
@@ -6851,13 +6765,14 @@ class RecoveryCoordinator:
                         "manual_recovery": True,
                         "resolution_request_digest": resolution_request_digest,
                         **tool_argument_publication.unavailable_argument_projection().payload_fields(),
-                        **_public_resolution_audit_fields(
+                        **public_resolution_audit_fields(
                             secret_resolution_scope=recovery_secret_resolution_scope,
                             reason=request.reason,
                             metadata=request.metadata,
                             redactor=self._secret_redactor,
                         ),
                         "resolved_by": resolution_actor_payload(request.resolved_by),
+                        **resolution_decision_fields(request.resolved_by, request.reason),
                         "result": public_recovered_result.model_dump(),
                     },
                 ),
@@ -6891,7 +6806,7 @@ class RecoveryCoordinator:
                             "input_id": pending.input_id,
                             "tool_call_id": pending.tool_call_id,
                             "resolved_by": resolution_actor_payload(request.resolved_by),
-                            "reason": _public_resolution_audit_fields(
+                            "reason": public_resolution_audit_fields(
                                 secret_resolution_scope=recovery_secret_resolution_scope,
                                 reason=user_input_decision_reason(request.metadata),
                                 metadata={},
@@ -7157,7 +7072,7 @@ class RecoveryCoordinator:
                 # The scope projection may replace the whole operator result, so
                 # the content-free notice is applied after it.
                 public_recovered_result = tool_execution.with_approved_arguments_notice(
-                    _public_manual_recovery_result(
+                    approval_support.public_manual_recovery_result(
                         recovered_result,
                         secret_resolution_scope=recovery_secret_resolution_scope,
                     ),
@@ -7260,6 +7175,7 @@ class RecoveryCoordinator:
                     session=session,
                     invocation_context=environment.invocation_context,
                     pending_tool_call=pending_tool_call,
+                    secret_resolution_scope=pending_approval.secret_resolution_scope,
                     approved_with_changes=recovered_with_changes,
                 )
                 async with contextlib.aclosing(settlement_stream) as owned_settlement:
@@ -7319,13 +7235,14 @@ class RecoveryCoordinator:
                                     else {}
                                 ),
                                 **tool_argument_publication.unavailable_argument_projection().payload_fields(),
-                                **_public_resolution_audit_fields(
+                                **public_resolution_audit_fields(
                                     secret_resolution_scope=recovery_secret_resolution_scope,
                                     reason=request.reason,
                                     metadata=request.metadata,
                                     redactor=self._secret_redactor,
                                 ),
                                 "resolved_by": resolution_actor_payload(request.resolved_by),
+                                **resolution_decision_fields(request.resolved_by, request.reason),
                                 "expired": recovered_after_expiry,
                                 "result": public_recovered_result.model_dump(),
                             },
@@ -7355,7 +7272,7 @@ class RecoveryCoordinator:
                         decision=ToolApprovalDecision.APPROVE,
                         resolved_by=request.resolved_by,
                         expired=recovered_after_expiry,
-                        reason=_public_resolution_audit_fields(
+                        reason=public_resolution_audit_fields(
                             secret_resolution_scope=recovery_secret_resolution_scope,
                             reason=request.reason,
                             metadata={},
@@ -8723,7 +8640,7 @@ class RecoveryCoordinator:
         recovery_secret_resolution_scope = (
             pending_approval_reader.tool_round_secret_resolution_scope(pending_round)
         )
-        public_recovered_result = _public_manual_recovery_result(
+        public_recovered_result = approval_support.public_manual_recovery_result(
             recovered_result,
             secret_resolution_scope=recovery_secret_resolution_scope,
         )
@@ -8824,13 +8741,14 @@ class RecoveryCoordinator:
                         ),
                         "manual_recovery": True,
                         **tool_argument_publication.unavailable_argument_projection().payload_fields(),
-                        **_public_resolution_audit_fields(
+                        **public_resolution_audit_fields(
                             secret_resolution_scope=recovery_secret_resolution_scope,
                             reason=request.reason,
                             metadata=request.metadata,
                             redactor=self._secret_redactor,
                         ),
                         "resolved_by": resolution_actor_payload(request.resolved_by),
+                        **resolution_decision_fields(request.resolved_by, request.reason),
                         "result": public_recovered_result.model_dump(),
                     },
                 ),
@@ -9408,6 +9326,7 @@ class RecoveryCoordinator:
         session: Session,
         invocation_context: InvocationContext,
         pending_tool_call: PendingToolCallApproval,
+        secret_resolution_scope: invocation_secrets.SecretResolutionScope,
         approved_with_changes: bool = False,
     ) -> AsyncGenerator[Event | _ReconciledToolEffectReplay | _ToolEffectObservationReplay, None]:
         """Select evidence under an existing recovery claim; never own continuation.
@@ -9415,6 +9334,8 @@ class RecoveryCoordinator:
         ``approved_with_changes`` marks a gating call a person approved with
         changed arguments: its receipt terminal begins with the notice and
         carries the marker, before it is persisted and its result digested.
+        ``secret_resolution_scope`` is the paused round's, which decides whether the
+        person's reason is published, as for manual recovery.
         """
         invocation_context._validate()
         invocation_context.with_admitted_session(session)
@@ -9524,6 +9445,9 @@ class RecoveryCoordinator:
             identity["approval_id"] = record.intent.approval_id
         if record.intent.pause_id is not None:
             identity["input_id"] = record.intent.pause_id
+        attribution = reconciliation_attribution(
+            request, secret_resolution_scope=secret_resolution_scope, redactor=self._secret_redactor
+        )
         if result.receipt is None:
             event = Event(
                 type=(
@@ -9577,6 +9501,7 @@ class RecoveryCoordinator:
                             "schema_version": 1,
                             "request_digest": accepted.request_digest,
                             "receipt_evidence": receipt_evidence,
+                            **attribution,
                         },
                     ),
                     invocation_context.profile,
@@ -9612,6 +9537,7 @@ class RecoveryCoordinator:
                     "reconciliation_state": "reconciled",
                     "receipt_id": receipt.receipt_id,
                     "receipt_evidence": receipt_evidence,
+                    **attribution,
                     **(
                         {tool_execution.APPROVED_ARGUMENTS_TERMINAL_FIELD: True}
                         if approved_with_changes
@@ -9752,6 +9678,9 @@ class RecoveryCoordinator:
                 session=session,
                 invocation_context=invocation_context,
                 pending_tool_call=pending_tool_call,
+                secret_resolution_scope=(
+                    pending_approval_reader.tool_round_secret_resolution_scope(pending_round)
+                ),
             )
             async with contextlib.aclosing(settlement_stream) as owned_settlement:
                 async for item in owned_settlement:

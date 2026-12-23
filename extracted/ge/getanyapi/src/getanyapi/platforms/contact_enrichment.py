@@ -129,7 +129,7 @@ class ContactEnrichmentNamespace:
         URL or an Aviato person id. Billed only when an email is found.
 
         Example:
-            res = client.contact_enrichment.aviato(linkedinUrl="https://www.linkedin.com/in/dharmesh")
+            res = client.contact_enrichment.aviato(linkedinUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "contact_enrichment.aviato", dict(input), options
@@ -149,7 +149,7 @@ class ContactEnrichmentNamespace:
         every email. Billed only when the person is found.
 
         Example:
-            res = client.contact_enrichment.crustdata_v3(linkedinUrl="https://www.linkedin.com/in/satyanadella")
+            res = client.contact_enrichment.crustdata_v3(linkedinUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "contact_enrichment.crustdata_v3", dict(input), options
@@ -175,7 +175,7 @@ class AsyncContactEnrichmentNamespace:
         URL or an Aviato person id. Billed only when an email is found.
 
         Example:
-            res = client.contact_enrichment.aviato(linkedinUrl="https://www.linkedin.com/in/dharmesh")
+            res = client.contact_enrichment.aviato(linkedinUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "contact_enrichment.aviato", dict(input), options
@@ -195,7 +195,7 @@ class AsyncContactEnrichmentNamespace:
         every email. Billed only when the person is found.
 
         Example:
-            res = client.contact_enrichment.crustdata_v3(linkedinUrl="https://www.linkedin.com/in/satyanadella")
+            res = client.contact_enrichment.crustdata_v3(linkedinUrl="https://www.linkedin.com/in/your-contacts-profile")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "contact_enrichment.crustdata_v3", dict(input), options

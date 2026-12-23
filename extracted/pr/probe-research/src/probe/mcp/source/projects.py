@@ -66,6 +66,10 @@ class ProjectReadsMixin:
         """``GET /v1/projects/{P}/plan``: ``{plan, stages}``, the project's plan stages in order."""
         return self.client.get_plan(project_id)
 
+    def fetch_plans(self, **filters: Any) -> dict:
+        """One page of ``GET /v1/plans`` (`Client.list_plans`): every readable project's plan, last saved first."""
+        return self.client.list_plans(**filters)
+
     def fetch_decisions(self, scope_id: str | None = None, **filters: Any) -> Any:
         """One page of decisions, oldest first (`Client.list_decisions`): a project's or experiment's, or the
         team's with no `scope_id`; `filters` are its keyword filters. A `DecisionPage`."""

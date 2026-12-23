@@ -24,6 +24,7 @@ pub(crate) struct PlannedEvaluation {
     pub(crate) spec_type: SpecType,
     pub(crate) target_app_ids: Option<Vec<InternedString>>,
     pub(crate) is_experiment_in_layer: bool,
+    pub(crate) max_version: Option<Box<super::app_version::AppVersion>>,
     hashed_djb2: InternedString,
     hashed_sha256: InternedString,
 }
@@ -39,7 +40,7 @@ impl GcirEvaluationPlan {
     #[must_use]
     pub fn new(specs: &SpecsResponseFull, hashing: &HashUtil) -> Self {
         let pipeline_override_names = get_pipeline_override_names(specs);
-        Self {
+        let mut plan = Self {
             feature_gates: build_spec_plan(
                 &specs.feature_gates,
                 &pipeline_override_names,
@@ -62,7 +63,9 @@ impl GcirEvaluationPlan {
                 hashing,
                 |_| SpecType::Layer,
             ),
-        }
+        };
+        super::app_version::attach_max_versions(specs, &mut plan);
+        plan
     }
 
     pub(crate) fn total_evaluation_count(&self) -> usize {
@@ -129,6 +132,7 @@ fn build_spec_plan(
                 spec_type: get_spec_type(spec),
                 target_app_ids: spec.target_app_ids(),
                 is_experiment_in_layer,
+                max_version: None,
             })
         })
         .collect()

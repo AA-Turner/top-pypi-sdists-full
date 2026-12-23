@@ -26,6 +26,7 @@ from muxtower.approval.service import ApprovalService
 from muxtower.asr.dictionary import DictionaryStore
 from muxtower.attachments.store import AttachmentStore
 from muxtower.auth.confirm import CliConfirmations
+from muxtower.auth.failed import FailedTokens
 from muxtower.auth.latch import LATCH_FILE, PairingLatch
 from muxtower.auth.pairing import PairingService
 from muxtower.auth.request_source import OwnAddresses
@@ -55,6 +56,7 @@ from muxtower.concierge.store import CONCIERGE_FILES, FileConciergeStore
 from muxtower.config import Settings, config_path
 from muxtower.connection.service import ConnectionService, Listening
 from muxtower.connection.tailscale import TailscaleCli
+from muxtower.connection.words import lan_reach
 from muxtower.continuing.carry import CarryOver
 from muxtower.continuing.place import continuing_runtime, look
 from muxtower.continuing.ports import Place
@@ -73,6 +75,7 @@ from muxtower.inbox.tools import InboxTools
 from muxtower.infra.audit import AuditLog
 from muxtower.infra.bus import EventBus
 from muxtower.infra.db import Database
+from muxtower.infra.install_key import InstallKey
 from muxtower.infra.login_tmux import LoginTmux
 from muxtower.infra.reaper import ProcfsReaper
 from muxtower.infra.restart import Restarter, sweep_children
@@ -111,6 +114,7 @@ from muxtower.runtimes.vendor_marks import Marks
 from muxtower.search.index import SearchIndex
 from muxtower.search.indexer import Indexer
 from muxtower.search.service import SearchService
+from muxtower.security.retention import AuditRetention
 from muxtower.security.wiring import wire_incidents
 from muxtower.serving import serve
 from muxtower.sessions.archive import SessionArchive
@@ -128,7 +132,7 @@ from muxtower.sessions.models import Session
 from muxtower.sessions.monitor import Monitor
 from muxtower.sessions.names import SessionNames
 from muxtower.sessions.placement import Placements
-from muxtower.sessions.ports import HeadlessStarter, LoopedSource, SessionSourcePort
+from muxtower.sessions.ports import ErrorReadingSource, HeadlessStarter, LoopedSource, SessionSourcePort
 from muxtower.sessions.repository import SqliteSessionRepository
 from muxtower.sessions.service import SessionConfig, SessionService
 from muxtower.sessions.stopping import StopEscalation
@@ -141,7 +145,6 @@ from muxtower.shared.store import SharedStore
 from muxtower.side_chat.cli import CliSideChatRunner
 from muxtower.side_chat.repository import SqliteSideChatStore
 from muxtower.side_chat.service import SideChatService
-from muxtower.slash.key import SlashKey
 from muxtower.slash.service import SlashMemory
 from muxtower.slash.store import SlashCommandStore
 from muxtower.sources.remote_control.lineage_store import SqliteLineageStore, SqlitePlaceStore
@@ -153,13 +156,15 @@ from muxtower.teams.remote_places import RemotePlaces
 from muxtower.teams.renaming import ProjectRenames
 from muxtower.teams.repository import SqliteTaskRepository, SqliteTeamRepository
 from muxtower.teams.service import TeamService
-from muxtower.teams.tasks import TaskService, undelivered_text
+from muxtower.teams.tasks import TaskService, corrected_text, stuck_text, undelivered_text
 from muxtower.teamtrust.conversed import ConversedWatch
 from muxtower.teamtrust.marks import TeamFolders, TeamMarks
 from muxtower.teamtrust.service import TeamTrust
 from muxtower.terminal.images import ImageDrop
 from muxtower.terminal.ports import TmuxPort
 from muxtower.terminal.service import TerminalService
+from muxtower.terminal.session_frames import SessionFrames
+from muxtower.terminal.typed_repository import SqliteTypedInputs
 from muxtower.tokens.wiring import LocalTokens
 from muxtower.triggers.models import Trigger
 from muxtower.triggers.modes import StartModes, shipped_start_modes
@@ -255,6 +260,9 @@ def create_app(
     remote_control = remote_control or build_remote_control(settings, home_of(RemoteControlSource.runtime))
     looped = build_sources(settings, home_of) if sources is None else sources
     every_source: list[SessionSourcePort] = [*([remote_control] if remote_control else []), *looped]
+    for reader in every_source:
+        if isinstance(reader, ErrorReadingSource) and (read_by := runtimes.get(reader.runtime)) is not None:
+            reader.errors = read_by.errors
     # Links panes to their agent's session: Remote Control, transcript, name (one plugin per declaring runtime).
     shared_servers = {s.runtime for s in looped if s.shared}
     processes = AgentProcesses(process_plugins(specs, lambda runtime: runtime in shared_servers))
@@ -295,6 +303,7 @@ def create_app(
         remote_control.lineages = SqliteLineageStore(db)  # where its sessions came from: worked out once, kept
         remote_control.places = SqlitePlaceStore(db)  # where each last ran
     audit = AuditLog(db)
+    audit_retention = AuditRetention(db, lambda: settings.audit)  # reads the log as the last run left it
     # Daemons joined to this one (nodes): their sessions are one more source.
     nodes = Nodes(SqliteNodeRepository(db), bus)
     machine_labels = MachineLabels(db)  # the owner's labels for the machines, shown in place of their names
@@ -312,6 +321,8 @@ def create_app(
         marks, transcripts, archive, sessions.default_accounts, nodes=node_sessions, node_processes=node_processes,
     )  # fmt: skip
     monitor.input_lock = directory.input_lock
+    terminal.submits.key = InstallKey(settings.state_dir / "typed_input_key", "the typed messages' key")
+    terminal.submits.read_back(SqliteTypedInputs(db))
     directory.load_held(SqliteHeldInputs(db))  # the owner's held messages, read back before anything sends
     shared = SharedStore(settings.state_dir / "shared", lambda: settings.attachments.max_mb * 1024 * 1024)
     directory.shared = shared  # files agents share (`share_file`), kept here for this daemon's sessions
@@ -360,6 +371,7 @@ def create_app(
     )  # fmt: skip
     # Each project's colour: given on the hub as it lists a project's session the first time; a node asks it.
     project_colours = ProjectColourStore(db)
+    directory.told_at = lambda: bus.told_at("sessions")
     directory.listed = lambda found: None if hub_store.load() else project_colours.see_sessions(found)
     concierge_store = FileConciergeStore(settings.state_dir / "concierge.json", settings.state_dir / CONCIERGE_FILES)
 
@@ -392,7 +404,7 @@ def create_app(
     hub_installer = wire_hub_installer(settings, db, update_check, hub_store, audit, restarter.request)
     monitor.after_tick = [
         directory.deliver_held,  # the owner's messages held for a dialog go in after it
-        terminal.submits.check,  # a message typed and not sent gets one more Enter, else says so
+        terminal.submits.check,  # a message typed and not sent gets its Enter again, else says so
     ]
     terminal.submits.input_lock = directory.input_lock
     sessions.prompt_submitted = terminal.submits.submitted
@@ -422,6 +434,8 @@ def create_app(
     sessions.default_folder = lambda: settings.sessions.folder()
     directory.writing = Writing(writes, lambda sid: r.name if (r := sessions.repo.get(sid)) else None).of
     team_tasks = TaskService(teams, directory, SqliteTaskRepository(db))
+    watches.releases = concierge.releases = team_tasks.releases  # one message a release, whoever sends it
+    team_tasks.others = [watches.waits_for, concierge.waits_for]
     titles = directory.titles = Titles(directory)
     token_usage = LocalTokens(db, sessions, archive, lambda: settings.inbox.zone())  # each session's tokens
     directory.token_context, directory.token_detail = token_usage.service.context, token_usage.detail
@@ -488,6 +502,7 @@ def create_app(
                 "update-runs": hub_installer.run_loop(),
                 "lan": lan.run_loop(),
                 "security-incidents": incidents.run_loop(),
+                "audit-retention": audit_retention.run_loop(),
             }
 
             def reply_of(session_id: str) -> str | None:
@@ -544,6 +559,9 @@ def create_app(
     teams.changed = lambda: bus.publish("sessions", None)
     team_tasks.changed = lambda: bus.publish("sessions", None)  # the team diagram follows (activity)
     team_tasks.undelivered = lambda task, why: bus.publish(f"undelivered:{task.to_id}", undelivered_text(task, why))
+    team_tasks.corrected = lambda task: bus.publish(f"undelivered:{task.to_id}", corrected_text(task))
+    terminal.submits.proved = team_tasks.proved
+    terminal.submits.stuck = lambda sid: bus.publish(f"undelivered:{sid}", stuck_text(sid))
     if concierge is not None:  # events it was never told, dropped past KEEP_UNTOLD: the owner told, once an episode
         concierge.overflowed = lambda sid, dropped: bus.publish(f"undelivered:{sid or ''}", overflow_text(dropped))
     mcp = McpTools(
@@ -779,9 +797,15 @@ def create_app(
             *((machine_labels.shown(n.name), n.default_folder) for n in nodes.infos()),
         ]
     connection = ConnectionService(
-        Listening(settings.host, settings.port, settings.extra_hosts, lan.guards), TailscaleCli(),
+        Listening(
+            settings.host, settings.port, settings.extra_hosts, lan.guards, lambda: lan_reach(lan.config),
+            lan_addresses=lan.addresses, public_url=settings.public_url,
+        ),
+        TailscaleCli(),
         lambda who, what, detail: audit.record(who, what, detail=detail),
     )  # fmt: skip
+    node_api.offers = connection.offers  # what the hub shows of this machine, if it is a node
+    client_address = ClientAddress(settings.trusted_proxies)
     state = dict(
         settings=settings, daemon_name=daemon_name, machine_labels=machine_labels, tokens=tokens,
         origins=OriginPolicy(allowed_origins), bus=bus,
@@ -798,7 +822,9 @@ def create_app(
         inbox=inbox, inbox_work=inbox_work, inbox_schedule=inbox_schedule,
         incidents=incidents, security_events=security_events,
         side_chat=side_chat,
-        slash_memory=SlashMemory(SlashCommandStore(db), SlashKey(settings.state_dir / "slash_command_key")),
+        slash_memory=SlashMemory(
+            SlashCommandStore(db), InstallKey(settings.state_dir / "slash_command_key", "the slash commands' key")
+        ),
         search=search, indexer=indexer, listen=listen, tts=tts,
         triggers=triggers, trigger_service=trigger_service,
         account_logins=account_logins, node_sessions=node_sessions, mcp=mcp, asr=asr, asr_dictionary=dictionary_store,
@@ -806,8 +832,9 @@ def create_app(
         terminal=terminal, approvals=approvals, audit=audit, push=push,
         pairing=pairing, pair_requests=pair_requests, own_addresses=OwnAddresses(),
         pairing_latch=pairing_latch, cli_confirmations=cli_confirmations, tell_owner=tell_owner, lan=lan,
-        connection=connection,
-        stream_cookies=StreamCookieSigner(settings.state_dir), client_address=ClientAddress(settings.trusted_proxies),
+        connection=connection, session_frames=SessionFrames(),
+        stream_cookies=StreamCookieSigner(settings.state_dir), client_address=client_address,
+        failed_tokens=FailedTokens(client_address, settings.failed_tokens),
     )  # fmt: skip
     for key, value in state.items():
         setattr(app.state, key, value)

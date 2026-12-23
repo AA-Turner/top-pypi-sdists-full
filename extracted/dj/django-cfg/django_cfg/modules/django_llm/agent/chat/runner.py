@@ -31,7 +31,7 @@ from django_cfg.modules.django_llm.agent.bus.events import (
     UIPayloadEvent,
 )
 from django_cfg.modules.django_llm.agent.capabilities.closing_tools import closing_tool_names, closing_tools_capability
-from django_cfg.modules.django_llm.agent.capabilities import bad_arguments_capability, lenient_json_args_capability, tool_guard_capability, usage_tally_capability
+from django_cfg.modules.django_llm.agent.capabilities import bad_arguments_capability, lenient_json_args_capability, loop_capabilities, tool_guard_capability, usage_tally_capability
 from django_cfg.modules.django_llm.agent.chat.compaction import compactor, soft_cap
 from django_cfg.modules.django_llm.agent.chat.kind import ChatKind
 from django_cfg.modules.django_llm.agent.chat.turn import StoredMessage
@@ -104,6 +104,7 @@ async def kind_source(
     page: dict | None = None,
     client: Any = None,
     person: dict | None = None,
+    learner: Any = None,
 ) -> AsyncIterator[SSEEvent]:
     """Events of one answer, ending in exactly one `DoneEvent` or `ErrorEvent`.
 
@@ -161,6 +162,8 @@ async def kind_source(
             tools += kb.tools
         elif paid_attempt is not None:
             paid_attempt.approve_tools(tools)
+        if learner is not None and paid_attempt is None and _tool_name(learner) not in {_tool_name(t) for t in tools}:
+            tools.append(learner)  # a paid chat runs only the tools of its allowlist
         if page or client is not None or person is not None:
             from django_cfg.modules.django_llm.agent.chat.page import client_block, page_block
             from django_cfg.modules.django_llm.agent.chat.person import person_block
@@ -185,6 +188,8 @@ async def kind_source(
             caps[:0] = [bad_arguments_capability(), lenient_json_args_capability(), TraceCapability(trace, declared, tool_categories(tools)), guard]
         else:
             caps[:0] = [bad_arguments_capability(), lenient_json_args_capability(), guard]
+        if limits.detect_loops and paid_attempt is None:  # a paid run has its own bounds and admits no message of ours
+            caps.extend(loop_capabilities(trace.loop_found if trace is not None and trace.level > 0 else None))
         caps.append(usage_tally_capability(out.usage))
         if closing := closing_tool_names(tools, _tool_name):
             caps.append(closing_tools_capability(closing))

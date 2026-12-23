@@ -88,14 +88,15 @@ class BrowseListMixin:
     @staticmethod
     def _list_cursor(
         mode: str, backend: str | None = None, last: str | None = None, index: int | None = None,
-        window: dict[str, str] | None = None,
+        window: dict[str, str] | None = None, shown: str | None = None,
     ) -> str:
         """`index`: where the last row sent sat in its read, for an order rows can move in (newest
         activity first); `_check_resume_index` refuses a continuation once it has moved. `window`: the
-        absolute dates a continuation sends in place of the ones asked (a span like `7d` moves)."""
+        absolute dates a continuation sends in place of the ones asked (a span like `7d` moves). `shown`: a
+        digest of the page's rows already sent, for a mode that checks them all (plans)."""
         return _pack_cursor(
             {"browse": str(mode), "c": backend, "a": last, **({"i": index} if index is not None else {}),
-             **({"w": window} if window else {})}
+             **({"w": window} if window else {}), **({"h": shown} if shown else {})}
         )
 
     @staticmethod
@@ -187,8 +188,8 @@ class BrowseListMixin:
     ) -> dict:
         """One page of a flat listing: runs (newest first), workspaces, the
         notes catalog, the files in Shared / one workspace, the data
-        catalog's datasets, checkpoints or sources, the team's people, or
-        its agent sessions.
+        catalog's datasets, checkpoints or sources, the team's people, its
+        agent sessions, decisions or project plans.
 
         `people` (`owner`, `since`, `until`, `order="recent"`) goes to the
         route as given; the server matches the person and reads the dates.
@@ -384,6 +385,12 @@ class BrowseListMixin:
             end = self._list_decisions_page(
                 backend_cursor=backend_cursor, cursor=native_cursor, data=data, last_sent=last_sent, mode=mode,
                 page_size=page_size, people=people, query=query, sent=sent,
+            )
+            views_by_kind = set()
+        elif mode is BrowseMode.PLANS:
+            end = self._list_plans_page(
+                backend_cursor=backend_cursor, cursor=native_cursor, data=data, last_sent=last_sent, mode=mode,
+                page_size=page_size, project=project, sent=sent, status=status,
             )
             views_by_kind = set()
         elif mode is BrowseMode.BRANCHES:
@@ -805,5 +812,6 @@ def _describe_key_metrics(keys: list[str]) -> str:
 from probe.mcp.tools.reads.listings.people import PeopleRowsMixin  # noqa: E402 -- the class exists first
 from probe.mcp.tools.reads.listings.sessions import SessionRowsMixin  # noqa: E402
 from probe.mcp.tools.reads.listings.decisions import DecisionRowsMixin  # noqa: E402
+from probe.mcp.tools.reads.listings.plans import PlanRowsMixin  # noqa: E402
 
-fold_parts(BrowseListMixin, PeopleRowsMixin, SessionRowsMixin, DecisionRowsMixin)
+fold_parts(BrowseListMixin, PeopleRowsMixin, SessionRowsMixin, DecisionRowsMixin, PlanRowsMixin)

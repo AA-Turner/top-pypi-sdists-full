@@ -111,6 +111,7 @@ class KindLimits:
     tool_output_chars: int = 4000  # stored and replayed tool outputs are cut to this
     replay_tool_calls_of: int = 2  # tool pairs are replayed only for the latest N answers; older ones are text
     tool_calls_soft: int | None = None  # after N tool calls in one answer every tool is hidden, so the model answers in words (the hard cap above ends in `error`)
+    detect_loops: bool = True  # an agent that repeats itself is told to stop, and the last request a limit allows is the answer (`capabilities.loops`, Pydantic AI Harness). Off for a kind that brings its own `DetectLoops` in `capabilities`
     keep_tool_results: int | None = None  # compaction tier 2: only the newest N tool results of the run stay in full; older ones become a stub
     tool_result_chars: int | None = 12000  # compaction tier 1: one tool result is cut to this many characters before the model reads it (`[cut: kept N of M chars]`); None = unbounded
     tool_timeout_s: float | None = 30.0  # wall clock of one tool call without a `ToolMeta` of its own (one with `ToolMeta` uses `resolved_timeout()`); None = no limit
@@ -132,6 +133,7 @@ class ChatKind:
     private_context: frozenset[str] = frozenset()  # context keys kept on the thread but never sent to a client
     limits: KindLimits = KindLimits()
     history_window: int = 20  # messages the model sees, newest last
+    history_chars: int | None = 60_000  # and at most this many characters of them, tool calls included: over it the oldest are left out (`history.fit_history`); None = no limit
     trace_level: int = 0  # detail of the answer's trace, recorded, sent and stored: 0 none, 1 labels and codes (public chats), 2 + purpose and the views `trace_tools` declares (own-data chats), 3 admin only
     trace_tools: "Mapping[str, ToolTrace] | None" = None  # {tool name: ToolTrace}: the label, role and the arguments/result a tool allows into the trace; an undeclared tool shows its label only
     phase_for_tool: Mapping[str, str] | Callable[[str], str] | None = None  # status phase per tool; default "searching"
@@ -146,10 +148,16 @@ class ChatKind:
     after_tool: Callable[[Any, str, str], Any] | None = None  # (deps, tool name, result text) -> payloads or None (sync or async); runs after each tool result
     client_schema: type[BaseModel] | None = None  # the hidden user context `_client` this kind accepts (currency, country, timezone ...): validated per turn, unknown keys dropped, given to `make_deps` as `KindScope.client`, never stored
     client_in_prompt: bool = True  # also tell the model the client context, as one data block after the instructions
-    about_user: Any = True  # tell the model who it talks to (`chat.person`): True = first name, language, member since, has email / phone; a tuple of those names, a function(user) -> dict, or False
+    about_user: Any = True  # tell the model who it talks to (`chat.person`): True = first name, language, member since, has a phone; a tuple of fact names, a function(user) -> dict, or False
+    learn_user: bool | None = None  # None = on, and off with `about_user=False`; what a signed-in person says about themselves (name, language, phone, company, job) is saved to their profile at once (`chat.profile`); not in paid chats
     attachments: "AttachmentPolicy | None" = None  # opt-in files on a message (default off: the routes answer 404 and history carries none); see chat.attachments
     detach: bool = False  # opt-in: the answer keeps running when the reader disconnects (a closed tab, a lost network) and is stored `done`; off, a disconnect cancels it (what was said is kept, `cancelled`). Needs an ASGI host and `timeout_s` bounds it; turn it on for tool-using kinds that mutate data
     knowledge: Any = None  # opt-in knowledge base (default off): True, a subfolder name, a Path, a KnowledgeBase, `Knowledge(...)`, or a callable of the deps; see chat.knowledge
+
+    @property
+    def learns_user(self) -> bool:
+        """`learn_user`, or when it is not set: a kind that tells the model nothing about the person keeps nothing from them either."""
+        return self.about_user is not False if self.learn_user is None else self.learn_user
 
     def allows_empty_text(self, turn_context: Mapping[str, Any] | None) -> bool:
         """True when `turn_context` holds a value under one of `empty_text_with`: the turn then needs no words of its own."""

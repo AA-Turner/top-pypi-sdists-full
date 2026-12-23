@@ -610,7 +610,7 @@ def post(store, r: dict) -> dict | None:
     if r.get('Kind') != 'action': return None
     try: p = json.loads(r.get('FinalText') or r.get('DraftText') or '{}')
     except ValueError: return None
-    if not isinstance(p, dict) or p.get('action') != 'run_tool' or not (act := cat.action_for(p.get('type'))): return None
+    if not isinstance(p, dict) or p.get('action') != 'run_tool' or not (act := cat.action_for(p.get('type'), p)): return None
     c = store.get_connector(int(p['connector_id'])) if str(p.get('connector_id') or '').isdigit() else None
     try: who = json.loads((c or {}).get('ConfigJson') or '{}').get('member_name') or ''
     except ValueError: who = ''
@@ -667,6 +667,7 @@ def auto(r: dict) -> str:
     except ValueError: return ''
     if not isinstance(a, dict): return ''
     why = str(a.get('why') or '').strip().rstrip('.')
+    if a.get('by') == 'approved_before': return 'Your earlier yes to this same command on this task'
     if a.get('yes') is False: return f"Run without asking held it for you: {why}" if why else "Run without asking held it for you"
     return f"Approved by Run without asking: {why}" if why else "Approved by Run without asking"
 

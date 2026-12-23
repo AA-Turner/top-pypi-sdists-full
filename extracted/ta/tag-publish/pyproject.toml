@@ -103,7 +103,7 @@ include = [
 ]
 requires-python = ">=3.11"
 dependencies = ["PyYAML<7,>=6", "security-md<2,>=1", "githubkit<1,>=0.17.1", "githubkit-schemas<27,>=26"]
-version = "1.6.4"
+version = "1.6.5"
 
 [project.optional-dependencies]
 pypi = ["requests<3,>=2", "twine<7,>=6", "id<2,>=1", "pypi-attestations<1,>=0"]

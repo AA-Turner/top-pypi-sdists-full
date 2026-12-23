@@ -1,5 +1,6 @@
 import json
-from time import sleep
+from threading import Event
+from time import monotonic, sleep
 from typing import Optional
 import pytest
 
@@ -23,7 +24,7 @@ dcs_content = get_test_data_resource("eval_proj_dcs.json")
 json_data = json.loads(dcs_content)
 eval_proj_protobuf = get_test_data_resource_bytes("eval_proj_dcs.pb.br")
 
-del json_data["checksum"]
+known_checksum = json_data.pop("checksum")
 NO_UPDATE_BYTES_RESPONSE = json.dumps({"has_updates": False}).encode()
 
 updated_dcs_json_data = json_data.copy()
@@ -77,10 +78,8 @@ class MockBytesDataStore(DataStore):
         self.test_param = test_param
         self.init_called = False
         self.content_set = None
-        self.stored_time = 1767981029384
-        self.stored_checksum = "8506699639233708000"
+        self.bytes_written = Event()
         self.get_called_count = 0
-        self.get_bytes_called_count = 0
         self.get_bytes_requests = []
         self.set_called_count = 0
         self.set_bytes_called_count = 0
@@ -111,9 +110,8 @@ class MockBytesDataStore(DataStore):
         request: Optional[DataStoreGetBytesRequest] = None,
     ) -> Optional[DataStoreBytesResponse]:
         self._log(f"Getting bytes for key: {key}")
-        self.get_bytes_called_count += 1
         self.get_bytes_requests.append(request)
-        if request is not None and request.checksum is not None and request.checksum == self.stored_checksum:
+        if request is not None and request.checksum == known_checksum:
             self.returned_no_update = True
             return DataStoreBytesResponse(
                 result=NO_UPDATE_BYTES_RESPONSE,
@@ -121,7 +119,9 @@ class MockBytesDataStore(DataStore):
                 checksum=request.checksum,
                 has_updates=False,
             )
-        return DataStoreBytesResponse(result=eval_proj_protobuf, time=1234567890, checksum=self.stored_checksum)
+        return DataStoreBytesResponse(
+            result=eval_proj_protobuf, time=1234567890, checksum=known_checksum
+        )
 
     def set_bytes(
         self,
@@ -131,9 +131,8 @@ class MockBytesDataStore(DataStore):
         checksum: Optional[str] = None,
     ):
         self.content_set = value
-        self.stored_time = time
-        self.stored_checksum = checksum
         self.set_bytes_called_count += 1
+        self.bytes_written.set()
         self._log(f"Setting bytes for key: {key}")
 
     def support_polling_updates_for(self, key: str) -> bool:
@@ -210,13 +209,15 @@ def statsig_bytes_setup(httpserver: HTTPServer, request):
     httpserver.expect_request(
         "/v2/download_config_specs"
     ).respond_with_json(updated_dcs_json_data)
+    httpserver.expect_request("/v1/get_id_lists").respond_with_json({})
     httpserver.expect_request("/v1/log_event").respond_with_json({"success": True})
 
     options = StatsigOptions(
         specs_url=httpserver.url_for("/v2/download_config_specs"),
         log_event_url=httpserver.url_for("/v1/log_event"),
+        id_lists_url=httpserver.url_for("/v1/get_id_lists"),
         data_store=data_store,
-        specs_sync_interval_ms=1,
+        specs_sync_interval_ms=1000,
     )
 
     statsig = Statsig("secret-key", options)
@@ -375,14 +376,9 @@ def test_data_store_usage_get_bytes(statsig_bytes_setup):
     assert gate.value is True
     assert gate.details.lcut == known_lcut
 
-    for _ in range(5):
-        if data_store.set_bytes_called_count > 0:
-            break
-        sleep(0.05)
-
-    assert data_store.get_bytes_called_count >= 1
+    assert data_store.bytes_written.wait(5)
+    assert data_store.get_bytes_requests
     assert data_store.get_called_count == 0
-    assert data_store.set_bytes_called_count > 0
 
 
 @pytest.mark.parametrize(
@@ -398,7 +394,7 @@ def test_data_store_write_policy_retains_bootstrap_and_network_updates(statsig_b
     assert gate.value is True
     assert gate.details.lcut == known_lcut
     assert gate.details.reason == "Adapter(DataStore):Recognized"
-    assert data_store.get_bytes_called_count > 0
+    assert data_store.get_bytes_requests
 
     for _ in range(100):
         gate = statsig.get_feature_gate(user, "test_public")
@@ -426,61 +422,30 @@ def test_data_store_is_writable_by_default():
     assert DataStore().write_once() is False
 
 
-def test_data_store_usage_get_bytes_request_has_since_time_after_initial_poll(statsig_bytes_setup):
+def test_data_store_usage_get_bytes_request_checksum_match_returns_no_update(
+    statsig_bytes_setup,
+):
     statsig, data_store, user = statsig_bytes_setup
     data_store.should_poll = True
     statsig.initialize().wait()
 
-    gate = statsig.get_feature_gate(user, "test_public")
-    assert gate.details.reason == "Adapter(DataStore):Recognized"
-
-    for _ in range(100):
-        if data_store.get_bytes_called_count >= 2:
-            break
+    # The next poll starts only after the no-update response has been processed.
+    deadline = monotonic() + 5
+    while len(data_store.get_bytes_requests) < 3:
+        assert monotonic() < deadline, data_store.get_bytes_requests
         sleep(0.05)
 
-    assert data_store.get_bytes_called_count >= 2
-
-    first_request = data_store.get_bytes_requests[0]
-    second_request = data_store.get_bytes_requests[1]
-
-    assert isinstance(first_request, DataStoreGetBytesRequest)
-    assert first_request.since_time is None
-    assert first_request.checksum is None
-    assert isinstance(second_request, DataStoreGetBytesRequest)
-    assert second_request.since_time is not None
-
-
-def test_data_store_usage_get_bytes_request_checksum_match_returns_no_update(statsig_bytes_setup):
-    statsig, data_store, user = statsig_bytes_setup
-    data_store.should_poll = True
-    statsig.initialize().wait()
-
-    gate = statsig.get_feature_gate(user, "test_public")
-    assert gate.details.reason == "Adapter(DataStore):Recognized"
-
-    for _ in range(100):
-        if data_store.get_bytes_called_count >= 2:
-            break
-        sleep(0.05)
-
-    assert data_store.get_bytes_called_count >= 2
+    assert data_store.get_bytes_requests[:2] == [
+        DataStoreGetBytesRequest(),
+        DataStoreGetBytesRequest(since_time=known_lcut, checksum=known_checksum),
+    ]
     assert data_store.returned_no_update
-
-    request_with_checksum = next(
-        request
-        for request in data_store.get_bytes_requests
-        if request is not None and request.checksum is not None
-    )
-    assert request_with_checksum.checksum == data_store.stored_checksum
-    assert request_with_checksum.since_time == data_store.stored_time
-
-    # no second write should occur when server responds with {"has_updates": false}
-    for _ in range(100):
-        if data_store.get_bytes_called_count > 2:
-            break
-        sleep(0.05)
-
+    gate = statsig.get_feature_gate(user, "test_public")
+    assert gate.details.reason == "Adapter(DataStore):Recognized"
+    assert gate.details.lcut == known_lcut
+    assert gate.value is True
+    assert data_store.set_called_count == 0
+    assert data_store.set_bytes_called_count == 0
 
 
 def test_data_store_usage_set_bytes(statsig_bytes_setup):
@@ -492,14 +457,13 @@ def test_data_store_usage_set_bytes(statsig_bytes_setup):
 
     assert data_store.init_called
     assert gate.details.reason == "Adapter(DataStore):Recognized"
-    sleep(1)
+    assert data_store.bytes_written.wait(5)
 
     gate_after = statsig.get_feature_gate(user, "test_public")
     statsig.flush_events().wait()
 
     assert gate_after.value is True
     assert gate_after.details.lcut == known_lcut + 10
-    assert data_store.get_bytes_called_count == 1
-    assert data_store.set_bytes_called_count > 0
+    assert len(data_store.get_bytes_requests) == 1
     assert data_store.content_set is not None
     assert json.loads(data_store.content_set) == updated_dcs_json_data

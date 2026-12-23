@@ -340,8 +340,18 @@ where
 		return false;
 	};
 	current_children.span.merge(&children.span);
-	current_children.extend(take(&mut children.value));
-	merge_siblings(&mut current_children.value);
+	// Each list is already merged internally. Only the two children at the seam can merge.
+	let mut incoming = take(&mut children.value).into_iter();
+	if let Some(mut first) = incoming.next() {
+		if let Some(last) = current_children.last_mut()
+			&& merge_into(&mut last.value, &mut first.value)
+		{
+			last.span.merge(&first.span);
+		} else {
+			current_children.push(first);
+		}
+	}
+	current_children.extend(incoming);
 	true
 }
 
@@ -540,6 +550,26 @@ mod test {
 		let mut nodes = unspanned(vec![spoiler!("a"), spoiler!("b")]);
 		flatten(&mut nodes);
 		assert_eq!(nodes, unspanned(vec![spoiler!("a"), spoiler!("b")]));
+	}
+
+	#[test]
+	fn adjacent_markup_merges_at_nested_child_boundaries() {
+		let mut nodes = unspanned(vec![
+			bold!(spoiler!("left"), italic!("a")),
+			bold!(italic!("b"), spoiler!("middle"), italic!("c")),
+			bold!(italic!("d"), spoiler!("right")),
+		]);
+		flatten(&mut nodes);
+		assert_eq!(
+			nodes,
+			unspanned(vec![bold!(
+				spoiler!("left"),
+				italic!("ab"),
+				spoiler!("middle"),
+				italic!("cd"),
+				spoiler!("right")
+			)])
+		);
 	}
 
 	/// A merged span covers both halves. It therefore also covers the delimiters between them,
@@ -897,7 +927,11 @@ mod test {
 		assert_eq!(rem, "");
 		assert_eq!(
 			resolved_inlines(res),
-			spanned_vec![text!("foo "), link!("https://wnelson.dev"), text!(" bar")]
+			spanned_vec![
+				text!("foo "),
+				link!(kind = Auto, "https://wnelson.dev"),
+				text!(" bar")
+			]
 		);
 	}
 

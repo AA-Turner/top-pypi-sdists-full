@@ -20,9 +20,12 @@ from muxtower.hooks.events import apply_event
 from muxtower.hooks.file_events import FILE_HOOKS, TRANSCRIPT, FileEvent, read_events
 from muxtower.infra.bus import EventBus
 from muxtower.infra.pane_reads import process_snapshot
+from muxtower.infra.procfs import one_parent_table
+from muxtower.runtimes.errors import ErrorKind
 from muxtower.runtimes.models import AgentState, Queue
 from muxtower.runtimes.spec import Classification
-from muxtower.sessions.live import ScreenState
+from muxtower.sessions.failures import after_event
+from muxtower.sessions.live import ScreenState, is_live, same_dialog, stays_up
 from muxtower.sessions.names import AGENT, SET_IN_AGENT
 from muxtower.sessions.naming import seen as seen_name
 from muxtower.sessions.ports import (
@@ -88,6 +91,9 @@ class Monitor(Reconciler):
         self._seen_servers: dict[str, str] = {}  # socket -> the tmux server seen alive there this run
         self._skipped: dict[tuple[str, str, int, str, str], float] = {}  # mxt- panes left alone: when
         self._deferred = set()
+        self.clock = time.monotonic
+        self._untold: dict[tuple[str, str, str], float] = {}
+        self._nudged: set[str] = set()
         self.input_lock = lambda _: threading.Lock()  # wired to the archive lock by the app
         self._protected: set[tuple[str, str, int]] = set()  # launched panes with `remain-on-exit failed` set
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -217,12 +223,28 @@ class Monitor(Reconciler):
 
     def tick(self) -> TickResult:
         """Blocking: runs tmux. Called from a worker thread by run_loop."""
-        svc = self.service
         started = time.perf_counter()
-        slowest: tuple[str, str, float] | None = None
         result = TickResult(sessions_changed=self.reconcile())
         now = time.monotonic()
-        wall = time.time()
+        with one_parent_table():  # not around `after_tick`: its checks before input read the processes afresh
+            slowest = self._look(result, now, time.time())
+
+        self.cwds.forget({t for live in self.service.live.values() if (t := live.transcript)})
+        self.timings.append(TickTiming(now, time.perf_counter() - started, slowest))
+        for then in self.after_tick:
+            try:
+                then()
+            except Exception:
+                logger.exception("after a tick: %r failed", then)
+        if self._sessions_changed.is_set():
+            self._sessions_changed.clear()
+            result.sessions_changed = True
+        return result
+
+    def _look(self, result: TickResult, now: float, wall: float) -> tuple[str, str, float] | None:
+        """Each session's pane read and classified, what changed noted in `result`; the slowest screen rule."""
+        svc = self.service
+        slowest: tuple[str, str, float] | None = None
         for record in svc.repo.list():
             if record.interrupted_at or record.id in self._deferred:
                 continue
@@ -248,7 +270,12 @@ class Monitor(Reconciler):
             if classification.slowest and (slowest is None or classification.slowest[1] > slowest[2]):
                 slowest = (record.id, classification.slowest[0], classification.slowest[1])
             previous = live.screen
-            since = previous.since if previous and previous.classification.state == classification.state else now
+            same = previous is not None and previous.classification.state == classification.state
+            # Another dialog right after the last: the hook that answered that one says nothing of it. Only one known to
+            # be up: a list quoted in output changes too, line by line as it is written.
+            if same and previous is not None and is_live(classification):
+                same = same_dialog(previous.classification, classification)
+            since = previous.since if same and previous is not None else now
             ansi = None
             wanted = self._viewers.get(record.id)
             if wanted:
@@ -307,6 +334,8 @@ class Monitor(Reconciler):
                     if event.transcript_path:
                         live.hook_transcript = event.transcript_path
                     live.hook = apply_event(live.hook, event)
+                    live.heard(event)
+                    live.failure = after_event(live.failure, event, runtime.errors if runtime else None, now)
                     if event.hook_event_name != "SessionStart" and event.written:
                         activity = max(activity, event.written)
                 if state_event and live.hook:
@@ -330,8 +359,9 @@ class Monitor(Reconciler):
                     kept = previous is not None and previous.classification.box_shown and previous.box_since is not None
                     box_since = previous.box_since if kept and previous is not None else now
                 live.screen = ScreenState(
-                    classification, text, since, ansi, dialog_authoritative=local, box_since=box_since
+                    classification, text, since, ansi, dialog_authoritative=local, box_since=box_since, read_at=now
                 )
+                live.screen.outlived = stays_up(previous, live.screen, live.hook)
                 entered = svc.refresh(record, live, before.state)
                 after = live.effective
                 # First capture, redraws and changes of evidence alone are not turn activity.
@@ -421,6 +451,17 @@ class Monitor(Reconciler):
                 svc.know_agent(record, transcript)
             if (works_in := self.cwds.latest(transcript, key) if transcript else None) != live.works_in:
                 live.works_in, result.sessions_changed = works_in, True
+            mark = self.cwds.turn(transcript) if transcript and not live.shared else None
+            live.turn_runs = mark is not None and not mark.ended
+            if mark is not None:
+                changed, entered = svc.turn_marked(record, live, mark)
+                result.sessions_changed |= changed
+                if entered and record.id not in result.attention:
+                    result.attention.append(record.id)
+            if live.failure is not None and live.failure.kind == ErrorKind.LOGIN_REQUIRED:
+                was = previous.classification if previous is not None else None
+                closed = was is not None and was.login and classification.box_shown is True
+                result.sessions_changed |= svc.look_at_sign_in(record, live, closed)
             if remote_id and remote_id != live.remote_id:  # a new bridge (a restart, a resume): the old ones stay its
                 svc.repo.note_remote_ids(record.id, [remote_id, *(lookup.former_remote_ids(pid) if lookup else ())])
             seen = (remote_id, transcript, title, alt_screen, attached, in_background)
@@ -434,18 +475,7 @@ class Monitor(Reconciler):
             ):
                 live.remote_id, live.transcript, live.title, live.alt_screen, live.attached, live.in_background = seen
                 result.sessions_changed = True
-
-        self.cwds.forget({t for live in svc.live.values() if (t := live.transcript)})
-        self.timings.append(TickTiming(now, time.perf_counter() - started, slowest))
-        for then in self.after_tick:
-            try:
-                then()
-            except Exception:
-                logger.exception("after a tick: %r failed", then)
-        if self._sessions_changed.is_set():
-            self._sessions_changed.clear()
-            result.sessions_changed = True
-        return result
+        return slowest
 
     def _suggest(self, record: Any, live: Any, runtime: Any, c: Classification, text: str, ansi: str | None) -> bool:
         """The prompt its agent suggests, while it waits at its prompt: the input line's text, read in colour

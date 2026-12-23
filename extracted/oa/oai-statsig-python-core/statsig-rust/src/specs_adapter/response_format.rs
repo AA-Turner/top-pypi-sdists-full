@@ -1,9 +1,7 @@
 use crate::{
     StatsigErr,
     networking::ResponseData,
-    specs_response::{
-        proto_compression::is_compressed_protobuf_response, spec_types::SpecsResponseNoUpdates,
-    },
+    specs_response::{proto_compression::is_protobuf_response, spec_types::SpecsResponseNoUpdates},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,12 +23,8 @@ impl SpecsResponseFormat {
     }
 }
 
-fn is_response_protobuf(response_data: &ResponseData) -> bool {
-    is_compressed_protobuf_response(response_data)
-}
-
 pub fn get_specs_response_format(response_data: &ResponseData) -> SpecsResponseFormat {
-    if is_response_protobuf(response_data) {
+    if is_protobuf_response(response_data) {
         return SpecsResponseFormat::Protobuf;
     }
 

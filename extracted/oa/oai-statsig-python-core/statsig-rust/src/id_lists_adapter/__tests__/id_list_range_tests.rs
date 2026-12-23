@@ -2,7 +2,9 @@ use super::super::tests::TestIdListsUpdateListener;
 #[cfg(not(feature = "custom_network_provider"))]
 use super::super::tests::with_local_cdn;
 use super::super::*;
-use super::{PartialIdListRecord, RawIdListChunk, Response, normalize_id_list_download};
+use super::{
+    KeyEncoding, PartialIdListRecord, RawIdListChunk, Response, normalize_id_list_download,
+};
 #[cfg(not(feature = "custom_network_provider"))]
 use mockito::Server;
 
@@ -26,7 +28,15 @@ fn normalize_response(
         data: Some(ResponseData::from_bytes_with_headers(bytes.into(), headers)),
         error: None,
     };
-    normalize_id_list_download(response, "/file", start, size, false, pending)
+    normalize_id_list_download(
+        response,
+        "/file",
+        start,
+        size,
+        KeyEncoding::Legacy,
+        false,
+        pending,
+    )
 }
 
 #[test]
@@ -53,6 +63,43 @@ fn id_list_range_rejects_invalid_responses() {
             ),
             "expected a terminal range error for {status} {range:?} at {start} for size {size}"
         );
+    }
+}
+
+#[test]
+fn stream_errors_redact_encoded_records() {
+    use std::io;
+
+    const RECORD: &str = "+ABCDEFGHIJKLMNOPQRSTUVWX";
+    #[derive(Debug)]
+    struct EchoRecord;
+    impl io::Seek for EchoRecord {
+        fn seek(&mut self, _: io::SeekFrom) -> io::Result<u64> {
+            Ok(0)
+        }
+    }
+    impl io::Read for EchoRecord {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other(RECORD))
+        }
+    }
+
+    let exact = KeyEncoding::Versioned(crate::IdListKeyFormat::ExactUserId);
+    for encoding in [exact, KeyEncoding::Legacy] {
+        let gzip = HashMap::from([("content-encoding".into(), "gzip".into())]);
+        for headers in [None, Some(gzip)] {
+            let body = ResponseData::from_stream_with_headers(Box::new(EchoRecord), headers);
+            let response = Response {
+                status_code: Some(200),
+                data: Some(body),
+                error: None,
+            };
+            let pending = PartialIdListRecord::default();
+            let err = normalize_id_list_download(response, "/file", 0, 0, encoding, false, pending)
+                .unwrap_err();
+            let echoed = err.to_string().contains(RECORD);
+            assert_eq!(echoed, encoding == KeyEncoding::Legacy);
+        }
     }
 }
 

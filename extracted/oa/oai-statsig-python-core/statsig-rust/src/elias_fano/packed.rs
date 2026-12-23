@@ -1,10 +1,14 @@
 //! The compact section stores the member count, a restart directory, packed low
 //! bits in sorted order, and a unary high-bit stream. Each high bucket contributes
 //! one set bit per member followed by a zero separator. Directory entries are
-//! bit offsets into that stream. Both bit arrays have eight bytes of read padding.
+//! bit offsets into that stream, or direct bucket boundaries for dense resident blocks.
+//! Both bit arrays have eight bytes of read padding.
 use super::{checked_add, checked_mul, invalid, read_u32, read_u64};
-use std::io;
+use crate::hashing::IdListFingerprintWidth as Width;
+use std::{cmp::Ordering, io};
 
+#[path = "keys.rs"]
+mod keys;
 #[path = "verify.rs"]
 mod verify;
 
@@ -17,8 +21,17 @@ const MAX_SPAN_BITS: usize = 512;
 // a power of two and at least the member count, so a partial block can
 // occur only in a list too small to reach this limit.
 const MAX_BLOCK_MEMBERS: usize = MAX_SPAN_BITS - RESTART_BUCKETS;
-pub(super) const RANK_BITS: usize = 48;
+pub(super) const RANK_BITS: usize = Width::Bits48 as usize;
+pub(crate) const MAX_KEY_BYTES: usize = Width::Bits144.bytes();
+pub(crate) type KeyBytes = [u8; MAX_KEY_BYTES];
+pub(crate) const PREFIX_BYTES: usize = RANK_BITS / 8;
+const MAX_COUNT: usize = u32::MAX as usize / 3;
+// Values beyond any possible bit offset index direct bucket boundaries.
+const MAX_BUCKETS: usize = MAX_COUNT.next_power_of_two();
+const DIRECT: u32 = (MAX_COUNT + MAX_BUCKETS) as u32;
+const _: () = assert!((u32::MAX - DIRECT) as usize >= MAX_BUCKETS / RESTART_BUCKETS);
 const U: u64 = 1 << RANK_BITS;
+
 /// Sorts by the 48-bit rank, with the operation in the spare low bit.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RankEdit(u64);
@@ -42,14 +55,17 @@ impl RankEdit {
 pub struct Ef {
     pub count: usize,
     low_bits: usize,
-    buckets: usize,
+    tail_bytes: u8,
+    // Decided while building the image. Rank lookups need neither a key suffix
+    // nor special handling for direct offsets in dense blocks.
+    has_extensions: bool,
     directory: usize,
     lows: usize,
     highs: usize,
     pub end: usize,
 }
 
-// Return the bit position of the nth set bit (one-based), or the number
+// Return the bit position of the nth set bit (1 <= n <= 64), or the number
 // of set bits if the search must continue in the next word.
 #[inline]
 fn select(bits: u64, n: usize) -> Result<usize, usize> {
@@ -97,21 +113,32 @@ impl Ef {
         Ok(ef)
     }
 
+    fn is_snapshot_layout(self) -> bool {
+        self.uses_rank_lookup() && self.count > 0 && self.end == self.tail_start()
+    }
+
     /// Borrow the encoded section, including the count immediately before the restart directory.
     pub fn encoded_section(self, image: &[u8]) -> Option<&[u8]> {
+        if !self.is_snapshot_layout() {
+            return None;
+        }
         let start = self.directory.checked_sub(super::COUNT_BYTES)?;
         image.get(start..self.end)
     }
 
     pub fn supports_count(count: usize) -> bool {
-        (1..=u32::MAX as usize / 3).contains(&count)
+        (1..=MAX_COUNT).contains(&count)
     }
 
     pub fn layout(count: usize, start: usize) -> io::Result<Self> {
         if !Self::supports_count(count) {
             return Err(invalid("unsupported EF count"));
         }
-        let low_bits = (U / count as u64).ilog2() as usize;
+        Self::layout_for_width(Width::Bits48, count, start)
+    }
+
+    fn layout_for_width(width: Width, count: usize, start: usize) -> io::Result<Self> {
+        let low_bits = (U / count.max(1) as u64).ilog2() as usize;
         let buckets = (U >> low_bits) as usize;
         let directory = start;
         let lows = checked_add(
@@ -127,16 +154,39 @@ impl Ef {
             highs,
             checked_add(checked_add(buckets, count)?.div_ceil(8), 8)?,
         )?;
+        let tail_bytes = width.bytes() - PREFIX_BYTES;
         Ok(Self {
             count,
             low_bits,
-            buckets,
+            tail_bytes: tail_bytes as u8,
+            has_extensions: tail_bytes != 0,
             directory,
             lows,
             highs,
-            end,
+            end: checked_add(end, checked_mul(count, tail_bytes)?)?,
         })
     }
+
+    pub(crate) fn key_bytes(&self) -> usize {
+        PREFIX_BYTES + self.tail_bytes()
+    }
+
+    pub(crate) fn tail_bytes(&self) -> usize {
+        self.tail_bytes as usize
+    }
+
+    pub(crate) fn uses_rank_lookup(&self) -> bool {
+        !self.has_extensions
+    }
+
+    fn buckets(self) -> usize {
+        (U >> self.low_bits) as usize
+    }
+
+    fn tail_start(self) -> usize {
+        self.highs + (self.buckets() + self.count).div_ceil(8) + 8
+    }
+
     /// Ranks are native-endian words so a download buffer need not be aligned for u64.
     pub fn for_sorted_ranks(numbers: &[[u8; 8]]) -> io::Result<Option<Self>> {
         if !Self::supports_count(numbers.len()) {
@@ -164,7 +214,7 @@ impl Ef {
     /// An unchanged bucket width lets us check density before walking the base.
     /// Each sorted edit must add an absent rank or remove a present rank.
     pub fn density_rejects_edits(self, base: &[u8], next: Self, edits: &[RankEdit]) -> bool {
-        if self.low_bits != next.low_bits {
+        if self.low_bits != next.low_bits || !self.is_snapshot_layout() {
             return false; // The streaming packer checks density in the new layout.
         }
         let block = |edit: RankEdit| (edit.rank() >> self.low_bits) as usize / RESTART_BUCKETS;
@@ -184,10 +234,10 @@ impl Ef {
     fn restart_span(self, bytes: &[u8], bucket: usize) -> (usize, usize) {
         let offset = self.directory + 4 * (bucket / RESTART_BUCKETS);
         let start = read_u32(bytes, offset) as usize;
-        let end = if bucket + RESTART_BUCKETS < self.buckets {
+        let end = if bucket + RESTART_BUCKETS < self.buckets() {
             read_u32(bytes, offset + 4) as usize
         } else {
-            self.buckets + self.count
+            self.buckets() + self.count
         };
         (start, end)
     }
@@ -208,6 +258,7 @@ impl Ef {
     }
 
     /// Pack sorted, density-checked ranks directly into a zeroed EF section.
+    /// The first eight bytes of the output hold the little-endian count.
     pub fn pack(self, numbers: &[[u8; 8]], bytes: &mut [u8]) {
         bytes[..8].copy_from_slice(&(self.count as u64).to_le_bytes());
         let (header, streams) = bytes.split_at_mut(self.lows);
@@ -234,13 +285,14 @@ impl Ef {
             let full_bytes = (bit % 8 + self.low_bits) / 8;
             carry = low >> (8 * full_bytes);
         }
-        while restart < self.buckets {
+        while restart < self.buckets() {
             self.write_restart(header, restart, numbers.len());
             restart += RESTART_BUCKETS;
         }
     }
 
     /// Start an image whose final count is known. The EF section must be zeroed.
+    /// As with bulk packing, the count is written at the start of the buffer.
     pub fn stream(self, bytes: &mut [u8]) -> StreamPacker<'_> {
         bytes[..8].copy_from_slice(&(self.count as u64).to_le_bytes());
         StreamPacker {
@@ -252,17 +304,15 @@ impl Ef {
             last_rank: 0,
         }
     }
-    fn word(self, m: &[u8], b: usize) -> u64 {
+    fn word(&self, m: &[u8], b: usize) -> u64 {
         read_u64(m, self.highs + b / 8) >> (b % 8)
     }
-    fn low(self, m: &[u8], i: usize) -> u64 {
+    fn low(&self, m: &[u8], i: usize) -> u64 {
         let b = i * self.low_bits;
         (read_u64(m, self.lows + b / 8) >> (b % 8)) & ((1u64 << self.low_bits) - 1)
     }
     #[inline]
-    pub fn contains(self, m: &[u8], x: u64) -> bool {
-        let k = (x >> self.low_bits) as usize;
-        let mut bit = read_u32(m, self.directory + 4 * (k / RESTART_BUCKETS)) as usize;
+    fn seek_bucket(&self, m: &[u8], mut bit: usize, k: usize) -> (usize, u64) {
         let mut skip = k % RESTART_BUCKETS;
         let separators = loop {
             // Insert a separator before this word so selecting the previous
@@ -281,9 +331,45 @@ impl Ef {
                 }
             }
         };
-        let start = bit - k;
+        (bit, separators)
+    }
+
+    #[inline]
+    pub fn contains(self, m: &[u8], x: u64) -> bool {
+        if x >= U {
+            return false;
+        }
+        if self.uses_rank_lookup() {
+            self.contains_snapshot_rank(m, x)
+        } else {
+            self.tail_bytes == 0 && self.lookup::<true>(m, x, |_| Ordering::Equal)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn contains_snapshot_rank(&self, m: &[u8], x: u64) -> bool {
+        debug_assert!(self.uses_rank_lookup() && x < U);
+        self.lookup::<false>(m, x, |_| Ordering::Equal)
+    }
+
+    #[inline]
+    fn lookup<const CHECK_DIRECT: bool>(
+        &self,
+        m: &[u8],
+        x: u64,
+        compare_tail: impl Fn(usize) -> Ordering,
+    ) -> bool {
+        debug_assert!(CHECK_DIRECT || !self.has_extensions);
+        let k = (x >> self.low_bits) as usize;
         let mask = (1u64 << self.low_bits) - 1;
         let needle = x & mask;
+        let entry = read_u32(m, self.directory + 4 * (k / RESTART_BUCKETS));
+        if CHECK_DIRECT && entry >= DIRECT {
+            let (start, end) = self.direct_bounds(m, (entry - DIRECT) as usize, k);
+            return self.search_lows(m, start, end - start, needle, compare_tail);
+        }
+        let (bit, separators) = self.seek_bucket(m, entry as usize, k);
+        let start = bit - k;
         // A separator in the first three bits means at most two members.
         if separators & 0b111 != 0 {
             // Compare both lows and ignore any beyond the separator. Even
@@ -299,14 +385,17 @@ impl Ef {
             } else {
                 read_u64(m, pos + self.low_bits / 8) >> (shift + self.low_bits % 8)
             };
-            return ((separators & 1 == 0) & (pair & mask == needle))
-                | ((separators & 3 == 0) & (second & mask == needle));
+            let first_matches = (separators & 1 == 0) & (pair & mask == needle);
+            let second_matches = (separators & 3 == 0) & (second & mask == needle);
+            return (first_matches && compare_tail(start).is_eq())
+                | (second_matches && compare_tail(start + 1).is_eq());
         }
-        self.search_lows(m, start, bit, separators, needle)
+        let n = self.bucket_len(m, bit, separators);
+        self.search_lows(m, start, n, needle, compare_tail)
     }
 
-    #[inline(never)]
-    fn search_lows(self, m: &[u8], start: usize, bit: usize, separators: u64, needle: u64) -> bool {
+    #[inline]
+    fn bucket_len(&self, m: &[u8], bit: usize, separators: u64) -> usize {
         let mut n = separators.trailing_zeros() as usize;
         if separators == 0 {
             // The bucket's separator is beyond the word used to find its start.
@@ -321,68 +410,33 @@ impl Ef {
             }
             n = end - bit;
         }
+        n
+    }
+
+    #[inline(never)]
+    fn search_lows(
+        &self,
+        m: &[u8],
+        start: usize,
+        n: usize,
+        needle: u64,
+        compare_tail: impl Fn(usize) -> Ordering,
+    ) -> bool {
+        let compare = |i| self.low(m, i).cmp(&needle).then_with(|| compare_tail(i));
         if n < 8 {
-            return (start..start + n).any(|i| self.low(m, i) == needle);
+            return (start..start + n).any(|i| compare(i).is_eq());
         }
         let mut a = start;
         let mut b = start + n;
         while a < b {
             let mid = a + (b - a) / 2;
-            if self.low(m, mid) < needle {
+            if compare(mid).is_lt() {
                 a = mid + 1
             } else {
                 b = mid
             }
         }
-        a < start + n && self.low(m, a) == needle
-    }
-    // Validate restart offsets, occupancy and member order as we walk. A predicate
-    // may stop a trusted traversal early. Mapped image validation visits every member.
-    pub fn walk(self, m: &[u8], mut visit: impl FnMut(u64) -> bool) -> io::Result<bool> {
-        let mut ordinal = 0;
-        for first_bucket in (0..self.buckets).step_by(RESTART_BUCKETS) {
-            let (start, end) = self.restart_span(m, first_bucket);
-            if start != first_bucket + ordinal
-                || end
-                    .checked_sub(start)
-                    .is_none_or(|span| span > MAX_SPAN_BITS)
-            {
-                return Err(invalid("bad EF restart or density"));
-            }
-
-            let next_bucket = (first_bucket + RESTART_BUCKETS).min(self.buckets);
-            let mut previous = None;
-            let mut cursor = start;
-            // A bit position minus the preceding members counts zero separators.
-            // Walk until the block's last separator, then verify the next restart.
-            while cursor < next_bucket + ordinal {
-                let mut word = self.word(m, cursor);
-                while word != 0 {
-                    let bucket = cursor + word.trailing_zeros() as usize - ordinal;
-                    if bucket >= next_bucket {
-                        break;
-                    }
-                    if ordinal == self.count {
-                        return Err(invalid("bad EF occupancy"));
-                    }
-                    let rank = ((bucket as u64) << self.low_bits) | self.low(m, ordinal);
-                    if previous.is_some_and(|p| p >= rank) {
-                        return Err(invalid("bad EF member"));
-                    }
-                    if !visit(rank) {
-                        return Ok(false);
-                    }
-                    previous = Some(rank);
-                    ordinal += 1;
-                    word &= word - 1;
-                }
-                cursor += 64 - cursor % 8;
-            }
-        }
-        if ordinal != self.count {
-            return Err(invalid("bad EF count"));
-        }
-        Ok(true)
+        a < start + n && compare(a).is_eq()
     }
 }
 
@@ -415,9 +469,13 @@ impl StreamPacker<'_> {
         {
             return false;
         }
+        self.write_prefix(rank, false)
+    }
+
+    fn write_prefix(&mut self, rank: u64, allow_dense: bool) -> bool {
         let bucket = (rank >> self.layout.low_bits) as usize;
         self.write_restarts_before(bucket + 1);
-        if self.ordinal - self.block_start >= MAX_BLOCK_MEMBERS {
+        if !allow_dense && self.ordinal - self.block_start >= MAX_BLOCK_MEMBERS {
             return false;
         }
         self.layout
@@ -431,7 +489,7 @@ impl StreamPacker<'_> {
         if self.ordinal != self.layout.count {
             return false;
         }
-        self.write_restarts_before(self.layout.buckets);
+        self.write_restarts_before(self.layout.buckets());
         true
     }
 }
@@ -450,25 +508,32 @@ impl<'a> EfView<'a> {
     }
 
     pub(crate) fn contains(&self, rank: u64) -> bool {
-        rank < U && self.layout.contains(self.image, rank)
+        rank < U && self.layout.contains_snapshot_rank(self.image, rank)
     }
 
     pub(crate) fn ranks(&self) -> impl Iterator<Item = u64> + '_ {
-        let mut bit = 0;
-        let mut ordinals = 0..self.layout.count;
+        self.layout.ranks(self.image)
+    }
+}
+
+impl Ef {
+    pub(crate) fn ranks(self, image: &[u8]) -> impl Iterator<Item = u64> + '_ {
+        let mut next_word = 0;
+        let mut members = 0;
+        let mut ordinals = 0..self.count;
         std::iter::from_fn(move || {
             let ordinal = ordinals.next()?;
-            loop {
-                let word = self.layout.word(self.image, bit);
-                if word != 0 {
-                    bit += word.trailing_zeros() as usize;
-                    break;
-                }
-                bit += 64 - bit % 8;
+            while members == 0 {
+                members = self.word(image, next_word);
+                next_word += 64;
             }
-            let high = bit - ordinal;
-            bit += 1;
-            Some(((high as u64) << self.layout.low_bits) | self.layout.low(self.image, ordinal))
+            let high = next_word - 64 + members.trailing_zeros() as usize - ordinal;
+            members &= members - 1;
+            Some(((high as u64) << self.low_bits) | self.low(image, ordinal))
         })
     }
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

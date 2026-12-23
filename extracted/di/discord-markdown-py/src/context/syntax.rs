@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use crate::{
 	Input,
 	error::{Fail, PResult},
-	lossless::{LinkKind, QuoteKind, TokenKind},
+	lossless::{QuoteKind, TokenKind},
 	node::{
 		Element,
 		block::{heading, list, quote, subtext},
@@ -60,15 +60,16 @@ pub fn parse<'data, S: Span>(
 			Element::Emoji(Emoji::Unicode(Cow::Borrowed(emoji)))
 		}),
 		Syntax::MaskedLink => link::masked::masked(input, context).map(|masked| match masked {
-			Masked::Link((link, syntax)) => (Element::Link(LinkKind::Masked, link), syntax),
+			Masked::Link((link, syntax)) => (Element::Link(link), syntax),
 			Masked::Spoof(source, syntax) => (Element::Text(Cow::Borrowed(source)), syntax),
 		}),
 		Syntax::DetectedLink => link::detection::detection(input, context)
-			.map(|(link, syntax)| (Element::Link(LinkKind::Detected, link), syntax)),
-		Syntax::AutoLink => link::auto::link(input, context)
-			.map(|(link, syntax)| (Element::Link(LinkKind::Auto, link), syntax)),
+			.map(|(link, syntax)| (Element::Link(link), syntax)),
+		Syntax::AutoLink => {
+			link::auto::link(input, context).map(|(link, syntax)| (Element::Link(link), syntax))
+		}
 		Syntax::ContactLink => link::contact::contact(input, context)
-			.map(|(link, syntax)| (Element::Link(LinkKind::Contact, link), syntax)),
+			.map(|(link, syntax)| (Element::Link(link), syntax)),
 		Syntax::UserMention => atom(input, mention::user, |id| {
 			Element::Mention(Mention::User(id))
 		}),

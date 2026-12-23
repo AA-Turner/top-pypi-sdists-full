@@ -17,7 +17,6 @@ import binascii
 import json
 import os
 import re
-import shutil
 from typing import Any, Optional, Union
 
 StrPath = Union[str, "os.PathLike[str]"]
@@ -191,7 +190,10 @@ def _strip_har_binary(har: Any) -> int:
     """Sanitize a parsed HAR document in place, returning the number of changes."""
     if not isinstance(har, dict):
         return 0
-    entries = har.get("log", {}).get("entries")
+    log = har.get("log")
+    if not isinstance(log, dict):
+        return 0
+    entries = log.get("entries")
     if not isinstance(entries, list):
         return 0
     changed = 0
@@ -268,6 +270,10 @@ def load_har(path: StrPath, save: bool = True) -> dict[str, Any]:
         stat = os.stat(path)
         backup = _backup_path(path)
         if not os.path.exists(backup):
+            # Deferred: shutil is only needed for this backup copy, and
+            # this module is imported by ``import g4f`` (via cookies).
+            import shutil
+
             shutil.copy2(path, backup)
         _write_har(path, har)
         os.utime(path, (stat.st_atime, stat.st_mtime))

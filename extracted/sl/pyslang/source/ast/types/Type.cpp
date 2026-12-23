@@ -235,28 +235,34 @@ bool Type::isStruct() const {
     }
 }
 
-bool Type::isBitstreamType(bool destination) const {
-    auto& ct = getCanonicalType();
+namespace {
+
+enum class BitstreamMode { Source, CastDestination, UnpackTarget };
+
+bool isBitstreamTypeImpl(const Type& type, BitstreamMode mode) {
+    auto& ct = type.getCanonicalType();
     if (ct.isIntegral() || ct.isString())
         return true;
 
     if (ct.isUnpackedArray()) {
-        if (destination && ct.kind == SymbolKind::AssociativeArrayType)
+        if (mode != BitstreamMode::Source && ct.kind == SymbolKind::AssociativeArrayType)
             return false;
-        return ct.getArrayElementType()->isBitstreamType(destination);
+        return isBitstreamTypeImpl(*ct.getArrayElementType(), mode);
     }
 
     if (ct.isUnpackedStruct()) {
         auto& us = ct.as<UnpackedStructType>();
         for (auto field : us.fields) {
-            if (!field->getType().isBitstreamType(destination))
+            if (!isBitstreamTypeImpl(field->getType(), mode))
                 return false;
         }
         return true;
     }
 
     if (ct.isClass()) {
-        if (destination)
+        // A class is illegal as the destination type of a bitstream cast [6.24.3],
+        // but a stream can be unpacked into an existing object [11.4.14.3].
+        if (mode == BitstreamMode::CastDestination)
             return false;
 
         auto& classType = ct.as<ClassType>();
@@ -264,13 +270,24 @@ bool Type::isBitstreamType(bool destination) const {
             return false;
 
         for (auto& prop : classType.properties()) {
-            if (!prop.getType().isBitstreamType(destination))
+            if (!isBitstreamTypeImpl(prop.getType(), mode))
                 return false;
         }
         return true;
     }
 
     return false;
+}
+
+} // namespace
+
+bool Type::isBitstreamType(bool destination) const {
+    return isBitstreamTypeImpl(*this, destination ? BitstreamMode::CastDestination
+                                                  : BitstreamMode::Source);
+}
+
+bool Type::isBitstreamUnpackTarget() const {
+    return isBitstreamTypeImpl(*this, BitstreamMode::UnpackTarget);
 }
 
 bool Type::isFixedSize() const {
@@ -424,6 +441,56 @@ bool Type::isTaggedUnion() const {
     }
 }
 
+// Finds the elaboration that a type declaration belongs to:
+// a class specialization or an instance body.
+static const Symbol* getElaborationRoot(const Type& type) {
+    auto scope = type.getParentScope();
+    while (scope) {
+        auto& sym = scope->asSymbol();
+        if (sym.kind == SymbolKind::InstanceBody ||
+            (sym.kind == SymbolKind::ClassType && sym.as<ClassType>().genericClass)) {
+            return &sym;
+        }
+        scope = sym.getParentScope();
+    }
+    return nullptr;
+}
+
+static bool isSameElaborationTarget(const Symbol& l, const Symbol& r) {
+    if (l.kind != r.kind)
+        return false;
+
+    if (l.kind == SymbolKind::InstanceBody) {
+        return &l.as<InstanceBodySymbol>().getDefinition() ==
+               &r.as<InstanceBodySymbol>().getDefinition();
+    }
+
+    return l.as<ClassType>().genericClass == r.as<ClassType>().genericClass;
+}
+
+static bool isUninstantiatedElaboration(const Symbol& root) {
+    if (root.kind == SymbolKind::InstanceBody)
+        return root.as<InstanceBodySymbol>().flags.has(InstanceFlags::Uninstantiated);
+    return root.as<ClassType>().isUninstantiated;
+}
+
+// Checks whether two types declared by the same syntax in different scopes are
+// copies of one declaration in different elaborations of the same class or
+// definition, where at least one elaboration is uninstantiated. The uninstantiated
+// copy was built with placeholder parameter values, so we can't tell whether the
+// two would differ once real values are known; treat them as matching so that we
+// don't report spurious errors. The caller has already checked that the syntax
+// is the same, which implies that the kinds are the same as well.
+static bool isSameUninstantiatedDecl(const Type& l, const Type& r) {
+    if (!l.isEnum() && !l.isStruct() && !l.isUnion() && !l.isClass())
+        return false;
+
+    auto lroot = getElaborationRoot(l);
+    auto rroot = getElaborationRoot(r);
+    return lroot && rroot && isSameElaborationTarget(*lroot, *rroot) &&
+           (isUninstantiatedElaboration(*lroot) || isUninstantiatedElaboration(*rroot));
+}
+
 bool Type::isMatching(const Type& rhs) const {
     // See [6.22.1] for Matching Types.
     const Type* l = &getCanonicalType();
@@ -437,13 +504,18 @@ bool Type::isMatching(const Type& rhs) const {
     if (l == r)
         return true;
 
-    if (l->getSyntax() && l->getSyntax() == r->getSyntax() && l->getParentScope() &&
-        l->getParentScope() == r->getParentScope()) {
-        // Types declared with the same syntax in the same scope are identical,
-        // unless they are instances of a generic class.
-        return !l->isClass() || l->as<ClassType>().genericClass == nullptr ||
-               ParameterSymbolBase::allMatching(l->as<ClassType>().genericParameters,
-                                                r->as<ClassType>().genericParameters);
+    if (auto syntax = l->getSyntax(); syntax && syntax == r->getSyntax()) {
+        auto scope = l->getParentScope();
+        if (scope && scope == r->getParentScope()) {
+            // Types declared with the same syntax in the same scope are identical,
+            // unless they are instances of a generic class.
+            return !l->isClass() || l->as<ClassType>().genericClass == nullptr ||
+                   ParameterSymbolBase::allMatching(l->as<ClassType>().genericParameters,
+                                                    r->as<ClassType>().genericParameters);
+        }
+
+        if (isSameUninstantiatedDecl(*l, *r))
+            return true;
     }
 
     // Special casing for type synonyms: real/realtime
@@ -581,9 +653,10 @@ bool Type::isEquivalent(const Type& rhs) const {
         if (l->as<DPIOpenArrayType>().isPacked)
             return r->isIntegral();
 
-        // Unpacked open arrays match fixed size unpacked arrays of any width.
+        // Unpacked open arrays follow the rules for dynamic array formals, so they
+        // match fixed size unpacked arrays of any width, dynamic arrays, and queues [7.7].
         if (r->kind == SymbolKind::FixedSizeUnpackedArrayType ||
-            r->kind == SymbolKind::DynamicArrayType) {
+            r->kind == SymbolKind::DynamicArrayType || r->kind == SymbolKind::QueueType) {
             return l->getArrayElementType()->isEquivalent(*r->getArrayElementType());
         }
     }
@@ -611,6 +684,33 @@ static bool isSameUnboundGenericClass(const Type& left, const Type& right) {
     return false;
 }
 
+// Fixed size unpacked arrays, dynamic arrays, and queues can be assignment
+// compatible with each other, provided the elements are compatible and, if both
+// are fixed size, the ranges are the same width. A dynamically sized source
+// assigned to a fixed size target can only be checked at runtime.
+//
+// [7.6] says faster-varying dimensions must be equivalent, but its own example
+// (A = D[2], assigning int[][] to int[2][100:1]) mixes fixed and dynamic inner
+// dimensions, and other tools accept that, so the same rule applies to each
+// dimension in turn.
+static bool areUnpackedArraysCompatible(const Type& l, const Type& r) {
+    if (l.isEquivalent(r))
+        return true;
+
+    if (!l.isUnpackedArray() || !r.isUnpackedArray() || l.isAssociativeArray() ||
+        r.isAssociativeArray()) {
+        return false;
+    }
+
+    if (l.hasFixedRange() && r.hasFixedRange() &&
+        l.getFixedRange().width() != r.getFixedRange().width()) {
+        return false;
+    }
+
+    return areUnpackedArraysCompatible(l.getArrayElementType()->getCanonicalType(),
+                                       r.getArrayElementType()->getCanonicalType());
+}
+
 bool Type::isAssignmentCompatible(const Type& rhs) const {
     // See [6.22.3] for Assignment Compatible
     const Type* l = &getCanonicalType();
@@ -632,15 +732,7 @@ bool Type::isAssignmentCompatible(const Type& rhs) const {
             return false;
         }
 
-        // Fixed size unpacked arrays, dynamic arrays, and queues can be assignment
-        // compatible with each other, provided element types are equivalent and,
-        // if the target is fixed size, the ranges are the same width. We don't
-        // need to check the fixed size condition here, since the only way it would
-        // matter is if the source (rhs) is dynamically sized, which can't be checked
-        // until runtime.
-        if (l->kind == r->kind && l->kind == SymbolKind::FixedSizeUnpackedArrayType)
-            return false; // !isEquivalent implies unequal widths or non-equivalent elements
-        return l->getArrayElementType()->isEquivalent(*r->getArrayElementType());
+        return areUnpackedArraysCompatible(*l, *r);
     }
 
     if (l->isClass()) {
@@ -757,33 +849,6 @@ bool Type::implements(const Type& ifaceClass) const {
     }
 
     return false;
-}
-
-// Finds the elaboration that a type declaration belongs to:
-// a class specialization or an instance body.
-static const Symbol* getElaborationRoot(const Type& type) {
-    auto scope = type.getParentScope();
-    while (scope) {
-        auto& sym = scope->asSymbol();
-        if (sym.kind == SymbolKind::InstanceBody ||
-            (sym.kind == SymbolKind::ClassType && sym.as<ClassType>().genericClass)) {
-            return &sym;
-        }
-        scope = sym.getParentScope();
-    }
-    return nullptr;
-}
-
-static bool isSameElaborationTarget(const Symbol& l, const Symbol& r) {
-    if (l.kind != r.kind)
-        return false;
-
-    if (l.kind == SymbolKind::InstanceBody) {
-        return &l.as<InstanceBodySymbol>().getDefinition() ==
-               &r.as<InstanceBodySymbol>().getDefinition();
-    }
-
-    return l.as<ClassType>().genericClass == r.as<ClassType>().genericClass;
 }
 
 bool Type::isMatchingAcrossElaborations(const Type& rhs) const {
@@ -994,6 +1059,9 @@ bool Type::isValidForDPIReturn() const {
             return true;
         case SymbolKind::PredefinedIntegerType:
             return !isFourState();
+        case SymbolKind::EnumType:
+            // The base type determines whether an enum is a small value [H.7.3].
+            return getCanonicalType().as<EnumType>().baseType.isValidForDPIReturn();
         default:
             return false;
     }
@@ -1103,8 +1171,11 @@ static const Type* changeSign(const TypeProvider& typeProvider, const Type& type
     else
         flags &= ~IntegralFlags::Signed;
 
-    if (dims.size() == 1)
-        return &typeProvider.getType(type.getBitWidth(), flags);
+    // A single dimension with the canonical [N-1:0] range can use a cached vector type.
+    // Anything else needs to be rebuilt to preserve the declared range.
+    auto width = type.getBitWidth();
+    if (dims.size() == 1 && dims[0] == ConstantRange{int32_t(width - 1), 0})
+        return &typeProvider.getType(width, flags);
 
     // Rebuild the array with the new element type.
     curr = &typeProvider.getScalarType(flags);
@@ -1135,9 +1206,13 @@ std::string Type::toString() const {
 }
 
 size_t Type::hash() const {
-    size_t h = size_t(kind);
     auto& ct = getCanonicalType();
+    size_t h = size_t(ct.kind);
     if (ct.isIntegral()) {
+        // Don't include the kind for integral types; predefined integers
+        // and packed vectors can be matching types (e.g. int and bit signed [31:0]),
+        // so they must hash the same.
+        h = 0;
         auto& it = ct.as<IntegralType>();
         hash_combine(h, it.isSigned, it.isFourState, it.bitWidth);
     }

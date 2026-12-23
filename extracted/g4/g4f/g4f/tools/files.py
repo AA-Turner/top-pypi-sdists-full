@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import json
 from pathlib import Path
 from typing import Any, Iterator, Optional, AsyncIterator
@@ -236,23 +237,23 @@ def stream_read_files(
         elif has_docx and filename.endswith(".docx"):
             doc = Document(str(file_path))
             for para in doc.paragraphs:
-                yield para.text
+                yield f"{para.text}\n"
         elif has_docx2txt and filename.endswith(".docx"):
             yield docx2txt.process(file_path)
         elif has_odfpy and filename.endswith(".odt"):
             textdoc = load(file_path)
             allparas = textdoc.getElementsByType(P)
             for p in allparas:
-                yield p.firstChild.data if p.firstChild else ""
+                yield f"{p.firstChild.data if p.firstChild else ''}\n"
         elif has_ebooklib and filename.endswith(".epub"):
             book = epub.read_epub(file_path)
             for doc_item in book.get_items():
                 if doc_item.get_type() == ebooklib.ITEM_DOCUMENT:
                     yield doc_item.get_content().decode(errors="ignore")
         elif has_openpyxl and filename.endswith(".xlsx"):
-            df = pd.read_excel(file_path)
+            df = pd.read_excel(file_path, header=None)
             for row in df.itertuples(index=False):
-                yield " ".join(str(cell) for cell in row)
+                yield " ".join(str(cell) for cell in row) + "\n"
         elif has_beautifulsoup4 and filename.endswith(".html"):
             yield from scrape_text(file_path.read_text(errors="ignore"))
         elif extension in PLAIN_FILE_EXTENSIONS:
@@ -386,12 +387,18 @@ def split_file_by_size_and_newline(
                 outfile.write(current_chunk)
 
 
+# Characters a Windows file name cannot hold; "name:stream" would write an NTFS alternate stream.
+_INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
 def get_filename_from_url(url: str, extension: str = ".md") -> str:
     parsed_url = urllib.parse.urlparse(url)
     sha256_hash = hashlib.sha256(url.encode()).digest()
     base32_encoded = base64.b32encode(sha256_hash).decode()
     url_hash = base32_encoded[:24].lower()
-    return f"{parsed_url.netloc}+{parsed_url.path[1:].replace('/', '_')}+{url_hash}{extension}"
+    host = _INVALID_FILENAME_CHARS.sub("_", parsed_url.netloc)
+    path = _INVALID_FILENAME_CHARS.sub("_", parsed_url.path[1:])
+    return f"{host}+{path}+{url_hash}{extension}"
 
 
 async def get_filename(response: ClientResponse) -> Optional[str]:

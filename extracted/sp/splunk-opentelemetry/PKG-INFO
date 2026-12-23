@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: splunk-opentelemetry
-Version: 2.14.0
+Version: 2.15.0
 Project-URL: Documentation, https://github.com/signalfx/splunk-otel-python#readme
 Project-URL: Issues, https://github.com/signalfx/splunk-otel-python/issues
 Project-URL: Source, https://github.com/signalfx/splunk-otel-python
@@ -17,22 +17,24 @@ Classifier: Programming Language :: Python :: Implementation :: CPython
 Classifier: Programming Language :: Python :: Implementation :: PyPy
 Requires-Python: >=3.10
 Requires-Dist: jsonschema>=4.26.0
-Requires-Dist: opentelemetry-api==1.45.2
-Requires-Dist: opentelemetry-configuration==0.66b2
-Requires-Dist: opentelemetry-exporter-otlp-proto-grpc==1.45.2
-Requires-Dist: opentelemetry-exporter-otlp-proto-http==1.45.2
-Requires-Dist: opentelemetry-instrumentation-logging==0.66b2
-Requires-Dist: opentelemetry-instrumentation-system-metrics==0.66b2
-Requires-Dist: opentelemetry-instrumentation==0.66b2
+Requires-Dist: opentelemetry-api==1.46.2
+Requires-Dist: opentelemetry-configuration==0.67b2
+Requires-Dist: opentelemetry-exporter-otlp-proto-grpc==1.46.2
+Requires-Dist: opentelemetry-exporter-otlp-proto-http==1.46.2
+Requires-Dist: opentelemetry-exporter-otlp==1.46.2
+Requires-Dist: opentelemetry-instrumentation-logging==0.67b2
+Requires-Dist: opentelemetry-instrumentation-system-metrics==0.67b2
+Requires-Dist: opentelemetry-instrumentation==0.67b2
 Requires-Dist: opentelemetry-opamp-client==0.6b0
-Requires-Dist: opentelemetry-propagator-b3==1.45.2
-Requires-Dist: opentelemetry-sdk==1.45.2
-Requires-Dist: opentelemetry-semantic-conventions==0.66b2
+Requires-Dist: opentelemetry-propagator-b3==1.46.2
+Requires-Dist: opentelemetry-sdk==1.46.2
+Requires-Dist: opentelemetry-semantic-conventions==0.67b2
 Requires-Dist: protobuf>=6.33.5
+Requires-Dist: pyyaml>=5.4
 Requires-Dist: requests>=2.33.0
 Requires-Dist: wrapt>=2.5.2
 Provides-Extra: secureapp
-Requires-Dist: secureapp-python-agent>=26.10.0; extra == 'secureapp'
+Requires-Dist: secureapp-python-agent>=26.12.0; extra == 'secureapp'
 Description-Content-Type: text/markdown
 
 # Splunk Distribution of OpenTelemetry Python
@@ -171,8 +173,10 @@ The Splunk Distribution of OpenTelemetry Python provides OpAMP support. When ena
 configured endpoint and reports the Python agent's status and settings. Agents connected to Splunk Observability Cloud
 appear on the Fleet Management page.
 
-Set `SPLUNK_OPAMP_ENABLED=true` to enable OpAMP. The default OpAMP endpoint is a local Splunk OpenTelemetry Collector.
-See [OpAMP](docs/opamp.md) for setup, configuration, and limits.
+Enable OpAMP with `SPLUNK_OPAMP_ENABLED=true` for environment-based configuration
+or with `opamp/development` in your declarative YAML file. Both use a local Splunk
+OpenTelemetry Collector by default. See [OpAMP](docs/opamp.md) for setup and
+configuration.
 
 ## License
 

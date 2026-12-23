@@ -33,6 +33,7 @@ class WikiLink(SubWikiText):
         if cached_match is not None and cached_match.string == shadow:
             return cached_match
         self._cached_match = match = FULLMATCH(shadow)
+        # pyrefly: ignore[bad-return]
         return match
 
     @property
@@ -82,7 +83,7 @@ class WikiLink(SubWikiText):
         self[b:e] = s
 
     @text.deleter
-    def text(self):
+    def text(self) -> None:
         b, e = self._match.span(4)
         if b == -1:
             return
@@ -102,7 +103,7 @@ class WikiLink(SubWikiText):
         return self(b, e)
 
     @fragment.setter
-    def fragment(self, s: str):
+    def fragment(self, s: str) -> None:
         m = self._match
         b, e = m.span(3)
         if b == -1:
@@ -111,7 +112,7 @@ class WikiLink(SubWikiText):
         self[b:e] = s
 
     @fragment.deleter
-    def fragment(self):
+    def fragment(self) -> None:
         b, e = self._match.span(3)
         if b == -1:
             return
@@ -129,7 +130,7 @@ class WikiLink(SubWikiText):
         return self(s, e)
 
     @title.setter
-    def title(self, s) -> None:
+    def title(self, s: str) -> None:
         b, e = self._match.span(2)
         self[b:e] = s
 

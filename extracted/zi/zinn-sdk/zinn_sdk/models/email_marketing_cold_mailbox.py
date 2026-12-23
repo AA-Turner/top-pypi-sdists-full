@@ -8,11 +8,13 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.email_marketing_cold_mailbox_alerts_item import EmailMarketingColdMailboxAlertsItem
 from ..models.email_marketing_cold_mailbox_auth_mode import EmailMarketingColdMailboxAuthMode
 from ..models.email_marketing_cold_mailbox_status import EmailMarketingColdMailboxStatus
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.email_marketing_cold_mailbox_hold import EmailMarketingColdMailboxHold
     from ..models.email_marketing_cold_mailbox_send_ramp import EmailMarketingColdMailboxSendRamp
     from ..models.email_marketing_cold_mailbox_warmup import EmailMarketingColdMailboxWarmup
     from ..models.email_marketing_sender_health import EmailMarketingSenderHealth
@@ -53,11 +55,19 @@ class EmailMarketingColdMailbox:
         send_ramp (EmailMarketingColdMailboxSendRamp | Unset): The new-box send ramp. today_limit is today's prospect
             limit (daily_cap once the ramp is over or off); full_on is the UTC day the box reaches daily_cap, null when it
             already has or the ramp is off.
+        hold (EmailMarketingColdMailboxHold | Unset): CB-A2: a staff hold. When `staff` is true the box is paused by our
+            team and the customer cannot resume it (`refusal.campaigns.coldStaffHold`, 409); staff lift it by resolving the
+            box's abuse case with `reinstate: true`. CB-A3: `auto_until` is set while a bounce auto-pause runs (over 5% hard
+            bounces of 20+ sends in 24 h, customer boxes only); the customer cannot resume before it
+            (`refusal.campaigns.coldAutoPausedBounces`, 409) and the box restarts itself then.
         warmup (EmailMarketingColdMailboxWarmup | Unset): Warm-up at a glance; the full panel is `GET …/warmup`.
         dns_health (EmailMarketingSenderHealth | None | Unset): The newest SPF / DKIM / DMARC reading of the mailbox's
             domain, taken by every check (on connect and "Check"), with the exact record to publish for anything missing;
             expected values follow the provider the mailbox was connected with. Blocklists are not looked up here. `null`
             until the first check has run.
+        alerts (list[EmailMarketingColdMailboxAlertsItem] | Unset): The deliverability problems open on this mailbox
+            right now (each one was e-mailed once when it opened): too much mail in spam, a blocklisted domain, or too many
+            bounces. Empty when all is well.
     """
 
     id: UUID
@@ -80,8 +90,10 @@ class EmailMarketingColdMailbox:
     status_code: str | Unset = UNSET
     verified_at: datetime.datetime | None | Unset = UNSET
     send_ramp: EmailMarketingColdMailboxSendRamp | Unset = UNSET
+    hold: EmailMarketingColdMailboxHold | Unset = UNSET
     warmup: EmailMarketingColdMailboxWarmup | Unset = UNSET
     dns_health: EmailMarketingSenderHealth | None | Unset = UNSET
+    alerts: list[EmailMarketingColdMailboxAlertsItem] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -137,6 +149,10 @@ class EmailMarketingColdMailbox:
         if not isinstance(self.send_ramp, Unset):
             send_ramp = self.send_ramp.to_dict()
 
+        hold: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.hold, Unset):
+            hold = self.hold.to_dict()
+
         warmup: dict[str, Any] | Unset = UNSET
         if not isinstance(self.warmup, Unset):
             warmup = self.warmup.to_dict()
@@ -148,6 +164,13 @@ class EmailMarketingColdMailbox:
             dns_health = self.dns_health.to_dict()
         else:
             dns_health = self.dns_health
+
+        alerts: list[str] | Unset = UNSET
+        if not isinstance(self.alerts, Unset):
+            alerts = []
+            for alerts_item_data in self.alerts:
+                alerts_item = alerts_item_data.value
+                alerts.append(alerts_item)
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -186,15 +209,20 @@ class EmailMarketingColdMailbox:
             field_dict["verified_at"] = verified_at
         if send_ramp is not UNSET:
             field_dict["send_ramp"] = send_ramp
+        if hold is not UNSET:
+            field_dict["hold"] = hold
         if warmup is not UNSET:
             field_dict["warmup"] = warmup
         if dns_health is not UNSET:
             field_dict["dns_health"] = dns_health
+        if alerts is not UNSET:
+            field_dict["alerts"] = alerts
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.email_marketing_cold_mailbox_hold import EmailMarketingColdMailboxHold  # noqa: PLC0415
         from ..models.email_marketing_cold_mailbox_send_ramp import EmailMarketingColdMailboxSendRamp  # noqa: PLC0415
         from ..models.email_marketing_cold_mailbox_warmup import EmailMarketingColdMailboxWarmup  # noqa: PLC0415
         from ..models.email_marketing_sender_health import EmailMarketingSenderHealth  # noqa: PLC0415
@@ -265,6 +293,13 @@ class EmailMarketingColdMailbox:
         else:
             send_ramp = EmailMarketingColdMailboxSendRamp.from_dict(_send_ramp)
 
+        _hold = d.pop("hold", UNSET)
+        hold: EmailMarketingColdMailboxHold | Unset
+        if isinstance(_hold, Unset):
+            hold = UNSET
+        else:
+            hold = EmailMarketingColdMailboxHold.from_dict(_hold)
+
         _warmup = d.pop("warmup", UNSET)
         warmup: EmailMarketingColdMailboxWarmup | Unset
         if isinstance(_warmup, Unset):
@@ -289,6 +324,15 @@ class EmailMarketingColdMailbox:
 
         dns_health = _parse_dns_health(d.pop("dns_health", UNSET))
 
+        _alerts = d.pop("alerts", UNSET)
+        alerts: list[EmailMarketingColdMailboxAlertsItem] | Unset = UNSET
+        if _alerts is not UNSET:
+            alerts = []
+            for alerts_item_data in _alerts:
+                alerts_item = EmailMarketingColdMailboxAlertsItem(alerts_item_data)
+
+                alerts.append(alerts_item)
+
         email_marketing_cold_mailbox = cls(
             id=id,
             provider=provider,
@@ -310,8 +354,10 @@ class EmailMarketingColdMailbox:
             status_code=status_code,
             verified_at=verified_at,
             send_ramp=send_ramp,
+            hold=hold,
             warmup=warmup,
             dns_health=dns_health,
+            alerts=alerts,
         )
 
         email_marketing_cold_mailbox.additional_properties = d

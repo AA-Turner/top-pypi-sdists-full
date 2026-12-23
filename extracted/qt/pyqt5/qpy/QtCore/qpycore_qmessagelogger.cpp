@@ -1,6 +1,6 @@
 // This is the support for QMessageLogger.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -26,87 +26,98 @@
 
 
 // Return the current Python context.  This should be called with the GIL.
-int qpycore_current_context(const char **file, const char **function)
+int qpycore_current_context(const char **file_p, PyObject **file_obj_p,
+        const char **function_p, PyObject **function_obj_p)
 {
-    static PyObject *currentframe = 0;
-    static PyObject *getframeinfo = 0;
-    static PyObject *saved_file = 0;
-    static PyObject *saved_function = 0;
+    QtCoreState *ms = get_qtcore_state();
 
-    PyObject *frame, *info, *file_obj, *linenr_obj, *function_obj;
+    PyObject *frame = NULL, *info = NULL;
+    PyObject *file_uobj = NULL, *linenr_obj = NULL, *function_uobj = NULL;
+    PyObject *file_obj = NULL, *function_obj = NULL;
     int linenr;
 
-    frame = info = NULL;
-
     // Make sure we have what we need from the inspect module.
-    if (!currentframe || !getframeinfo)
+    if (!ms->currentframe || !ms->getframeinfo)
     {
         PyObject *inspect = PyImport_ImportModule("inspect");
 
         if (inspect)
         {
-            if (!currentframe)
-                currentframe = PyObject_GetAttrString(inspect, "currentframe");
+            if (!ms->currentframe)
+                ms->currentframe = PyObject_GetAttrString(inspect,
+                        "currentframe");
 
-            if (!getframeinfo)
-                getframeinfo = PyObject_GetAttrString(inspect, "getframeinfo");
+            if (!ms->getframeinfo)
+                ms->getframeinfo = PyObject_GetAttrString(inspect,
+                        "getframeinfo");
 
             Py_DECREF(inspect);
         }
 
-        if (!currentframe || !getframeinfo)
+        if (!ms->currentframe || !ms->getframeinfo)
             goto py_error;
     }
 
     // Get the current frame.
-    if ((frame = PyObject_CallFunctionObjArgs(currentframe, NULL)) == NULL)
+    if ((frame = PyObject_CallFunctionObjArgs(ms->currentframe, NULL)) == NULL)
         goto py_error;
 
     // Get the frame details.
-    if ((info = PyObject_CallFunctionObjArgs(getframeinfo, frame, NULL)) == NULL)
+    if ((info = PyObject_CallFunctionObjArgs(ms->getframeinfo, frame, NULL)) == NULL)
         goto py_error;;
 
-    if ((file_obj = PyTuple_GetItem(info, 0)) == NULL)
+    if ((file_uobj = PyTuple_GetItem(info, 0)) == NULL)
         goto py_error;
+
+    if ((file_obj = PyUnicode_AsEncodedString(file_uobj, "latin_1", "ignore")) == NULL)
+        goto py_error;
+
+    if ((*file_p = PyBytes_AsString(file_obj)) == NULL)
+        goto py_error;
+
+    *file_obj_p = file_obj;
 
     if ((linenr_obj = PyTuple_GetItem(info, 1)) == NULL)
         goto py_error;
 
-    if ((function_obj = PyTuple_GetItem(info, 2)) == NULL)
-        goto py_error;
-
-    Py_XDECREF(saved_file);
-#if PY_MAJOR_VERSION >= 3
-    saved_file = PyUnicode_AsEncodedString(file_obj, "latin_1", "ignore");
-#else
-    saved_file = file_obj;
-    Py_INCREF(saved_file);
-#endif
-    *file = SIPBytes_AsString(saved_file);
-
     // Ignore any overflow exception.
     linenr = sipLong_AsInt(linenr_obj);
 
-    Py_XDECREF(saved_function);
-#if PY_MAJOR_VERSION >= 3
-    saved_function = PyUnicode_AsEncodedString(function_obj, "latin_1", "ignore");
-#else
-    saved_function = function_obj;
-    Py_INCREF(saved_function);
-#endif
-    *function = SIPBytes_AsString(saved_function);
+    if ((function_uobj = PyTuple_GetItem(info, 2)) == NULL)
+        goto py_error;
 
-    Py_DECREF(info);
+    if ((function_obj = PyUnicode_AsEncodedString(function_uobj, "latin_1", "ignore")) == NULL)
+        goto py_error;
+
+    if ((*function_p = PyBytes_AsString(function_obj)) == NULL)
+        goto py_error;
+
+    *function_obj_p = function_obj;
+
     Py_DECREF(frame);
+    Py_DECREF(info);
+
+    Py_DECREF(file_uobj);
+    Py_DECREF(linenr_obj);
+    Py_DECREF(function_uobj);
 
     return linenr;
 
 py_error:
-    Py_XDECREF(info);
     Py_XDECREF(frame);
+    Py_XDECREF(info);
+
+    Py_XDECREF(file_uobj);
+    Py_XDECREF(linenr_obj);
+    Py_XDECREF(function_uobj);
+
+    Py_XDECREF(file_obj);
+    Py_XDECREF(function_obj);
 
     pyqt5_err_print();
 
-    *file = *function = "";
+    *file_p = *function_p = "";
+    *file_obj_p = *function_obj_p = NULL;
+
     return 0;
 }

@@ -63,7 +63,7 @@ from comfy_cli.cql.engine import (
     _widgets_as_positional,
     saved_widget_order,
 )
-from comfy_cli.workflow_to_api import is_subgraph_uuid
+from comfy_cli.workflow_to_api import is_subgraph_instance_type
 
 if TYPE_CHECKING:
     from comfy_cli.cql.engine import Graph
@@ -675,9 +675,29 @@ def _edge_ref(binding: str, src_node: dict, src_type: str, slot: int, ctx: _Rend
     return ref, warning
 
 
+def note_text(node: dict) -> str:
+    """The text of a Note/MarkdownNote, or ``""`` when it has none.
+
+    A note has one widget, saved as ``["text"]`` or, when the save records
+    widgets by name, as an object with one string (``widgets_values`` or
+    ``widgets_values_named``). More than one string is not a shape a note
+    produces, so only a ``text`` key is trusted there.
+    """
+    for key in ("widgets_values", "widgets_values_named"):
+        values = node.get(key)
+        if isinstance(values, list) and values and isinstance(values[0], str):
+            return values[0]
+        if isinstance(values, dict):
+            if isinstance(values.get("text"), str):
+                return values["text"]
+            strings = [v for v in values.values() if isinstance(v, str)]
+            if len(strings) == 1:
+                return strings[0]
+    return ""
+
+
 def _note_comment(node: dict) -> str:
-    widgets = node.get("widgets_values")
-    text = str(widgets[0]) if isinstance(widgets, list) and widgets else ""
+    text = note_text(node)
     first_line = text.split("\n")[0] if text else ""
     non_empty = [ln for ln in text.split("\n") if ln.strip()]
     extra_lines = max(len(non_empty) - 1, 0)
@@ -1783,7 +1803,7 @@ def _render_one(
     record: dict,
 ) -> str:
     """One node's printed line; ``record`` is its structured record."""
-    if is_subgraph_uuid(t):
+    if is_subgraph_instance_type(t, defs_by_id):
         record["subgraph"] = t
         sg_def = defs_by_id.get(t)
         addr = ctx.qualify(nid)
@@ -1816,7 +1836,7 @@ def _build_bindings(order: list[dict], defs_by_id: dict[str, dict]) -> dict[str,
     for n in order:
         nid = str(n.get("id"))
         t = n.get("type", "")
-        if is_subgraph_uuid(t):
+        if is_subgraph_instance_type(t, defs_by_id):
             name_str = _subgraph_instance_name(n, defs_by_id.get(t), t)
             name = binding_name(name_str, used)
         else:

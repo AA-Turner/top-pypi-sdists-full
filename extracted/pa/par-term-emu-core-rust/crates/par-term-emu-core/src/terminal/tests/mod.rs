@@ -1,6 +1,8 @@
 //! Terminal implementation tests
 
 #[cfg(test)]
+mod adversarial;
+#[cfg(test)]
 mod arc001_observer_dispatch;
 #[cfg(test)]
 mod attributes;
@@ -10,6 +12,7 @@ mod basic;
 mod bookmarks;
 #[cfg(test)]
 mod border_reclaim;
+mod bounded_costs;
 #[cfg(test)]
 mod cell_border_export;
 #[cfg(test)]
@@ -20,6 +23,7 @@ mod clipboard;
 mod coverage_gaps;
 #[cfg(test)]
 mod cursor;
+mod cursor_look;
 #[cfg(test)]
 mod damage_props;
 #[cfg(test)]
@@ -34,6 +38,7 @@ mod grid_integration_tests;
 mod keyboard;
 #[cfg(test)]
 mod kitty_apc;
+mod lr_margins;
 #[cfg(test)]
 mod modes;
 #[cfg(test)]
@@ -47,12 +52,14 @@ mod replay_hyperlinks;
 mod replay_snapshot_tests;
 #[cfg(test)]
 mod resize_cursor;
+mod restore_round_trip;
 #[cfg(test)]
 mod scrolling;
 #[cfg(test)]
 mod search;
 #[cfg(test)]
 mod shell_integration;
+mod sync_dispatch;
 #[cfg(test)]
 mod terminal_tests;
 #[cfg(test)]
@@ -123,3 +130,5 @@ mod arc006_events {
         }
     }
 }
+mod decsc_state;
+mod height_shrink;

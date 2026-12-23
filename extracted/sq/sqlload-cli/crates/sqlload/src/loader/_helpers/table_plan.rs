@@ -46,6 +46,7 @@ use crate::cdc::main::metadata_read_columns::metadata_read_columns;
 use crate::column_types::main::is_variant::is_variant;
 use crate::column_types::models::ColumnType;
 use crate::column_types::models::Warehouse;
+use crate::cursor_bounds::main::source_trim::source_trim;
 use crate::databricks_source::constants::DATABRICKS_SOURCE;
 use crate::files_source::constants::SOURCE_ROW_COLUMN;
 use crate::files_source::models::FilesRead;
@@ -58,7 +59,8 @@ use crate::load_naming::main::is_load_column::is_load_column;
 use crate::loader::_helpers::destination::checked_encoding;
 use crate::loader::_helpers::destination::truncated_nanoseconds;
 use crate::loader::_helpers::destination::{
-    checks_candidate, copy_warning, hmac_warnings, in_place_refusal, load_stage,
+    checks_candidate, copy_warning, hmac_warnings, in_place_refusal, load_stage, not_in_place,
+    unroutable,
 };
 use crate::loader::_helpers::python::list_choices;
 use crate::loader::_helpers::python::live_child_tables;
@@ -73,7 +75,7 @@ use crate::loader::_helpers::sources::plan_files;
 use crate::loader::_helpers::sources::{FilesPlanRequest, LoadedSource, with_live_types};
 use crate::loader::_helpers::sources::{column_fix, cursorless_fix};
 use crate::loader::_helpers::specs::{
-    cursorless_rows, files_read_columns, inclusive_append_warning,
+    cursorless_rows, files_read_columns, inclusive_append_warning, schema_rules,
 };
 use crate::loader::constants::FILES_MISSING_COLUMN;
 use crate::loader::constants::FILES_TARGET_IN_PLACE;
@@ -82,18 +84,11 @@ use crate::loader::errors::LoaderError;
 use crate::loader::main::_files_schema::files_schema;
 use crate::loader::main::_logged_plan::with_run_log;
 use crate::loader::main::_plan_files::plan_files_table;
-use crate::loader::models::CommitRule;
-use crate::loader::models::CursorBinding;
-use crate::loader::models::CursorSpec;
-use crate::loader::models::PlanOptions;
-use crate::loader::models::ReadWindow;
-use crate::loader::models::ReplannedColumns;
-use crate::loader::models::SourceEnd;
-use crate::loader::models::TablePlan;
-use crate::loader::models::TableSpec;
-use crate::loader::models::WholeReason;
-use crate::loader::models::{ProjectPlan, SkippedTable, TableLayout};
-use crate::loader::models::{WarehouseRoute, WarehouseSource};
+use crate::loader::models::{
+    CommitRule, CursorBinding, CursorSpec, PlanOptions, ProjectPlan, ReadWindow, ReplannedColumns,
+    SkippedTable, SourceEnd, SourceNewest, TableLayout, TablePlan, TableSpec, WarehouseRoute,
+    WarehouseSource, WholeReason,
+};
 use crate::postgres_source::main::plan_read::plan_read;
 use crate::postgres_source::models::SourceTable;
 use crate::postgres_source::models::{PgType, ReadColumn};
@@ -112,14 +107,15 @@ use crate::row_batches::models::Unnest;
 use crate::schema_plan::constants::{CDC_PREFIX, CDC_UNCHANGED_COLUMN, MERGE_ROW_COLUMN};
 use crate::schema_plan::main::metadata_columns::metadata_columns;
 use crate::schema_plan::main::missing_columns_warnings::missing_columns_warnings;
+use crate::schema_plan::main::narrowed_route_problem::narrowed_route_problem;
 use crate::schema_plan::main::plan_schema::plan_schema;
+use crate::schema_plan::main::reload_key_problem::reload_key_problem;
 use crate::schema_plan::models::Blocked;
 use crate::schema_plan::models::ColumnChange;
 use crate::schema_plan::models::ColumnOrigin;
 use crate::schema_plan::models::DesiredColumn;
 use crate::schema_plan::models::LiveColumn;
 use crate::schema_plan::models::SchemaPlan;
-use crate::schema_plan::models::SchemaRules;
 use crate::schema_plan::models::TableAction;
 use crate::snowflake_source::main::read_columns::read_columns as unload_read_columns;
 use crate::store_paths::models::StoreKind;
@@ -136,13 +132,18 @@ pub(crate) fn selected_columns(spec: &TableSpec) -> SourceTable {
     table
 }
 
-/// The columns the table should have: the read columns (pinned, parsed, typed by the source, or inferred from sampled values for Python tables and JSON, NDJSON and CSV files, whose partition columns are declared; a files source reads its constant columns itself), then the constant columns the source does not read, then the metadata columns.
+/// The columns the table should have: the read columns (pinned, parsed, typed by the source, or inferred: from sampled values for Python tables and JSON, NDJSON and CSV files, whose partition columns are declared, and for a Google Sheets table's integers, whose cells give them no declared width, and from the query of a table a caller's session reads by `sql`, such as a model's rows; a files source reads its constant columns itself), then the constant columns the source does not read, then the metadata columns.
 pub(crate) fn desired_columns(spec: &TableSpec, read: &[ReadColumn]) -> Vec<DesiredColumn> {
     let sampled = spec.python.is_some()
         || spec
             .files
             .as_ref()
             .is_some_and(|files| files.encoding.format != SourceFormat::Parquet);
+    let sheet_int = |column: &ReadColumn| spec.sheet.is_some() && column.output == ColumnType::Int;
+    let queried = spec
+        .warehouse_source
+        .as_ref()
+        .is_some_and(|source| source.session && source.sql.is_some());
     let partition = |name: &str| {
         spec.files.as_ref().is_some_and(|files| {
             files
@@ -168,7 +169,9 @@ pub(crate) fn desired_columns(spec: &TableSpec, read: &[ReadColumn]) -> Vec<Desi
             ) {
                 (true, _) => ColumnOrigin::Metadata,
                 (false, true) => ColumnOrigin::Pinned,
+                (false, false) if queried => ColumnOrigin::Queried,
                 (false, false) if sampled && !partition(&column.name) => ColumnOrigin::Inferred,
+                (false, false) if sheet_int(column) => ColumnOrigin::Inferred,
                 (false, false) => ColumnOrigin::Source,
             },
         })
@@ -220,6 +223,7 @@ pub(crate) fn blocked_plan(reasons: Vec<String>) -> SchemaPlan {
     SchemaPlan {
         action: TableAction::Unchanged,
         write_columns: Vec::new(),
+        narrowed: Vec::new(),
         warnings: Vec::new(),
         blocked: Some(Blocked {
             reasons,
@@ -356,18 +360,7 @@ pub(crate) async fn replan_columns(
     let schema = match files_destination(destination) {
         Some(_) => files_schema(&spec, &desired, live.as_deref(), options),
         None => {
-            let rules = SchemaRules {
-                warehouse: spec.warehouse,
-                contract: spec.contract,
-                on_schema_change: spec.on_schema_change,
-                auto_widen: spec.auto_widen,
-                infer_types: spec.infer_types,
-                type_change_rebuild: spec.type_change_rebuild,
-                rebuild_allowed: options.rebuild_allowed,
-                compat: spec.compat,
-                cdc: spec.cdc.is_some(),
-                keep_existing: spec.keep_existing_tables,
-            };
+            let rules = schema_rules(&spec, options);
             let rebuilds = rebuilds_on_reload(&spec, options);
             let compared = live.as_deref().filter(|_| !rebuilds);
             let mut schema = plan_schema(&desired, compared, rules);
@@ -385,7 +378,7 @@ pub(crate) async fn replan_columns(
         };
         return Err(LoaderError::Invalid(format!(
             "{what} not fit the table: {}",
-            blocked.reasons.join("; ")
+            blocked.message()
         )));
     }
     Ok(ReplannedColumns {
@@ -586,7 +579,7 @@ fn coalesce_problem(spec: &TableSpec, desired: &[DesiredColumn]) -> Option<Strin
         .as_ref()
         .filter(|cursor| !cursor.coalesce.is_empty())?;
     let family = |column_type: &ColumnType| match column_type {
-        ColumnType::SmallInt | ColumnType::Int => "integer".to_owned(),
+        ColumnType::SmallInt | ColumnType::Int32 | ColumnType::Int => "integer".to_owned(),
         ColumnType::Text | ColumnType::Varchar(_) => "text".to_owned(),
         other => other.to_string(),
     };
@@ -720,23 +713,18 @@ async fn plan_table_once(
         }
     };
     let desired = desired_columns(spec, &read_columns);
-    let rules = SchemaRules {
-        warehouse: spec.warehouse,
-        contract: spec.contract,
-        on_schema_change: spec.on_schema_change,
-        auto_widen: spec.auto_widen,
-        infer_types: spec.infer_types,
-        type_change_rebuild: spec.type_change_rebuild,
-        rebuild_allowed: options.rebuild_allowed,
-        compat: spec.compat,
-        cdc: spec.cdc.is_some(),
-        keep_existing: spec.keep_existing_tables,
-    };
+    let rules = schema_rules(spec, options);
     let rebuilds = rebuilds_on_reload(spec, options);
     let compared = live.as_deref().filter(|_| !rebuilds);
     let mut schema = plan_schema(&desired, compared, rules);
-    if rebuilds && live.is_some() {
-        schema.action = TableAction::Recreate;
+    if let Some(live) = live.as_deref().filter(|_| rebuilds) {
+        schema = match reload_key_problem(spec.warehouse, live, &desired) {
+            Some(problem) => blocked_plan(vec![problem]),
+            None => SchemaPlan {
+                action: TableAction::Recreate,
+                ..schema
+            },
+        };
     }
     let read_columns = match spec.cdc {
         Some(_) => captured_read(spec, read_columns, &schema),
@@ -846,7 +834,11 @@ async fn plan_table_once(
         _ => None,
     };
     let source_filter = source_filter.filter(|_| spec.files.is_none());
-    schema.warnings.extend(resnapshot_warning(spec, options));
+    schema.warnings.extend(
+        resnapshot_warning(spec, options)
+            .into_iter()
+            .chain(files.as_ref().and_then(|read| read.late_warning.clone())),
+    );
     let mode = captured_mode(spec, mode);
     let exists = live.is_some();
     let schema = checked_columns(spec, schema);
@@ -883,9 +875,14 @@ async fn plan_table_once(
         .extend(truncated_nanoseconds(spec, live.as_deref()));
     let route = match schema.blocked {
         Some(_) => None,
-        None => match table_route(spec, files.as_ref(), stage.as_ref(), destination)
-            .await
-            .and_then(|route| in_place_refusal(spec, &route).map_or(Ok(route), Err))
+        None => match table_route(
+            spec,
+            (files.as_ref(), &schema.narrowed),
+            stage.as_ref(),
+            destination,
+        )
+        .await
+        .and_then(|route| in_place_refusal(spec, &route).map_or(Ok(route), Err))
         {
             Ok(route) => Some(route),
             Err(problem) => {
@@ -1160,27 +1157,31 @@ fn one_file_each(count: usize) -> Vec<FileGroup> {
         .collect()
 }
 
-/// The route a table's data takes into `destination`; `read` is a files table's planned read. For files in S3, or an unload to S3, that nothing sends through SQLLoad, it first checks that the destination reaches them (Databricks' external locations, MotherDuck's servers).
+/// The route a table's data takes into `destination`; `read` is a files table's planned read, and `narrowed` the columns whose values SQLLoad checks against their narrower live columns ([`SchemaPlan::narrowed`](crate::schema_plan::models::SchemaPlan::narrowed)), which SQLLoad must read itself, so the destination neither reads the files nor selects the rows. For files in S3, or an unload to S3, that nothing sends through SQLLoad, it first checks that the destination reaches them (Databricks' external locations, MotherDuck's servers).
 pub(crate) async fn table_route(
     spec: &TableSpec,
-    read: Option<&FilesRead>,
+    (read, narrowed): (Option<&FilesRead>, &[(String, LiveColumn, bool)]),
     stage: Option<&StageRoute>,
     destination: &Destination,
 ) -> Result<Route, String> {
     let mut reader = reader_offer(spec, read, stage);
+    reader.needs_loader = reader.needs_loader.or(narrowed_route_problem(narrowed));
     let refused =
         unload_refused(destination, &reader.unload_to).or_else(|| in_place_refused(destination));
     reader.direct_blocked = reader.direct_blocked.or(refused);
     let in_place = reader.needs_loader.is_none() && reader.direct_blocked.is_none();
+    let in_place_only = spec.files.as_ref().is_some_and(|files| files.in_place_only);
     if in_place {
-        check_reach(destination, (spec.files.as_ref(), &reader.unload_to), read).await?;
+        check_reach(destination, (spec.files.as_ref(), &reader.unload_to), read)
+            .await
+            .map_err(|problem| not_in_place(in_place_only, problem))?;
     }
     plan_route(
         &reader,
         &writer_accepts(destination, stage),
         RouteOverrides::default(),
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| unroutable(in_place_only, error))
 }
 
 /// What decides one table's read window.
@@ -1380,7 +1381,11 @@ fn fraction_digits(source_type: &str) -> Option<u16> {
 fn numeric_cursor(column_type: &ColumnType) -> bool {
     matches!(
         column_type,
-        ColumnType::SmallInt | ColumnType::Int | ColumnType::Decimal { .. } | ColumnType::Float
+        ColumnType::SmallInt
+            | ColumnType::Int32
+            | ColumnType::Int
+            | ColumnType::Decimal { .. }
+            | ColumnType::Float
     )
 }
 
@@ -1398,7 +1403,7 @@ fn is_number(value: &str) -> bool {
         && digits(exponent)
 }
 
-/// Where an integer cursor's read starts under `lookback = units`: the destination's `maximum` minus `units`, but never below the smallest value `cursor_type` holds (`smallint` is 16-bit, `int` 64-bit), which the read's bound must fit.
+/// Where an integer cursor's read starts under `lookback = units`: the destination's `maximum` minus `units`, but never below the smallest value `cursor_type` holds (`smallint` is 16-bit, `int32` 32-bit, `int` 64-bit), which the read's bound must fit.
 pub(crate) fn lookback_start(
     maximum: &str,
     units: i64,
@@ -1406,6 +1411,7 @@ pub(crate) fn lookback_start(
 ) -> Result<String, String> {
     let lowest = match cursor_type {
         ColumnType::SmallInt => i64::from(i16::MIN),
+        ColumnType::Int32 => i64::from(i32::MIN),
         _ => i64::MIN,
     };
     match maximum.trim().parse::<i64>() {
@@ -1558,7 +1564,19 @@ async fn lower_bound(
                 "{} {bound} {maximum} (destination maximum{lookback})",
                 cursor.label()
             );
-            (Some(maximum), note, data_maximum)
+            let newest = data_maximum.as_deref().unwrap_or(&maximum);
+            match source_trim(request.spec, cursor_type, (&maximum, newest)) {
+                Ok(Some((from, note))) => (Some(from), note, data_maximum),
+                Ok(None) if request.spec.source_newest == Some(SourceNewest::AtLoad) => {
+                    let at_load = format!(
+                        "{note}; at load, trimmed to the source's newest {} if the source ends earlier",
+                        cursor.label()
+                    );
+                    (Some(maximum), at_load, data_maximum)
+                }
+                Ok(None) => (Some(maximum), note, data_maximum),
+                Err(problem) => return Ok(Err(problem)),
+            }
         }
         (None, Some(start)) => (
             Some(start.clone()),
@@ -1638,6 +1656,17 @@ pub(crate) async fn cursor_window(
             ),
         ),
         (None, None) => (None, note),
+    };
+    let quiet = spec.source_newest == Some(SourceNewest::Empty) && start_flag.is_none();
+    let (to, note) = match (&maximum, quiet) {
+        (Some(newest), true) => (
+            from.clone(),
+            format!(
+                "{} after {newest}: the source holds no rows, so nothing changes (an empty source never deletes)",
+                cursor.label()
+            ),
+        ),
+        _ => (to, note),
     };
     let source = request.spec.warehouse_source.as_ref();
     let binding = cursor_binding(spec, None);

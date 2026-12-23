@@ -20,7 +20,7 @@ def test_generate_package_relative_bindings(tmp_path: Path, no_pyi: bool) -> Non
     output.mkdir(parents=True)
     command = [
         sys.executable,
-        str(root / "scripts/generate_python_proto.py"),
+        str(root / "hack/generate_python_proto.py"),
         *(["--no-pyi"] if no_pyi else []),
     ]
     subprocess.run(command, cwd=tmp_path, check=True, capture_output=True, text=True)

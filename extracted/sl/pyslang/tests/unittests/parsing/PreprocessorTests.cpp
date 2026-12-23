@@ -66,6 +66,41 @@ TEST_CASE("System include file") {
     CHECK_DIAGNOSTICS_EMPTY;
 }
 
+TEST_CASE("Directives in macro definitions don't end skipped blocks") {
+    auto& text = R"(
+`ifdef UNDEF
+`define Q `endif
+bogus1
+`endif
+`ifdef UNDEF
+`define Q(a) a \
+  `endif \
+  `else
+bogus2
+`define R // c
+`else
+ok1
+`endif
+`ifndef UNDEF
+ok2
+`else
+`define T `else
+bogus3
+`endif
+`ifdef UNDEF
+`define E \foo\
+  `endif
+bogus4
+`endif
+)";
+
+    std::string result = preprocess(text);
+    CHECK(result.find("bogus") == std::string::npos);
+    CHECK(result.find("ok1") != std::string::npos);
+    CHECK(result.find("ok2") != std::string::npos);
+    CHECK_DIAGNOSTICS_EMPTY;
+}
+
 TEST_CASE("Double include, no pragma once") {
     auto& text = R"(
 `include "local.svh"
@@ -475,6 +510,26 @@ TEST_CASE("Macro stringify useless concatenation") {
     CHECK(token.valueText() == "a");
     REQUIRE(diagnostics.size() == 1);
     CHECK(diagnostics[0].code == diag::IgnoredMacroPaste);
+}
+
+TEST_CASE("Macro consecutive pastes") {
+    auto& text = R"(
+`define CONN(port, sig, add_suffix, BUS_WIDTH) .port(sig``add_suffix````BUS_WIDTH``)
+`define A(x,y) x````y
+`define B(x,y) x``````y
+`CONN(p, s, _tmp, [1:0])
+`A(a,b) `B(c,d)
+)";
+
+    auto result = preprocess(text);
+    CHECK(result == R"(
+.p(s_tmp[1:0])
+ab cd
+)");
+
+    REQUIRE(diagnostics.size() == 4);
+    for (auto& diag : diagnostics)
+        CHECK(diag.code == diag::IgnoredMacroPaste);
 }
 
 TEST_CASE("Macro define with missing paren") {
@@ -1572,6 +1627,22 @@ TEST_CASE("Command-line defines priority over `define") {
     }
 }
 
+TEST_CASE("Coverage control macros can be redefined and undefined") {
+    auto& text = R"(
+`define SV_COV_START 0
+`undef SV_COV_OK
+`ifdef SV_COV_OK
+bad
+`endif
+`SV_COV_START
+)";
+
+    std::string result = preprocess(text);
+    CHECK_DIAGNOSTICS_EMPTY;
+    CHECK(result.find("bad") == std::string::npos);
+    CHECK(result.find("0") != std::string::npos);
+}
+
 TEST_CASE("Undef builtin") {
     auto& text = R"(
 `undef __slang__
@@ -2138,6 +2209,46 @@ TEST_CASE("Single preproc token diag location regress") {
 
     REQUIRE(diags.size() == 1);
     CHECK(diags[0].code == diag::ExpectedMember);
+}
+
+TEST_CASE("Include file name with missing closing quote keeps its last char") {
+    auto& text = "`include \"no_such_file.svh\n";
+
+    preprocess(text);
+
+    REQUIRE(diagnostics.size() == 2);
+    CHECK(diagnostics[0].code == diag::ExpectedClosingQuote);
+    CHECK(diagnostics[1].code == diag::CouldNotOpenIncludeFile);
+    REQUIRE(!diagnostics[1].args.empty());
+    CHECK(std::get<std::string>(diagnostics[1].args[0]) == "no_such_file.svh");
+}
+
+TEST_CASE("Include and line directive file names that can't be paths") {
+    // The raw bytes reach the include names as written; the `line name gets
+    // its byte through an octal escape.
+    auto& text = "`include \"\xff.svh\"\n"
+                 "`include <a\xc3"
+                 "b.svh>\n"
+                 "`line 5 \"\\377.sv\" 0\n"
+                 "`__LINE__\n";
+
+    auto result = preprocess(text);
+    auto count = [](DiagCode code) {
+        return std::ranges::count_if(diagnostics, [&](auto& d) { return d.code == code; });
+    };
+
+#if defined(_WIN32)
+    // Rejected before any path conversion, and the `line directive is
+    // skipped, so the line after it keeps its own number.
+    CHECK(result.ends_with("\n4\n"));
+    CHECK(count(diag::InvalidFileNameEncoding) == 3);
+    CHECK(count(diag::CouldNotOpenIncludeFile) == 0);
+#else
+    // Paths are plain bytes here, so the names are used as written.
+    CHECK(result.ends_with("\n5\n"));
+    CHECK(count(diag::InvalidFileNameEncoding) == 0);
+    CHECK(count(diag::CouldNotOpenIncludeFile) == 2);
+#endif
 }
 
 TEST_CASE("Preprocessor max include depth regress GH #600") {
@@ -2724,6 +2835,41 @@ PREC3
 PREC1
 PREC2
 PREC3
+)";
+
+    std::string result = preprocess(text, optionsFor(LanguageVersion::v1800_2023));
+    CHECK(result == expected);
+    CHECK_DIAGNOSTICS_EMPTY;
+}
+
+TEST_CASE("Conditional ifdef expression nested negation") {
+    auto& text = R"(
+`define A
+
+`ifdef (!!A)
+NEG1
+`endif
+`ifdef (! !A)
+NEG2
+`endif
+`ifdef (A && !!A)
+NEG3
+`endif
+`ifdef (!!!A)
+BAD1
+`else
+NEG4
+`endif
+`ifdef (!!C)
+BAD2
+`endif
+)";
+
+    auto& expected = R"(
+NEG1
+NEG2
+NEG3
+NEG4
 )";
 
     std::string result = preprocess(text, optionsFor(LanguageVersion::v1800_2023));
@@ -3785,4 +3931,76 @@ endmodule
     std::string result = preprocess(text);
     CHECK(result == expected);
     CHECK_DIAGNOSTICS_EMPTY;
+}
+
+TEST_CASE("Pragma protect raw data with a byte count that overruns the region") {
+    auto& text = R"(
+module m;
+`pragma protect begin_protected
+`pragma protect encoding=(enctype="raw", bytes=8), data_block
+abc
+def
+`pragma protect end_protected
+logic x;
+endmodule
+)";
+
+    auto result = preprocess(text);
+    CHECK(result == "\nmodule m;\nlogic x;\nendmodule\n");
+
+    REQUIRE(diagnostics.size() == 2);
+    CHECK(diagnostics[0].code == diag::ProtectEncodingBytes);
+    CHECK(diagnostics[1].code == diag::ProtectedEnvelope);
+}
+
+TEST_CASE("Pragma protect data block continues after an included file ends") {
+    SourceManager sm;
+    sm.setDisableProximatePaths(true);
+    auto includePath = (fs::temp_directory_path() / "slang_protect_begin.svh").string();
+    auto rootPath = (fs::temp_directory_path() / "slang_protect_root.sv").string();
+    sm.assignText(includePath,
+                  "`pragma protect begin_protected\n"
+                  "`pragma protect encoding=(enctype=\"base64\", bytes=7), data_block\n");
+
+    auto tree = SyntaxTree::fromFileInMemory(R"(
+module m;
+`include "slang_protect_begin.svh"
+ABCD1234
+FG==
+`pragma protect end_protected
+logic x;
+endmodule
+)",
+                                             sm, "", rootPath);
+
+    auto& diags = tree->diagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::ProtectedEnvelope);
+}
+
+TEST_CASE("Pragma protect digest_block outside an envelope") {
+    auto& text = R"(
+module m;
+`pragma protect data_keyname="k1"
+`pragma protect digest_block
+logic a;
+`pragma protect begin
+logic b;
+`pragma protect end
+endmodule
+)";
+
+    auto result = preprocess(text);
+    CHECK(result == "\nmodule m;\nlogic a;\nlogic b;\nendmodule\n");
+    CHECK(diagnostics.empty());
+}
+
+TEST_CASE("Macro arg implicit concat that joins nothing does not loop") {
+    auto& text = R"(
+`define A(n) n
+`A(7a`b)
+)";
+
+    preprocess(text);
+    CHECK(!diagnostics.empty());
 }

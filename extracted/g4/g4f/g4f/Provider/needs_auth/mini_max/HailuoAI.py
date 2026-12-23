@@ -2,12 +2,17 @@ from __future__ import annotations
 
 import os
 import json
+import time
+import uuid
 from typing import Any, Optional, AsyncIterator, Union
+from urllib.parse import urlencode
 from aiohttp import ClientSession, FormData
 
+from ....errors import MissingAuthError
 from ....typing import AsyncResult, Messages
-from ...base_provider import AsyncAuthedProvider, ProviderModelMixin, format_prompt
+from ...base_provider import ExplicitAuthMixin, ProviderModelMixin, format_prompt
 from ..mini_max.crypt import (
+    API_PATH,
     CallbackResults,
     get_browser_callback,
     generate_yy_header,
@@ -31,7 +36,7 @@ class Conversation(JsonConversation):
         self.characterID = characterID
 
 
-class HailuoAI(AsyncAuthedProvider, ProviderModelMixin):
+class HailuoAI(ExplicitAuthMixin, ProviderModelMixin):
     label = "Hailuo AI"
     url = "https://www.hailuo.ai"
     working = True
@@ -41,7 +46,69 @@ class HailuoAI(AsyncAuthedProvider, ProviderModelMixin):
     default_model = "minimax"
 
     @classmethod
+    def _explicit_auth(cls, kwargs: dict[str, Any]) -> Optional[AuthResult]:
+        """Build an AuthResult from caller-supplied credentials, if any.
+
+        Hailuo authenticates with a ``token`` header (the browser's
+        localStorage ``_token``) plus a signed ``yy`` header computed over
+        ``path_and_query`` and ``timestamp``. An explicit ``token`` (or
+        ``api_key``, with or without a ``Bearer`` prefix) therefore goes
+        straight through: ``path_and_query``/``timestamp`` are taken from
+        the caller when both are supplied (e.g. captured from a browser
+        session), otherwise the query is synthesized the same way the
+        browser callback builds it, with fresh device ids. Returns None
+        without a token -- cookies alone cannot authenticate, since the
+        token is not a cookie, so the browser login stays in charge.
+        """
+        token = cls._explicit_token(kwargs)
+        if token is None:
+            return None
+        if token.lower().startswith("bearer "):
+            token = token[len("bearer "):].strip()
+        if not token:
+            return None
+        path_and_query = kwargs.get("path_and_query")
+        timestamp = kwargs.get("timestamp")
+        if not (
+            isinstance(path_and_query, str)
+            and path_and_query
+            and isinstance(timestamp, (int, float))
+            and not isinstance(timestamp, bool)
+        ):
+            timestamp = int(time.time() * 1000)
+            params = {
+                "device_platform": "web",
+                "biz_id": 2,
+                "app_id": 3001,
+                "version_code": 22201,
+                "lang": "en",
+                "uuid": kwargs.get("uuid") or str(uuid.uuid4()),
+                "device_id": kwargs.get("device_id") or str(uuid.uuid4()),
+                "os_name": "Windows",
+                "browser_name": "chrome",
+                "cpu_core_num": 8,
+                "browser_language": "en",
+                "browser_platform": "Win32",
+                "screen_width": 1920,
+                "screen_height": 1080,
+                "unix": timestamp,
+            }
+            path_and_query = f"{API_PATH}?{urlencode(params)}"
+        return cls._explicit_auth_result(
+            kwargs,
+            token=token,
+            path_and_query=path_and_query,
+            timestamp=int(timestamp),
+        )
+
+    @classmethod
     async def on_auth_async(cls, proxy: Optional[str] = None, **kwargs: Any) -> AsyncIterator[Any]:
+        # Explicit credentials are yielded as-is; the browser is only
+        # launched when the caller provided no token of their own.
+        explicit_auth = cls._explicit_auth(kwargs)
+        if explicit_auth is not None:
+            yield explicit_auth
+            return
         login_url = os.environ.get("G4F_LOGIN_URL")
         if login_url:
             yield RequestLogin(cls.label, login_url)
@@ -66,10 +133,23 @@ class HailuoAI(AsyncAuthedProvider, ProviderModelMixin):
         **kwargs: Any,
     ) -> AsyncResult:
         args = auth_result.get_dict().copy()
-        args.pop("impersonate")
-        token = args.pop("token")
-        path_and_query = args.pop("path_and_query")
-        timestamp = args.pop("timestamp")
+        args.pop("impersonate", None)
+        token = args.pop("token", None)
+        path_and_query = args.pop("path_and_query", None)
+        timestamp = args.pop("timestamp", None)
+        if not token or not path_and_query or not timestamp:
+            # Incomplete cached auth: MissingAuthError lets the base class
+            # re-run the browser login instead of dying on a KeyError. On
+            # the explicit path it propagates to the caller as-is.
+            raise MissingAuthError(
+                "HailuoAI: auth result is missing token/path_and_query/timestamp"
+            )
+        # Explicit caller cookies override the captured ones instead of
+        # being dropped (relevant when cached auth serves the request).
+        args["cookies"] = {
+            **(args.get("cookies") or {}),
+            **(kwargs.get("cookies") or {}),
+        }
 
         async with ClientSession(**args) as session:
             if conversation is not None and conversation.token != token:
@@ -113,7 +193,7 @@ class HailuoAI(AsyncAuthedProvider, ProviderModelMixin):
                         try:
                             data = json.loads(line[5:])
                         except json.JSONDecodeError as e:
-                            debug.log(f"Failed to decode JSON: {line}, error: {e}")
+                            debug.log(f"Failed to decode JSON: {line.decode(errors='replace')}, error: {e}")
                             continue
                         if event == "send_result":
                             send_result = data["data"]["sendResult"]

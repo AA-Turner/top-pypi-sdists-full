@@ -21,6 +21,8 @@ def extract_strings_from_user_input_cached(obj, source):
 
     if context.parsed_userinput and context.parsed_userinput.get(source):
         return context.parsed_userinput.get(source)
+    if obj is None or (isinstance(obj, dict) and not obj):
+        return {}
     res = extract_strings_from_user_input(obj)
 
     context.parsed_userinput[source] = res
@@ -32,61 +34,49 @@ def extract_strings_from_user_input(obj, path_to_payload=None):
     """
     Extracts strings from an object (user input)
     """
-    if path_to_payload is None:
-        path_to_payload = []
-
-    results, _ = extract_strings_and_nesting(obj, path_to_payload)
+    results = {}
+    path = build_path_to_payload(path_to_payload) if path_to_payload else ""
+    _collect(obj, path, len(path_to_payload or ()), results)
     return results
 
 
-def extract_strings_and_nesting(obj, path_to_payload):
-    """Extracts strings from an object and returns how deep its containers nest"""
-    results = {}
+def _collect(obj, path, depth, results):
+    """Return False if a depth cutoff makes it unsafe to stringify a parent array."""
+    if depth >= MAX_TRAVERSAL_DEPTH:
+        return False
 
-    if len(path_to_payload) >= MAX_TRAVERSAL_DEPTH:
-        return results, MAX_TRAVERSAL_DEPTH + 1
-
-    nesting = 0
-
-    if is_mapping(obj):
-        #  Stringifying the dict and adding it as user input is resource intensive
-        #  And in most cases shouldn't be necessary.
-        for key, value in obj.items():
-            results[key] = build_path_to_payload(path_to_payload)
-            child_results, child_nesting = extract_strings_and_nesting(
-                value, path_to_payload + [{"type": "object", "key": key}]
-            )
-            for k, v in child_results.items():
-                results[k] = v
-            nesting = max(nesting, child_nesting + 1)
-
-    if isinstance(obj, (set, list, tuple)):
-        #  Add the stringified array as well to the results, there might
-        #  be accidental concatenation if the client expects a string but gets the array
-        #  E.g. HTTP Parameter pollution
-        for i, value in enumerate(obj):
-            child_results, child_nesting = extract_strings_and_nesting(
-                value, path_to_payload + [{"type": "array", "index": i}]
-            )
-            for k, v in child_results.items():
-                results[k] = v
-            nesting = max(nesting, child_nesting + 1)
-
-        if nesting <= MAX_TRAVERSAL_DEPTH:
-            results[str(obj)] = build_path_to_payload(path_to_payload)
+    path_or_root = path or "."
 
     if isinstance(obj, str):
-        results[obj] = build_path_to_payload(path_to_payload)
-        jwt = try_decode_as_jwt(obj)
-        if jwt[0]:
-            child_results, _ = extract_strings_and_nesting(
-                jwt[1], path_to_payload + [{"type": "jwt"}]
-            )
-            for k, v in child_results.items():
-                if k == "iss" or v.endswith("<jwt>.iss"):
+        results[obj] = path_or_root
+        decoded, claims = try_decode_as_jwt(obj)
+        if decoded:
+            child_results = {}
+            _collect(claims, path + "<jwt>", depth + 1, child_results)
+            for value, location in child_results.items():
+                if value == "iss" or location.endswith("<jwt>.iss"):
                     # Do not add the issuer of the JWT as a string because it can contain a
                     # domain / url and produce false positives
                     continue
-                results[k] = v
+                results[value] = location
+        return True
 
-    return results, nesting
+    complete = True
+    child_depth = depth + 1
+    if isinstance(obj, (set, list, tuple)):
+        for i, value in enumerate(obj):
+            if not _collect(value, f"{path}.[{i}]", child_depth, results):
+                complete = False
+
+        #  Add the stringified array as well to the results, there might
+        #  be accidental concatenation if the client expects a string but gets the array
+        #  E.g. HTTP Parameter pollution
+        if complete:
+            results[str(obj)] = path_or_root
+    elif is_mapping(obj):
+        for key, value in obj.items():
+            if isinstance(key, str):
+                results[key] = path_or_root
+            if not _collect(value, f"{path}.{key}", child_depth, results):
+                complete = False
+    return complete

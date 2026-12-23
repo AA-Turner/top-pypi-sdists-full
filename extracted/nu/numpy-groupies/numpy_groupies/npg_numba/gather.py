@@ -6,9 +6,11 @@ import numba as nb
 import numpy as np
 import numpy.typing as npt
 
+from numpy_groupies.inputs import cast_into_native_order
 from numpy_groupies.npg_numba import mt
 from numpy_groupies.npg_numba.jit import njit_stable
 from numpy_groupies.typing import AResult
+from numpy_groupies.validation import UNPACK_OUT_DTYPE, UNPACK_OUT_SHAPE
 
 
 # the annotations of the jitted functions below are documentation only - numba
@@ -41,12 +43,8 @@ def _gather_1d_mt(
     out: npt.NDArray[np.generic],
     n_threads: int,
 ) -> npt.NDArray[np.generic]:
-    """The gather across the values, in the chunks of the threads.
-
-    Every value writes its own position of ``out``, so the loop needs no state
-    at all: the result is the same whichever thread got which chunk, not even
-    in the last bits.
-    """
+    """The gather across the values, in the chunks of the threads: every value
+    writes its own position, so the result is the sequential one."""
     n_values = group_idx.size
     chunks = mt.chunk_count(n_threads, n_values)
     chunk = (n_values + chunks - 1) // chunks
@@ -62,9 +60,11 @@ def unpack(group_idx: npt.NDArray[np.integer], ret: AResult | list[Any]) -> ARes
     if not isinstance(ret, np.ndarray):
         # a pure python result is a list - gathered like any other sequence
         ret = np.asarray(ret)
+    # the result in native byte order, as the values of aggregate()
+    native_ret: npt.NDArray[np.generic] = cast_into_native_order(ret)
     group_idx = np.asanyarray(group_idx)
-    out = np.empty(group_idx.shape + ret.shape[1:], dtype=ret.dtype)
-    return unpack_into(group_idx, ret, out)
+    out = np.empty(group_idx.shape + native_ret.shape[1:], dtype=native_ret.dtype)
+    return unpack_into(group_idx, native_ret, out)
 
 
 def unpack_into(
@@ -79,11 +79,18 @@ def unpack_into(
     group_idx = np.asanyarray(group_idx)
     shape = group_idx.shape + ret.shape[1:]
     if out.shape != shape:
-        raise ValueError(f"out with shape {out.shape} does not match the expected shape {shape}")
+        raise ValueError(UNPACK_OUT_SHAPE.format(out_shape=out.shape, shape=shape))
     if out.dtype != ret.dtype:
-        raise TypeError(f"out dtype {out.dtype} does not match the result dtype {ret.dtype}")
-    # the values of an object array are no type compiled code knows
-    is_compiled = not ret.dtype.hasobject and group_idx.flags.c_contiguous and out.flags.c_contiguous
+        raise TypeError(UNPACK_OUT_DTYPE.format(out_dtype=out.dtype, dtype=ret.dtype))
+    # the values of an object array are no type compiled code knows, nor arrays of another byte order (``out``
+    # is the caller's and keeps its own)
+    is_compiled = (
+        not ret.dtype.hasobject
+        and ret.dtype.isnative
+        and group_idx.dtype.isnative
+        and group_idx.flags.c_contiguous
+        and out.flags.c_contiguous
+    )
     if group_idx.ndim == 1 and ret.ndim == 1 and is_compiled:
         n_threads = mt.mt_thread_count()
         # one copy per value - nothing to accumulate, nothing to fold, and the

@@ -296,7 +296,7 @@ class DrainPass(_DrainPassParts):
         self.run_ids: dict[str, str] = {}
         # What the closing status recount may reuse instead of re-parsing under the append lock
         # (plan 1.9); filled by the one scan below.
-        self.known: dict[str, tuple[int, str | None]] = {}
+        self.known: dict[str, tuple[int, str | None, bool]] = {}
         self.held_note: str | None = None
         # Per run: queued-at of each blocking op in the outbox's OTHER queues. Read once, only
         # when this pass meets a run's close.
@@ -536,10 +536,21 @@ class DrainPass(_DrainPassParts):
                 },
                 last_error=_get_last_error(report) or self.held_note,
                 new_dead_letters=report.dead_letter_records + report.retried_letter_records,
-                discarded_delta=sum(counts.writes for counts in report.set_aside.values()),
+                discarded_delta=_count_refused_writes(report),
                 replaced_delta=report.replaced,
                 repeated_closes_delta=report.repeated_closes,
             )
+
+
+def _count_refused_writes(report: DrainReport) -> int:
+    """The writes this pass set aside that the banner names as refused for good: not a finished run's log copy no key
+    here can send, which nobody refused (B2)."""
+    from ..... import analytics as _telemetry
+
+    return sum(counts.writes for reason, counts in report.set_aside.items()
+               if reason != _telemetry.DiscardReason.AFTER_FINISH_NO_KEY)
+
+
 def _get_last_error(report: DrainReport) -> str | None:
     """The pass's last error for status.json, never a run's wait for its chat's project (`is_waiting_for_chat`):
     that run waits by design, so `probe outbox status` must not read it as something wrong (12-15 smoke)."""

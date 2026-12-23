@@ -2,13 +2,14 @@
 
 use crate::audit::merge::calculate_dependency_stats;
 use crate::cli::{
-    resolve_styles, AuditArgs, ColorChoice, ResolverTypeArg, VulnerabilitySourceType,
+    resolve_styles, AuditArgs, AuditFormat, ColorChoice, ResolverTypeArg, VulnerabilitySourceType,
 };
 use crate::commands::version::{check_for_update_silent, CURRENT_VERSION};
 use crate::notifications::display::{
     display_notification, fetch_remote_notifications_silent, mark_notification_shown,
 };
 use crate::output::generate_report;
+use crate::output::model::FailSummary;
 use crate::parsers::manifest_reader;
 use crate::parsers::requirements::RequirementsParser;
 use crate::parsers::{ParserRegistry, ProjectParser};
@@ -143,10 +144,13 @@ pub async fn audit(
             .copied()
             .unwrap_or(0);
 
-        let annotation_message = format!(
+        let mut annotation_message = format!(
             "PySentry found {} vulnerabilities: {} critical, {} high, {} medium, {} low, {} unknown",
             summary.total_vulnerabilities, critical, high, medium, low, unknown
         );
+        if summary.malware > 0 {
+            annotation_message.push_str(&format!(", {} malware", summary.malware));
+        }
 
         if summary.total_vulnerabilities > 0 {
             crate::ci::github_warning(&annotation_message);
@@ -163,7 +167,15 @@ pub async fn audit(
         }
     }
 
-    if !audit_args.is_quiet() {
+    // Outside GitHub Actions these notices print to stdout. A json, sarif or markdown report
+    // printed there may be piped into a parser, so notices accompany only the human report or
+    // a report written to a file (`--output`). The whole block is skipped, not just the print,
+    // so such a run does not use up the once-a-day footer or update check. GitHub Actions gets
+    // them as workflow annotations.
+    let notices_allowed = matches!(audit_args.format, AuditFormat::Human)
+        || audit_args.output.is_some()
+        || ci_env.is_github_actions();
+    if !audit_args.is_quiet() && notices_allowed {
         #[cfg(feature = "hotpath")]
         let _hp_notices =
             hotpath::MeasurementGuardSync::new("audit::post_audit_notices", false, false);
@@ -330,8 +342,8 @@ fn effective_threshold(
 /// strictest-wins; `main_reachable` gates whether the global threshold floors a finding
 /// (see [`effective_threshold`]). Pass an empty map for global-threshold-only behavior.
 /// This selects the exit condition ONLY — it never filters what is reported (the fail_on
-/// invariant). Production reads the count and threshold from [`summarize_failing_findings`]
-/// directly; this bool wrapper is kept as the readable predicate for tests.
+/// invariant). Production reads the summary from [`summarize_failing_findings`] directly;
+/// this bool wrapper is kept as the readable predicate for tests.
 #[cfg(test)]
 pub(crate) fn evaluate_fail_condition(
     matches: &[VulnerabilityMatch],
@@ -347,7 +359,7 @@ pub(crate) fn evaluate_fail_condition(
         main_reachable,
         fail_on_unknown,
     )
-    .0 > 0
+    .is_some()
 }
 
 /// Lowercase label for the loosest threshold that tripped the run. Reuses `fail_on_label`
@@ -364,23 +376,25 @@ fn failing_threshold_label(threshold: Option<Severity>, global: &crate::Severity
     fail_on_label(&level).to_string()
 }
 
-/// The findings that trip the exit condition: their count, plus the *loosest* effective
-/// severity threshold that actually tripped (the min over the non-unknown failing
-/// findings). Under per-group policy the effective threshold varies per finding, so a
-/// single global label would misreport why the run failed (#151: dev=low failing a
-/// MEDIUM while global=critical). Every failing finding is at or above this loosest
-/// threshold, so the "at or above X" line stays truthful. The threshold is `None` when
-/// nothing fails, or when every failing finding is unknown-severity (those fail on
-/// `fail_on_unknown`, not a severity bar) — the caller falls back to the global label.
+/// The findings that trip the exit condition, or `None` when nothing does. The threshold is
+/// the *loosest* effective severity threshold that actually tripped (the min over the
+/// failing findings that reached one). Under per-group policy the effective threshold varies per
+/// finding, so a single global label would misreport why the run failed (#151: dev=low
+/// failing a MEDIUM while global=critical). Every finding counted in `at_threshold` is at or
+/// above this loosest threshold. Unknown-severity findings fail on `fail_on_unknown`, not a
+/// severity bar, and malware always fails, so both are counted apart; when only they
+/// fail, the label is the global one.
 fn summarize_failing_findings(
     matches: &[VulnerabilityMatch],
     global_fail_on: &crate::SeverityLevel,
     group_thresholds: &BTreeMap<String, Severity>,
     main_reachable: &HashSet<PackageName>,
     fail_on_unknown: bool,
-) -> (usize, Option<Severity>) {
+) -> Option<FailSummary> {
     let global_db = severity_level_to_db(global_fail_on);
-    let mut count = 0;
+    let mut at_threshold = 0;
+    let mut unknown = 0;
+    let mut malware = 0;
     let mut loosest: Option<Severity> = None;
     for m in matches {
         if !finding_triggers_fail(
@@ -392,13 +406,22 @@ fn summarize_failing_findings(
         ) {
             continue;
         }
-        count += 1;
-        if !m.vulnerability.is_level_unknown() {
+        if m.vulnerability.is_malware() {
+            malware += 1;
+        } else if m.vulnerability.is_level_unknown() {
+            unknown += 1;
+        } else {
+            at_threshold += 1;
             let threshold = effective_threshold(m, global_db, group_thresholds, main_reachable);
             loosest = Some(loosest.map_or(threshold, |current| current.min(threshold)));
         }
     }
-    (count, loosest)
+    (at_threshold + unknown + malware > 0).then(|| FailSummary {
+        at_threshold,
+        unknown,
+        malware,
+        threshold: failing_threshold_label(loosest, global_fail_on),
+    })
 }
 
 /// Whether a single finding triggers the fail_on exit condition (shared by
@@ -412,6 +435,11 @@ fn finding_triggers_fail(
 ) -> bool {
     if m.suppressed.is_some() {
         return false;
+    }
+    // Malware fails the run whatever the policy says: its record has no severity, so
+    // `fail_on_unknown = false` would wave it through with exit 0.
+    if m.vulnerability.is_malware() {
+        return true;
     }
     // Unknown severity ignores thresholds entirely (pre-policy behavior). Short-circuit
     // BEFORE the min computation: `Unknown` is the lowest Severity variant, so folding it
@@ -925,6 +953,45 @@ async fn perform_audit(
             if !audit_args.is_quiet() {
                 eprintln!("Warning: {msg}");
             }
+        } else if detected_parser_name == "pylock.toml" {
+            // A pylock.toml without `packages.dependencies` (uv and pip export it that way)
+            // cannot show what the main dependencies pull in. When the lock holds a main
+            // dependency, a package a group names may ship to production through it, so every
+            // package of the lock joins the main-reachable set: a group threshold can still
+            // tighten the packages its group names, and can no longer loosen the global
+            // `fail_on` for a package main brings in transitively. The set is extended, not
+            // replaced: a main dependency can reach the scan from outside the lock
+            // (`--include-scripts`). Nothing changes when the lock holds no main dependency
+            // (a lock with records would show nothing reachable from main either) or no
+            // package named by a group that has a threshold (no group threshold applies).
+            let lock_packages = crate::parsers::pylock::pylock_packages_without_dependency_records(
+                &audit_args.path,
+            )
+            .await
+            .unwrap_or_default();
+            let holds_main_dependency = lock_packages
+                .iter()
+                .any(|package| main_reachable.contains(package));
+            let holds_group_policy_package = lock_packages.iter().any(|package| {
+                group_attribution.get(package).is_some_and(|groups| {
+                    groups
+                        .iter()
+                        .any(|group| audit_args.group_fail_on.contains_key(group))
+                })
+            });
+            if holds_main_dependency && holds_group_policy_package {
+                main_reachable.extend(lock_packages);
+                let msg = "per-group fail thresholds ([groups.*]) are configured but \
+                           pylock.toml records no dependencies between its packages \
+                           (`packages.dependencies` is optional in PEP 751); a group \
+                           threshold cannot loosen the global fail_on for the packages of this \
+                           lock and applies only to the packages the group names directly. \
+                           Scan a uv.lock or poetry.lock for full per-group thresholds";
+                tracing::warn!("{msg}");
+                if !audit_args.is_quiet() {
+                    eprintln!("Warning: {msg}");
+                }
+            }
         }
     }
 
@@ -937,23 +1004,14 @@ async fn perform_audit(
         .iter()
         .map(|(name, level)| (name.clone(), severity_level_to_db(&level.clone().into())))
         .collect();
-    let (failing_count, failing_threshold) = summarize_failing_findings(
+    let fail_summary = summarize_failing_findings(
         &display_matches,
         &fail_on_level,
         &group_thresholds,
         &main_reachable,
         !audit_args.no_fail_on_unknown,
     );
-    let fail_vulns = failing_count > 0;
-    // Report the loosest threshold that actually tripped (not the global one) so per-group
-    // policy failures name the bar that caused them; fall back to global when only
-    // unknown-severity findings failed (they carry no threshold).
-    let fail_summary = (failing_count > 0).then(|| {
-        (
-            failing_count,
-            failing_threshold_label(failing_threshold, &fail_on_level),
-        )
-    });
+    let fail_vulns = fail_summary.is_some();
 
     let database_stats = matcher.get_database_stats();
     let fix_analysis = matcher.analyze_fixes(&display_matches);
@@ -1123,9 +1181,10 @@ fn should_skip_script_dir(name: &str) -> bool {
 mod tests {
     use super::{
         apply_package_ignores, build_matcher_config, evaluate_fail_condition,
-        failing_threshold_label, partial_scan_should_fail, scan_pep723_scripts,
-        summarize_failing_findings, write_github_step_summary,
+        partial_scan_should_fail, scan_pep723_scripts, summarize_failing_findings,
+        write_github_step_summary,
     };
+    use crate::output::model::FailSummary;
     use crate::types::PackageName;
     use crate::vulnerability::database::SuppressionReason;
     use crate::{Severity, VulnerabilityMatch};
@@ -1437,39 +1496,103 @@ mod tests {
     fn test_fail_summary_names_tripped_group_threshold() {
         let matches = vec![make_grouped_match(Severity::Medium, &["dev"])];
         let thresholds = BTreeMap::from([("dev".to_string(), Severity::Low)]);
-        let (count, threshold) = summarize_failing_findings(
+        let summary = summarize_failing_findings(
             &matches,
             &crate::SeverityLevel::Critical,
             &thresholds,
             &no_main(),
             true,
         );
-        assert_eq!(count, 1);
         assert_eq!(
-            failing_threshold_label(threshold, &crate::SeverityLevel::Critical),
-            "low",
+            summary,
+            Some(FailSummary {
+                at_threshold: 1,
+                unknown: 0,
+                malware: 0,
+                threshold: "low".to_string(),
+            }),
             "must name the effective bar (dev=low), not global (critical)"
         );
     }
 
-    // Unknown-severity findings fail on fail_on_unknown, not a severity bar, so the label
-    // falls back to the global threshold rather than inventing one.
+    // Unknown-severity findings fail on fail_on_unknown, not a severity bar, so they are
+    // never counted as "at or above" the threshold.
     #[test]
-    fn test_fail_summary_unknown_only_falls_back_to_global() {
-        let matches = vec![make_match(Severity::Unknown)];
-        let (count, threshold) = summarize_failing_findings(
-            &matches,
-            &crate::SeverityLevel::High,
-            &no_groups(),
-            &no_main(),
-            true,
-        );
-        assert_eq!(count, 1);
-        assert_eq!(threshold, None, "unknown findings carry no threshold");
+    fn test_fail_summary_counts_unknown_apart() {
+        let summarize = |matches: &[VulnerabilityMatch], fail_on_unknown| {
+            summarize_failing_findings(
+                matches,
+                &crate::SeverityLevel::High,
+                &no_groups(),
+                &no_main(),
+                fail_on_unknown,
+            )
+        };
+        let expected = |at_threshold, unknown| {
+            Some(FailSummary {
+                at_threshold,
+                unknown,
+                malware: 0,
+                threshold: "high".to_string(),
+            })
+        };
+        let unknown_only = [make_match(Severity::Unknown)];
+        let mixed = [
+            make_match(Severity::Critical),
+            make_match(Severity::Medium),
+            make_match(Severity::Unknown),
+            make_match(Severity::Unknown),
+        ];
+
+        assert_eq!(summarize(&unknown_only, true), expected(0, 1));
+        assert_eq!(summarize(&unknown_only, false), None);
+        assert_eq!(summarize(&mixed, true), expected(1, 2));
+        assert_eq!(summarize(&mixed, false), expected(1, 0));
+    }
+
+    // Malware has no severity, so every knob that relaxes the exit condition would let it
+    // through. Only an explicit ignore may.
+    #[test]
+    fn test_malware_fails_whatever_the_policy() {
+        let by_id = {
+            let mut m = make_grouped_match(Severity::Unknown, &["dev"]);
+            m.vulnerability.id = "MAL-2026-2254".to_string();
+            m
+        };
+        let by_alias = {
+            let mut m = make_grouped_match(Severity::Low, &["dev"]);
+            m.vulnerability.aliases = vec!["MAL-2025-6794".to_string()];
+            m
+        };
+        let lenient_dev = BTreeMap::from([("dev".to_string(), Severity::Critical)]);
+        let summarize = |matches: &[VulnerabilityMatch]| {
+            summarize_failing_findings(
+                matches,
+                &crate::SeverityLevel::Critical,
+                &lenient_dev,
+                &no_main(),
+                false,
+            )
+        };
+
         assert_eq!(
-            failing_threshold_label(threshold, &crate::SeverityLevel::High),
-            "high",
+            summarize(&[
+                by_id.clone(),
+                by_alias,
+                make_match(Severity::Unknown),
+                make_match(Severity::Low),
+            ]),
+            Some(FailSummary {
+                at_threshold: 0,
+                unknown: 0,
+                malware: 2,
+                threshold: "critical".to_string(),
+            })
         );
+
+        let mut ignored = by_id;
+        ignored.suppressed = Some(SuppressionReason::IgnoredPackage);
+        assert_eq!(summarize(&[ignored]), None);
     }
 
     // A group with no configured threshold falls back to the global default.
@@ -1583,6 +1706,84 @@ mod tests {
             true,
         );
         assert!(fail, "the non-suppressed high still fails at fail_on=high");
+    }
+
+    // `[ignore]` IDs from a config file reach the matcher and mark findings suppressed:
+    // reported, never dropped, and excluded from the exit condition.
+    #[test]
+    fn test_config_id_ignores_suppress_without_dropping() {
+        use crate::dependency::scanner::{DependencySource, ScannedDependency};
+        use crate::vulnerability::database::VersionRange;
+        use crate::vulnerability::database::{Vulnerability, VulnerabilityDatabase};
+        use crate::vulnerability::matcher::VulnerabilityMatcher;
+        use clap::Parser;
+
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join(".pysentry.toml");
+        std::fs::write(
+            &config_path,
+            "version = 1\n[ignore]\nids = [\"CVE-2024-0001\"]\nwhile_no_fix = [\"GHSA-nofix\"]\n",
+        )
+        .unwrap();
+        let config = crate::ConfigLoader::load_from_file(&config_path)
+            .unwrap()
+            .config;
+        let args = crate::cli::AuditArgs::try_parse_from(["pysentry", "."])
+            .unwrap()
+            .merge_with_config(&config);
+
+        let advisory = |id: &str, alias: Option<&str>| {
+            let mut v = Vulnerability::with_level(Severity::Critical);
+            v.id = id.to_string();
+            v.aliases = alias.into_iter().map(str::to_string).collect();
+            v.affected_versions = vec![VersionRange {
+                min: None,
+                max: Some(crate::types::Version::from_str("2.0.0").unwrap()),
+                constraint: "<2.0.0".to_string(),
+                max_inclusive: false,
+            }];
+            v
+        };
+        let database = VulnerabilityDatabase {
+            advisories: vec![
+                advisory("GHSA-by-alias", Some("CVE-2024-0001")),
+                advisory("GHSA-nofix", None),
+            ],
+            package_index: std::collections::HashMap::from([(
+                PackageName::new("test-pkg"),
+                vec![0, 1],
+            )]),
+        };
+        let dependencies = vec![ScannedDependency {
+            name: PackageName::new("test-pkg"),
+            version: crate::types::Version::from_str("1.0.0").unwrap(),
+            is_direct: true,
+            source: DependencySource::Registry,
+            path: None,
+            source_file: None,
+        }];
+
+        let matches = VulnerabilityMatcher::new(database, build_matcher_config(&args))
+            .find_vulnerabilities(&dependencies)
+            .unwrap();
+
+        let reasons: Vec<_> = matches.iter().map(|m| m.suppressed).collect();
+        assert_eq!(
+            reasons,
+            vec![
+                Some(SuppressionReason::IgnoredId),
+                Some(SuppressionReason::IgnoredWhileNoFix)
+            ],
+            "ID-ignored findings stay in the report, marked suppressed"
+        );
+        let fail = evaluate_fail_condition(
+            &matches,
+            &crate::SeverityLevel::Low,
+            &no_groups(),
+            &no_main(),
+            true,
+        );
+        assert!(!fail, "suppressed criticals never trip the exit condition");
     }
 
     // The matcher threshold stays Low regardless of policy — policy touches the exit

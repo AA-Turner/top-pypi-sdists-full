@@ -160,7 +160,7 @@ impl StatsigBasePy {
                 (None, None) => Ok(Statsig::new(sdk_key, options)),
             }
         })?;
-        inner.set_remote_id_list_wait(SafeGil::wait_for_membership);
+        inner.set_io_wait(SafeGil::wait_for_io);
 
         Ok(Self {
             can_export_snapshot: AtomicBool::new(
@@ -1091,6 +1091,75 @@ impl StatsigBasePy {
         )
     }
 
+    #[pyo3(name="_INTERNAL_get_typed_config_async", signature = (user, name, options=None, allow_packaged_fallback=false))]
+    pub fn _internal_get_typed_config_async(
+        &self,
+        py: Python<'_>,
+        user: &StatsigUserPy,
+        name: &str,
+        options: Option<DynamicConfigEvaluationOptionsPy>,
+        allow_packaged_fallback: bool,
+    ) -> PyResult<Py<PyAny>> {
+        self.inner.with_diagnostic_output_policy(|| {
+            let (future, completion) = create_python_future(py)?;
+            let cancelled = python_future_cancellation(py, &future)?;
+            let mut completion = DynamicConfigFutureCompletion {
+                future: completion,
+                name: name.to_owned(),
+                completed: false,
+            };
+            let statsig = Arc::clone(&self.inner);
+            let user = statsig.clone_user_for_evaluation(&user.inner);
+            let config_name = name.to_owned();
+            let options = options.map_or(DynamicConfigEvaluationOptions::default(), Into::into);
+            let spawn_result = self.inner.statsig_runtime.spawn(TAG, move |_| async move {
+                let internal = StatsigUserInternal::from_fast_user(&user, Some(&statsig));
+                let evaluation = statsig.use_typed_config_with_packaged_fallback_async(
+                    &internal,
+                    &config_name,
+                    options,
+                    allow_packaged_fallback,
+                    |raw, source, revisions, eligible, tier| {
+                        SafeGil::run(|py| {
+                            py.map(|py| {
+                                let result = crate::typed_config_py::typed_config_to_py_dict(
+                                    py, raw, source, revisions,
+                                )?;
+                                let dict = result.bind(py);
+                                dict.set_item("__typed_packaged_fallback_eligible", eligible)?;
+                                if eligible {
+                                    dict.set_item("__typed_packaged_fallback_tier", tier)?;
+                                }
+                                Ok(result)
+                            })
+                        })
+                    },
+                );
+                let result = tokio::select! {
+                    biased;
+                    _ = cancelled => None,
+                    result = evaluation => result,
+                };
+                // Complete only after core finalization has queued any valid exposure.
+                if let Some(result) = result {
+                    SafeGil::run(|py| {
+                        if let Some(py) = py {
+                            completion.complete(py, result);
+                        }
+                    });
+                }
+            });
+            if let Err(error) = spawn_result {
+                log_e!(TAG, "Failed to spawn dynamic config evaluation: {error}");
+                let details = EvaluationDetails::error("Unavailable");
+                let raw = DynamicConfigRaw::empty(name, &details);
+                let result = raw_dynamic_config_to_py_dict(py, &raw, None, None, None);
+                complete_dynamic_config_future(&future, py, result);
+            }
+            Ok(future)
+        })
+    }
+
     #[pyo3(name = "_INTERNAL_typed_config_context")]
     pub fn _internal_typed_config_context(
         &self,
@@ -1583,7 +1652,7 @@ fn bulk_evaluate_for_python(
     );
     let resolved = statsig.resolve_bulk_evaluation_options(options);
     let user_internal = StatsigUserInternal::from_fast_user(&user.inner, Some(statsig))
-        .with_membership_deadline(statsig);
+        .with_bulk_evaluation_deadlines(statsig);
     bulk_evaluate_to_py_dict(
         py,
         statsig,

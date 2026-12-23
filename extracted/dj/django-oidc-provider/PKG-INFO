@@ -1,10 +1,10 @@
 Metadata-Version: 2.5
 Name: django-oidc-provider
-Version: 1.0.1
+Version: 1.1.0
 Summary: OpenID Connect Provider implementation for Django.
 Project-URL: Homepage, https://github.com/juanifioren/django-oidc-provider
 Project-URL: Documentation, https://django-oidc-provider.readthedocs.io/
-Project-URL: Changelog, https://django-oidc-provider.readthedocs.io/en/latest/sections/changelog.html
+Project-URL: Changelog, https://django-oidc-provider.readthedocs.io/en/master/sections/changelog.html
 Author-email: Juan Ignacio Fiorentino <juanifioren@gmail.com>
 License-Expression: MIT
 License-File: LICENSE

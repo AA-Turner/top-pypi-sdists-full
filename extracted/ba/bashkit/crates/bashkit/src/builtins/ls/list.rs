@@ -103,17 +103,7 @@ impl Builtin for Ls {
 
         let matches = match ls_cmd().try_get_matches_from(argv) {
             Ok(m) => m,
-            Err(e) => {
-                let kind = e.kind();
-                let rendered = e.render().to_string();
-                if matches!(
-                    kind,
-                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
-                ) {
-                    return Ok(ExecResult::ok(rendered));
-                }
-                return Ok(ExecResult::err(rendered, 2));
-            }
+            Err(e) => return Ok(crate::builtins::coreutils_usage_error("ls", e, 2)),
         };
 
         // Reject any uu_ls flag bashkit hasn't implemented yet. Reporting
@@ -200,6 +190,7 @@ impl Builtin for Ls {
         }
 
         let mut output = String::new();
+        let mut errors = super::super::OperandErrors::default();
         let multiple_paths = paths.len() > 1 || opts.recursive;
 
         // Separate file and directory arguments (like real ls)
@@ -226,10 +217,13 @@ impl Builtin for Ls {
                         }
                         _ => "No such file or directory".to_string(),
                     };
-                    return Ok(ExecResult::err(
+                    // Reported (status 2, like GNU); the other operands are
+                    // still listed (#3158).
+                    errors.add(ExecResult::err(
                         format!("ls: cannot access '{}': {reason}\n", path_str),
                         2,
                     ));
+                    continue;
                 }
             };
             // GNU: a link operand is followed unless -l, -d or -F describe
@@ -302,7 +296,7 @@ impl Builtin for Ls {
 
         // Then output directory listings
         let mut listings = WalkCache::new(opts.recursive).skip_hidden(!opts.all);
-        for (i, path_str, path) in &dir_args {
+        for (i, (_, path_str, path)) in dir_args.iter().enumerate() {
             if let Err(e) = list_directory(
                 &ctx,
                 &mut listings,
@@ -311,7 +305,7 @@ impl Builtin for Ls {
                 &mut output,
                 &opts,
                 multiple_paths,
-                *i > 0 || !file_args.is_empty(),
+                i > 0 || !file_args.is_empty(),
             )
             .await
             {
@@ -326,7 +320,7 @@ impl Builtin for Ls {
             }
             output.truncate(end);
         }
-        Ok(ExecResult::ok(output))
+        Ok(errors.finish(ExecResult::ok(output)))
     }
 }
 

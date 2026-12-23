@@ -21,20 +21,23 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
+from muxtower.agent_text import truncate
 from muxtower.agents.logins.registry import LOGIN_ADAPTERS
 from muxtower.agents.plugins import PROCESS_PLUGINS
-from muxtower.matching import TIMED_OUT, Found, Unfinished
+from muxtower.matching import TIMED_OUT, BoundedPattern, Found, Unfinished
 from muxtower.runtimes.concierge_config import (
     OWN_HOST_TOOLS,
     ConciergeConfig,
     checked_concierge,
     within_own_host_tools,
 )
+from muxtower.runtimes.errors import Errors, ErrorsConfig
 from muxtower.runtimes.faint import is_faint
-from muxtower.runtimes.ghost import GhostConfig, ghost_only
+from muxtower.runtimes.ghost import GhostConfig, faint_at, ghost_only
 from muxtower.runtimes.icons import Icon, read_icon, read_marks
 from muxtower.runtimes.interaction import Interaction, InteractionConfig
 from muxtower.runtimes.kinds import ATOMIC, MERGE_ORDERED_KEYED, MERGE_SET, MERGE_TABLE
+from muxtower.runtimes.layout import Layout, LayoutConfig
 from muxtower.runtimes.models import APPROVABLE_STATES, DIALOG, PANEL, AgentState, Option, Queue
 from muxtower.runtimes.patterns import DOTALL, MULTILINE, ScreenPattern
 from muxtower.runtimes.resets import reset_time, usable_formats
@@ -85,11 +88,20 @@ class RuleConfig(BaseModel):
     state: AgentState
     pattern: str
     # Search only the screen's last lines (blank ones below the last text not counted); 0: all of it. For a
-    # sign that sits at the bottom, so the same words in the conversation above it do not count.
+    # sign that sits at the bottom, so the same words in the conversation above it do not count. Only the dialog rules
+    # from before `last_item` and `status_bar` still do, and an owner's file may: a draft or a status line of a few
+    # lines more pushes the sign out (`scripts/check-screen-positions.py` refuses it for a new shipped rule).
     last_lines: int = Field(default=0, ge=0)
     # Look only at what is above the input box (`RuntimeConfig.prompt`), while it shows: the end of the
     # conversation, for a sign that only counts as the last thing said (an error the agent ended on).
     above_prompt: bool = False
+    # Look only at the last item of the conversation (`RuntimeConfig.layout`), wherever it is and however long: for a
+    # sign that only counts as the last thing said or done. With it `last_lines` does nothing.
+    # An error's words are the pattern's group "detail", where it has one.
+    last_item: StrictBool = False
+    # Look only at what is under the input box's edge (`LayoutConfig.closing`), all of it, while the box shows. With it
+    # `last_lines` does nothing.
+    status_bar: StrictBool = False
     takes_text: StrictBool = False
     login: StrictBool = False
     deliver_after: StrictBool = False
@@ -157,6 +169,13 @@ class RuleConfig(BaseModel):
             raise ValueError("trust_option and scope_repository are for a team_trust rule")
         if self.below_prompt and (self.state not in APPROVABLE_STATES or self.replaces_prompt or self.above_prompt):
             raise ValueError("below_prompt is for a dialog under the input box: a dialog state, not replaces_prompt")
+        if self.last_item and (self.above_prompt or self.state in APPROVABLE_STATES):
+            raise ValueError("last_item is a place of its own, and not a dialog's: no above_prompt")
+        if self.status_bar and (self.last_item or self.above_prompt or self.state in APPROVABLE_STATES):
+            raise ValueError("status_bar is a place of its own, and not a dialog's: no last_item, no above_prompt")
+        if (self.last_item or self.status_bar) and self.last_lines:  # an owner's file from when it counted lines
+            logger.info("rule %s: last_lines does nothing with last_item or status_bar", self.name)
+            self.last_lines = 0
         # A reset time is a detail of the rule: what cannot read one drops (logged), never the rule or its file.
         self.resets_formats = usable_formats(self.resets_formats, f"rule {self.name}")
         if bool(self.resets) != bool(self.resets_formats):
@@ -210,7 +229,12 @@ class MenuConfig(BaseModel):
     # submit row, "    Submit" under "  [✔] docs"). Without any, every deeper line continues the choice above.
     checkboxes: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
 
-    @field_validator("not_choices", "checkboxes")
+    # The row of a question's choices where the owner writes an answer of their own, while it is empty ("Type
+    # something else"): its whole label, after its number and checkbox. Text is typed with the cursor on it. None:
+    # this agent has no such row, and its questions offer none.
+    free_text: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
+
+    @field_validator("not_choices", "checkboxes", "free_text")
     @classmethod
     def anchored_patterns(cls, patterns: list[str]) -> list[str]:
         return [_anchored(p) for p in patterns]
@@ -275,14 +299,14 @@ class SubmitConfig(BaseModel):
     the agent in one read with the Enter behind them can be taken for a paste, the Enter for a new line in it
     (Claude Code past about 64 characters, CJK or not): the message then sits in the box, unsent. Proof that it
     went: one of `hook_events` after it was typed, or the box no longer holding it. Without proof after
-    `retry_after` seconds, while the box holds exactly what was typed (whitespace aside: the box wraps), the
-    `retry_key` is pressed once; still there `give_up_after` seconds later, the session says "typed but not sent"
+    `retry_after` seconds, while the box holds exactly what was typed (whitespace aside: the box wraps; or
+    `pasted`, the agent's token for it), the `retry_key` is pressed, up to `retries` times, `give_up_after` seconds
+    after the first and twice as long after each next; still there then, the session says "typed but not sent"
     (`Session.unsent`). A box holding anything else is never touched.
 
-    What it cannot tell: a long or multi-line message is pasted, and a box that shows it as "[Pasted text #n]"
-    (Claude Code), not as its text, never holds it exactly, so no Enter is pressed for it again (the paste's own
-    pause before its Enter stays); and a hook counts whatever prompt it is for, so a UserPromptSubmit from an
-    earlier queued message, taken in meanwhile, counts as proof too."""
+    What it cannot tell: a hook that does not say its prompt counts whatever prompt it is for; and without `pasted`,
+    a box that shows a paste as a token never holds it exactly, so no Enter is pressed for it again. Nor for words
+    the terminal draws as others (Codex in tmux, an emoji joined of several)."""
 
     # The input box at the bottom of the screen, group 1 what is typed in it (searched in the last `last_lines`).
     box: str
@@ -290,6 +314,9 @@ class SubmitConfig(BaseModel):
     # A picture pasted in shows in the box as this (Claude Code: "[Image #2]"); without it a message with
     # pictures is not checked.
     image: str | None = None
+    # A long paste shows in the box as this, not as its text, spaces as drawn. It must say how much was pasted, or it
+    # could be the owner's own paste: the group `lines` (its new lines; not matched: none) or `chars` (its characters).
+    pasted: str | None = None
     # The box's first line, with its colours, while it shows a placeholder or a suggestion (drawn faint), not
     # typed text. A message is typed only into an empty box: one holding text (a draft, an unsent message)
     # refuses it (409), as what is typed would join it. Without it, any text there counts as typed.
@@ -297,15 +324,43 @@ class SubmitConfig(BaseModel):
     # Ghost text (a placeholder, a suggested prompt) by how it is drawn and where the cursor is, for an agent
     # that draws it in more than one style (`runtimes/ghost.py`); a box holding only that is empty too.
     ghost: Annotated[GhostConfig | None, MERGE_TABLE] = None
+    # The box takes no message now, though it shows and may be empty: the box's own first line as one of these, each
+    # group it matches drawn faint (in full colour the same words are a draft). A task is held then, and says why.
+    disabled: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
     hook_events: Annotated[list[str], MERGE_SET] = Field(default_factory=list)
     retry_key: str = "Enter"
     retry_after: float = Field(default=1.5, ge=0.2, le=10)
     give_up_after: float = Field(default=2.0, ge=0.2, le=10)
+    retries: int = Field(default=2, ge=1, le=4)
 
-    @field_validator("box", "image", "placeholder")
+    @field_validator("box", "image", "pasted", "placeholder")
     @classmethod
     def anchored_patterns(cls, pattern: str | None) -> str | None:
         return _anchored(pattern) if pattern else pattern
+
+    @field_validator("disabled")
+    @classmethod
+    def says_what_is_faint(cls, patterns: list[str]) -> list[str]:
+        for pattern in patterns:
+            if not BoundedPattern(_anchored(pattern)).compiled.groups:
+                raise ValueError("disabled needs a group: what is drawn faint")
+        return patterns
+
+    @field_validator("pasted")
+    @classmethod
+    def says_how_much(cls, pattern: str | None) -> str | None:
+        if pattern and "(?P<lines>" not in pattern and "(?P<chars>" not in pattern:
+            raise ValueError("pasted needs a group named lines or chars")
+        return pattern
+
+    def wait_after(self, presses: int) -> float:
+        """Seconds to look for proof after the first Enter (0 pressed again), or after the nth one pressed again."""
+        return self.retry_after if presses == 0 else self.give_up_after * 2 ** (presses - 1)
+
+    @property
+    def verdict_after(self) -> float:
+        """Seconds from the first Enter to "typed but not sent", at the longest."""
+        return sum(self.wait_after(n) for n in range(self.retries + 1))
 
 
 class TrustConfig(BaseModel):
@@ -640,6 +695,8 @@ class RuntimeConfig(BaseModel):
     # dropped at load, logged: the runtime then runs unlinked (its screen rules), as without one.
     server: Annotated[ServerConfig | None, SHIPPED, MERGE_TABLE] = None
     rules: Annotated[list[RuleConfig], MERGE_ORDERED_KEYED("name")] = Field(default_factory=list)
+    # What kind of failure ended a turn, by the agent's own codes and words (`runtimes/errors.py`).
+    errors: Annotated[ErrorsConfig, SHIPPED, MERGE_TABLE] = Field(default_factory=ErrorsConfig)
     # What runs once a folder is trusted, for a rule with `team_trust` (`TrustConfig`). The copy's own, as rules are.
     trust: Annotated[TrustConfig | None, MERGE_TABLE] = None
     # Starting it again after its machine restarted (`sessions/interrupted.py`): what resumes a conversation
@@ -657,6 +714,10 @@ class RuntimeConfig(BaseModel):
     # or a diff above the box, do not make one.
     prompt: str | None = None
     prompt_last_lines: int = Field(default=12, ge=1)
+    # Where the input box and the conversation's last item are, by what their lines look like (`runtimes/layout.py`).
+    # With it, whether the box shows (`Classification.box_shown`) is read so; the rules for dialogs still go by
+    # `prompt` and `prompt_last_lines`.
+    layout: Annotated[LayoutConfig | None, MERGE_TABLE] = None
     panel_rule: str | None = None  # a line that frames the box and a panel above it, e.g. '^─{8,}\s*$'
     panel_lines: int = Field(default=25, ge=1)  # the tallest such panel
     menu: Annotated[MenuConfig, MERGE_TABLE] = Field(default_factory=MenuConfig)
@@ -703,6 +764,9 @@ class Classification:
     # The input box shows at the bottom (True), does not (False), or the runtime names none (None): what tells the
     # merge with hooks that a prompt they reported is over (`sessions/live.py`).
     box_shown: bool | None = None
+    # Its choices are the list the owner is on now: under the lowest cursor, numbered or with checkboxes, nothing but
+    # its footer below (`Runtime._live_menu`). A list quoted in a reply or in output is not.
+    live_choices: bool = False
 
     @property
     def options(self) -> list[Option]:
@@ -836,7 +900,9 @@ class Runtime:
         submit = config.submit
         self.submit_box = one("submit.box", submit.box, MULTILINE) if submit else None
         self.submit_image = maybe("submit.image", submit.image) if submit else None
+        self.submit_pasted = maybe("submit.pasted", submit.pasted) if submit else None
         self.submit_placeholder = maybe("submit.placeholder", submit.placeholder) if submit else None
+        self.submit_disabled = [one("submit.disabled", p) for p in submit.disabled] if submit else []
         context = config.context
         self.context_top = maybe("context.top", context.top)
         self.context_tool = maybe("context.tool", context.tool)
@@ -844,6 +910,11 @@ class Runtime:
         self.context_detail = each("context.detail", context.detail)
         self.not_choices = each("menu.not_choices", config.menu.not_choices)
         self.checkboxes = each("menu.checkboxes", config.menu.checkboxes)
+        self.free_text = each("menu.free_text", config.menu.free_text)
+        self.layout = Layout(config.name, config.layout) if config.layout else None
+        self.layout_patterns = self.layout.patterns() if self.layout else []  # for what walks the patterns
+        self.errors = Errors(config.name, config.errors)
+        self.error_patterns = [*self.errors.patterns.values(), *self.errors.resets.values()]
         self.interaction = Interaction(config.name, config.interaction)
         # Kept here too, so whatever walks a runtime's patterns (their timing test) finds them.
         self.interaction_patterns = [*self.interaction.hints, *self.interaction.not_footer, *self.interaction.chrome]
@@ -957,8 +1028,19 @@ class Runtime:
     def classify(self, screen: str, now: datetime | None = None) -> Classification:
         """What the screen shows; `now` (aware; None: the clock) places a reset time the screen gives."""
         classification = self._classified(screen, now)
-        classification.box_shown = None if self.prompt is None else not classification.box_missing
+        classification.box_shown = (
+            None if self.prompt is None and self.layout is None else not classification.box_missing
+        )
+        classification.live_choices = self._choices_live(screen, classification)
         return classification
+
+    def _choices_live(self, screen: str, found: Classification) -> bool:
+        if found.state not in APPROVABLE_STATES or found.menu is None:
+            return False
+        lines = screen.rstrip().splitlines()
+        dialog = self.dialog_lines(lines, self.box_at(lines))
+        live = self._live_menu(left_of_preview(dialog)) if dialog else None
+        return live is not None and live.options == found.menu.options
 
     def _classified(self, screen: str, now: datetime | None) -> Classification:
         lines = screen.rstrip().splitlines()
@@ -967,7 +1049,8 @@ class Runtime:
         under = lines[span[1] + 1 :] if isinstance(span, tuple) else None  # what shows below the box's opening
         framed_dialog = self.dialog_lines(lines, box)
         above = lines[:box] if isinstance(box, int) else lines
-        missing = self.prompt is not None and not isinstance(box, int)
+        read = self.layout.read(lines) if self.layout else None
+        missing = read.composer is None if read else self.prompt is not None and not isinstance(box, int)
         slowest: tuple[str, float] | None = None
         for index, (rule, pattern) in enumerate(self.rules):
             if index == self.interaction_at and (live := self._interaction(screen, framed_dialog, missing)):
@@ -979,6 +1062,10 @@ class Runtime:
             else:
                 dialog = framed_dialog
             seen = dialog if rule.state in APPROVABLE_STATES else above if rule.above_prompt else lines
+            if rule.last_item:
+                seen = read.last_item if read else None
+            if rule.status_bar:
+                seen = read.status if read else None
             if seen is None:
                 continue
             started = time.perf_counter()
@@ -1040,6 +1127,8 @@ class Runtime:
                 detail = None
                 if rule.state == AgentState.ERROR and rule.name in self.details:  # what the error says, its own way
                     detail = self.context_of(found.group().splitlines(), self.details[rule.name])[1]
+                elif rule.state == AgentState.ERROR and (words := found.groupdict().get("detail")):
+                    detail = truncate(" ".join(words.split()))  # as said, not as wrapped
                 return Classification(
                     rule.state,
                     rule.name,
@@ -1196,20 +1285,85 @@ class Runtime:
         found = self.submit_box.search("\n".join(lines[-self.config.submit.last_lines :]))
         if found is None or found is TIMED_OUT or not self.footer_guard:
             return found
-        # What follows the box's closing rule: a dialog's footer there makes it a cursor row of the dialog.
-        after = found.string[found.end(1) :].split("\n")[2:] if found.re.groups else []
-        return None if self._footer_under_box(after) else found
+        return None if self._footer_under_box(self._under(found)) else found
+
+    @staticmethod
+    def _under(box: re.Match[str]) -> list[str]:
+        """What follows the box's closing rule: a dialog's footer there makes it a cursor row of the dialog."""
+        return box.string[box.end(1) :].split("\n")[2:] if box.re.groups else []
 
     def _typed_match(self, lines: list[str]) -> tuple[str, int] | None:
         """What is typed in the input box (`SubmitConfig.box`, group 1) and the index of its first line in `lines`;
         None when the box does not show, or that is not known."""
-        return self._typed_of(lines, self._submit_match(lines))
+        return self._typed_of(*self._box_match(lines))
 
-    def _typed_of(self, lines: list[str], found: Found) -> tuple[str, int] | None:
-        """`_typed_match` from the box's match on `lines`."""
+    def _box_match(self, lines: list[str]) -> tuple[Found, int]:
+        """The input box, group 1 what is typed in it, and the line it was matched from: where the layout says the box
+        is, else in the last lines."""
+        if self.config.submit is None:
+            return None, 0
+        if self.layout is None or self.layout.typed is None:
+            return self._submit_match(lines), max(0, len(lines) - self.config.submit.last_lines)
+        at = self.layout.block(lines)
+        found = None if at is None else self.layout.typed.match("\n".join(lines[at:]))
+        if at is None or found is None or found is TIMED_OUT:
+            return found, at or 0
+        if self.layout.closing is not None and self.footer_guard and self._footer_under_box(self._under(found)):
+            return None, at
+        return found, at
+
+    @property
+    def takes_first_images(self) -> bool:
+        """Whether a first message with pictures can wait for its input box: its layout tells when that box is empty,
+        and its messages are typed there (not given to a server of its own, `[server]`)."""
+        return self.layout is not None and self.layout.typed is not None and self.config.server is None
+
+    def composer_empty(self, ansi: str, cursor: tuple[int, int] | None = None) -> bool:
+        """Its input box shows for certain and holds nothing. False where no layout tells (`[layout]`)."""
+        if self.layout is None:
+            return False
+        lines = [ANSI.sub("", line) for line in ansi.rstrip().splitlines()]
+        at = self.layout.read(lines).composer
+        if at is None:
+            return False
+        if self.config.submit is not None and (self.typed_text(ansi, cursor) != "" or self.input_disabled(ansi)):
+            return False
+        if self.config.submit is not None and self.layout.closing is None:
+            # Nothing marks where the box ends. Its hint shows on its first line: empty. That line blank: only with
+            # nothing at all under it, as a draft can open with blank lines, wherever the cursor is.
+            typed = self._typed_of(*self._box_match(lines))
+            if typed is None or typed[0].strip():
+                return typed is not None
+            return cursor is not None and cursor[1] == typed[1] and not any(ln.strip() for ln in lines[typed[1] + 1 :])
+        if self.config.submit is not None:
+            return True
+        # No placeholder of it is known: whatever is in it counts as typed.
+        found = self.layout.typed.match("\n".join(lines[at:])) if self.layout.typed else None
+        return found is not None and found is not TIMED_OUT and not (found.group(1) or "").strip()
+
+    def input_disabled(self, ansi: str) -> bool:
+        """Its input box shows, and takes no message now (`SubmitConfig.disabled`), read on a capture with colours. Says
+        nothing of what is in it: a draft can be drawn faint with the whole box (`typed_text`)."""
+        raw = ansi.rstrip().splitlines()
+        lines = [ANSI.sub("", line) for line in raw]
+        box = self._typed_of(*self._box_match(lines)) if self.submit_disabled else None
+        return box is not None and self._takes_none(raw[box[1]], lines[box[1]])
+
+    def _takes_none(self, raw: str, line: str) -> bool:
+        """`input_disabled` of the box's first line, as captured and plain."""
+        for pattern in self.submit_disabled:
+            found = pattern.match(line)
+            if found is None or found is TIMED_OUT:
+                continue
+            spans = [found.span(n) for n in range(1, len(found.groups()) + 1) if found.group(n)]
+            if spans and all(faint_at(raw, *span) for span in spans):
+                return True
+        return False
+
+    def _typed_of(self, found: Found, offset: int) -> tuple[str, int] | None:
+        """`_typed_match` from the box's match, made from line `offset` on."""
         if found is None or found is TIMED_OUT or self.config.submit is None:
             return None
-        offset = max(0, len(lines) - self.config.submit.last_lines)
         pos = found.start(1) if found.start(1) >= 0 else found.start()
         at = offset + found.string.count("\n", 0, pos)
         return found.group(1) or "", at
@@ -1228,13 +1382,13 @@ class Runtime:
         plain = [ANSI.sub("", line) for line in raw]
         while plain and not plain[-1].strip():
             plain.pop()
-        found = self._submit_match(plain)
-        matched = self._typed_of(plain, found)
+        found, offset = self._box_match(plain)
+        matched = self._typed_of(found, offset)
         if matched is None:
             return None
         typed, at = matched
         if not typed.strip():
-            return ""
+            return self._typed_below(plain, at, cursor)
         if self.submit_placeholder and (style := self.submit_placeholder.search(raw[at])):
             if "faint" not in style.groupdict() or self._hint(style, typed):
                 return ""
@@ -1242,15 +1396,25 @@ class Runtime:
         if ghost is not None and found is not None and found is not TIMED_OUT:
             if self.submit_image and self.submit_image.search(typed) is not None:
                 return typed  # a picture pasted in is never a ghost
-            span = self._box_text_span(plain, found)
+            span = self._box_text_span(offset, found)
             if ghost_only(ghost, raw, *span, cursor):
                 return ""
         return typed
 
-    def _box_text_span(self, lines: list[str], found: re.Match[str]) -> tuple[int, int, int]:
-        """Where `SubmitConfig.box`'s group 1 lies in `lines`: its first line, its first character in that line,
+    def _typed_below(self, lines: list[str], at: int, cursor: tuple[int, int] | None) -> str:
+        """Of a box whose first line, `at`, is blank: with no edge under it, a draft that opens with blank lines reads
+        like an empty box over its footer. It is a draft when the cursor is on a later line (what is there down to it),
+        or when more than one block is under it: the last is the footer. Else it counts as empty."""
+        if self.layout is None or self.layout.closing is not None:
+            return ""
+        if cursor is not None and cursor[1] > at:
+            text = "\n".join(lines[at + 1 : cursor[1] + 1])
+            return text if text.strip() else "\n"
+        return "\n".join(line.strip() for line in lines[at + 1 :]).strip().rpartition("\n\n")[0]
+
+    def _box_text_span(self, offset: int, found: re.Match[str]) -> tuple[int, int, int]:
+        """Where group 1 of the box's match from line `offset` on lies: its first line, its first character there,
         its last line."""
-        offset = max(0, len(lines) - self.config.submit.last_lines) if self.config.submit else 0
         begin = found.start(1) if found.start(1) >= 0 else found.start()
         end = found.end(1) if found.end(1) >= 0 else begin
         first = offset + found.string.count("\n", 0, begin)
@@ -1455,6 +1619,14 @@ class Runtime:
             if found is not None and found is not TIMED_OUT and found.end() > 0:
                 return found.end()
         return None
+
+    def is_free_text(self, label: str) -> bool:
+        """Whether `label` (without its checkbox) is, whole, the empty row for the owner's own answer."""
+        for pattern in self.free_text:
+            found = pattern.match(label)
+            if found is not None and found is not TIMED_OUT and found.end() == len(label):
+                return True
+        return False
 
     def _not_a_choice(self, text: str) -> bool:
         for pattern in self.not_choices:

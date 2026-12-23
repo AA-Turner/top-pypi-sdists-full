@@ -6,6 +6,10 @@ edition = "2024"
 license = "MIT"
 resolver = "2"
 rust-version = "1.93.1"
+# Keep packaged sources (e.g. the Python sdist) to what's needed to build the library; without
+# this, every non-ignored file in the repo gets bundled. Benches stay because maturin keeps their
+# [[bench]] entries in the packaged manifest.
+include = ["/src/**/*.rs", "/benches/*.rs", "/README.md", "/LICENSE"]
 
 [workspace]
 members = ["ffi/py", "packages/confusables", "packages/emoji", "packages/variant-struct"]

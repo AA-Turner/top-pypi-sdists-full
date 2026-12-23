@@ -171,7 +171,7 @@ class GoogleJobsInput(TypedDict, total=False):
     gl: NotRequired[str]
     """Two-letter country code to search in (e.g. us, gb, de). Default: us."""
     hl: NotRequired[str]
-    """Language code for the listings and their details (e.g. en, de, es). Default: en."""
+    """Language code for the listings and their details (e.g. en, de, es). Outside English-speaking countries, send the local language: with en, a search there often finds no jobs. Default: en."""
     ignoreSources: NotRequired[list[str]]
     """Optional. Source ids to skip for this request, taken from this endpoint's `lanes[].source.id`. The cheapest remaining source serves. You are charged for the source that serves, plus any source tried before it that charged for its attempt, and never more than the most this endpoint can cost with the remaining sources. An id that does not serve this endpoint, or that is also in `source`, is rejected as invalid input with no charge; skipping every source is rejected the same way."""
     location: NotRequired[str]

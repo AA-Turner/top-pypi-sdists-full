@@ -7,17 +7,15 @@ Author: Gertjan van den Burg
 
 """
 
-from typing import List
-from typing import Optional
+from itertools import pairwise
 
 from .cparser_util import parse_string
 from .dialect import SimpleDialect
-from .utils import pairwise
 
 
 def tie_breaker(
-    data: str, dialects: List[SimpleDialect]
-) -> Optional[SimpleDialect]:
+    data: str, dialects: list[SimpleDialect]
+) -> SimpleDialect | None:
     """
     Break ties between dialects.
 
@@ -48,8 +46,8 @@ def tie_breaker(
 
 
 def reduce_pairwise(
-    data: str, dialects: List[SimpleDialect]
-) -> Optional[List[SimpleDialect]]:
+    data: str, dialects: list[SimpleDialect]
+) -> list[SimpleDialect] | None:
     """Reduce the set of dialects by breaking pairwise ties
 
     Parameters
@@ -108,7 +106,7 @@ def _dialects_only_differ_in_field(
 
 def break_ties_two(
     data: str, A: SimpleDialect, B: SimpleDialect
-) -> Optional[SimpleDialect]:
+) -> SimpleDialect | None:
     """Break ties between two dialects.
 
     This function breaks ties between two dialects that give the same score. We
@@ -226,7 +224,7 @@ def break_ties_two(
             d_yes = B if d_no == A else A
 
             X = list(parse_string(data, dialect=d_no))
-            Y = list(parse_string(data, dialect=d_yes))
+            Y = list(parse_string(data, dialect=d_yes, return_quoted=True))
 
             if len(X) != len(Y):
                 return None
@@ -234,21 +232,33 @@ def break_ties_two(
                 if len(row_X) != len(row_Y):
                     return None
 
-            # if we're here, then there is no effect on structure.
-            # we test if the only cells that differ are those that have an
-            # escapechar+quotechar combination.
+            # If we're here, then there is no effect on structure. We test if
+            # every differing cell is explained by an escaped quotechar (eq),
+            # a self-escaped escapechar (ee), or a quoted cell, with at least
+            # one escaped quotechar occurrence.
             assert isinstance(d_yes.escapechar, str)
             assert isinstance(d_yes.quotechar, str)
             eq = d_yes.escapechar + d_yes.quotechar
+            ee = d_yes.escapechar + d_yes.escapechar
+            has_diff = False
+            has_eq = False
             for row_X, row_Y in zip(X, Y):
-                for x, y in zip(row_X, row_Y):
+                for x, (y, is_quoted) in zip(row_X, row_Y):
                     if x != y:
-                        if eq not in x:
+                        has_diff = True
+                        if eq in x:
+                            has_eq = True
+                        elif not (ee in x or is_quoted):
                             return None
 
-            # Now we know that the only cells that have the
-            # escapechar+quotechar combination are the cause of the difference.
-            # The right thing to do is to return the dialect that uses them.
+            if not has_diff:
+                return d_no
+            if not has_eq:
+                return None
+
+            # Now we know that the differing cells are explained by the escape
+            # and quote characters (including at least one escapechar+quotechar
+            # sequence). Return the dialect that uses them.
             return d_yes
 
     return None
@@ -256,16 +266,18 @@ def break_ties_two(
 
 def break_ties_three(
     data: str, A: SimpleDialect, B: SimpleDialect, C: SimpleDialect
-) -> Optional[SimpleDialect]:
+) -> SimpleDialect | None:
     """Break ties between three dialects.
 
     If the delimiters and the escape characters are all equal, then we look for
-    the dialect that has no quotechar. The tie is broken by calling
-    :func:`break_ties_two` for the dialect without quotechar and another
-    dialect that gives the same parsing result.
+    the dialect that has no quotechar. If all three dialects produce the same
+    parsing result, we return the dialect without a quotechar. If exactly one
+    quoted dialect produces a different parsing result, we break the remaining
+    tie between it and the dialect without a quotechar using
+    :func:`break_ties_two`.
 
     If only the delimiter is the same for all dialects then use
-    :func:`break_ties_two` on the dialects that do not have a quotechar,
+    :func:`break_ties_two` on the dialects that have a quotechar,
     provided there are only two of these.
 
     Parameters
@@ -322,25 +334,17 @@ def break_ties_three(
             return None
         assert d_none is not None
 
-        rem = [
-            (p, d) for p, d in zip([pA, pB, pC], dialects) if not p == p_none
-        ]
+        rem = [(p, d) for p, d in zip([pA, pB, pC], dialects) if p != p_none]
 
-        if len(rem) <= 1:
-            # This case was reached for the file
-            # 6da5ab459bcc7c3a5ed2e06d65810958.csv from the GitHub corpus of
-            # the CSV paper. When fixing the delimiter to Tab, rem = [].
-            # Try to reduce pairwise
-            new_dialects = reduce_pairwise(data, dialects)
-            if new_dialects is None:
-                return None
-            if len(new_dialects) == 1:
-                return new_dialects[0]
-            return None
-        if p_none == rem[0][0]:
+        if len(rem) == 0:
+            # All three dialects produce the same parsing result; neither
+            # quotechar has an effect.
+            return d_none
+        elif len(rem) == 1:
+            # One quotechar has no effect (matches d_none) and the other does;
+            # break the remaining tie between d_none and the active quotechar.
             return break_ties_two(data, d_none, rem[0][1])
-        elif len(rem) > 1 and p_none == rem[1][0]:
-            return break_ties_two(data, d_none, rem[1][1])
+        return None
     elif equal_delim:
         # difference is in quotechar *and* escapechar
 
@@ -364,8 +368,8 @@ def break_ties_three(
 
 
 def break_ties_four(
-    data: str, dialects: List[SimpleDialect]
-) -> Optional[SimpleDialect]:
+    data: str, dialects: list[SimpleDialect]
+) -> SimpleDialect | None:
     """Break ties between four dialects.
 
     This function works by breaking the ties between pairs of dialects that

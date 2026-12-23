@@ -9,57 +9,39 @@ already live). The result names every lane the pass placed or would place and ev
 
 from __future__ import annotations
 
-from datetime import datetime
+from pydantic import BaseModel, ConfigDict
 
-from pydantic import BaseModel, ConfigDict, field_validator
-
+from omnimarket.models.model_drift_open_item import (
+    ModelDriftOpenItem,
+    ModelDriftState,
+)
 from omnimarket.models.model_stall_cause import (
     ModelCauseSkip,
     ModelRowRefusal,
 )
-
-_STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-class ModelDriftOpenItem(_Frozen):
-    """One open item of the host drift checker's state file."""
-
-    host: str
-    key: str
-    kind: str
-    declared: str
-    observed: str
-    first_seen_at: str
-    bound_seconds: int
-    verdict: str
-
-    @field_validator("first_seen_at")
-    @classmethod
-    def _first_seen_is_a_real_stamp(cls, value: str) -> str:
-        try:
-            datetime.strptime(value, _STAMP)
-        except ValueError as exc:
-            raise ValueError(
-                "first_seen_at must be a UTC stamp of the form YYYY-MM-DDTHH:MM:SSZ"
-            ) from exc
-        return value
-
-
-class ModelDriftState(_Frozen):
-    """The host the checker ran on and its open items."""
-
-    host: str
-    items: tuple[ModelDriftOpenItem, ...]
-
-
 class ModelDriftOwnerRequest(_Frozen):
     """One pass. A dry run starts no lane and records no dispatch."""
 
     dry_run: bool
+
+
+class ModelLaneEnd(_Frozen):
+    """What the ledger shows of the lane the dispatch record names for a cause (OMN-24239)."""
+
+    lane: str
+    claimed: bool
+    #: The ``outcome=`` cell of its newest TERMINAL row; empty while it has none.
+    outcome: str = ""
+    #: That TERMINAL row's text.
+    terminal: str = ""
+    #: That TERMINAL row's ``blocker=`` cell; empty when it has none.
+    blocker: str = ""
 
 
 class ModelLiveLanes(_Frozen):
@@ -71,6 +53,8 @@ class ModelLiveLanes(_Frozen):
     stopped_blockers: dict[str, str] = {}
     #: Cause keys whose lane read timed out or had no time (OMN-27916): neither covered nor free, held back this pass.
     unread_causes: tuple[str, ...] = ()
+    #: Cause key -> the state of the recorded lane asked about.
+    lane_ends: dict[str, ModelLaneEnd] = {}
 
 
 class ModelPlaceOutcome(_Frozen):
@@ -140,6 +124,7 @@ __all__ = [
     "ModelDriftOwnerResult",
     "ModelDriftParked",
     "ModelDriftState",
+    "ModelLaneEnd",
     "ModelLiveLanes",
     "ModelPlaceOutcome",
 ]

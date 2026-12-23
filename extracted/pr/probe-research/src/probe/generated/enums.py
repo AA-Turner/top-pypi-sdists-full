@@ -221,6 +221,7 @@ class ArtifactKind(StrEnum):
     harbor_trial = 'harbor_trial'
     harbor_capture_manifest = 'harbor_capture_manifest'
     config_file = 'config_file'
+    code_diff = 'code_diff'
 
 
 class ArtifactScope(StrEnum):
@@ -1891,6 +1892,15 @@ class LiveState(StrEnum):
     auth_required = 'auth_required'
 
 
+class LivenessProtocol(StrEnum):
+    """
+    `runs.liveness_protocol` (0271). NULL reads as LEGACY.
+    """
+
+    leases = 'leases'
+    legacy = 'legacy'
+
+
 class LockReason(StrEnum):
     """
     Why a team's stored files are locked (overview `storage.lock_reason`, `/auth/me`).
@@ -2846,6 +2856,27 @@ class RecordKind(StrEnum):
     other = 'other'
 
 
+class RecordSection(StrEnum):
+    """
+    The five parts of an execution record.
+    """
+
+    code = 'code'
+    deps = 'deps'
+    hardware = 'hardware'
+    settings = 'settings'
+    paths = 'paths'
+
+
+class RecordWriter(StrEnum):
+    """
+    Who captured a section: the process that launched the run, or the job that joined it.
+    """
+
+    launch = 'launch'
+    job = 'job'
+
+
 class Fn2(StrEnum):
     sum = 'sum'
     mean = 'mean'
@@ -3015,6 +3046,15 @@ class RollupSource(StrEnum):
     contribution = 'contribution'
 
 
+class RowUnit(StrEnum):
+    """
+    What one list row is (`per`): an episode (its samples piled by key), or one saved sample (the Samples tab).
+    """
+
+    episode = 'episode'
+    sample = 'sample'
+
+
 class ActionKind1(StrEnum):
     message_agent = 'message_agent'
     notify = 'notify'
@@ -3066,7 +3106,7 @@ class RunCompareState(StrEnum):
     missing_code = 'missing_code'
 
 
-class LivenessProtocolEnum(StrEnum):
+class LivenessProtocol1Enum(StrEnum):
     leases = 'leases'
 
 

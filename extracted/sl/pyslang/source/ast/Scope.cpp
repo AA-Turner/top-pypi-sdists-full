@@ -431,10 +431,16 @@ void Scope::addMembers(const SyntaxNode& syntax) {
                 addMember(*subroutine);
             break;
         }
-        case SyntaxKind::ClassMethodPrototype:
-            addMember(
-                MethodPrototypeSymbol::fromSyntax(*this, syntax.as<ClassMethodPrototypeSyntax>()));
+        case SyntaxKind::ClassMethodPrototype: {
+            // Constructor prototypes are deferred for the same reason
+            // as constructor declarations above.
+            auto& proto = syntax.as<ClassMethodPrototypeSyntax>();
+            if (proto.prototype->name->getLastToken().kind == TokenKind::NewKeyword)
+                addDeferredMembers(syntax);
+            else
+                addMember(MethodPrototypeSymbol::fromSyntax(*this, proto));
             break;
+        }
         case SyntaxKind::ElabSystemTask:
             addMember(
                 ElabSystemTaskSymbol::fromSyntax(compilation, syntax.as<ElabSystemTaskSyntax>()));
@@ -604,7 +610,9 @@ static bool canLookupByName(SymbolKind kind) {
 }
 
 void Scope::insertMember(const Symbol* member, const Symbol* at, bool incrementIndex) const {
-    SLANG_ASSERT(!member->parentScope);
+    // The member may already have its parent set, e.g. generate blocks set it early
+    // so that their members can walk up to the containing instance.
+    SLANG_ASSERT(!member->parentScope || member->parentScope == this);
     SLANG_ASSERT(!member->nextInScope);
 
     if (!at) {
@@ -1126,6 +1134,12 @@ void Scope::elaborate() const {
                     insertMember(subroutine, symbol, true);
                 break;
             }
+            case SyntaxKind::ClassMethodPrototype: {
+                auto& proto = MethodPrototypeSymbol::fromSyntax(
+                    *this, member.node.as<ClassMethodPrototypeSyntax>());
+                insertMember(&proto, symbol, true);
+                break;
+            }
             case SyntaxKind::EnumType:
             case SyntaxKind::UserDefinedNetDeclaration:
             case SyntaxKind::DataDeclaration:
@@ -1301,12 +1315,9 @@ struct NestedInstantiationFinder : public SyntaxVisitor<NestedInstantiationFinde
 } // namespace
 
 void Scope::handleNestedDefinition(const ModuleDeclarationSyntax& syntax) const {
-    // We implicitly instantiate this definition if it has no parameters
-    // and no ports and hasn't been instantiated elsewhere.
+    // We implicitly instantiate this definition if it has no ports
+    // and hasn't been instantiated elsewhere [23.4] [24.3].
     auto& header = *syntax.header;
-    if (header.parameters && !header.parameters->declarations.empty())
-        return;
-
     if (header.ports) {
         if (header.ports->kind == SyntaxKind::AnsiPortList) {
             if (!header.ports->as<AnsiPortListSyntax>().ports.empty())
@@ -1324,6 +1335,13 @@ void Scope::handleNestedDefinition(const ModuleDeclarationSyntax& syntax) const 
     auto def = compilation.getDefinition(*this, syntax);
     if (!def || def->getInstanceCount() > 0)
         return;
+
+    // A definition with a parameter that has no default
+    // is never implicitly instantiated [6.20.1].
+    for (auto& param : def->parameters) {
+        if (!param.hasDefault())
+            return;
+    }
 
     // The definition may also be explicitly instantiated somewhere that hasn't been
     // elaborated yet, such as in a generate block or in a sibling nested module,
@@ -1533,6 +1551,7 @@ static size_t countMembers(const SyntaxNode& syntax) {
         case SyntaxKind::ProgramDeclaration:
         case SyntaxKind::ClassMethodDeclaration:
         case SyntaxKind::EnumType:
+        case SyntaxKind::ClassMethodPrototype:
         case SyntaxKind::ClockingDeclaration:
             return 1;
         case SyntaxKind::SpecifyBlock:

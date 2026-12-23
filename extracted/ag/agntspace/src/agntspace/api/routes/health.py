@@ -6,7 +6,6 @@ import asyncio
 import logging
 import re
 import subprocess
-import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,7 +34,7 @@ from agntspace.infra.install_kind import (
     source_checkout_root,
     upgrade_landed,
 )
-from agntspace.infra.process_flags import no_window_kwargs
+from agntspace.infra.process_flags import console_python, no_window_kwargs
 
 router = APIRouter(tags=["health"])
 log = logging.getLogger(__name__)
@@ -429,10 +428,13 @@ async def self_update(request: Request) -> dict:
         # responsive. Without this, the UI sits on "Installing update..." for
         # the full pip duration with no liveness signal because /api/health
         # and the dashboard's poll loop are blocked behind subprocess.run.
+        # pip writes the interpreter that runs it into the agntspace.exe
+        # launcher, and this server is pythonw: console_python keeps every
+        # later `agntspace` command (the git hooks too) in a console.
         try:
             result = await asyncio.to_thread(
                 subprocess.run,
-                [sys.executable, "-m", "pip", "install", "--upgrade", "--no-cache-dir", "agntspace"],
+                [console_python(), "-m", "pip", "install", "--upgrade", "--no-cache-dir", "agntspace"],
                 capture_output=True,
                 text=True,
                 timeout=_PIP_TIMEOUT_S,

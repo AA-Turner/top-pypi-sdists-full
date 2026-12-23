@@ -1,14 +1,10 @@
-"""``to_labels``, asked of every backend that labels.
-
-The backends are the ones of the ``impl`` fixture; the one without a
-labelling - the pure python backend - is skipped by it.  The answers are held
-against the reference, which compares every value with every label
-(:func:`numpy_groupies.reference.to_labels_ref`), and the columns that
-are too big for that against the properties that make a labelling - in two
-scales, below the floor of the threads of the numba backend and above it.
+"""``to_labels`` of every backend that labels, against ``to_labels_ref`` and, for big
+columns, the properties of a labelling, below and above the thread floor of numba.
 """
 
 from __future__ import annotations
+
+import re
 
 import numpy as np
 import pytest
@@ -22,18 +18,23 @@ from numpy_groupies.tests.labeling.helpers import (
     assert_valid_labelling,
     shaped_key_columns,
 )
+from numpy_groupies.validation import LABELS_DO_NOT_FIT, LABELS_DTYPE_NOT_INTEGER, byte_order_refusal
 
-_SORT = pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
+both_sort_orders = pytest.mark.parametrize("sort", [False, True], ids=["first appearance", "sorted"])
+
+# the labels in int64 of the other byte order than the machine's
+_NON_NATIVE_INT64 = np.dtype(np.int64).newbyteorder()
+_NON_NATIVE_WORDS = re.escape(str(byte_order_refusal(_NON_NATIVE_INT64)))
 
 
-@_SORT
+@both_sort_orders
 @pytest.mark.parametrize("column", SMALL_COLUMN_NAMES)
 def test_to_labels_matches_reference(impl, small_columns, small_column_labels, column, sort):
     """Every dtype, with the values that are awkward in it: the labels and the values of the labels."""
     assert_same_labelling(impl.to_labels(small_columns[column], sort=sort), small_column_labels(column, sort))
 
 
-@_SORT
+@both_sort_orders
 @pytest.mark.parametrize("scale", COLUMN_SCALES)
 @pytest.mark.parametrize("shape", COLUMN_SHAPES)
 def test_to_labels_key_columns(impl, rng, shape, scale, sort):
@@ -46,25 +47,24 @@ def test_to_labels_key_columns(impl, rng, shape, scale, sort):
         assert_valid_labelling(values, impl.to_labels(values, sort=sort), sort)
 
 
-def test_to_labels_first_appearance_order(impl):
-    labels, uniques = impl.to_labels(["b", "a", "b", "c"])
-    assert labels.tolist() == [0, 1, 0, 2]
-    assert uniques.tolist() == ["b", "a", "c"]
-
-
-def test_to_labels_sorted_order(impl):
-    labels, uniques = impl.to_labels(["b", "a", "b", "c"], sort=True)
-    assert labels.tolist() == [1, 0, 1, 2]
-    assert uniques.tolist() == ["a", "b", "c"]
+@pytest.mark.parametrize(
+    ("sort", "labels", "uniques"),
+    [(False, [0, 1, 0, 2], ["b", "a", "c"]), (True, [1, 0, 1, 2], ["a", "b", "c"])],
+    ids=["first appearance", "sorted"],
+)
+def test_to_labels_of_list(impl, sort, labels, uniques):
+    actual = impl.to_labels(["b", "a", "b", "c"], sort=sort)
+    assert actual.labels.tolist() == labels
+    assert actual.uniques.tolist() == uniques
 
 
 def test_to_labels_matches_pandas(impl):
     pd = pytest.importorskip("pandas")
     column = pd.Series(["b", "a", None, "b", None, "c"])
     codes, uniques = pd.factorize(column, use_na_sentinel=False)
-    result = impl.to_labels(column)
-    assert result.labels.tolist() == codes.tolist()
-    assert result.uniques.tolist()[:2] == list(uniques[:2])
+    actual = impl.to_labels(column)
+    assert actual.labels.tolist() == codes.tolist()
+    assert actual.uniques.tolist()[:2] == list(uniques[:2])
 
 
 def test_to_labels_objects(impl):
@@ -74,28 +74,39 @@ def test_to_labels_objects(impl):
     of the label is the one that appeared first.
     """
     values = np.array(["b", None, "a", None, np.nan, 1, 1.0, np.nan], dtype=object)
-    result = impl.to_labels(values)
-    assert result.labels.tolist() == [0, 1, 2, 1, 3, 4, 4, 3]
-    assert result.uniques[:3].tolist() == ["b", None, "a"]
-    assert type(result.uniques[4]) is int
+    actual = impl.to_labels(values)
+    assert actual.labels.tolist() == [0, 1, 2, 1, 3, 4, 4, 3]
+    assert actual.uniques[:3].tolist() == ["b", None, "a"]
+    assert type(actual.uniques[4]) is int
 
 
-def test_to_labels_refuses_sort_of_uncomparable_objects(impl):
-    with pytest.raises(TypeError, match="not supported between"):
-        impl.to_labels(np.array(["b", None, "a"], dtype=object), sort=True)
+@pytest.mark.parametrize(
+    ("values", "kwargs", "error", "words"),
+    [
+        (np.array(["b", None, "a"], dtype=object), {"sort": True}, TypeError, "not supported between"),
+        (np.array([[1], "a"], dtype=object), {}, TypeError, "unhashable"),
+        ([[1, 2], [3, 4]], {}, ValueError, "1d"),
+        # a dtype of a non-native byte order, as aggregate refuses it, before the values are looked at
+        (np.array([1.0, 2.0, 1.0]), {"dtype": _NON_NATIVE_INT64}, ValueError, _NON_NATIVE_WORDS),
+        ([[1, 2], [3, 4]], {"dtype": _NON_NATIVE_INT64}, ValueError, _NON_NATIVE_WORDS),
+        # and a dtype that is no integer dtype
+        ([[1, 2], [3, 4]], {"dtype": np.float64}, TypeError, re.escape(LABELS_DTYPE_NOT_INTEGER.split("{")[0])),
+    ],
+    ids=[
+        "sort of uncomparable objects",
+        "unhashable objects",
+        "2d",
+        "non-native dtype",
+        "non-native dtype of 2d",
+        "float dtype of 2d",
+    ],
+)
+def test_to_labels_refuses(impl, values, kwargs, error, words):
+    with pytest.raises(error, match=words):
+        impl.to_labels(values, **kwargs)
 
 
-def test_to_labels_refuses_unhashable_objects(impl):
-    with pytest.raises(TypeError, match="unhashable"):
-        impl.to_labels(np.array([[1], "a"], dtype=object))
-
-
-def test_to_labels_refuses_2d(impl):
-    with pytest.raises(ValueError, match="1d"):
-        impl.to_labels([[1, 2], [3, 4]])
-
-
-@_SORT
+@both_sort_orders
 @pytest.mark.parametrize("dtype", [np.int16, np.uint16, np.int32, np.uint32, np.int64, np.uint64])
 @pytest.mark.parametrize("column", SMALL_COLUMN_NAMES)
 def test_to_labels_of_dtype(impl, small_columns, small_column_labels, column, dtype, sort):
@@ -116,29 +127,29 @@ def test_to_labels_refuses_dtype_too_narrow_for_values(impl):
     number of the values, whatever the number of the distinct ones."""
     assert impl.to_labels(np.zeros(128), dtype=np.int8).labels.dtype == np.int8
     assert impl.to_labels(np.zeros(256), dtype=np.uint8).labels.dtype == np.uint8
-    with pytest.raises(OverflowError, match="do not fit into int8"):
+    with pytest.raises(npg.OutOfRangeError, match=re.escape(LABELS_DO_NOT_FIT.format(rows=129, dtype="int8"))):
         impl.to_labels(np.zeros(129), dtype=np.int8)
-    with pytest.raises(OverflowError, match="do not fit into uint8"):
+    with pytest.raises(npg.OutOfRangeError, match=re.escape(LABELS_DO_NOT_FIT.format(rows=257, dtype="uint8"))):
         impl.factorize(np.zeros(257, dtype=object), dtype=np.uint8)
 
 
 @pytest.mark.parametrize("dtype", [np.float64, np.bool_, "U3"])
 def test_to_labels_refuses_dtype_that_is_no_integer_one(impl, dtype):
-    with pytest.raises(TypeError, match="integer dtype"):
+    with pytest.raises(TypeError, match=re.escape(LABELS_DTYPE_NOT_INTEGER.format(dtype=np.dtype(dtype)))):
         impl.to_labels([1, 2], dtype=dtype)
 
 
-@_SORT
+@both_sort_orders
 def test_factorize_is_to_labels(impl, sort):
     values = np.array(["b", "a", "b", "c"])
     assert_same_labelling(impl.factorize(values, sort=sort), impl.to_labels(values, sort=sort))
 
 
 def test_inverse(impl):
-    result = impl.to_labels(["b", "a", "b"])
-    assert result.inverse().tolist() == ["b", "a"]
-    assert result.inverse([1, 0, 1]).tolist() == ["a", "b", "a"]
-    assert result.inverse(result.labels).tolist() == ["b", "a", "b"]
+    actual = impl.to_labels(["b", "a", "b"])
+    assert actual.inverse().tolist() == ["b", "a"]
+    assert actual.inverse([1, 0, 1]).tolist() == ["a", "b", "a"]
+    assert actual.inverse(actual.labels).tolist() == ["b", "a", "b"]
 
 
 def test_labels_feed_aggregate(impl):

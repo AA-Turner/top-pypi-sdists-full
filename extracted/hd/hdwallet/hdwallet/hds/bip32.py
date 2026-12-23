@@ -238,6 +238,10 @@ class BIP32HD(IHD):
         version, depth, parent_fingerprint, index, chain_code, key = deserialize(
             key=xprivate_key, encoded=encoded
         )
+        if key[0] != 0x00:
+            raise XPrivateKeyError("Invalid extended(x) private key, private key data must start with 0x00")
+        if depth == 0 and (parent_fingerprint != (integer_to_bytes(0x00) * 4) or index != 0):
+            raise XPrivateKeyError("Invalid extended(x) private key, zero depth with non-zero parent fingerprint or index")
         self._root_chain_code = chain_code
         self._root_private_key = self._ecc.PRIVATE_KEY.from_bytes(key[1:])
         self._root_public_key = self._root_private_key.public_key()
@@ -282,6 +286,8 @@ class BIP32HD(IHD):
         version, depth, parent_fingerprint, index, chain_code, key = deserialize(
             key=xpublic_key, encoded=encoded
         )
+        if depth == 0 and (parent_fingerprint != (integer_to_bytes(0x00) * 4) or index != 0):
+            raise XPublicKeyError("Invalid extended(x) public key, zero depth with non-zero parent fingerprint or index")
         self._root_chain_code = chain_code
         self._root_public_key = self._ecc.PUBLIC_KEY.from_bytes(key)
         self._root_depth = depth
@@ -1054,7 +1060,7 @@ class BIP32HD(IHD):
         public_key_address_prefix: int = Bitcoin.NETWORKS.MAINNET.PUBLIC_KEY_ADDRESS_PREFIX,
         script_address_prefix: int = Bitcoin.NETWORKS.MAINNET.SCRIPT_ADDRESS_PREFIX,
         hrp: str = Bitcoin.NETWORKS.MAINNET.HRP,
-        witness_version: int = Bitcoin.NETWORKS.MAINNET.WITNESS_VERSIONS.P2WPKH,
+        witness_version: Optional[int] = None,
         **kwargs
     ) -> str:
         """
@@ -1068,13 +1074,16 @@ class BIP32HD(IHD):
         :type script_address_prefix: int, optional
         :param hrp: Human-readable part for Bech32 addresses, defaults to ``Bitcoin.NETWORKS.MAINNET.HRP``
         :type hrp: str, optional
-        :param witness_version: Witness version for SegWit addresses, defaults to ``Bitcoin.NETWORKS.MAINNET.WITNESS_VERSIONS.P2WPKH``
+        :param witness_version: Witness version for SegWit addresses, defaults to the Bitcoin mainnet witness version of the address type
         :type witness_version: int, optional
         :param kwargs: Additional keyword arguments for address generation.
 
         :return: The generated address.
         :rtype: str
         """
+
+        if witness_version is None:
+            witness_version = Bitcoin.NETWORKS.MAINNET.WITNESS_VERSIONS.get_witness_version(address)
 
         if address == P2PKHAddress.name():
             return P2PKHAddress.encode(

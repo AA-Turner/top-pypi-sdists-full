@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import Any, TypeVar, cast
 from uuid import UUID
@@ -28,6 +29,12 @@ class McpConnectionCreate:
             cap.
         spend_currency (str | Unset): ISO 4217 currency code (money is minor units + this code). Example: USD.
         spend_window_seconds (int | Unset):  Default: 86400.
+        site_ids (list[UUID] | Unset): per-site agent keys. The sites this key may act on; empty = every site in the
+            org. Each must be a site of the key's org, otherwise `422`.
+        dry_run (bool | Unset): dry run. Every write or paid tool returns its plan (tool, arguments, cost) and changes
+            nothing; reads still run. Default: False.
+        expires_at (datetime.datetime | None | Unset): key expiry. After this instant the key stops working (`401`,
+            message "This MCP key has expired"). Null = never expires. Must be in the future when set, otherwise `422`.
     """
 
     name: str
@@ -38,6 +45,9 @@ class McpConnectionCreate:
     spend_cap_minor: int | None | Unset = UNSET
     spend_currency: str | Unset = UNSET
     spend_window_seconds: int | Unset = 86400
+    site_ids: list[UUID] | Unset = UNSET
+    dry_run: bool | Unset = False
+    expires_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -69,6 +79,23 @@ class McpConnectionCreate:
 
         spend_window_seconds = self.spend_window_seconds
 
+        site_ids: list[str] | Unset = UNSET
+        if not isinstance(self.site_ids, Unset):
+            site_ids = []
+            for site_ids_item_data in self.site_ids:
+                site_ids_item = str(site_ids_item_data)
+                site_ids.append(site_ids_item)
+
+        dry_run = self.dry_run
+
+        expires_at: None | str | Unset
+        if isinstance(self.expires_at, Unset):
+            expires_at = UNSET
+        elif isinstance(self.expires_at, datetime.datetime):
+            expires_at = self.expires_at.isoformat()
+        else:
+            expires_at = self.expires_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -89,6 +116,12 @@ class McpConnectionCreate:
             field_dict["spend_currency"] = spend_currency
         if spend_window_seconds is not UNSET:
             field_dict["spend_window_seconds"] = spend_window_seconds
+        if site_ids is not UNSET:
+            field_dict["site_ids"] = site_ids
+        if dry_run is not UNSET:
+            field_dict["dry_run"] = dry_run
+        if expires_at is not UNSET:
+            field_dict["expires_at"] = expires_at
 
         return field_dict
 
@@ -138,6 +171,34 @@ class McpConnectionCreate:
 
         spend_window_seconds = d.pop("spend_window_seconds", UNSET)
 
+        _site_ids = d.pop("site_ids", UNSET)
+        site_ids: list[UUID] | Unset = UNSET
+        if _site_ids is not UNSET:
+            site_ids = []
+            for site_ids_item_data in _site_ids:
+                site_ids_item = UUID(site_ids_item_data)
+
+                site_ids.append(site_ids_item)
+
+        dry_run = d.pop("dry_run", UNSET)
+
+        def _parse_expires_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                expires_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return expires_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        expires_at = _parse_expires_at(d.pop("expires_at", UNSET))
+
         mcp_connection_create = cls(
             name=name,
             scopes=scopes,
@@ -147,6 +208,9 @@ class McpConnectionCreate:
             spend_cap_minor=spend_cap_minor,
             spend_currency=spend_currency,
             spend_window_seconds=spend_window_seconds,
+            site_ids=site_ids,
+            dry_run=dry_run,
+            expires_at=expires_at,
         )
 
         mcp_connection_create.additional_properties = d

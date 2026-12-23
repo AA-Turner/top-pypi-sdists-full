@@ -11,7 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from muxtower.agent_text import describe_tool_input, questions_of, truncate
+from muxtower.agent_text import describe_tool_input, questions_id, questions_of, truncate
 from muxtower.runtimes.models import AgentState
 from muxtower.sessions.live import HookState
 
@@ -37,6 +37,12 @@ class HookEvent(BaseModel):
     session_id: str | None = None  # the agent's own id of its conversation (Claude Code, Codex)
     source: str | None = None  # SessionStart: why it started ("startup", "resume", "clear", "compact")
 
+    @property
+    def prompt_text(self) -> str | None:
+        """UserPromptSubmit: the prompt that went in, when the agent says it (Claude Code, Codex)."""
+        said = (self.model_extra or {}).get("prompt")
+        return said if isinstance(said, str) else None
+
 
 @dataclass(frozen=True)
 class AskingTools:
@@ -53,10 +59,12 @@ def apply_event(previous: HookState | None, event: HookEvent, asking: AskingTool
     """Next hook state for a session after `event`; None means "no hook opinion" (session ended)."""
     now = time.monotonic()
     last_message = previous.last_message if previous else None
+    replied_at = previous.replied_at if previous else None
     name = event.hook_event_name
 
     def state(s: AgentState, tool: str | None = None, detail: str | None = None) -> HookState:
-        return HookState(state=s, at=now, tool_name=tool, detail=detail, last_message=last_message)
+        return HookState(state=s, at=now, tool_name=tool, detail=detail, last_message=last_message,
+                         replied_at=replied_at)  # fmt: skip
 
     if name == "SessionEnd":
         return None
@@ -65,11 +73,15 @@ def apply_event(previous: HookState | None, event: HookEvent, asking: AskingTool
     if name in ("PreToolUse", "PermissionRequest") and event.tool_name in asking.questions:
         asked = state(AgentState.NEEDS_ANSWER, event.tool_name, describe_tool_input(event.tool_input))
         asked.questions = questions_of(event.tool_input)
+        asked.request_id = questions_id(asked.questions)
         return asked
     if name == "PermissionRequest" and event.tool_name in asking.plans:
         return state(AgentState.PLAN_REVIEW, event.tool_name, describe_tool_input(event.tool_input))
     if name == "PermissionRequest":
-        return state(AgentState.NEEDS_PERMISSION, event.tool_name, describe_tool_input(event.tool_input))
+        asked = state(AgentState.NEEDS_PERMISSION, event.tool_name, describe_tool_input(event.tool_input))
+        said = event.tool_input.get("description") if isinstance(event.tool_input, dict) else None
+        asked.description = said if isinstance(said, str) else None
+        return asked
     if name == "PreToolUse" and event.tool_name in asking.plans:
         return state(AgentState.PLAN_REVIEW, event.tool_name, describe_tool_input(event.tool_input))
     if name == "Notification":
@@ -93,8 +105,10 @@ def apply_event(previous: HookState | None, event: HookEvent, asking: AskingTool
         return previous
     if name == "Stop":
         if event.last_assistant_message:
-            last_message = truncate(event.last_assistant_message)
+            last_message, replied_at = truncate(event.last_assistant_message), time.time()
         return state(AgentState.IDLE)
+    if name == "StopFailure" and (event.model_extra or {}).get("agent_id"):
+        return previous  # a subagent's: the main turn goes on
     if name == "StopFailure":
         return state(AgentState.ERROR, detail=event.message)
     if name in ("SessionStart", "Interrupt"):  # Interrupt: the owner stopped the turn (Codex)

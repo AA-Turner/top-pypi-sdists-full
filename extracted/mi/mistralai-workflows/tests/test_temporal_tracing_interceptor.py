@@ -608,7 +608,7 @@ class _NeverBuilt(BaseModel):
     inference, which reads this class's placeholder serializer and raises.
     """
 
-    later: "_DefinedAfterwards"
+    later: "_NeverDefined"  # noqa: F821
 
 
 class _DefinedAfterwards(BaseModel):

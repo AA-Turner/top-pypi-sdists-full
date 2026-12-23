@@ -9,6 +9,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.wallet_settings_auto_topup_paused_reason import WalletSettingsAutoTopupPausedReason
+from ..models.wallet_settings_auto_topup_paypal_status import WalletSettingsAutoTopupPaypalStatus
 from ..models.wallet_settings_auto_topup_rail import WalletSettingsAutoTopupRail
 from ..models.wallet_settings_auto_topup_schedule import WalletSettingsAutoTopupSchedule
 from ..types import UNSET, Unset
@@ -59,6 +60,10 @@ class WalletSettings:
             backlog.
         auto_topup_next_due_at (datetime.datetime | None | Unset): When the next scheduled crypto invoice is sent;
             `null` without a schedule.
+        auto_topup_paypal_status (WalletSettingsAutoTopupPaypalStatus | Unset): State of the PayPal top-up subscription
+            on the `paypal_subscription` rail. `""` = none; `approval_pending` = created, waiting for the customer to
+            approve at PayPal (nothing charged); `active` = PayPal adds credit on the schedule; `suspended` = PayPal paused
+            it, nothing is credited until it re-activates.
     """
 
     org_id: UUID
@@ -77,6 +82,7 @@ class WalletSettings:
     auto_topup_paused_reason: WalletSettingsAutoTopupPausedReason | Unset = UNSET
     auto_topup_schedule: WalletSettingsAutoTopupSchedule | Unset = UNSET
     auto_topup_next_due_at: datetime.datetime | None | Unset = UNSET
+    auto_topup_paypal_status: WalletSettingsAutoTopupPaypalStatus | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -136,6 +142,10 @@ class WalletSettings:
         else:
             auto_topup_next_due_at = self.auto_topup_next_due_at
 
+        auto_topup_paypal_status: str | Unset = UNSET
+        if not isinstance(self.auto_topup_paypal_status, Unset):
+            auto_topup_paypal_status = self.auto_topup_paypal_status.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -169,6 +179,8 @@ class WalletSettings:
             field_dict["auto_topup_schedule"] = auto_topup_schedule
         if auto_topup_next_due_at is not UNSET:
             field_dict["auto_topup_next_due_at"] = auto_topup_next_due_at
+        if auto_topup_paypal_status is not UNSET:
+            field_dict["auto_topup_paypal_status"] = auto_topup_paypal_status
 
         return field_dict
 
@@ -267,6 +279,13 @@ class WalletSettings:
 
         auto_topup_next_due_at = _parse_auto_topup_next_due_at(d.pop("auto_topup_next_due_at", UNSET))
 
+        _auto_topup_paypal_status = d.pop("auto_topup_paypal_status", UNSET)
+        auto_topup_paypal_status: WalletSettingsAutoTopupPaypalStatus | Unset
+        if isinstance(_auto_topup_paypal_status, Unset):
+            auto_topup_paypal_status = UNSET
+        else:
+            auto_topup_paypal_status = WalletSettingsAutoTopupPaypalStatus(_auto_topup_paypal_status)
+
         wallet_settings = cls(
             org_id=org_id,
             currency=currency,
@@ -284,6 +303,7 @@ class WalletSettings:
             auto_topup_paused_reason=auto_topup_paused_reason,
             auto_topup_schedule=auto_topup_schedule,
             auto_topup_next_due_at=auto_topup_next_due_at,
+            auto_topup_paypal_status=auto_topup_paypal_status,
         )
 
         wallet_settings.additional_properties = d

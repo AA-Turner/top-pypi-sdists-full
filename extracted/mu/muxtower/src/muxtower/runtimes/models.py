@@ -64,6 +64,9 @@ class PendingQuestion(BaseModel):
     question: str
     header: str | None = None
     multi_select: bool = Field(default=False, description="any number of its options may be picked")
+    free_text: bool = Field(
+        default=False, description="the owner may write an answer of their own (`Approve.typed`), where it can be given"
+    )
     options: list[QuestionOption]
 
 
@@ -85,5 +88,7 @@ class RuntimeInfo(BaseModel):
     available: bool
     has_hooks: bool
     headless: bool = False  # can also run without a terminal (Codex in muxtower's app-server)
+    first_images: bool = Field(default=False, description="in a terminal, its first message can carry pictures")
+    first_images_headless: bool = Field(default=False, description="headless, its first message can carry pictures")
     permission_modes: list[ModeInfo] = Field(default_factory=list, description="least to most permissive")
     default_mode: str = Field(default="agent", description='new sessions\' mode unless asked: "agent" adds none')

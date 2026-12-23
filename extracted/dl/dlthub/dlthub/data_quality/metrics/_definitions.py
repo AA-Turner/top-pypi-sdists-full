@@ -35,11 +35,14 @@ from dlthub.data_quality.metrics._base import (
     DatasetMetricDefinition,
     TableMetricDefinition,
     ColumnMetricDefinition,
+    TRenameName,
     TTableMetricDefinition,
+    rename_arguments,
 )
 
 P = ParamSpec("P")
 R = TypeVar("R")
+TMetricDefinition = TypeVar("TMetricDefinition", bound=_BaseMetricDefinition)
 TDltSourceOrResource = TypeVar("TDltSourceOrResource", DltSource, DltResource)
 
 
@@ -111,11 +114,33 @@ def flatten_metric_definitions(
 # this would read the `_dlt_version` table to retrieve the schema and parse the schema
 
 
-def _metric_def_to_hints(metric: _BaseMetricDefinition) -> TMetricHint:
+def rename_metric(
+    metric_def: TMetricDefinition, rename_column: TRenameName, rename_table: TRenameName
+) -> TMetricDefinition:
+    """Built-in `metric_def` with the names of columns and tables in its arguments renamed. Other
+    metrics are returned as they are."""
+    if not _is_built_in_metric(metric_def):
+        return metric_def
+    arguments = rename_arguments(metric_def.arguments, rename_column, rename_table)
+    metric_cls: Any = type(metric_def)
+    if isinstance(metric_def, ColumnMetricDefinition):
+        column = rename_column(metric_def.column)
+        if (column, arguments) != (metric_def.column, dict(metric_def.arguments)):
+            return metric_cls(column=column, **arguments)  # type: ignore[no-any-return]
+    elif arguments != dict(metric_def.arguments):
+        return metric_cls(**arguments)  # type: ignore[no-any-return]
+    return metric_def
+
+
+def _is_built_in_metric(metric: _BaseMetricDefinition) -> bool:
     level_module = {"dataset": dataset_module, "table": table_module, "column": column_module}[
         metric.level
     ]
-    if getattr(level_module, metric.name, None) is not type(metric):
+    return getattr(level_module, metric.name, None) is type(metric)
+
+
+def _metric_def_to_hints(metric: _BaseMetricDefinition) -> TMetricHint:
+    if not _is_built_in_metric(metric):
         raise ValueError(
             f"Metric `{metric.name}` is not a built-in metric and can't be stored with the"
             " schema. Pass it to `dq.run(metrics=...)` instead."

@@ -516,7 +516,10 @@ def junction_rule_identity() -> list[str]:
 # may ask for in a pragma card (`Feature.pragma`, held equal the same way):
 # the pragma reads as its variable set on, and the variable set to "0" is the
 # user's kill switch, so a call under "0" must not reach a server started
-# with it unset, which would honour the deck's pragma.
+# with it unset, which would honour the deck's pragma. A RETIRED feature
+# (`_features.RETIRED`, held equal the same way) is no identity at all: the
+# engine accepts its variable and answers as it would unset, so a call that
+# sets it, either way, reaches the server every other call does.
 FEATURE_ENV_PREFIX = "MOMWIRE_X_"
 FEATURE_ALIASES = {
     "MOMWIRE_EXACT_KERNEL_SERIES": "exact_kernel_series",
@@ -532,6 +535,35 @@ FEATURE_DEFAULT_ON = frozenset(
     }
 )
 FEATURE_PRAGMA = frozenset({"pair_reuse", "rotational_symmetry"})
+FEATURE_RETIRED = frozenset({"crossing_table"})
+# Each retired feature's variable, the value whose on-ness every caller now
+# gets (`Retired.answer`) and its note (`_features.retired_note`), restated
+# so a thin client prints the note itself when a warm server answered: the
+# server warns from the environment it was spawned with, on its own stderr.
+# tests/test_features_registry.py holds this equal to the registry.
+RETIRED_NOTES = {
+    "crossing_table": (
+        "MOMWIRE_X_CROSSING_TABLE",
+        False,
+        "crossing_table was retired in 0.110.0 (momwire#1878); the option is "
+        "ignored and the default crossing evaluation is used",
+    ),
+}
+
+
+def retired_env_notes(environ=None) -> list[str]:
+    """The retired notes the environment asks for, as
+    `_features.retired_env_notes` reads them (a value whose on-ness is not
+    the retired feature's answer)."""
+    env = os.environ if environ is None else environ
+    notes = []
+    for var, answer, note in RETIRED_NOTES.values():
+        value = env.get(var, "").strip()
+        if value and (value.lower() in _FEATURE_ON) != answer:
+            notes.append(note)
+    return notes
+
+
 _FEATURE_ON = frozenset({"1", "true", "yes", "on"})
 
 
@@ -550,6 +582,8 @@ def feature_identity(environ=None) -> list[str]:
         elif var in FEATURE_ALIASES:
             name = FEATURE_ALIASES[var]
         else:
+            continue
+        if name in FEATURE_RETIRED:
             continue
         on = value.strip().lower() in _FEATURE_ON
         if name in FEATURE_DEFAULT_ON or name in FEATURE_PRAGMA:

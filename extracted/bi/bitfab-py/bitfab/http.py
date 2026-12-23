@@ -21,6 +21,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, NamedTuple, TypeVar, Union
+from urllib.parse import urlencode
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -1359,7 +1360,11 @@ class HttpClient:
         )
 
     def get_span_raw(
-        self, span_id: str, *, replay_view: bool = False
+        self,
+        span_id: str,
+        *,
+        replay_view: bool = False,
+        source_trace_id: str | None = None,
     ) -> dict[str, Any]:
         """Fetch one span as recorded, by its Bitfab span ID.
 
@@ -1370,6 +1375,9 @@ class HttpClient:
         Args:
             span_id: The Bitfab span ID
             replay_view: Limit rawData to input/output serialization fields.
+            source_trace_id: The trace ID the SDK recorded the span with. When
+                given, ``span_id`` is the span ID the SDK recorded, not
+                Bitfab's.
 
         Returns:
             The span data including rawData. ``replay_view=True`` limits
@@ -1377,7 +1385,11 @@ class HttpClient:
             names the span's trace ``traceId`` (``externalTraceId`` on servers
             that predate the rename).
         """
-        query = "?view=replay" if replay_view else ""
+        asked = {
+            **({"view": "replay"} if replay_view else {}),
+            **({"sourceTraceId": source_trace_id} if source_trace_id else {}),
+        }
+        query = f"?{urlencode(asked)}" if asked else ""
         return retry_transient_failures(
             lambda: self.get(f"/api/sdk/spans/{span_id}/raw{query}", timeout=30),
             f"fetching span {span_id}",
@@ -1735,7 +1747,7 @@ class HttpClient:
         type: str | None = None,
         occurrence: Union[str, int] = "last",
     ) -> dict[str, Any] | None:
-        from urllib.parse import quote, urlencode
+        from urllib.parse import quote
 
         query: dict[str, str] = {}
         if id is not None:

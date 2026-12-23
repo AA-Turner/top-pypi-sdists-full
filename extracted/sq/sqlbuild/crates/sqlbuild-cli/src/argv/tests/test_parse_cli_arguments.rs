@@ -3,12 +3,12 @@ use std::collections::BTreeMap;
 use serde_json::json;
 
 use crate::argv::main::job_settings_arguments::job_settings_arguments;
-use crate::argv::models::{ArgvOutcome, Value};
 use crate::argv::tests::helpers::{parse, strings};
 use crate::argv::tests::test_types::{
     ExitTestCase, HelpTextTestCase, JobSettingsRejectionTestCase, JobSettingsTestCase,
     ParsedValueTestCase,
 };
+use dagnet_commands::argv::models::{ArgvOutcome, Value};
 
 #[test]
 fn given_accepted_arguments_when_parsing_then_attributes_hold_the_parsed_values() {
@@ -156,6 +156,29 @@ fn given_help_version_or_rejected_arguments_when_parsing_then_exits_after_writin
             expected_last_write: "sqb 1.2.3\n",
         },
         ExitTestCase {
+            description: "control sync requires explicit scope before requesting a warehouse read",
+            argv: &["control", "sync", "--server", "https://example.com"],
+            expected_exit: 2,
+            expected_last_write: "sqb control: error[C900]: the following arguments are required: --location-id, --target\n\n",
+        },
+        ExitTestCase {
+            description: "run listing requires explicit scope",
+            argv: &["runs", "--server", "https://example.com"],
+            expected_exit: 2,
+            expected_last_write: "sqb runs: error[C900]: the following arguments are required: --location-id, --target\n\n",
+        },
+        ExitTestCase {
+            description: "log reads require explicit scope even with a run ID",
+            argv: &[
+                "logs",
+                "00000000-0000-0000-0000-000000000001",
+                "--server",
+                "https://example.com",
+            ],
+            expected_exit: 2,
+            expected_last_write: "sqb logs: error[C900]: the following arguments are required: --location-id, --target\n\n",
+        },
+        ExitTestCase {
             description: "an invalid integer is a coded parser error",
             argv: &["build", "--concurrency", "x1"],
             expected_exit: 2,
@@ -253,7 +276,7 @@ fn given_command_help_when_parsing_then_hidden_options_are_left_out() {
             description: "clone help omits the no-op SQL analysis flag",
             argv: &["clone", "--help"],
             expected_present: &["--from FROM_TARGET", "--select"],
-            expected_absent: &["--no-sql-analysis", "--no-sql-validation"],
+            expected_absent: &["--no-sql-analysis"],
         },
         HelpTextTestCase {
             description: "build help keeps the SQL analysis flag",

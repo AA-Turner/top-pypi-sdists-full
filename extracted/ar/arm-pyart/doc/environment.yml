@@ -13,7 +13,8 @@ dependencies:
   - metpy
   - cartopy
   - cvxopt
-  - xarray
+  - highspy
+  - xarray>=2024.10.0
   - sphinx
   - ipython
   - pandoc
@@ -36,6 +37,9 @@ dependencies:
   - xradar
   - dask
   - ablog
+  - certifi>=2026.10.19
+  - ca-certificates>=2026.10.19
+  - pip>=26.2.2
   - pip
   - pip:
       - pooch

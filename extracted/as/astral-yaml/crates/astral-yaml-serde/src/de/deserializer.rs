@@ -1,19 +1,22 @@
-use super::ResolvedScalar;
 use super::input::{Entry, Input, Kind as NodeKind, Node, Parsed, Scalar, ScalarOf};
+use super::{EnumExpected, ResolvedScalar, ScalarError};
 use crate::tagged::is_core_tag;
 use crate::with::yaml_tag;
 use crate::{AttachedComment, CommentPlacement, Error, commented, spanned, tagged, value};
+use astral_yaml::__private::{Syntax, SyntaxNode};
 use astral_yaml::keys;
 use astral_yaml::schema::{self, ScalarType};
 use astral_yaml::{Budget, NodeId, ParseOptions, ScalarStyle, Span, Stream};
 use serde::de::{
-    self, Deserialize, DeserializeSeed, EnumAccess, IntoDeserializer, MapAccess, SeqAccess,
-    VariantAccess, Visitor,
+    self, Deserialize, DeserializeSeed, EnumAccess, Error as _, Expected, IntoDeserializer,
+    MapAccess, SeqAccess, Unexpected, VariantAccess, Visitor,
 };
+use std::fmt;
 
 type Result<T> = std::result::Result<T, Error>;
 
 const DEFAULT_WORK_LIMIT: usize = 1_000_000;
+const SCALAR_BYTE_LIMIT: usize = 64 * 1024 * 1024;
 
 /// Deserialize `source` as a YAML 1.2 document using the core schema.
 ///
@@ -69,8 +72,49 @@ pub fn from_str_with_options<'de, T: Deserialize<'de>>(
     source: &'de str,
     options: ParseOptions,
 ) -> Result<T> {
-    let stream = astral_yaml::parse_with_options(source, options)?;
-    from_stream_with_work_budget(&stream, &Budget::new(options.max_nodes))
+    let budget = Budget::new(options.max_nodes);
+    match astral_yaml::parse_with_options(source, options)?.try_compact() {
+        Ok(stream) => single(&stream, &budget),
+        Err(stream) => from_stream_with_work_budget(&stream, &budget),
+    }
+}
+
+/// Deserialize every document in a YAML stream, in source order.
+///
+/// An empty stream yields an empty vector. Parsing checks the entire stream
+/// before deserialization starts. The work and byte limits described in
+/// [`from_str`] apply to the entire stream.
+///
+/// ```
+/// use astral_yaml_serde::from_documents;
+///
+/// let names: Vec<&str> = from_documents("--- north\n--- south\n")?;
+/// assert_eq!(names, ["north", "south"]);
+/// # Ok::<(), astral_yaml_serde::Error>(())
+/// ```
+///
+/// # Errors
+/// Returns an error if parsing fails or any document cannot be deserialized as `T`.
+pub fn from_documents<'de, T: Deserialize<'de>>(source: &'de str) -> Result<Vec<T>> {
+    let work = Budget::new(DEFAULT_WORK_LIMIT);
+    let bytes = Budget::new(SCALAR_BYTE_LIMIT);
+    match astral_yaml::parse(source)?.try_compact() {
+        Ok(stream) => documents(&stream, &work, &bytes),
+        Err(stream) => documents(stream.syntax(), &work, &bytes),
+    }
+}
+
+fn documents<'de, T: Deserialize<'de>>(
+    stream: &Syntax<'de, impl SyntaxNode<'de>>,
+    work: &Budget,
+    bytes: &Budget,
+) -> Result<Vec<T>> {
+    let count = stream.documents().len();
+    let mut values = super::collection(Some(count));
+    for index in 0..count {
+        values.push(document(stream, index, work, bytes)?);
+    }
+    Ok(values)
 }
 
 /// Deserialize a single value from a parsed stream.
@@ -94,10 +138,17 @@ pub fn from_stream_with_work_budget<'de, T: Deserialize<'de>>(
     stream: &Stream<'de>,
     budget: &Budget,
 ) -> Result<T> {
+    single(stream.syntax(), budget)
+}
+
+fn single<'de, T: Deserialize<'de>>(
+    stream: &Syntax<'de, impl SyntaxNode<'de>>,
+    budget: &Budget,
+) -> Result<T> {
     match stream.documents() {
         [] => T::deserialize(value::Value::Null.deserializer(Some(budget)))
             .map_err(|error| error.located(stream.span())),
-        [_] => return from_document_with_work_budget(stream, 0, budget),
+        [_] => return document(stream, 0, budget, &Budget::new(SCALAR_BYTE_LIMIT)),
         _ => Err(Error::at("expected at most one document", stream.span())),
     }
     .map_err(|error| error.with_source(stream.source()))
@@ -127,11 +178,25 @@ pub fn from_document_with_work_budget<'de, T: Deserialize<'de>>(
     index: usize,
     budget: &Budget,
 ) -> Result<T> {
+    document(
+        stream.syntax(),
+        index,
+        budget,
+        &Budget::new(SCALAR_BYTE_LIMIT),
+    )
+}
+
+fn document<'de, T: Deserialize<'de>>(
+    stream: &Syntax<'de, impl SyntaxNode<'de>>,
+    index: usize,
+    budget: &Budget,
+    bytes: &Budget,
+) -> Result<T> {
     let doc = stream.documents().get(index).ok_or_else(|| {
         Error::at("document index out of bounds", stream.span()).with_source(stream.source())
     })?;
 
-    Context::new(Parsed::new(stream, index), budget)
+    Context::new(Parsed::new(stream, index), budget, bytes)
         .deserialize(doc.root)
         .map_err(|error| error.with_source(stream.source()))
 }
@@ -154,9 +219,10 @@ pub(crate) fn read_edit<T: de::DeserializeOwned>(
     buffered: Option<&BufferedVariants>,
 ) -> Result<T> {
     let budget = Budget::new(DEFAULT_WORK_LIMIT);
+    let bytes = Budget::new(SCALAR_BYTE_LIMIT);
     let context = Context {
         buffered,
-        ..Context::new(Parsed::new(stream, 0), &budget)
+        ..Context::new(Parsed::new(stream.syntax(), 0), &budget, &bytes)
     };
     context
         .deserialize(stream.documents()[0].root)
@@ -166,7 +232,12 @@ pub(crate) fn read_edit<T: de::DeserializeOwned>(
 #[cfg(feature = "editable")]
 impl<'de> crate::syntax::ValueRef<'de> {
     pub(crate) fn deserialize<T: Deserialize<'de>>(self) -> Result<T> {
-        Context::new(self, &Budget::new(DEFAULT_WORK_LIMIT)).deserialize(self.root())
+        Context::new(
+            self,
+            &Budget::new(DEFAULT_WORK_LIMIT),
+            &Budget::new(SCALAR_BYTE_LIMIT),
+        )
+        .deserialize(self.root())
     }
 }
 
@@ -176,15 +247,15 @@ struct Context<'budget, I> {
     input: I,
     budget: &'budget Budget,
     // Shared by expanded scalar text, enum names, and tags used as mapping keys.
-    scalar_budget: Budget,
+    scalar_budget: &'budget Budget,
 }
 
 impl<'budget, I> Context<'budget, I> {
-    fn new(input: I, budget: &'budget Budget) -> Self {
+    fn new(input: I, budget: &'budget Budget, scalar_budget: &'budget Budget) -> Self {
         Self {
             input,
             budget,
-            scalar_budget: Budget::new(64 * 1024 * 1024),
+            scalar_budget,
             #[cfg(feature = "editable")]
             buffered: None,
         }
@@ -381,30 +452,70 @@ impl<'input, 'de: 'input, I: Input<'de>> Deserializer<&'input Context<'input, I>
         seed.deserialize(de::value::SeqDeserializer::new(records))
     }
 
-    fn scalar(self, expected: ScalarType) -> Result<(ScalarOf<'input, 'de, I>, ScalarType)> {
-        self.scalar_node(self.node()?, expected)
+    fn text_scalar(self, expected: &dyn Expected) -> Result<ScalarOf<'input, 'de, I>> {
+        self.text_node(self.node()?, expected)
     }
 
+    fn text_node(
+        self,
+        node: I::Node<'input>,
+        expected: &dyn Expected,
+    ) -> Result<ScalarOf<'input, 'de, I>> {
+        let scalar = self.scalar_node(node, expected)?;
+        // Untagged scalars can always be read as text.
+        if self.has_core_tag(node) {
+            let kind = scalar.resolved_type();
+            if kind != ScalarType::String {
+                return Err(Self::tag_mismatch(kind, expected).located(node.span()));
+            }
+        }
+        Ok(scalar)
+    }
+
+    #[inline]
     fn scalar_node(
         self,
         node: I::Node<'input>,
-        expected: ScalarType,
-    ) -> Result<(ScalarOf<'input, 'de, I>, ScalarType)> {
+        expected: &dyn Expected,
+    ) -> Result<ScalarOf<'input, 'de, I>> {
         self.reject_tag(node)?;
-        let (scalar, kind) = self.scalar_value(node)?;
+        let NodeKind::Scalar(scalar) = node.kind() else {
+            return Err(self.invalid_type(node, expected));
+        };
+        Ok(scalar)
+    }
 
-        // An explicit core tag constrains the destination. Untagged scalars
-        // can also be read as text, and floats accept integer inputs.
-        if matches!(
+    fn has_core_tag(self, node: I::Node<'input>) -> bool {
+        matches!(
             self.tag_state,
             TagState::Unconsumed | TagState::ConsumedCore
         ) && node.tag().is_some_and(|tag| tag != "!")
-            && kind != expected
-            && !(expected == ScalarType::Float && kind == ScalarType::Int)
-        {
-            return Err(Error::at("tag does not match requested type", node.span()));
-        }
-        Ok((scalar, kind))
+    }
+
+    #[cold]
+    fn tag_mismatch(kind: ScalarType, expected: &dyn Expected) -> Error {
+        let tagged = match kind {
+            ScalarType::Null => "null tagged !!null",
+            ScalarType::Bool => "boolean tagged !!bool",
+            ScalarType::Int => "integer tagged !!int",
+            ScalarType::Float => "float tagged !!float",
+            ScalarType::String => "string tagged !!str",
+        };
+        Error::invalid_type(Unexpected::Other(tagged), expected)
+    }
+
+    #[cold]
+    fn invalid_type(self, node: I::Node<'input>, expected: &dyn Expected) -> Error {
+        let unexpected = match node.kind() {
+            NodeKind::Scalar(scalar) => super::unexpected_scalar(self.scalar_type(scalar)),
+            NodeKind::Sequence { .. } => Unexpected::Seq,
+            kind => {
+                // node() has already followed any aliases.
+                debug_assert!(matches!(kind, NodeKind::Mapping { .. }));
+                Unexpected::Other("mapping")
+            }
+        };
+        Error::invalid_type(unexpected, expected).located(node.span())
     }
 
     fn reject_tag(self, node: I::Node<'input>) -> Result<()> {
@@ -438,24 +549,19 @@ impl<'input, 'de: 'input, I: Input<'de>> Deserializer<&'input Context<'input, I>
     }
 
     #[inline]
-    fn scalar_value(self, node: I::Node<'input>) -> Result<(ScalarOf<'input, 'de, I>, ScalarType)> {
-        let NodeKind::Scalar(s) = node.kind() else {
-            return Err(Error::at("expected a scalar", node.span()));
-        };
-
-        let kind = match self.tag_state {
+    fn scalar_type(self, s: ScalarOf<'input, 'de, I>) -> ScalarType {
+        match self.tag_state {
             TagState::Unconsumed | TagState::ConsumedCore => s.resolved_type(),
             TagState::ConsumedApplication => schema::classify(s.value()),
             TagState::BufferedVariant if s.style() == ScalarStyle::Plain => {
                 schema::classify(s.value())
             }
             TagState::BufferedVariant => ScalarType::String,
-        };
-        Ok((s, kind))
+        }
     }
 
     fn text<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        let (scalar, _) = self.scalar(ScalarType::String)?;
+        let scalar = self.text_scalar(&visitor)?;
         Self::visit_text(scalar, visitor)
     }
 
@@ -469,9 +575,20 @@ impl<'input, 'de: 'input, I: Input<'de>> Deserializer<&'input Context<'input, I>
         }
     }
 
-    fn resolved(self, expected: ScalarType) -> Result<ResolvedScalar<'input>> {
-        let (scalar, kind) = self.scalar(expected)?;
-        Ok(ResolvedScalar::new(scalar.value(), kind, scalar.span()))
+    fn convert<T>(
+        self,
+        expected: &dyn Expected,
+        convert: impl FnOnce(ResolvedScalar<'input>) -> std::result::Result<T, ScalarError>,
+    ) -> Result<T> {
+        let node = self.node()?;
+        let scalar = self.scalar_node(node, expected)?;
+        let resolved = ResolvedScalar::new(scalar.value(), self.scalar_type(scalar));
+        convert(resolved).map_err(|error| match error {
+            ScalarError::Type(kind) if self.has_core_tag(node) => {
+                Self::tag_mismatch(kind, expected).located(node.span())
+            }
+            _ => error.expected(expected).located(scalar.span()),
+        })
     }
 
     fn map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
@@ -481,7 +598,7 @@ impl<'input, 'de: 'input, I: Input<'de>> Deserializer<&'input Context<'input, I>
     fn map_node<V: Visitor<'de>>(self, node: I::Node<'input>, visitor: V) -> Result<V::Value> {
         self.reject_tag(node)?;
         let NodeKind::Mapping { entries, .. } = node.kind() else {
-            return Err(Error::at("expected a mapping", node.span()));
+            return Err(self.invalid_type(node, &visitor));
         };
 
         if !I::UNIQUE_KEYS {
@@ -492,14 +609,15 @@ impl<'input, 'de: 'input, I: Input<'de>> Deserializer<&'input Context<'input, I>
         super::mapping::visit(self, entries, visitor).map_err(|error| error.located(node.span()))
     }
 
-    fn seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        self.seq_node(self.node()?, visitor)
-    }
-
-    fn seq_node<V: Visitor<'de>>(self, node: I::Node<'input>, visitor: V) -> Result<V::Value> {
+    fn seq_node<V: Visitor<'de>>(
+        self,
+        node: I::Node<'input>,
+        tuple_len: Option<usize>,
+        visitor: V,
+    ) -> Result<V::Value> {
         self.reject_tag(node)?;
         let NodeKind::Sequence { items, .. } = node.kind() else {
-            return Err(Error::at("expected a sequence", node.span()));
+            return Err(self.invalid_type(node, &visitor));
         };
 
         let mut access = Sequence {
@@ -512,6 +630,12 @@ impl<'input, 'de: 'input, I: Input<'de>> Deserializer<&'input Context<'input, I>
             .visit_seq(&mut access)
             .map_err(|error: Error| error.located(node.span()))?;
         if access.index != items.len() {
+            if tuple_len == Some(access.index) {
+                return Err(
+                    Error::invalid_length(items.len(), &TupleExpected(access.index))
+                        .located(node.span()),
+                );
+            }
             return Err(Error::at("sequence was not fully consumed", node.span()));
         }
 
@@ -523,12 +647,14 @@ impl<'input, 'de: 'input, I: Input<'de>> Deserializer<&'input Context<'input, I>
         kind: ScalarType,
         visitor: V,
     ) -> Result<V::Value> {
-        let resolved = ResolvedScalar::new(s.value(), kind, s.span());
+        let resolved = ResolvedScalar::new(s.value(), kind);
+        let report = |error: ScalarError| error.expected(&visitor).located(s.span());
         if kind == ScalarType::Float {
-            return visitor.visit_f64(resolved.float64()?);
+            let number = resolved.float64().map_err(report)?;
+            return visitor.visit_f64(number);
         }
 
-        super::visit_integer(resolved.parsed_integer()?, visitor)
+        super::visit_integer(resolved.parsed_integer().map_err(report)?, visitor)
     }
 
     fn visit_any<const CAPTURE_TAGS: bool, V: Visitor<'de>>(
@@ -560,14 +686,14 @@ impl<'input, 'de: 'input, I: Input<'de>> Deserializer<&'input Context<'input, I>
         self.reject_tag(node)?;
 
         match node.kind() {
-            NodeKind::Sequence { .. } => self.seq_node(node, visitor),
+            NodeKind::Sequence { .. } => self.seq_node(node, None, visitor),
             NodeKind::Mapping { .. } => self.map_node(node, visitor),
             NodeKind::Scalar(s) if self.tag_state == TagState::ConsumedApplication => {
                 // Without a requested type, preserve the application's decoded text.
                 Self::visit_text(s, visitor)
             }
-            NodeKind::Scalar(_) => {
-                let (s, kind) = self.scalar_value(node)?;
+            NodeKind::Scalar(s) => {
+                let kind = self.scalar_type(s);
 
                 match kind {
                     ScalarType::Null => visitor.visit_unit(),
@@ -631,7 +757,9 @@ macro_rules! integer_methods {
     ($($method:ident => $visit:ident : $ty:ty),* $(,)?) => {
         $(
             fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-                let number = self.resolved(ScalarType::Int)?.integer(<$ty>::from_str_radix)?;
+                let number = self.convert(&visitor, |scalar| {
+                    scalar.integer(<$ty>::from_str_radix)
+                })?;
                 visitor.$visit(number)
             }
         )*
@@ -661,15 +789,18 @@ impl<'input, 'de: 'input, I: Input<'de>> de::Deserializer<'de>
     }
 
     fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        visitor.visit_f32(self.resolved(ScalarType::Float)?.float32()?)
+        let number = self.convert(&visitor, ResolvedScalar::float32)?;
+        visitor.visit_f32(number)
     }
 
     fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        visitor.visit_f64(self.resolved(ScalarType::Float)?.float64()?)
+        let number = self.convert(&visitor, ResolvedScalar::float64)?;
+        visitor.visit_f64(number)
     }
 
     fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        visitor.visit_bool(self.resolved(ScalarType::Bool)?.boolean()?)
+        let value = self.convert(&visitor, ResolvedScalar::boolean)?;
+        visitor.visit_bool(value)
     }
 
     fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
@@ -681,22 +812,26 @@ impl<'input, 'de: 'input, I: Input<'de>> de::Deserializer<'de>
     }
 
     fn deserialize_char<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        let (s, _) = self.scalar(ScalarType::String)?;
+        let s = self.text_scalar(&visitor)?;
         let mut chars = s.value().chars();
 
-        match (chars.next(), chars.next()) {
-            (Some(c), None) => visitor.visit_char(c),
-            _ => Err(Error::at("expected one character", s.span())),
-        }
+        let reason = match (chars.next(), chars.next()) {
+            (Some(c), None) => return visitor.visit_char(c),
+            (None, _) => "empty string",
+            (Some(_), Some(_)) => "string with multiple characters",
+        };
+        Err(ScalarError::Value(reason)
+            .expected(&visitor)
+            .located(s.span()))
     }
 
     fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         let node = self.node()?;
         if matches!(node.kind(), NodeKind::Sequence { .. }) {
-            return self.seq_node(node, visitor);
+            return self.seq_node(node, None, visitor);
         }
 
-        let (s, _) = self.scalar_node(node, ScalarType::String)?;
+        let s = self.text_node(node, &visitor)?;
 
         match s.borrowed() {
             Some(text) => visitor.visit_borrowed_bytes(text.as_bytes()),
@@ -715,8 +850,8 @@ impl<'input, 'de: 'input, I: Input<'de>> de::Deserializer<'de>
         let application_tag = self.tag_state == TagState::Unconsumed
             && node.tag().is_some_and(|tag| !is_core_tag(tag));
         if !application_tag
-            && matches!(node.kind(), NodeKind::Scalar(_))
-            && self.scalar_value(node)?.1 == ScalarType::Null
+            && let NodeKind::Scalar(scalar) = node.kind()
+            && self.scalar_type(scalar) == ScalarType::Null
         {
             visitor.visit_none()
         } else {
@@ -728,7 +863,7 @@ impl<'input, 'de: 'input, I: Input<'de>> de::Deserializer<'de>
     }
 
     fn deserialize_unit<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        self.resolved(ScalarType::Null)?.unit()?;
+        self.convert(&visitor, ResolvedScalar::unit)?;
 
         visitor.visit_unit()
     }
@@ -776,20 +911,20 @@ impl<'input, 'de: 'input, I: Input<'de>> de::Deserializer<'de>
     }
 
     fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        self.seq(visitor)
+        self.seq_node(self.node()?, None, visitor)
     }
 
-    fn deserialize_tuple<V: Visitor<'de>>(self, _: usize, visitor: V) -> Result<V::Value> {
-        self.seq(visitor)
+    fn deserialize_tuple<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value> {
+        self.seq_node(self.node()?, Some(len), visitor)
     }
 
     fn deserialize_tuple_struct<V: Visitor<'de>>(
         self,
         _: &'static str,
-        _: usize,
+        len: usize,
         visitor: V,
     ) -> Result<V::Value> {
-        self.seq(visitor)
+        self.deserialize_tuple(len, visitor)
     }
 
     fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
@@ -822,18 +957,24 @@ impl<'input, 'de: 'input, I: Input<'de>> de::Deserializer<'de>
 
         self.reject_tag(node)?;
 
+        let expected = EnumExpected(&visitor);
         match node.kind() {
             NodeKind::Scalar(_) => {
-                let (scalar, _) = self.scalar_node(node, ScalarType::String)?;
+                let scalar = self.text_node(node, &expected)?;
                 visitor.visit_enum(Enumeration {
                     de: self,
                     variant: scalar.value(),
                     value: VariantValue::Unit,
                 })
             }
-            NodeKind::Mapping { entries, .. } if entries.len() == 1 => {
-                let (key, value) = entries[0].ids();
-                let (key, _) = self.child(key).scalar(ScalarType::String)?;
+            NodeKind::Mapping { entries, .. } => {
+                let [entry] = entries else {
+                    return Err(
+                        Error::invalid_length(entries.len(), &expected).located(node.span())
+                    );
+                };
+                let (key, value) = entry.ids();
+                let key = self.child(key).text_scalar(&"a variant name")?;
                 visitor
                     .visit_enum(Enumeration {
                         de: self,
@@ -846,10 +987,7 @@ impl<'input, 'de: 'input, I: Input<'de>> de::Deserializer<'de>
                             .in_path(format_args!("[{:?}]", key.value()))
                     })
             }
-            _ => Err(Error::at(
-                "expected an enum name or a single-entry mapping",
-                node.span(),
-            )),
+            _ => Err(self.invalid_type(node, &expected)),
         }
     }
 
@@ -946,6 +1084,14 @@ impl<'de> SeqAccess<'de> for CommentAccess<'_, 'de> {
 
     fn size_hint(&self) -> Option<usize> {
         Some(4 - self.index)
+    }
+}
+
+struct TupleExpected(usize);
+
+impl Expected for TupleExpected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a tuple of size {}", self.0)
     }
 }
 
@@ -1069,9 +1215,9 @@ enum VariantValue<'input> {
 }
 
 impl<'input, 'de: 'input, I: Input<'de>> Enumeration<'input, I> {
-    fn payload(&self) -> Result<Deserializer<&'input Context<'input, I>>> {
+    fn payload(&self, expected: &str) -> Result<Deserializer<&'input Context<'input, I>>> {
         match self.value {
-            VariantValue::Unit => Err(Error::new("expected a variant payload")),
+            VariantValue::Unit => Err(Error::invalid_type(Unexpected::UnitVariant, &expected)),
             VariantValue::Node(id) => Ok(self.de.child(id)),
             VariantValue::CoreTag | VariantValue::ApplicationTag(_) => {
                 let tag_state = if matches!(self.value, VariantValue::CoreTag) {
@@ -1115,7 +1261,7 @@ impl<'input, 'de: 'input, I: Input<'de>> VariantAccess<'de> for Enumeration<'inp
         if matches!(self.value, VariantValue::Unit) {
             Ok(())
         } else {
-            <()>::deserialize(self.payload()?)
+            <()>::deserialize(self.payload("unit variant")?)
         }
     }
 
@@ -1126,11 +1272,14 @@ impl<'input, 'de: 'input, I: Input<'de>> VariantAccess<'de> for Enumeration<'inp
             return seed.deserialize(de::value::StrDeserializer::<Error>::new(text));
         }
 
-        self.payload()?.deserialize_seed(seed)
+        self.payload("newtype variant")?.deserialize_seed(seed)
     }
 
-    fn tuple_variant<V: Visitor<'de>>(self, _: usize, visitor: V) -> Result<V::Value> {
-        self.payload()?.seq(visitor)
+    fn tuple_variant<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value> {
+        use serde::Deserializer as _;
+
+        self.payload("tuple variant")?
+            .deserialize_tuple(len, visitor)
     }
 
     fn struct_variant<V: Visitor<'de>>(
@@ -1138,30 +1287,42 @@ impl<'input, 'de: 'input, I: Input<'de>> VariantAccess<'de> for Enumeration<'inp
         _: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value> {
-        self.payload()?.map(visitor)
+        self.payload("struct variant")?.map(visitor)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Budget, Context, Deserializer, ScalarType, TagState, VariantValue};
+    use super::{Budget, Context, Deserializer, Parsed, Scalar, TagState, VariantValue};
     use serde::Deserialize;
     use serde::de::SeqAccess;
+
+    #[test_case::test_case(1, 6, "deserialization resource limit exceeded"; "work")]
+    #[test_case::test_case(2, 3, "expanded scalar byte limit exceeded"; "scalar bytes")]
+    fn documents_share_budgets(work: usize, bytes: usize, message: &str) {
+        let stream = astral_yaml::parse("--- abc\n--- xyz\n").unwrap();
+        let error = super::documents::<serde::de::IgnoredAny>(
+            stream.syntax(),
+            &Budget::new(work),
+            &Budget::new(bytes),
+        )
+        .unwrap_err();
+        assert_eq!(error.message, message);
+        assert_eq!(error.location.unwrap().position.unwrap().line, 2);
+    }
 
     #[test_case::test_case(8, true; "exact budget")]
     #[test_case::test_case(7, false; "tag exceeds budget")]
     fn tagged_aliases_charge_the_key_byte_budget(bytes: usize, accepted: bool) {
         let stream = astral_yaml::parse("[&a !shared x, {*a : 1}]").unwrap();
         let budget = Budget::new(100);
-        let context = Context {
-            scalar_budget: Budget::new(bytes),
-            ..Context::new(super::Parsed::new(&stream, 0), &budget)
-        };
+        let scalar_budget = Budget::new(bytes);
+        let context = Context::new(Parsed::new(stream.syntax(), 0), &budget, &scalar_budget);
         let entries = stream
             .nodes()
             .iter()
             .find_map(|node| match &node.kind {
-                astral_yaml::NodeKind::Mapping { entries, .. } => Some(entries.as_slice()),
+                astral_yaml::NodeKind::Mapping { entries, .. } => Some(entries.as_ref()),
                 _ => None,
             })
             .unwrap();
@@ -1196,16 +1357,11 @@ mod tests {
 
         let stream = astral_yaml::parse("!Text hello").unwrap();
         let visits = Budget::new(visits);
-        let context = Context {
-            scalar_budget: Budget::new(100),
-            ..Context::new(super::Parsed::new(&stream, 0), &visits)
-        };
+        let scalar_budget = Budget::new(100);
+        let context = Context::new(Parsed::new(stream.syntax(), 0), &visits, &scalar_budget);
         let de = Deserializer {
-            context: &context,
-            id: stream.documents()[0].root,
-            depth: 0,
-            tag_state: TagState::Unconsumed,
             yaml_tag: true,
+            ..context.deserializer(stream.documents()[0].root)
         };
 
         de.deserialize_newtype_struct(name, serde::de::IgnoredAny)
@@ -1221,17 +1377,9 @@ mod tests {
 
         for bytes in [7, 8] {
             let visits = Budget::new(10);
-            let context = Context {
-                scalar_budget: Budget::new(bytes),
-                ..Context::new(super::Parsed::new(&stream, 0), &visits)
-            };
-            let de = Deserializer {
-                context: &context,
-                id: stream.documents()[0].root,
-                depth: 0,
-                tag_state: TagState::Unconsumed,
-                yaml_tag: false,
-            };
+            let scalar_budget = Budget::new(bytes);
+            let context = Context::new(Parsed::new(stream.syntax(), 0), &visits, &scalar_budget);
+            let de = context.deserializer(stream.documents()[0].root);
             let access = super::Enumeration {
                 de,
                 variant: "long-tag",
@@ -1263,17 +1411,9 @@ mod tests {
     fn spans_do_not_index_comments() {
         let stream = astral_yaml::parse("# before\n42 # after").unwrap();
         let visits = Budget::new(2);
-        let context = Context {
-            scalar_budget: Budget::new(100),
-            ..Context::new(super::Parsed::new(&stream, 0), &visits)
-        };
-        let de = Deserializer {
-            context: &context,
-            id: stream.documents()[0].root,
-            depth: 0,
-            tag_state: TagState::Unconsumed,
-            yaml_tag: false,
-        };
+        let scalar_budget = Budget::new(100);
+        let context = Context::new(Parsed::new(stream.syntax(), 0), &visits, &scalar_budget);
+        let de = context.deserializer(stream.documents()[0].root);
         assert_eq!(crate::Spanned::<u8>::deserialize(de).unwrap().value, 42);
     }
 
@@ -1285,16 +1425,8 @@ mod tests {
         for budget in [2, 11, 12] {
             let visits = Budget::new(budget);
             let bytes = Budget::new(100);
-            let de = Deserializer {
-                context: &Context {
-                    scalar_budget: bytes,
-                    ..Context::new(super::Parsed::new(&stream, 0), &visits)
-                },
-                id: stream.documents()[0].root,
-                depth: 0,
-                tag_state: TagState::Unconsumed,
-                yaml_tag: false,
-            };
+            let context = Context::new(Parsed::new(stream.syntax(), 0), &visits, &bytes);
+            let de = context.deserializer(stream.documents()[0].root);
 
             let result = crate::Commented::<crate::Commented<'_, u8>>::deserialize(de);
             if budget == 12 {
@@ -1397,16 +1529,8 @@ mod tests {
         let stream = astral_yaml::parse("abc").unwrap();
         let visits = Budget::new(2);
         let bytes = Budget::new(3);
-        let de = Deserializer {
-            context: &Context {
-                scalar_budget: bytes,
-                ..Context::new(super::Parsed::new(&stream, 0), &visits)
-            },
-            id: stream.documents()[0].root,
-            depth: 0,
-            tag_state: TagState::Unconsumed,
-            yaml_tag: false,
-        };
+        let context = Context::new(Parsed::new(stream.syntax(), 0), &visits, &bytes);
+        let de = context.deserializer(stream.documents()[0].root);
 
         de.node().unwrap();
         assert_eq!(
@@ -1439,20 +1563,16 @@ mod tests {
 
         let visits = Budget::new(4);
         let bytes = Budget::new(6);
+        let context = Context::new(Parsed::new(stream.syntax(), 0), &visits, &bytes);
         let de = Deserializer {
-            context: &Context {
-                scalar_budget: bytes,
-                ..Context::new(super::Parsed::new(&stream, 0), &visits)
-            },
-            id: alias.unwrap(),
-            depth: 0,
             tag_state: TagState::ConsumedApplication,
-            yaml_tag: false,
+            ..context.deserializer(alias.unwrap())
         };
 
-        // The alias refers to the tagged scalar.
+        // Reading the alias visits the tagged scalar.
         // https://yaml.org/spec/1.2.2/#71-alias-nodes
-        assert_eq!(de.scalar(ScalarType::String).unwrap().0.value, "abc");
+        let scalar = de.text_scalar(&"a string").unwrap();
+        assert_eq!(scalar.value(), "abc");
         assert_eq!(
             (
                 de.context.budget.remaining(),
@@ -1466,7 +1586,7 @@ mod tests {
                 yaml_tag: false,
                 ..de
             }
-            .scalar(ScalarType::String)
+            .text_scalar(&"a string")
             .unwrap_err()
             .message,
             "non-core YAML tags require Tagged<T> or with::yaml_tag"

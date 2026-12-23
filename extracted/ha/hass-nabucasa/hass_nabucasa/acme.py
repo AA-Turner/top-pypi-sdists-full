@@ -24,6 +24,7 @@ import josepy as jose
 import OpenSSL
 from requests.exceptions import RequestException
 
+from .api import CloudApiError
 from .const import CertificateStatus
 from .utils import seconds_as_dhms, utcnow
 
@@ -118,6 +119,7 @@ class AcmeHandler:
 
         self._domain = domain
         self._aliases = aliases
+        self._additional_domains: list[str] = []
         self._email = email
         self._status_callback = status_callback
 
@@ -146,9 +148,28 @@ class AcmeHandler:
         return self._aliases
 
     @property
+    def additional_domains(self) -> list[str]:
+        """Return the additional Nabu Casa domains of the instance."""
+        return self._additional_domains
+
+    @additional_domains.setter
+    def additional_domains(self, additional_domains: list[str]) -> None:
+        """Set the additional domains for the next certificate order."""
+        self._additional_domains = additional_domains
+
+    @property
     def domains(self) -> list[str]:
         """Return the domains."""
-        return [self._domain, f"*.{self._domain}", *self._aliases]
+        return [
+            self._domain,
+            f"*.{self._domain}",
+            *(
+                name
+                for domain in self._additional_domains
+                for name in (domain, f"*.{domain}")
+            ),
+            *self._aliases,
+        ]
 
     @property
     def path_account_key(self) -> Path:
@@ -621,11 +642,11 @@ class AcmeHandler:
                         )
                     published = challenge.validation
                     self._update_status(CertificateStatus.CHALLENGE_DNS_UPDATED)
-                except TimeoutError, AssertionError:
+                except (TimeoutError, AssertionError, CloudApiError) as err:
                     self._update_status(CertificateStatus.CHALLENGE_DNS_FAILED)
                     raise AcmeNabuCasaError(
-                        "Can't set challenge token to NabuCasa DNS!",
-                    ) from None
+                        f"Can't set challenge token to Nabu Casa DNS: {err!r}",
+                    ) from err
 
                 # Wait for DNS propagation and answer challenge
                 self._update_status(CertificateStatus.CHALLENGE_DNS_PROPAGATING)
@@ -665,8 +686,10 @@ class AcmeHandler:
                         await self.cloud.instance.cleanup_dns_challenge_record(
                             value=published,
                         )
-                except TimeoutError:
-                    _LOGGER.error("Failed to clean up challenge from NabuCasa DNS!")
+                except (TimeoutError, CloudApiError) as err:
+                    _LOGGER.error(
+                        "Failed to clean up challenge from Nabu Casa DNS: %r", err
+                    )
 
         # Finish validation
         self._update_status(CertificateStatus.CERTIFICATE_FINALIZING)

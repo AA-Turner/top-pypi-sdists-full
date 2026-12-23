@@ -502,7 +502,8 @@ StructUnionTypeSyntax& Parser::parseStructUnion(SyntaxKind syntaxKind) {
 
     auto dims = parseDimensionList();
     if (!packed) {
-        if (!dims.empty()) {
+        // A soft union is packed even without the packed keyword [7.3.1].
+        if (!dims.empty() && taggedOrSoft.kind != TokenKind::SoftKeyword) {
             SourceRange range{dims.front()->getFirstToken().location(),
                               dims.back()->getLastToken().range().end()};
             addDiag(diag::PackedDimsOnUnpacked, range);
@@ -708,6 +709,15 @@ TimingControlSyntax* Parser::parseDelay3() {
         if (peek(TokenKind::Comma)) {
             comma2 = consume();
             delay3 = &parseMinTypMaxExpression();
+
+            // Skip any extra delay values as a unit [28.3.3].
+            if (peek(TokenKind::Comma)) {
+                skipToken(diag::TooManyDelayValues);
+                while (!peek(TokenKind::CloseParenthesis) && !peek(TokenKind::Semicolon) &&
+                       !peek(TokenKind::EndOfFile)) {
+                    skipToken(std::nullopt);
+                }
+            }
         }
     }
 

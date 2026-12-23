@@ -4,7 +4,7 @@
 #include <utility>
 
 #include "pjs/model/domain.hpp"
-#include "optimaru/score/decomposed_objective.hpp"
+#include "optimaru/score/calculation/decomposed_objective.hpp"
 #include "optimaru/solution/editor.hpp"
 #include "optimaru/solver_config.hpp"
 
@@ -40,7 +40,7 @@ public:
         // diversity. 0 disables the guidance entirely.
         double near_current_delay_probability = 0.85;
 
-        // SerialScheduleMove (pjs/search/moves/moves.hpp): change the order of the
+        // SerialScheduleMove (pjs/move/custom/moves.hpp): change the order of the
         // schedule and place every allocation again in that order, each as
         // early as its predecessors and the renewable resources allow.
         bool serial_schedule_moves = true;

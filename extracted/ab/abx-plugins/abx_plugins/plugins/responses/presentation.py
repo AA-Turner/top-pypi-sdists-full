@@ -76,9 +76,11 @@ def _encoded_responses_image_url(image_url: str, page_url: str | None) -> str | 
     return quote(absolute_url, safe="").replace("%", "_")
 
 
-def _saved_response_records(index: Path) -> list[dict] | None:
+def _saved_response_records(index: Path, recorded_files=None) -> list[dict] | None:
     records = []
     try:
+        if recorded_files and not index.is_file():
+            recorded_files(["responses/index.jsonl"], restore=True)
         lines = index.open(errors="replace")
     except (FileNotFoundError, NotADirectoryError):
         return None
@@ -103,6 +105,7 @@ def _index_responses_paths_for_html_images(
     html_rel_path: str,
     encoded_urls: set[str],
     records: list[dict] | None = None,
+    recorded_files=None,
 ) -> dict[str, str]:
     responses_root = snapshot_root / "responses"
     if not encoded_urls:
@@ -116,7 +119,7 @@ def _index_responses_paths_for_html_images(
     # The index retains complete URLs even when response filenames are shortened.
     index = responses_root / "index.jsonl"
     if records is None:
-        records = _saved_response_records(index)
+        records = _saved_response_records(index, recorded_files)
     if records is not None:
         requested: list[tuple[set[str], str]] = []
         for record in records:
@@ -142,6 +145,22 @@ def _index_responses_paths_for_html_images(
 
         if not requested:
             return {}
+        if recorded_files:
+            # The index names bodies relative to responses/. A cold serving
+            # node can link the recorded keys without downloading any images.
+            paths = {
+                path: "responses/" + path.removeprefix("./") for _, path in requested
+            }
+            saved = recorded_files(paths.values())
+            for matches, relative in requested:
+                if paths[relative] in saved:
+                    target = posixpath.relpath(
+                        paths[relative],
+                        posixpath.dirname(html_rel_path) or ".",
+                    )
+                    for encoded in matches:
+                        best_matches[encoded] = target
+            return best_matches
         # A snapshot may be reached through a timestamp or date symlink.
         # Compare targets against the physical directory, but emit URLs in
         # the snapshot's namespace. A filesystem path would send the browser
@@ -253,11 +272,45 @@ class _ResponseResources(Resources):
     def __init__(self, html_text):
         super().__init__(html_text)
         self.image_aliases: list[tuple[str, str]] = []
+        self.srcsets = []
+        self.initial_path = None
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
+        if tag == "head":
+            line, col = self.getpos()
+            self.head_end = (
+                self.offsets[line - 1] + col + len(self.get_starttag_text() or "")
+            )
+        if not self.initial_path and "initial-path" in (self.get_starttag_text() or ""):
+            self.initial_path = dict(attrs).get("initial-path")
+        if tag not in {"img", "source", "link"}:
+            return
+        values = dict(attrs)
+        # The browser selects a srcset candidate before falling back to src.
+        # Keep each set together so missing widths never win at another DPR.
+        name = "imagesrcset" if tag == "link" else "srcset"
+        if values.get(name):
+            line, col = self.getpos()
+            offset = self.offsets[line - 1] + col
+            for match in self.attribute.finditer(self.get_starttag_text() or ""):
+                if match[1].lower() != name:
+                    continue
+                group = next(i for i in (2, 3, 4) if match[i] is not None)
+                # Commas inside URLs (including data URLs) are not separators.
+                candidates = re.findall(
+                    r"(?:^|,)\s*([^,\s]\S*?)(?=,(?:\s|$)|\s|$)(?:\s+([^,]*))?",
+                    html.unescape(match[group]),
+                )
+                self.srcsets.append(
+                    (
+                        offset + match.start(group),
+                        offset + match.end(group),
+                        candidates,
+                    ),
+                )
+                break
         if tag == "img":
-            values = dict(attrs)
             if (original := values.get("data-canonical-src")) and (
                 proxy := values.get("src")
             ):
@@ -273,19 +326,18 @@ def _rewrite_html_image_sources_to_responses(
     page_url: str | None,
     replay_url: str | None = None,
     source_html: str | None = None,
+    recorded_files=None,
 ) -> tuple[str, int]:
     # Parse real start tags, preserving script/comment data and untouched bytes.
     same_dom_source = html_rel_path == "dom/output.html" and source_html == html_text
-    resources = (
-        _ResponseResources(html_text) if same_dom_source else Resources(html_text)
-    )
+    resources = _ResponseResources(html_text)
     resources.feed(html_text)
     spans = resources.spans
     inserted_sources = resources.inserted_sources
     background_styles = resources.background_styles
     stylesheet_integrities = resources.stylesheet_integrities
     base_href = resources.base_href
-    if not any(
+    if not resources.srcsets and not any(
         src and not src.startswith(("#", "data:", "blob:", "about:", "javascript:"))
         for _, _, src in spans
     ):
@@ -296,6 +348,11 @@ def _rewrite_html_image_sources_to_responses(
     # recover that base from Chrome's optional navigation artifact.
     if html_rel_path == "dom/output.html":
         try:
+            if (
+                recorded_files
+                and not (snapshot_root / "chrome/navigation.json").is_file()
+            ):
+                recorded_files(["chrome/navigation.json"], restore=True)
             navigation = json.loads(
                 (snapshot_root / "chrome/navigation.json").read_text(),
             )
@@ -310,7 +367,7 @@ def _rewrite_html_image_sources_to_responses(
             pass
 
     index = snapshot_root / "responses" / "index.jsonl"
-    records = _saved_response_records(index)
+    records = _saved_response_records(index, recorded_files)
     if records is not None:
         for record in records:
             # Response HTML can be a different page from the snapshot URL.
@@ -323,6 +380,9 @@ def _rewrite_html_image_sources_to_responses(
     encoded_urls_by_src = {
         src: _encoded_responses_image_url(src, page_url) for _, _, src in spans
     }
+    for _, _, candidates in resources.srcsets:
+        for src, _ in candidates:
+            encoded_urls_by_src[src] = _encoded_responses_image_url(src, page_url)
     wanted = {encoded for encoded in encoded_urls_by_src.values() if encoded}
     if not wanted:
         return html_text, 0
@@ -353,7 +413,7 @@ def _rewrite_html_image_sources_to_responses(
         if re.search("data-canonical-src", document, re.IGNORECASE):
             ImageAliases().feed(document)
 
-    if isinstance(resources, _ResponseResources):
+    if same_dom_source:
         for original, proxy in resources.image_aliases:
             record_alias(original, proxy)
     elif html_rel_path == "dom/output.html" and source_html is not None:
@@ -373,10 +433,47 @@ def _rewrite_html_image_sources_to_responses(
         html_rel_path,
         wanted | {aliases[key] for key in wanted if key in aliases},
         records=records,
+        recorded_files=recorded_files,
     )
     rewrites = 0
 
     edits = []
+    if (
+        resources.initial_path
+        and page_url
+        and replay_url
+        and resources.head_end
+        and not base_href
+    ):
+        page = urlsplit(page_url)
+        route = page.path + ("?" + page.query if page.query else "")
+        if route == resources.initial_path:
+            # Apps that hydrate against their original route must see it before
+            # startup. Keep local assets relative to the served document.
+            setup = f'''<script data-path="{html.escape(route, quote=True)}">
+if (window.frameElement?.id === "document") {{
+    const base = document.createElement("base");
+    base.href = location.href;
+    document.head.append(base);
+    history.replaceState(history.state, "", location.origin + document.currentScript.dataset.path + location.hash);
+}}
+</script>'''
+            edits.append((resources.head_end, resources.head_end, setup))
+            rewrites += 1
+    for start, end, candidates in resources.srcsets:
+        kept = []
+        changed = False
+        for src, descriptor in candidates:
+            local = response_paths.get(encoded_urls_by_src[src] or "")
+            if local and (not base_href or replay_url):
+                src = urljoin(replay_url, local) if base_href and replay_url else local
+                changed = True
+            elif not src.startswith("data:"):
+                continue
+            kept.append(f"{src} {descriptor}".rstrip())
+        if changed:
+            edits.append((start, end, html.escape(", ".join(kept), quote=True)))
+            rewrites += 1
     for start, end, resource_url in spans:
         encoded_url = encoded_urls_by_src.get(resource_url)
         local_path = response_paths.get(encoded_url or "") or response_paths.get(
@@ -389,6 +486,11 @@ def _rewrite_html_image_sources_to_responses(
             stylesheet = snapshot_root / posixpath.normpath(
                 posixpath.join(posixpath.dirname(html_rel_path), local_path),
             )
+            if recorded_files and not stylesheet.is_file():
+                recorded_files(
+                    [stylesheet.relative_to(snapshot_root).as_posix()],
+                    restore=True,
+                )
             with stylesheet.open("rb") as stream:
                 stylesheet_bytes = stream.read(10 * 1024 * 1024 + 1)
             if len(stylesheet_bytes) <= 10 * 1024 * 1024:
@@ -399,6 +501,7 @@ def _rewrite_html_image_sources_to_responses(
                         posixpath.join(posixpath.dirname(html_rel_path), local_path),
                     ),
                     records=records,
+                    recorded_files=recorded_files,
                 )
         if base_href:
             # An external <base> must never send a rewritten local asset live.
@@ -440,10 +543,11 @@ def _rewrite_css_sources_to_responses(
     rel_path: str,
     *,
     records: list[dict] | None = None,
+    recorded_files=None,
 ) -> tuple[str, int]:
     if records is None:
         index = snapshot_root / "responses" / "index.jsonl"
-        records = _saved_response_records(index)
+        records = _saved_response_records(index, recorded_files)
     if records is None:
         return css_text, 0
     page_url = next(
@@ -462,7 +566,9 @@ def _rewrite_css_sources_to_responses(
     # Consume comments and ordinary strings as whole tokens so their apparent
     # url() text is inert. Escaped CSS URLs are left unchanged, never guessed.
     token = re.compile(
-        r"/\*[\s\S]*?\*/|(?P<prefix>url\(\s*|@import\s+(?=[\"']))(?:\"(?P<double>[^\"\\]*)\"|'(?P<single>[^'\\]*)'|(?P<bare>[^\s()'\"\\]+))"
+        # Escaped quotes in selectors don't open strings. Missing this
+        # consumes later font URLs as if they were part of a string.
+        r"\\.|/\*[\s\S]*?\*/|(?P<prefix>url\(\s*|@import\s+(?=[\"']))(?:\"(?P<double>[^\"\\]*)\"|'(?P<single>[^'\\]*)'|(?P<bare>[^\s()'\"\\]+))"
         r"|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'",
         re.IGNORECASE,
     )
@@ -487,6 +593,7 @@ def _rewrite_css_sources_to_responses(
         rel_path,
         {url for url in wanted if url},
         records=records,
+        recorded_files=recorded_files,
     )
     chunks = []
     previous = 0
@@ -518,10 +625,16 @@ def rewrite_replay_document(
     page_url=None,
     replay_url=None,
     source_text=None,
+    recorded_files=None,
 ):
     """Resolve saved HTML/CSS resources using this plugin's recorded responses."""
     if content_type == "text/css":
-        return _rewrite_css_sources_to_responses(text, snapshot_root, rel_path)
+        return _rewrite_css_sources_to_responses(
+            text,
+            snapshot_root,
+            rel_path,
+            recorded_files=recorded_files,
+        )
     return _rewrite_html_image_sources_to_responses(
         text,
         snapshot_root,
@@ -529,6 +642,7 @@ def rewrite_replay_document(
         page_url,
         replay_url,
         source_html=source_text,
+        recorded_files=recorded_files,
     )
 
 
@@ -556,7 +670,11 @@ def replay_asset_path(snapshot_root: Path, rel_path: str) -> str | None:
     mirrored = path.parts[0] == "wget"
     if not mirrored and not (
         path.parent == PurePosixPath("responses/all")
-        and re.search(r"[.-][0-9a-fA-F]{8,}\.m?js$", path.name)
+        # Vite also emits eight-character, URL-safe base64 hashes.
+        and re.search(
+            r"[.-](?:[0-9a-fA-F]{8,}|(?=[\w-]*[A-Z])(?=[\w-]*[a-z])[A-Za-z0-9_-]{8})\.m?js$",
+            path.name,
+        )
     ):
         return None
     target = path.name.encode()

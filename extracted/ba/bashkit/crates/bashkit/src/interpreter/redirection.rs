@@ -72,6 +72,10 @@ fn set_stdin_slot(slot: &mut StdinSlot, value: Option<crate::StreamData>, lease:
 pub(crate) struct StdinSetup {
     pub stdin: Option<crate::StreamData>,
     pub stdin_lease: InputStorage,
+    /// Stdin is a `< DEVICE` redirect of an endless device read in full
+    /// (bounded buffer): a streaming reader may take it as a live stream
+    /// instead (#3159).
+    pub endless: Option<crate::fs::EndlessDevice>,
 }
 
 /// Numbered-fd table with replace semantics: re-redirecting an fd drops the
@@ -265,6 +269,48 @@ impl Interpreter {
         self.diag(format!("{path}: {reason}\n"))
     }
 
+    /// `< DEVICE` for a command that says how much stdin it reads
+    /// (`head -c N`, `head -n N`, `read`): that much of an endless device,
+    /// not its bounded whole-file buffer. `None` for anything else.
+    async fn endless_device_input(
+        &self,
+        target: &str,
+        high_fd: Option<i32>,
+        demand: StdinDemand,
+    ) -> Option<Result<(crate::StreamData, InputStorage)>> {
+        if high_fd.is_some() || !matches!(demand, StdinDemand::Bytes(_) | StdinDemand::Lines(_)) {
+            return None;
+        }
+        let device = crate::fs::EndlessDevice::open(&*self.fs, &self.cwd, target).await?;
+        let read = match demand {
+            StdinDemand::Bytes(n) if n <= crate::fs::DEVICE_READ_MAX => device.read(n).map(Some),
+            StdinDemand::Bytes(_) => Ok(None),
+            StdinDemand::Lines(n) => device.read_lines(n),
+            _ => return None,
+        };
+        let bytes = match read {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                return Some(Err(crate::error::Error::CommandFailure(
+                    self.diag(
+                        crate::fs::EndlessDevice::limit_message("", target)
+                            .trim_start_matches(": ")
+                            .to_string(),
+                    ),
+                )));
+            }
+            Err(e) => return Some(Err(e.into())),
+        };
+        let budget = &self.execution_budget;
+        Some((|| {
+            budget.consume_input(bytes.len())?;
+            budget.consume_work(1 + bytes.len().div_ceil(1024) as u64)?;
+            let raw = budget.lease_bytes(bytes.len())?;
+            let (stream, text) = crate::StreamData::from_admitted_bytes(bytes, budget)?;
+            Ok((stream, [Some(raw), None, text]))
+        })())
+    }
+
     /// Admit a backend read before loading and retain its capacity through decoding.
     // THREAT[TM-DOS-103]: metadata and device ceilings precede VFS allocation.
     async fn read_input_stream(
@@ -273,6 +319,12 @@ impl Interpreter {
         create: bool,
     ) -> Result<(crate::StreamData, InputStorage)> {
         let budget = &self.execution_budget;
+        // `<(cmd)`: share the substitution's buffer, which holds its own
+        // lease, rather than copy it (#3164).
+        if let Some(stream) = self.proc_subs.input_stream(path) {
+            budget.consume_input(stream.len())?;
+            return Ok((stream, [None, None, None]));
+        }
         // Open substitution links describe a pipe, not a VFS symlink target.
         // Its owner supplies the buffered size before read_file copies it.
         let buffered = self.proc_subs.input_len(path);
@@ -353,6 +405,16 @@ impl Interpreter {
         Ok((stream, [bytes, text, None]))
     }
 
+    /// `set -u` in an input redirect (`< $f`, `<<< $x`, a here-document):
+    /// bash fails that command (status 1) and goes on, where an unset name
+    /// in an argument or an output redirect ends the script (#3168).
+    fn input_redirect_nounset(&mut self) -> crate::error::Result<()> {
+        match self.nounset_error.take() {
+            Some(msg) => Err(crate::error::Error::CommandFailure(msg)),
+            None => Ok(()),
+        }
+    }
+
     /// Process input redirections (< file, <<< string). `demand` is how
     /// much the command reads, for stdin taken from a coproc's pipe.
     pub(super) async fn process_input_redirections(
@@ -369,7 +431,21 @@ impl Interpreter {
         // Readable fds this command's own redirects open (`4<<E <&4`).
         let mut own_fds: Vec<OwnFdEntry> = Vec::new();
 
-        for redirect in redirects {
+        // The redirect that last sets stdin, and the endless device it named.
+        let last_stdin = redirects.iter().rposition(|r| {
+            r.fd.unwrap_or(0) == 0
+                && matches!(
+                    r.kind,
+                    RedirectKind::Input
+                        | RedirectKind::ReadWrite
+                        | RedirectKind::HereString
+                        | RedirectKind::HereDoc
+                        | RedirectKind::HereDocStrip
+                        | RedirectKind::DupInput
+                )
+        });
+        let mut endless = None;
+        for (index, redirect) in redirects.iter().enumerate() {
             // Fd N >= 1 for an input-side redirect (`3<f`, `4<<<w`, `5<>f`).
             let high_fd = redirect.fd.filter(|&fd| fd != 0);
             match redirect.kind {
@@ -415,6 +491,7 @@ impl Interpreter {
                         ))));
                     }
                     let target_path = self.expand_word(&redirect.target).await?;
+                    self.input_redirect_nounset()?;
                     let path = self.resolve_path(&target_path);
                     // Handle /dev/null at interpreter level - cannot be bypassed
                     if self.fd_alias(&path) == Some(0) {
@@ -429,7 +506,24 @@ impl Interpreter {
                         return Err(crate::error::Error::Execution(
                             self.diag(format!("{}: filesystem redirection disabled", target_path)),
                         ));
+                    } else if let Some(endless) =
+                        Box::pin(self.endless_device_input(&target_path, high_fd, demand)).await
+                    {
+                        // `head -c N < /dev/zero`: exactly what is asked (#3159).
+                        let (content, storage) = endless?;
+                        set_stdin_slot(&mut stdin, Some(content), storage);
                     } else {
+                        // Lexical check only: no extra VFS round trip for
+                        // ordinary files.
+                        if demand == StdinDemand::All
+                            && high_fd.is_none()
+                            && last_stdin == Some(index)
+                            && path.starts_with("/dev")
+                        {
+                            endless =
+                                crate::fs::EndlessDevice::open(&*self.fs, &self.cwd, &target_path)
+                                    .await;
+                        }
                         match Box::pin(self.read_input_stream(&path, false)).await {
                             Ok((content, storage)) => {
                                 // WTF: on a compound `3<file` also feeds
@@ -470,6 +564,7 @@ impl Interpreter {
                 RedirectKind::HereString => {
                     // <<< string - use the target as stdin content
                     let content = self.expand_word(&redirect.target).await?;
+                    self.input_redirect_nounset()?;
                     let (content, storage) = self.input_stream_from_text(content, true)?;
                     match high_fd {
                         Some(fd) => {
@@ -482,6 +577,7 @@ impl Interpreter {
                     // << EOF / <<- EOF - use the heredoc content as stdin;
                     // `3<<EOF` feeds fd 3.
                     let content = self.expand_word(&redirect.target).await?;
+                    self.input_redirect_nounset()?;
                     let (content, storage) = self.input_stream_from_text(content, false)?;
                     match high_fd {
                         Some(fd) => {
@@ -575,7 +671,11 @@ impl Interpreter {
             stdin_lease = lease;
             data
         });
-        Ok(StdinSetup { stdin, stdin_lease })
+        Ok(StdinSetup {
+            stdin,
+            stdin_lease,
+            endless,
+        })
     }
 
     /// Apply output redirections to command output
@@ -1542,7 +1642,7 @@ impl Interpreter {
                                 self.exec_fd_table.insert(n, FdTarget::DevNull);
                             }
                         }
-                        None => self.pipeline_stdin = Some(crate::StreamData::new()),
+                        None => self.replace_shell_stdin(crate::StreamData::new()),
                     }
                     return Ok(None);
                 }
@@ -1574,7 +1674,7 @@ impl Interpreter {
                         }
                     }
                     // exec < file: redirect stdin for subsequent commands
-                    None => self.pipeline_stdin = Some(text.into()),
+                    None => self.replace_shell_stdin(text.into()),
                 }
             }
             RedirectKind::HereString | RedirectKind::HereDoc | RedirectKind::HereDocStrip => {
@@ -1589,7 +1689,7 @@ impl Interpreter {
                         self.coproc_buffers
                             .insert(n, coproc::InputFd::Lines(reversed_lines(&content)));
                     }
-                    None => self.pipeline_stdin = Some(content.into()),
+                    None => self.replace_shell_stdin(content.into()),
                 }
             }
             RedirectKind::DupInput | RedirectKind::DupOutput => {
@@ -1634,7 +1734,7 @@ impl Interpreter {
                         // (a coproc's output: as commands read it).
                         match self.coproc_buffers.get(&m) {
                             Some(coproc::InputFd::Lines(buf)) => {
-                                self.pipeline_stdin = Some(buffer_text(buf));
+                                self.replace_shell_stdin(buffer_text(buf));
                             }
                             Some(coproc::InputFd::Pipe(end)) => {
                                 self.pipeline_stdin = None;
@@ -1875,28 +1975,39 @@ mod input_admission_tests {
 
     #[tokio::test]
     async fn input_admission_tiny_buffered_pipe() {
-        for (cap, succeeds) in [(1, false), (4, true)] {
-            let mut bash = crate::Bash::builder()
-                .limits(crate::ExecutionLimits::new().max_live_intermediate_bytes(cap))
-                .build();
-            bash.interpreter.begin_execution_budget();
-            bash.interpreter
-                .proc_subs
-                .open(63, crate::fs::ProcSubData::test_input(b"ab"));
-            let path = Path::new("/dev/fd/63");
-            assert_eq!(bash.interpreter.fs.stat(path).await.unwrap().size, 0);
-            let result = bash.interpreter.read_input_stream(path, false).await;
-            if succeeds {
-                let (stream, storage) = result.unwrap();
-                assert_eq!(stream.as_bytes(), b"ab");
-                assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 4);
-                drop((stream, storage));
-            } else {
-                assert!(matches!(result, Err(crate::Error::ResourceLimit(_))));
-            }
-            assert!(bash.interpreter.proc_subs.is_open(63));
-            assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 0);
-        }
+        // `<(cmd)`'s capture holds its own lease; the redirect shares the
+        // buffer instead of copying it, so even a 1-byte budget admits it
+        // and nothing more is leased (#3164).
+        let mut bash = crate::Bash::builder()
+            .limits(crate::ExecutionLimits::new().max_live_intermediate_bytes(1))
+            .build();
+        bash.interpreter.begin_execution_budget();
+        bash.interpreter
+            .proc_subs
+            .open(63, crate::fs::ProcSubData::test_input(b"ab"));
+        let path = Path::new("/dev/fd/63");
+        assert_eq!(bash.interpreter.fs.stat(path).await.unwrap().size, 0);
+        let (stream, storage) = bash
+            .interpreter
+            .read_input_stream(path, false)
+            .await
+            .unwrap();
+        assert_eq!(stream.as_bytes(), b"ab");
+        assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 0);
+        let shared = bash.interpreter.proc_subs.input_stream(path).unwrap();
+        assert!(
+            stream.is_view_of(&shared),
+            "the redirect copied the capture"
+        );
+        drop((stream, storage));
+        // A second reader sees the same bytes (the fd stays open).
+        let (again, _) = bash
+            .interpreter
+            .read_input_stream(path, false)
+            .await
+            .unwrap();
+        assert_eq!(again.as_bytes(), b"ab");
+        assert!(bash.interpreter.proc_subs.is_open(63));
     }
 
     #[tokio::test]
@@ -1988,7 +2099,7 @@ mod input_admission_tests {
 
     #[tokio::test]
     async fn input_admission_tiny_read_exact_boundary_and_failure_refund() {
-        for (cap, succeeds) in [(3, false), (4, true)] {
+        for (cap, succeeds) in [(1, false), (2, true)] {
             let mut bash = crate::Bash::builder()
                 .limits(crate::ExecutionLimits::new().max_live_intermediate_bytes(cap))
                 .build();
@@ -2001,7 +2112,35 @@ mod input_admission_tests {
             if succeeds {
                 let (stream, storage) = result.unwrap();
                 assert_eq!(stream.as_bytes(), b"ab");
-                assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 4);
+                assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 2);
+                drop((stream, storage));
+            } else {
+                assert!(matches!(result, Err(crate::Error::ResourceLimit(_))));
+            }
+            assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn input_admission_invalid_utf8_holds_both_representations() {
+        // 2 raw bytes + "\u{fffd}b" (4 bytes) of lossy text.
+        for (cap, succeeds) in [(5, false), (6, true)] {
+            let mut bash = crate::Bash::builder()
+                .limits(crate::ExecutionLimits::new().max_live_intermediate_bytes(cap))
+                .build();
+            bash.fs()
+                .write_file(Path::new("/a"), b"\xffb")
+                .await
+                .unwrap();
+            bash.interpreter.begin_execution_budget();
+            let result = bash
+                .interpreter
+                .read_input_stream(Path::new("/a"), false)
+                .await;
+            if succeeds {
+                let (stream, storage) = result.unwrap();
+                assert_eq!(stream.text_lossy(), "\u{fffd}b");
+                assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 6);
                 drop((stream, storage));
             } else {
                 assert!(matches!(result, Err(crate::Error::ResourceLimit(_))));
@@ -2024,7 +2163,7 @@ mod input_admission_tests {
     }
 
     #[test]
-    fn input_admission_text_and_clone_hold_both_representations() {
+    fn input_admission_text_and_clone_hold_one_copy_of_valid_text() {
         for newline in [false, true] {
             let mut bash = crate::Bash::new();
             bash.interpreter.begin_execution_budget();
@@ -2039,12 +2178,12 @@ mod input_admission_tests {
             };
             assert_eq!(stream.as_bytes(), expected);
             let original_live = bash.interpreter.execution_budget.live_bytes_for_test();
-            assert!(original_live >= (2 * expected.len()) as u64);
+            assert!(original_live >= expected.len() as u64);
             let (copy, copy_storage) = bash.interpreter.clone_input_stream(&stream).unwrap();
             assert_eq!(copy, stream);
             assert_eq!(
                 bash.interpreter.execution_budget.live_bytes_for_test(),
-                original_live + (2 * expected.len()) as u64
+                original_live + expected.len() as u64
             );
             drop((copy, copy_storage));
             assert_eq!(
@@ -2068,7 +2207,7 @@ mod input_admission_tests {
             .await
             .unwrap();
         assert_eq!(setup.stdin.as_ref().unwrap().as_bytes(), b"ab");
-        assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 4);
+        assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 2);
         drop(setup);
         assert_eq!(bash.interpreter.execution_budget.live_bytes_for_test(), 0);
     }

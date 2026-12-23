@@ -58,8 +58,18 @@ pub struct StatsigOptions {
     /// Set true to opt in; otherwise retain the existing transport, including HTTPS ALPN negotiation.
     pub prefer_http2: Option<bool>,
 
-    /// Makes the built-in HTTP adapter fetch only the ID-list manifest during initialization.
+    /// Defers ID-list bodies until evaluation, except names in `id_lists_to_load_on_init`.
+    /// Cold evaluations wait up to 120 ms for local list loads. Set
+    /// STATSIG_LAZY_ID_LIST_LOAD_TIMEOUT_MS before SDK construction to override
+    /// this budget with 1..=4294967295 milliseconds; missing/invalid values use 120.
+    /// The environment variable does not enable lazy loading or affect remote membership.
     pub lazy_load_id_lists: Option<bool>,
+    /// Exact ID-list names to load during initialization when lazy loading is enabled.
+    /// Unset/empty preserves fully lazy loading. Eager mode still loads every list.
+    /// Names absent from the manifest are retried on later polls; remote lists remain remote.
+    /// Selected lists use normal initialization deadlines, retries and background refresh.
+    /// Read at construction by the built-in HTTP adapter; recreate the SDK to change it.
+    pub id_lists_to_load_on_init: Option<Vec<String>>,
     /// Maximum simultaneous private ID-list index builds during eager initialization.
     /// Accepts 1 through 32. Unset and out-of-range values use one (sequential).
     pub id_list_init_build_concurrency: Option<i32>,
@@ -177,6 +187,12 @@ impl StatsigOptions {
     /// Local disable wins over every remotely supplied dynamic-config policy.
     pub fn lazy_dynamic_configs_enabled(&self) -> bool {
         self.enable_lazy_load_dc_to_lazy_load == Some(true)
+    }
+
+    pub(crate) fn variable_width_id_lists(&self) -> bool {
+        self.experimental_flags
+            .as_ref()
+            .is_some_and(|flags| flags.contains("variable_width_id_lists"))
     }
 
     pub(crate) fn state_read_429_retry_enabled(&self) -> bool {
@@ -365,6 +381,12 @@ impl StatsigOptionsBuilder {
     #[must_use]
     pub fn lazy_load_id_lists(mut self, lazy_load_id_lists: Option<bool>) -> Self {
         self.inner.lazy_load_id_lists = lazy_load_id_lists;
+        self
+    }
+
+    #[must_use]
+    pub fn id_lists_to_load_on_init(mut self, names: Option<Vec<String>>) -> Self {
+        self.inner.id_lists_to_load_on_init = names;
         self
     }
 
@@ -669,6 +691,11 @@ impl Serialize for StatsigOptions {
             &self.id_list_init_build_concurrency
         );
         serialize_if_not_none!(state, "lazy_load_id_lists", &self.lazy_load_id_lists);
+        serialize_if_not_none!(
+            state,
+            "id_lists_to_load_on_init",
+            &self.id_lists_to_load_on_init
+        );
         serialize_if_not_none!(
             state,
             "enable_id_list_elias_fano",

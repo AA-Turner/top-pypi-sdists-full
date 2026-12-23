@@ -12,6 +12,7 @@ import pyarrow.compute as pc
 from dlt.common.destination.exceptions import DestinationUndefinedEntity
 
 from dlthub import data_quality as dq
+from dlthub.data_quality._info import get_failure_severity
 from dlthub.data_quality._pipeline import DataQualityResultsOutdated, get_results_dataset
 from dlthub.data_quality.storage import (
     TABLE_NAME_COL,
@@ -19,6 +20,7 @@ from dlthub.data_quality.storage import (
     ROW_COUNT_COL,
     CHECK_SUCCESS_COUNT_COL,
     CHECK_SUCCESS_RATE_COL,
+    CHECK_OUTCOME_COL,
     get_declared_column_names,
 )
 
@@ -211,13 +213,19 @@ def data_quality_widget(
 
             row_count = record.get(ROW_COUNT_COL) or 0
             success_count = record.get(CHECK_SUCCESS_COUNT_COL) or 0
+            # results of dlthub 0.32 have no outcome
+            if record.get(CHECK_OUTCOME_COL):
+                severity = get_failure_severity(record)
+            else:
+                severity = "error" if row_count > success_count else None
 
             # Add computed columns
             new_record = {
                 **record,
                 "column": column,
                 "check_name": check_name,
-                "is_failed": row_count > success_count,
+                "is_failed": severity == "error",
+                "is_warned": severity == "warn",
                 "failure_rate_pct": (
                     round((row_count - success_count) / row_count * 100, 4)
                     if row_count > 0
@@ -244,6 +252,8 @@ def data_quality_widget(
         # Determine which checks to show based on filter
         failed_records = [r for r in filtered_records if r.get("is_failed", False)]
         total_failed = len(failed_records)
+        total_warned = sum(1 for r in filtered_records if r.get("is_warned", False))
+        warned_text = f", {total_warned} warned" if total_warned else ""
         total_checks = len(filtered_records)
 
         # Apply "show only failed" filter if enabled
@@ -269,10 +279,12 @@ def data_quality_widget(
         else:
             # Show all checks by default
             display_records = filtered_records
-            if total_failed == 0:
+            if total_failed == 0 and total_warned == 0:
                 _result.append(mo.md(f"## All Checks - {total_checks} checks passed"))
             else:
-                _result.append(mo.md(f"## All Checks - {total_failed} of {total_checks} failed"))
+                _result.append(
+                    mo.md(f"## All Checks - {total_failed} of {total_checks} failed{warned_text}")
+                )
 
         # Add filter controls if provided (for display only)
         controls_display: list[Any] = []
@@ -318,11 +330,12 @@ def data_quality_widget(
         # Add summary statistics (using original records, not filtered)
         total_checks_all = len(processed_records)
         total_failed_all = sum(1 for r in processed_records if r.get("is_failed", False))
+        total_warned_all = sum(1 for r in processed_records if r.get("is_warned", False))
         if total_checks_all > 0:
             _result.append(
                 mo.md(
-                    f"<small>**Summary:** {total_failed_all} failed out of "
-                    f"{total_checks_all} total checks "
+                    f"<small>**Summary:** {total_failed_all} failed, {total_warned_all} warned"
+                    f" out of {total_checks_all} total checks "
                     f"({total_failed_all / total_checks_all * 100:.1f}% failure rate)</small>"
                 )
             )

@@ -291,6 +291,11 @@ class DrainSettleMixin:
         it is and its run's later ops (its close) wait out the pass behind it. An op naming
         no run holds only itself. #2041 counts `credential_held` and its reasons here."""
         report = self.report
+        if len(ops) == 1 and is_unsendable_here(ops[0][1], held, self.journal.dir) and keep_bytes(self.journal, *ops[0]):
+            from ..... import analytics as _telemetry
+
+            self._set_aside(*ops[0], held, lane, _telemetry.DiscardReason.AFTER_FINISH_NO_KEY)
+            return
         if lane is not None:
             self.held_runs.add(lane)
         if isinstance(held, CredentialNotHere):
@@ -498,6 +503,10 @@ class DrainSettleMixin:
             and not (is_auto_retry(op) and _is_conflict_letter(op))
         ):
             return self._settle_already_there(path, op, exc, lane)
+        if is_after_finish(op) and is_refused_for_itself(exc, verdict) and keep_bytes(self.journal, path, op):
+            from ..... import analytics as _telemetry
+
+            return self._set_aside(path, op, exc, lane, _telemetry.DiscardReason.AFTER_FINISH)
         op["attempts"] = _attempts(op) + 1
         op["last_error"] = op["last_error"] if is_run_token_ended(exc) else _redact(f"{type(exc).__name__}: {exc}")
         # Sent: a rename's mark left on it (`outbox_rename._move_into_queue`) must never make a later refusal of it read
@@ -546,12 +555,14 @@ class DrainSettleMixin:
     def _set_aside(self, path: Path, op: dict, exc: Exception, lane: Any, reason: str) -> str:
         """Move a write the server refuses every time to discarded/ (kept, never sent), counted
         under ``reason`` (`DiscardReason`): a newer attempt owns its run (a past write epoch,
-        #3629, T24). As a dead letter it nagged every session start and `probe outbox retry`
-        could never deliver it. Before the idempotent check: the heartbeat's stale-epoch refusal
-        names `existing_id`. A run in the trash is NOT set aside here: an older SDK sharing this
-        outbox reads its close from failed/ (`_stamp_trash_refusal`)."""
+        #3629, T24), or it is a finished run's log copy nothing will send (B2; its bytes kept first,
+        `keep_bytes`). As a dead letter it nagged every session start and `probe outbox retry` could
+        never deliver it. Before the idempotent check: the heartbeat's stale-epoch refusal names
+        `existing_id`. A run in the trash is NOT set aside here: an older SDK sharing this outbox
+        reads its close from failed/ (`_stamp_trash_refusal`)."""
         op["attempts"] = _attempts(op) + 1
-        op["last_error"] = _redact(f"{type(exc).__name__}: {exc}")
+        if not is_run_token_ended(exc):  # `mark_ended_token` said what to do
+            op["last_error"] = _redact(f"{type(exc).__name__}: {exc}")
         op.pop(RENAME_PENDING_KEY, None)  # sent: no stopped rename owns it, whatever refused it
         self.journal.mark_settled(op)  # with the op, before its credit: a restore takes it back
         write_text_atomic(path, json.dumps(op, indent=2) + "\n", mode=0o600)
@@ -562,8 +573,13 @@ class DrainSettleMixin:
         fsync_directory(path.parent)
         self.journal.count_settled_undelivered([op])
         self.report.set_aside.setdefault(reason, DiscardCounts()).add(op)
-        if isinstance(op.get("run_ref"), str):
-            self.report.set_aside_refs.add(op["run_ref"])
+        if not is_after_finish(op):
+            if isinstance(op.get("run_ref"), str):
+                self.report.set_aside_refs.add(op["run_ref"])
+        elif not isinstance(exc, CredentialNotHere) and not is_auto_retry(op):
+            # Reported as any refused write, once, with its own error (`report_new_stalls`).
+            self.report.dead_letter_records.append(
+                make_dead_letter(op, error=str(op["last_error"]), reason=get_refusal_reason(exc), exc=exc))
         self.report.progressed_runs.add(lane)
         self.report.note_run_progress(op, delivered=False)
         self.settled_upload = self.settled_upload or op.get("kind") in BLOB_KINDS
@@ -644,6 +660,8 @@ class DrainSettleMixin:
             and not isinstance(exc, errors.WorkspaceLimitError)
             # A write the stall rule set aside goes back to held/, never to failed/ (R9).
             and not was_held(op)
+            # A finished run's log copy waits out any outage: nothing waits for it (B2).
+            and not is_after_finish(op)
             and _failing_for_seconds(op, time.time()) >= _transient_budget_seconds()
             and op["attempts"] >= MIN_TRANSIENT_ATTEMPTS
         ):
@@ -956,4 +974,5 @@ from probe.sdk.delivery.journal.failures.auto_retries import COUNT_AT_GIVE_UP_KE
 from probe.sdk.delivery.ops.ops import FIRST_SENT_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import ORDER_ONLY_KINDS, REFUSED_STATUS_KEY, REGISTRATIONS_PATH  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import CREATE_DISCARDED_KEY, CREATES_KEY, PAGE_REFUSAL_KEY, SHAPE_REFUSAL_KEY, WAITS_FOR_RUN_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import RENAME_PENDING_KEY  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import RENAME_PENDING_KEY, is_after_finish  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.outbox.after_finish import is_refused_for_itself, is_unsendable_here, keep_bytes  # noqa: E402 -- pieces need each other; the front door loads this one first

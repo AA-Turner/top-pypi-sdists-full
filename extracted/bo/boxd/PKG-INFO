@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: boxd
-Version: 0.3.10
+Version: 0.3.11
 Summary: Python SDK for the boxd cloud VM platform
 Author: Azin
 License-Expression: MIT

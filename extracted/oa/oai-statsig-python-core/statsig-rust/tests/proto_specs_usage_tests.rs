@@ -74,28 +74,112 @@ async fn test_proto_specs_evaluate_experiment_group_condition_for_control_user()
 
 #[tokio::test]
 async fn test_proto_specs_request_accept_encoding_header() {
-    std::env::set_var("STATSIG_RUNNING_TESTS", "true");
-
-    let options = make_statsig_opts(DELAYED_SYNC_INTERVAL_MS);
-    let (mock_scrapi, statsig) = setup("secret-proto-specs-accept-encoding", Some(options)).await;
-
-    statsig.initialize().await.unwrap();
-
-    let requests = mock_scrapi.get_requests_for_endpoint(Endpoint::DownloadConfigSpecs);
-    let request = requests
-        .first()
-        .expect("expected at least one request for download config specs");
-
-    let accept_encoding = request
-        .headers
-        .get("accept-encoding")
-        .and_then(|header| header.to_str().ok())
-        .unwrap_or("");
-
-    assert_eq!(
-        accept_encoding,
-        "statsig-zstd, statsig-br, gzip, deflate, br"
+    let (server, sdk) = setup("secret-legacy-negotiation", None).await;
+    assert!(sdk.initialize_with_details().await.unwrap().init_success);
+    assert_offer(
+        &server,
+        "*/*",
+        "statsig-zstd, statsig-br, gzip, deflate, br",
     );
+    sdk.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn standard_negotiation_offers_both_zstd_names_and_accepts_private_codecs() {
+    let zstd = zstd::stream::encode_all(brotli::Decompressor::new(EVAL_PROJ_PROTO_BYTES, 4096), 3)
+        .unwrap();
+    let with_store = StatsigOptions {
+        data_store: Some(Arc::new(MockDataStore::new_with_byte_cache(false))),
+        ..Default::default()
+    };
+    for (options, encoding, bytes) in [
+        (
+            StatsigOptions::default(),
+            "statsig-br",
+            EVAL_PROJ_PROTO_BYTES,
+        ),
+        (with_store, "statsig-zstd", zstd.as_slice()),
+    ] {
+        let options = StatsigOptions {
+            experimental_flags: Some(["enable_dcs_standard_zstd".into()].into()),
+            ..options
+        };
+        let (server, sdk) = setup(&format!("secret-negotiated-{encoding}"), Some(options)).await;
+        restub_compressed_proto(
+            &server,
+            bytes,
+            "Application/X-Protobuf; version=1",
+            encoding,
+        )
+        .await;
+        assert_eq!(
+            sdk.initialize_with_details().await.unwrap().source,
+            SpecsSource::Network
+        );
+        assert_offer(
+            &server,
+            "application/x-protobuf, application/octet-stream;q=0.9, application/json;q=0.8",
+            "zstd, statsig-zstd, statsig-br, gzip, deflate, br",
+        );
+        assert_gate_count!(sdk, EVAL_PROJ_GATE_COUNT);
+        sdk.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn standard_negotiation_leaves_json_only_requests_unchanged() {
+    let options = StatsigOptions {
+        experimental_flags: Some(["enable_dcs_standard_zstd".into()].into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        json_only_encoding(None).await,
+        json_only_encoding(Some(&options)).await
+    );
+}
+
+async fn json_only_encoding(options: Option<&StatsigOptions>) -> wiremock::http::HeaderValue {
+    use statsig_rust::{SpecsInfo, SpecsSyncTrigger, StatsigHttpSpecsAdapter};
+
+    let server = MockScrapi::new().await;
+    restub_dcs_with_json(&server, load_contents("eval_proj_dcs.json")).await;
+    let adapter = StatsigHttpSpecsAdapter::new(
+        "secret-json-only",
+        options,
+        Some(server.url_for_endpoint(Endpoint::DownloadConfigSpecs)),
+    );
+    adapter
+        .fetch_hydrated_specs_from_network(SpecsInfo::empty(), SpecsSyncTrigger::Initial)
+        .await
+        .unwrap();
+    adapter.force_shutdown();
+
+    let requests = server.get_requests_for_endpoint(Endpoint::DownloadConfigSpecs);
+    let request = requests.first().unwrap();
+    assert!(
+        !request
+            .url
+            .query_pairs()
+            .any(|(k, _)| k == "supports_proto")
+    );
+    assert!(!request.headers.contains_key("statsig-supports-proto"));
+    assert_eq!(request.headers["accept"], "*/*");
+    request.headers["accept-encoding"].clone()
+}
+
+fn assert_offer(server: &MockScrapi, accept: &str, encoding: &str) {
+    let requests = server.get_requests_for_endpoint(Endpoint::DownloadConfigSpecs);
+    let request = requests.first().expect("expected a config specs request");
+    assert!(
+        request
+            .url
+            .query_pairs()
+            .any(|(k, v)| k == "supports_proto" && v == "true")
+    );
+    assert_eq!(request.headers["statsig-supports-proto"], "true");
+
+    assert_eq!(request.headers["accept"], accept);
+    assert_eq!(request.headers["accept-encoding"], encoding);
 }
 
 #[tokio::test]
@@ -276,18 +360,23 @@ async fn restub_dcs_with_json(mock_scrapi: &MockScrapi, data: String) {
 }
 
 async fn restub_dcs_with_proto(mock_scrapi: &MockScrapi, data: &[u8]) {
-    mock_scrapi.reset_all().await;
+    restub_compressed_proto(mock_scrapi, data, "application/octet-stream", "statsig-br").await;
+}
 
+async fn restub_compressed_proto(
+    mock_scrapi: &MockScrapi,
+    data: &[u8],
+    mime: &str,
+    encoding: &str,
+) {
+    mock_scrapi.reset_all().await;
     mock_scrapi
         .stub(EndpointStub {
             method: Method::GET,
             response: StubData::Bytes(data.to_vec()),
             res_headers: Some(HashMap::from([
-                (
-                    "Content-Type".to_string(),
-                    "application/octet-stream".to_string(),
-                ),
-                ("Content-Encoding".to_string(), "statsig-br".to_string()),
+                ("Content-Type".to_string(), mime.to_string()),
+                ("Content-Encoding".to_string(), encoding.to_string()),
             ])),
             ..EndpointStub::with_endpoint(Endpoint::DownloadConfigSpecs)
         })

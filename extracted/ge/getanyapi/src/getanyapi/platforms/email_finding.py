@@ -804,7 +804,7 @@ class EmailFindingNamespace:
         and thin for large technology employers.
 
         Example:
-            res = client.email_finding.quickenrich(companyDomain="southmemphisfence.com", firstName="Warren", lastName="Price")
+            res = client.email_finding.quickenrich(companyDomain="microsoft.com", firstName="Satya", lastName="Nadella")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.quickenrich", dict(input), options
@@ -948,7 +948,7 @@ class AsyncEmailFindingNamespace:
         and thin for large technology employers.
 
         Example:
-            res = client.email_finding.quickenrich(companyDomain="southmemphisfence.com", firstName="Warren", lastName="Price")
+            res = client.email_finding.quickenrich(companyDomain="microsoft.com", firstName="Satya", lastName="Nadella")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "email_finding.quickenrich", dict(input), options

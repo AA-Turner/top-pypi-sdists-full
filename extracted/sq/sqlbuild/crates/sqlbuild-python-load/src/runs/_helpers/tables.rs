@@ -5,10 +5,14 @@ use std::collections::HashMap;
 use sqlbuild_load::loads::main::load_message::load_message;
 use sqlload::adapters::dispatch::main::dialect::sql_adapter::sql_adapter;
 use sqlload::column_types::models::Warehouse;
+use sqlload::load_cancel::constants::LOAD_CANCELLED;
 use sqlload::loader::models::{ProjectPlan, TableOutcome, TablePlan};
 use sqlload::project::models::ProjectConfig;
+use sqlload::routing::models::{Route, Step};
 
-use crate::runs::constants::{NO_OUTCOME, PLAN_SUMMARY_MARKS, SQLLOAD_COMMAND};
+use crate::runs::constants::{
+    IN_PLACE_ROUTE, LOADER_ROUTE, NO_OUTCOME, PLAN_SUMMARY_MARKS, SQLLOAD_COMMAND,
+};
 use crate::runs::models::LoadedTable;
 
 /// The destination table of every table `plan` loads or leaves as it is, in plan order.
@@ -27,8 +31,29 @@ pub(crate) fn planned_tables(plan: &ProjectPlan) -> Vec<String> {
         .collect()
 }
 
-/// `outcome` as SQLBuild records it, its error naming the project's `load` as SQLBuild's `load:` does.
-pub(crate) fn loaded_table(load: Option<&str>, outcome: &TableOutcome) -> LoadedTable {
+/// Each table `plan` routes, by the name its outcome reports, with how its rows move.
+pub(crate) fn table_routes(plan: &ProjectPlan) -> HashMap<String, &'static str> {
+    plan.tables
+        .iter()
+        .filter_map(|table| Some((table.outcome_name(), route_label(table.route.as_ref()?)?)))
+        .collect()
+}
+
+/// How a files table's rows move on `route`: in place when the destination reads its own files where they lie, else through the loader, which reads them or copies them to the destination's stage; `None` for a table without files, which neither names.
+pub(crate) fn route_label(route: &Route) -> Option<&'static str> {
+    match (route.steps.first(), route.is_in_place()) {
+        (Some(Step::UseFiles(_)), true) => Some(IN_PLACE_ROUTE),
+        (Some(Step::UseFiles(_)), false) => Some(LOADER_ROUTE),
+        _ => None,
+    }
+}
+
+/// `outcome` as SQLBuild records it, with its route from `routes`, its error naming the project's `load` as SQLBuild's `load:` does.
+pub(crate) fn loaded_table(
+    load: Option<&str>,
+    routes: &HashMap<String, &'static str>,
+    outcome: &TableOutcome,
+) -> LoadedTable {
     let (loaded, changes, warnings) = match &outcome.loaded {
         Ok(loaded) => (
             Ok(loaded.rows),
@@ -47,7 +72,25 @@ pub(crate) fn loaded_table(load: Option<&str>, outcome: &TableOutcome) -> Loaded
         changes,
         warnings,
         retryable: outcome.retryable,
+        route: routes.get(&outcome.table).copied(),
     }
+}
+
+/// Each `required` table, once, as not started, for a run whose plan the build's cancel stopped, so its tables read as cancelled, as those a cancel keeps from starting after the plan do.
+pub(crate) fn cancelled_tables(required: &[String]) -> Vec<LoadedTable> {
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    required
+        .iter()
+        .filter(|table| seen.insert(table.as_str()))
+        .map(|table| LoadedTable {
+            table: table.clone(),
+            loaded: Err(format!("not started: {LOAD_CANCELLED}")),
+            changes: Vec::new(),
+            warnings: Vec::new(),
+            retryable: false,
+            route: None,
+        })
+        .collect()
 }
 
 /// A failure for each table `plan` loads that `loaded` holds no outcome for: a blocked table with why SQLLoad blocked it, so a load that never ran is never a success.
@@ -74,6 +117,7 @@ pub(crate) fn unloaded_tables(
                 changes: Vec::new(),
                 warnings: Vec::new(),
                 retryable: false,
+                route: None,
             }
         })
         .collect()

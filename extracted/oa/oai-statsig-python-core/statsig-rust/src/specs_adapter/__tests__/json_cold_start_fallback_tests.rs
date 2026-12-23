@@ -58,7 +58,7 @@ rusty_fork_test! {
                 tokio::time::advance(deadline - start).await;
                 let (bodies, failures) = downloads.await.unwrap();
                 assert_eq!(bodies.len(), 1);
-                assert_eq!(bodies[&blobs[0].sha].as_ref(), &blobs[0].body);
+                assert_eq!(bodies[&blobs[0].sha].bytes().as_ref(), &blobs[0].body);
                 assert_eq!(failures.len(), 9);
                 assert!(failures.values().all(|reason| *reason == HydrationFailureReason::TotalTimeout));
                 assert_eq!(provider.starts.load(Ordering::Relaxed), 9, "queued GET must not start after the cutoff");
@@ -103,8 +103,11 @@ async fn json_cold_start_fallback_settles_missing_blobs_when_response_budget_is_
         }
         hydrator.response_budget = budget;
         let metadata = valid_metadata(reused.sha.clone(), reused.body.len() as u64);
-        let reused_value =
-            VerifiedRemoteValue::from_verified_json_body(metadata, &reused.body).unwrap();
+        let reused_value = VerifiedRemoteValue::from_verified_json_body(
+            metadata.clone(),
+            &VerifiedBody::for_test(&reused.body, &metadata),
+        )
+        .unwrap();
         let current_verified_values = VerifiedRemoteConfigValues::from([(
             InternedString::from_str_ref("reused"),
             Arc::new(VerifiedRemoteValues::from([(

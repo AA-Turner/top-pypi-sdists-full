@@ -659,14 +659,6 @@ public:
         visitDefault(expr);
     }
 
-    void handle(const NamedValueExpression& expr) {
-        if (currBlock && expr.symbol.getType().isCovergroup()) {
-            auto& diag = body.addDiag(diag::CheckerCovergroupProc, expr.sourceRange);
-            diag.addNote(diag::NoteDeclarationHere, expr.symbol.location);
-        }
-        visitDefault(expr);
-    }
-
     void handle(const HierarchicalValueExpression& expr) {
         bool inForkJoin = false;
         auto scope = expr.symbol.getParentScope();
@@ -784,6 +776,16 @@ public:
                     if (!checkTimed())
                         return;
                     break;
+                case StatementKind::VariableDeclaration: {
+                    // Loop statements are allowed [17.5], including for loops
+                    // that declare their own loop variables.
+                    auto syntax = stmt.template as<VariableDeclStatement>().symbol.getSyntax();
+                    if (!syntax || !syntax->parent ||
+                        syntax->parent->kind != SyntaxKind::ForVariableDeclaration) {
+                        return notAllowed();
+                    }
+                    break;
+                }
                 case StatementKind::ExpressionStatement: {
                     auto& expr = stmt.template as<ExpressionStatement>().expr;
                     switch (expr.kind) {

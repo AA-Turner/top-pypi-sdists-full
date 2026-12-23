@@ -103,19 +103,18 @@ def _read_input_urls(source: Path, requested_url: str, exit_code: int) -> tuple[
         nav = json.loads(raw)
     except (OSError, ValueError):
         return None
-    if not isinstance(nav, dict):
+    # Provider hooks use this same cached pageUrl even on navigation
+    # failure. Keep the original and every possible redirect in the match.
+    if not isinstance(nav, dict) or exit_code not in (0, 1):
         return None
-    if exit_code != 0:
-        # Chrome exits 1 for HTTP errors even after the final document settled.
-        # Providers use this same final URL. A partial pageUrl after a transport
-        # error cannot establish that a redirect to a provider never happened.
-        status = nav.get("status")
-        if exit_code != 1 or not isinstance(status, int) or not 400 <= status < 600 or not nav.get("finalUrl"):
-            return None
     initial_url = nav.get("url")
     final_url = nav.get("finalUrl") or nav.get("pageUrl")
     if not (isinstance(initial_url, str) and initial_url and isinstance(final_url, str) and final_url):
         return None
+    # A failed request can leave the new tab on its empty document. It
+    # cannot match an HTTP provider, so only the source URLs matter.
+    if exit_code == 1 and final_url in ("about:blank", "chrome-error://chromewebdata/"):
+        return requested_url, initial_url
     return requested_url, initial_url, final_url
 
 
@@ -203,6 +202,10 @@ class SnapshotService(BaseService):
         SnapshotCleanupEvent,
         SnapshotCompletedEvent,
     ]
+
+    # Standalone callers still need a complete per-hook inventory. ArchiveBox
+    # owns a final snapshot walk and can defer unreported files until then.
+    defer_output_scan = False
 
     def __init__(
         self,
@@ -592,6 +595,10 @@ class SnapshotService(BaseService):
                 event_handler_slow_timeout=handler_slow_timeout,
             )
             process_event._snapshot_force_stop_signal = event._force_stop_signal
+            if self.defer_output_scan:
+                # Preserve input_url_patterns' proof that a navigation marker
+                # is new to this attempt, without walking the browser profile.
+                process_event._output_paths = tuple(path for path in patterns.by_file if path.is_relative_to(plugin_output_dir))
             process_event._wait_for_background_cleanup = plugin.config.wait_for_background_cleanup
             if hook.is_background:
                 event._background_cleaned = False

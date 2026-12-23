@@ -1,14 +1,8 @@
-"""The properties of the functions of the package, and the entry points a
-backend offers for them.
+"""The table of the functions of the package (``FUNCTIONS``) and what is asked of it.
 
-Per function: the default fill value, the result type, its own arguments
-and the shape of its answer - one table (``FUNCTIONS``), kept here so
-implementations can ask for them without knowing of each other.  The names
-and the aliases are the registry's, which reads them off this table.  Also
-the binding of names to the aggregate of a backend.
-
-This module must not import numpy: the pure python implementation is loaded
-before numpy is known to be available, and has to work without it.
+Per function: default fill, result type, own arguments, shape of the result.  Also ``bind_functions``,
+which binds names to the aggregate of an implementation.  Must not import numpy: the pure python
+implementation is loaded before numpy is known to be available.
 """
 
 from __future__ import annotations
@@ -20,16 +14,14 @@ from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias
 if TYPE_CHECKING:
     from numpy_groupies.typing import AFillValue
 
-nan = float("nan")  # nan is just this float
+nan = float("nan")
 
-# the two kinds of result that are floating whatever the values are: the
-# averages, complex for complex values, and the squared magnitudes, real even
-# for them - like np.var answers a real dtype
+# float results whatever the values: the averages (complex for complex values), and the squared
+# magnitudes (real even for complex values, like np.var)
 FLOAT = "float"
 REAL_FLOAT = "real float"
 
 
-# the value of an argument a function has of its own: a number, a flag or a name
 ExtraValue: TypeAlias = "bool | int | float | str"
 
 
@@ -42,35 +34,24 @@ class Extra(NamedTuple):
     default: ExtraValue
 
 
-# the arguments of one function, in the order of its signature - and their
-# values in a call, in the same order
+# the arguments of one function in the order of its signature, and their values in a call
 Extras: TypeAlias = tuple[Extra, ...]
 ExtraValues: TypeAlias = tuple[ExtraValue, ...]
-# the one slot the passes of a kernel carry the arguments in: the value of the
-# only argument, the tuple of several, the zero of none
+# the arguments in the parallel driver of a kernel: the only value, a tuple of several, a zero of none
 ExtraSlot: TypeAlias = "ExtraValue | ExtraValues"
 
 
 class FunctionSpec(NamedTuple):
-    """What the package knows about one of its functions, apart from how to
-    compute it.
+    """What the package knows about one of its functions, apart from how to compute it.
 
-    ``fill``        the value of an absent group - whatever numpy returns for
-                    an empty slice, where the output dtype can represent it
-                    (see ``numpy_groupies.fills``)
-    ``result``      what settles the type of the result: ``None`` the values,
-                    ``FLOAT`` and ``REAL_FLOAT`` a floating dtype whatever the
-                    values are, a python type the function itself (no numpy is
-                    imported here; the numpy dtypes live in
-                    ``numpy_groupies.dtypes``)
-    ``extras``      the arguments the function has of its own beyond size and
-                    fill value: name, annotation, default
-    ``nan_variant`` whether there is a ``nan...`` form that leaves the nans out
-    ``one_per_item`` the answer has a value per input item, not one per group
-    ``position``    the answer is a position in the input
-    ``strings``     the function takes strings as its values: it counts,
-                    orders or hands out the values and computes nothing
-                    with them
+    ``fill``          the value of an absent group
+    ``result``        ``None``: the dtype of the values; ``FLOAT``/``REAL_FLOAT``: a floating dtype;
+                      a python type: that type
+    ``extras``        own arguments beyond size and fill value: name, annotation, default
+    ``nan_variant``   a ``nan...`` form that leaves the nans out exists
+    ``one_per_item``  one value per input item, not per group
+    ``position``      the answer is a position in the input
+    ``strings``       takes strings: counts, orders or hands out values, computes nothing with them
     """
 
     fill: AFillValue
@@ -84,9 +65,7 @@ class FunctionSpec(NamedTuple):
 
 _DDOF = (Extra("ddof", "int", 0),)
 
-# the functions of the package, in the order they are listed in - the one
-# place that says what a function is, so that the implementations can ask for
-# it without knowing of each other
+# the functions of the package (the dict keeps their order)
 FUNCTIONS: dict[str, FunctionSpec] = {
     "sum": FunctionSpec(0),
     "prod": FunctionSpec(1),
@@ -117,8 +96,7 @@ FUNCTIONS: dict[str, FunctionSpec] = {
     ),
     # a fresh list per call so callers cannot alias each other's results
     "array": FunctionSpec([], object, nan_variant=False, strings=True),
-    # how many values per group, largest or smallest; fills with the dtype
-    # default: nan where the output can hold one, else 0
+    # the k largest or smallest values per group
     "topk": FunctionSpec(
         nan, None, (Extra("k", "int", 5), Extra("largest", "bool", True)), nan_variant=False, strings=True
     ),
@@ -133,18 +111,28 @@ FUNCTIONS: dict[str, FunctionSpec] = {
 
 
 def function_spec(name: object) -> FunctionSpec | None:
-    """What the package knows about the function of this canonical name - the
-    nan variant is its plain form - or ``None`` where it names none (a
-    callable of the caller's own)."""
+    """The spec of a canonical name (a nan form has the plain form's), or ``None`` (a callable)."""
     if not isinstance(name, str):
         return None
     return FUNCTIONS.get(name.removeprefix("nan"))
 
 
-def answers_position(name: object) -> bool:
+def has_position_result(name: object) -> bool:
     """Whether the function answers positions in the input (the arg reductions)."""
     spec = function_spec(name)
     return spec is not None and spec.position
+
+
+def has_count_result(name: object) -> bool:
+    """Whether the function answers a count of rows (``len``, ``nunique``)."""
+    spec = function_spec(name)
+    return spec is not None and spec.result is int and not spec.position
+
+
+def has_flag_result(name: object) -> bool:
+    """Whether the function answers a flag (``all``, ``any``, ``allnan``, ``anynan``)."""
+    spec = function_spec(name)
+    return spec is not None and spec.result is bool
 
 
 def takes_strings(name: object) -> bool:
@@ -154,17 +142,21 @@ def takes_strings(name: object) -> bool:
 
 
 def hands_out_values(name: object) -> bool:
-    """Whether a group is answered with one of its values - the first, the
-    smallest, the most frequent - so that the result is of the type of the
-    values and a group without one is filled with a value of that type.  The
-    sort and the topk hand out values as well, in a shape of their own."""
+    """Whether a group is answered with one of its values (first, min, mode, topk, ...), so the result has
+    their type; ``sort`` is not counted here (it answers one value per item)."""
     spec = function_spec(name)
     return spec is not None and spec.result is None and not spec.one_per_item and spec.strings
 
 
-def answers_one_per_item(name: object) -> bool:
-    """Whether the function answers a value per input item (the cumulative
-    ones, the sort) and not one per group."""
+def has_values_result(name: object) -> bool:
+    """Whether the result is made of values of the group, unchanged: the functions that hand out values, ``sort``
+    and the running extremes.  Example: ``first`` and ``cummax`` of flags are flags, ``sum`` and ``cumsum`` of them
+    integers."""
+    return hands_out_values(name) or name == "sort" or name in EXTREMES
+
+
+def has_one_result_per_item(name: object) -> bool:
+    """Whether the function answers a value per input item (the cumulative ones, ``sort``)."""
     spec = function_spec(name)
     return spec is not None and spec.one_per_item
 
@@ -175,21 +167,32 @@ def _with_nan_variants(names: Iterable[str]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# views of the table, by the question a caller has
+# views of the table
 
-# the value an absent group gets, per function
 default_fill_values: dict[str, AFillValue] = {name: spec.fill for name, spec in FUNCTIONS.items()}
 
-# functions answering with a float dtype whatever the input: averaging and
-# dispersion
 forced_float_types = set(_with_nan_variants(name for name, spec in FUNCTIONS.items() if spec.result == FLOAT))
 
-# var/std (and sumofsquares) measure squared magnitudes, real even for
-# complex input - like np.var returning a real dtype
 forced_real_float_types = set(_with_nan_variants(name for name, spec in FUNCTIONS.items() if spec.result == REAL_FLOAT))
 
-# functions whose result type the function settles rather than taking it
-# from the input values
+# the extremes, plain and running: a group is answered with one of its values, unchanged
+EXTREMES = frozenset(_with_nan_variants(["min", "max", "cummin", "cummax"]))
+
+# the squares of integers stay integers
+_INTEGER_SQUARES = frozenset(_with_nan_variants(["sumofsquares"]))
+
+
+def has_float_result_of_integers(name: object) -> bool:
+    """Whether the function answers a float of integer or flag values: every floating function but
+    ``sumofsquares``.  Example: the mean of ``[1, 2]`` is ``1.5``, the sum of their squares ``5``."""
+    return (
+        isinstance(name, str)
+        and (name in forced_float_types or name in forced_real_float_types)
+        and name not in _INTEGER_SQUARES
+    )
+
+
+# functions whose result type the function settles
 fixed_result_types: dict[str, type] = {
     variant: spec.result
     for name, spec in FUNCTIONS.items()
@@ -197,23 +200,18 @@ fixed_result_types: dict[str, type] = {
     for variant in _with_nan_variants([name])
 }
 
-# functions whose result is not complex even for complex input - only these
-# may be asked for a non-complex dtype without throwing the imaginary part
-# away; the dtype tables themselves live in ``numpy_groupies.dtypes``
+# functions with a non-complex result for complex input
 complex_real_result = frozenset(fixed_result_types) | forced_real_float_types
 
-# a function's own arguments beyond size and fill value: name, annotation,
-# default.  The njit kernels and the python entry points read them from here.
+# the own arguments of every function, read by the njit kernels and the python entry points
 FUNC_EXTRAS: dict[str, Extras] = {
     **{name: spec.extras for name, spec in FUNCTIONS.items() if spec.extras},
-    # the bare temporal kernels on the int64 ticks - no package functions,
-    # but they take the arguments of the topk and of the quantile the same way
+    # the bare temporal kernel on the int64 ticks, with the quantile's arguments
     "tick_quantile": FUNCTIONS["quantile"].extras,
 }
 
 
-# how a quantile interpolates between its neighbours - numpy's method names;
-# shared by the backends
+# numpy's interpolation methods of a quantile
 QUANTILE_METHODS = frozenset({"linear", "lower", "higher", "midpoint", "nearest"})
 
 
@@ -222,9 +220,20 @@ def func_extras(name: str) -> Extras:
     return FUNC_EXTRAS.get(name.removeprefix("nan"), ())
 
 
+# the names of the own arguments of every function, for the check of the keywords of a call
+_FUNC_ARGUMENT_NAMES: dict[str, frozenset[str]] = {
+    name: frozenset(extra.name for extra in extras) for name, extras in FUNC_EXTRAS.items()
+}
+_NO_ARGUMENT_NAMES: frozenset[str] = frozenset()
+
+
+def func_argument_names(name: str) -> frozenset[str]:
+    """The names of the function's own arguments; nan variants share the plain form's."""
+    return _FUNC_ARGUMENT_NAMES.get(name.removeprefix("nan"), _NO_ARGUMENT_NAMES)
+
+
 def func_argument_default(func: str, argument: str) -> ExtraValue:
-    """The default of one of the function's own arguments, from the table
-    that is the single place knowing them."""
+    """The default of one of the function's own arguments."""
     for name, _annotation, default in func_extras(func):
         if name == argument:
             return default
@@ -233,107 +242,75 @@ def func_argument_default(func: str, argument: str) -> ExtraValue:
 
 aggregate_common_doc = """
     See readme file at https://github.com/ml31415/numpy-groupies for a full
-    description.  Below we reproduce the "Full description of inputs"
-    section from that readme, note that the text below makes references to
-    other portions of the readme that are not shown here.
+    description.
 
     group_idx:
-        this is an array of non-negative integers, to be used as the "labels"
-        with which to group the values in ``a``. Although we have so far
-        assumed that ``group_idx`` is one-dimensional, and the same length as
-        ``a``, it can in fact be two-dimensional (or some form of nested
-        sequences that can be converted to 2D).  When ``group_idx`` is 2D, the
-        size of the 0th dimension corresponds to the number of dimensions in
-        the output, i.e. ``group_idx[i,j]`` gives the index into the ith
-        dimension in the output
-        for ``a[j]``.  Note that ``a`` should still be 1D (or scalar), with
-        length matching ``group_idx.shape[1]``, and that nothing deeper than
-        two dimensions names a group without an ``axis``.
+        an array of non-negative integers, the labels of the groups of the values
+        in ``a`` (a negative one only with ``skip_negative_idx=True``).  It can be
+        2D: ``group_idx[i, j]`` is the index into the ith output dimension of
+        ``a[j]``; ``a`` is still 1D (or scalar), of length ``group_idx.shape[1]``.
+        Nothing deeper than two dimensions names a group without an ``axis``.
     a:
-        this is the array of values to be aggregated.  See above for a
-        simple demonstration of what this means.  ``a`` will normally be a
-        one-dimensional array, however it can also be a scalar in some cases.
+        the values to aggregate: a one-dimensional array, a multi-dimensional one
+        with ``axis``, or a scalar for ``sum``, ``prod`` and ``len``.
     func: default='sum'
-        the function to use for aggregation.  See the section above for
-        details. Note that the simplest way to specify the function is using a
-        string (e.g. ``func='max'``) however a number of aliases are also
-        defined (e.g. you can use the ``func=np.max``, or even ``func=max``,
-        where ``max`` is the
-        builtin function).  To check the available aliases see ``registry.py``.
+        the function, by name (``func='max'``) or by an alias such as ``np.max``
+        or the builtin ``max`` (see ``registry.py``), or a callable.
     size: default=None
-        the shape of the output array. If ``None``, the maximum value in
-        ``group_idx`` will set the size of the output.  Note that for
-        multidimensional output you need to list the size of each dimension
-        here, or give ``None``.
+        the shape of the output.  ``None``: the largest label sets it.  For
+        multidimensional output, the size of each dimension, or ``None``.
     fill_value: default=DEFAULT_FILL_VALUE
-        in the example above, group 2 does not have any data, so requires some
-        kind of filling value.  By default the value is chosen per function,
-        following what the corresponding numpy function returns for an empty
-        slice: ``0`` for sums and counts, ``1`` for products, ``False`` for the
-        boolean functions, ``nan`` for the averaging ones (mean, median, var,
-        std, and min/max/first/last on floating input), ``0`` for the
-        trapezoidal integral (as it is for a single sample), ``-1`` for
-        argmax/argmin, and an empty sequence for array/sort.  Integer output
-        cannot hold ``nan``, so those functions fall back to ``0``.  For complex
-        output the default ``nan`` fills with a nan in *both* parts, so that an
-        empty group looks the same in every implementation.  Use
-        ``npg.default_fill_value(func, dtype)`` to query the value, or pass
-        your own.  ``None`` is a value and not a request: it fills the object
-        result of ``array`` and is refused for every other function, since the
-        request for a default is made with ``DEFAULT_FILL_VALUE``.  Note that
-        there are some subtle interactions between what is
-        permitted for ``fill_value`` and the input/output ``dtype`` - exceptions
-        should be raised in most cases to alert the programmer if issues arise.
+        the value of a group without data.  By default per function, as numpy answers for an empty
+        slice: ``0`` for sums, counts and ``trapezoid``, ``1`` for products, ``False`` for flags,
+        ``nan`` for the averages and for min/max/first/last of floats (``0`` where the dtype holds no
+        nan), ``-1`` for argmax/argmin, an empty list for array/sort; a complex default is nan in both
+        parts.  ``npg.default_fill_value(func, dtype)`` returns it.  ``None`` fills only the object
+        result of ``array``.  Without ``dtype`` the answer widens to hold the fill (a fraction: floats;
+        a large whole number: wider integers; a float beyond range: a wider float); with ``dtype`` a
+        fill of another type raises ``TypeError``, one out of range ``OutOfRangeError`` (an
+        ``OverflowError`` too), one the dtype holds only with a loss (``3.5`` or a nan among
+        integers) ``LossyConversionError`` - both a ``DtypeValueError``, which is a ``ValueError``.
+        The flags take ``True``, ``False``, ``1`` or ``0``.  Checked before the input.
     order: default='C'
-        this is relevant only for multidimensional output.  It controls the
-        layout of the output array in memory, can be ``'F'`` for fortran-style.
+        the memory layout of a multidimensional output, ``'F'`` for fortran-style.
     dtype: default=None
-        the ``dtype`` of the output.  By default something sensible is chosen
-        based on the input, aggregation function, and ``fill_value``.
-        Complex input keeps the complex dtype wherever the result is complex
-        (sum, prod, mean, median, trapezoid, first, last, sort, cumsum), while
-        var, std and sumofsquares measure squared magnitudes and return a real
-        dtype - matching numpy.  Requesting a non-complex ``dtype`` for complex
-        input is refused for every function that does return a complex result,
-        since the imaginary part would be lost.  The order-dependent functions
-        (min, max, argmax, argmin and their ``nan`` counterparts) follow numpy's
-        lexicographic ordering - the real part decides, the imaginary part only
-        breaks a tie - in every implementation, including numba, which compares
-        the two parts itself because neither python nor numba orders complex
-        numbers.
+        the dtype of the output; by default derived from the values, the function and ``fill_value``.
+        A sum of flags counts in an integer dtype.  Complex input keeps its dtype where the result is
+        complex (sum, prod, mean, median, trapezoid, first, last, sort, cumsum), and a non-complex
+        ``dtype`` is refused for it; var, std and sumofsquares return the real dtype.  min, max,
+        argmax, argmin (and nan forms) order complex values lexicographically in every implementation.
+        A dtype of another kind than the answer is refused before computing: integer for positions and
+        counts, ``bool`` for flags, the dtype of the values for temporal values, a string dtype for
+        strings, ``object`` for ``array`` and callables only.  ``sort`` and ``topk`` take no ``dtype``.
     axis: default=None
-        allows aggregation to be performed along a single axis of a
-        multi-dimensional array ``a``.  In that case ``group_idx`` must be 1D
-        with length matching ``a.shape[axis]``, or have the same
-        dimensionality as ``a`` with a shape broadcastable to ``a.shape``
-        (e.g. to use separate group labels for each row).  In either case the
-        groups are broadcast out along the remaining axes of ``a``.  Not
-        supported by the pure python implementation.
+        aggregate along one axis of a multi-dimensional ``a``.  ``group_idx`` is
+        1D of length ``a.shape[axis]``, or of the dimensionality of ``a`` and
+        broadcastable to it (labels per row).  Not in the pure python implementation.
+    skip_negative_idx: default=False
+        a negative label raises ``ValueError``; with ``True`` its row is in no group, for every
+        function (``nan`` in ``a`` is a matter for the nan functions).  The derived dtype of a sum
+        still counts the skipped rows.  With ``size=None`` the largest non-negative label sets the
+        size.  Functions answering per row (``cumsum``, ``sort``, ...) give a skipped row the
+        ``fill_value`` (``sort``: 0, an empty string or NaT by default); argmax/argmin keep input
+        positions.  With a row of labels per output dimension, a row is skipped where any label is
+        negative.
     reverse: default=False
-        only relevant for ``func='sort'`` - sorts the items within each group
-        in descending order instead of ascending.
+        ``func='sort'`` only: sort each group in descending order.
     k: default=5
-        only relevant for ``func='topk'`` - how many values of every group the
-        answer holds.  The answer is a matrix with one row per group and k
-        columns.
+        ``func='topk'`` only: the number of values per group; the answer has a
+        row per group and k columns.
     largest: default=True
-        only relevant for ``func='topk'`` - keeps the largest values of every
-        group, or the smallest ones when it is false.
+        ``func='topk'`` only: the largest values, or the smallest ones.
     ddof: default=0
-        passed through into calculations of variance and standard deviation
-        (see above).
+        the delta degrees of freedom of ``var`` and ``std``.
     dx: default=1.0
-        passed through into the calculation of the trapezoidal integral
-        ``trapezoid`` (see above), where it is the sample spacing.
+        the sample spacing of ``trapezoid``.
     q: default=0.5
-        the quantile to compute - a number between 0 and 1 for
-        ``func='quantile'``, between 0 and 100 for ``func='percentile'``.  The
-        median is the quantile 0.5, which is what the two functions answer
-        when no quantile is asked for.
+        the quantile, in [0, 1] for ``quantile``, in [0, 100] for ``percentile``
+        (default: the median).
     method: default='linear'
-        how to interpolate between the two values a quantile falls between:
-        'linear', 'lower', 'higher', 'midpoint' or 'nearest', as in
-        ``np.quantile``.
+        the interpolation between two neighbours of a quantile: 'linear',
+        'lower', 'higher', 'midpoint' or 'nearest', as in ``np.quantile``.
 """
 
 
@@ -342,15 +319,12 @@ def bind_functions(
     names: Iterable[str],
     doc: str | None = None,
 ) -> dict[str, Callable[..., Any]]:
-    """One entry point per function name, calling the backend's ``aggregate``
-    with the name baked in and passing on the function's own arguments
-    (``ddof``, ``q``, ``dx``, ``reverse``, ...)."""
+    """One entry point per function name: the implementation's ``aggregate`` with ``func`` bound."""
     return {name: _bind_one(func, name, doc) for name in names}
 
 
 def _bind_one(func: Callable[..., Any], name: str, doc: str | None) -> Callable[..., Any]:
-    """The entry point of one function: the aggregate with ``func=name``
-    baked in; the arguments behind the values are keyword arguments."""
+    """The entry point of one function: the aggregate with ``func=name`` bound."""
 
     def entry_point(group_idx: Any, a: Any, **kwargs: Any) -> Any:
         return func(group_idx, a, func=name, **kwargs)
@@ -359,8 +333,6 @@ def _bind_one(func: Callable[..., Any], name: str, doc: str | None) -> Callable[
     entry_point.__qualname__ = name
     entry_point.__module__ = getattr(func, "__module__", __name__)
     entry_point.__doc__ = doc or f"The {name} of every group - see the documentation of the package."
-    # the signature of the aggregate, without ``func`` and with the
-    # function's own arguments, so the help says what it takes
     vars(entry_point)["__signature__"] = _signature_of(func, name)
     return entry_point
 
@@ -375,7 +347,7 @@ def _signature_of(func: Callable[..., Any], name: str) -> inspect.Signature:
         if parameter.name == "func":
             continue
         if parameter.name == "cache":
-            # a named callable has a kernel of its own and no loop to cache
+            # (numba's cache of a callable's loop: no argument of a named function)
             continue
         if parameter.kind is inspect.Parameter.VAR_KEYWORD:
             parameters.append(parameter)

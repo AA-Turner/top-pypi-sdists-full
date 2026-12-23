@@ -2,6 +2,7 @@
 //! options, and the frame orchestrator.
 
 use super::cell_borders::{symbol_width, CellBorder};
+use super::row_text::RowText;
 use super::{DividerHit, Glyphs, PaneChrome, PaneEmulator, PaneRect, PaneRenderer};
 use par_term_emu_core::terminal::Terminal;
 use ratatui::buffer::Cell as RtCell;
@@ -300,6 +301,26 @@ impl PaneRenderer {
         self.frames.invalidate();
     }
 
+    pub(super) fn relays_links(&self) -> bool {
+        self.frames.relays_links()
+    }
+
+    pub(super) fn set_relay_links(&mut self, on: bool) {
+        self.frames.set_relay_links(on);
+    }
+
+    /// Drop the clipboard content every pane mirror holds.
+    pub(super) fn forget_clipboards(&mut self) {
+        for emulator in self.emulators.values_mut() {
+            emulator.term.set_clipboard(None);
+        }
+    }
+
+    /// The host's cell size in pixels, as probed (or the default).
+    pub(super) fn cell_px(&self) -> (u32, u32) {
+        self.cell_px
+    }
+
     /// The window extent the daemon divides: the renderer's full width
     /// less the side panel's strip (the panel is a client-only overlay —
     /// the daemon never learns of it), full height.
@@ -322,11 +343,9 @@ impl PaneRenderer {
 
     /// Install a new layout: pane terminals are created for new leaves,
     /// dropped for gone ones, and re-fit to their rect's geometry. A
-    /// surviving pane's emulator re-fits the way the daemon's pane did
-    /// once its replay has put the two on the same resize reflow mode
-    /// ([`Self::set_pane_resize_reflow`]), so it needs no replay; a pane
-    /// new to the renderer starts empty in the default mode and the caller
-    /// replays it. A focus on a pane that left the layout moves to the
+    /// surviving pane's emulator re-fits at once, and one whose size
+    /// changed owes a replay ([`Self::resized_panes`]); a pane new to the
+    /// renderer starts empty and the caller replays it too. A focus on a pane that left the layout moves to the
     /// first pane.
     ///
     /// # Panics
@@ -563,6 +582,30 @@ impl PaneRenderer {
             self.chrome().pty_size(rect.width, rect.height)
         } else {
             (rect.width, rect.height)
+        }
+    }
+
+    /// The shown panes whose emulators owe a replay for a resize, in
+    /// layout order.
+    pub(crate) fn resized_panes(&self) -> Vec<u32> {
+        self.layout
+            .iter()
+            .map(|r| r.pane)
+            .filter(|p| self.emulators.get(p).is_some_and(PaneEmulator::resized))
+            .collect()
+    }
+
+    /// A layout the daemon passed through and left again is never
+    /// installed, but output produced under it was: mark the panes it
+    /// sized differently.
+    pub(crate) fn mark_skipped_layout(&mut self, skipped: &[PaneRect]) {
+        for rect in skipped {
+            let (cols, rows) = self.emulator_size(rect);
+            if let Some(emulator) = self.emulators.get_mut(&rect.pane) {
+                if emulator.terminal().size() != (usize::from(cols), usize::from(rows)) {
+                    emulator.mark_resized();
+                }
+            }
         }
     }
 
@@ -871,48 +914,22 @@ impl PaneRenderer {
     /// (the OSC 52 copy payload). A character selection slices the
     /// first and last rows at its cells; the rows between ride whole.
     pub(crate) fn selection_text(&self) -> Option<String> {
-        use super::Selection;
-        let (pane, first_line, last_line, first_col, last_col) = match self.selection? {
-            Selection::Lines { pane, a, b } => (pane, a, b, 0, usize::MAX),
-            Selection::Chars { pane, anchor, head } => {
-                let ((a_line, a_col), (h_line, h_col)) = super::normalize_span(anchor, head);
-                (pane, a_line, h_line, a_col, h_col)
-            }
-            Selection::Block {
-                pane,
-                top,
-                bottom,
-                left,
-                right,
-            } => (pane, top, bottom, left, right),
-        };
-        let emulator = self.emulators.get(&pane)?;
-        let grid = emulator.terminal().active_grid();
+        let selection = self.selection?;
+        let grid = self
+            .emulators
+            .get(&selection.pane())?
+            .terminal()
+            .active_grid();
         let len = grid.scrollback_len();
-        let mut text = String::new();
-        for line in first_line..=last_line {
-            let row: Vec<char> = if line < len {
+        Some(selection.text(|line| {
+            if line < len {
                 grid.scrollback_line(line)
-                    .map(|cells| cells.iter().map(|cell| cell.c()).collect())
-                    .unwrap_or_default()
             } else {
-                grid.row_text(line - len).chars().collect()
-            };
-            let from = if line == first_line { first_col } else { 0 };
-            let to = if line == last_line && last_col != usize::MAX {
-                (last_col + 1).min(row.len())
-            } else {
-                row.len()
-            };
-            let slice: String = if from < to {
-                row[from..to].iter().collect()
-            } else {
-                String::new()
-            };
-            text.push_str(slice.trim_end());
-            text.push('\n');
-        }
-        Some(text)
+                grid.row(line - len)
+            }
+            .map(RowText::from_cells)
+            .unwrap_or_default()
+        }))
     }
 
     /// `pane`'s client scroll offset (0 for an unknown pane).

@@ -600,7 +600,7 @@ class MercariNamespace:
         item the price is the final sale price after any accepted offer.
 
         Example:
-            res = client.mercari.product(itemId="m73121443159")
+            res = client.mercari.product(itemId="m75472295825")
         """
         raw = self._client._run_raw(  # pyright: ignore[reportPrivateUsage]
             "mercari.product", dict(input), options
@@ -722,7 +722,7 @@ class AsyncMercariNamespace:
         item the price is the final sale price after any accepted offer.
 
         Example:
-            res = client.mercari.product(itemId="m73121443159")
+            res = client.mercari.product(itemId="m75472295825")
         """
         raw = await self._client._arun_raw(  # pyright: ignore[reportPrivateUsage]
             "mercari.product", dict(input), options

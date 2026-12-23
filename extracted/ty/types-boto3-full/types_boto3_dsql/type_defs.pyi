@@ -28,6 +28,8 @@ from .literals import (
     EncryptionTypeType,
     StreamFailureErrorCodeType,
     StreamStatusType,
+    VersionActionType,
+    VersionStatusType,
 )
 
 if sys.version_info >= (3, 12):
@@ -42,6 +44,7 @@ __all__ = (
     "ClusterSummaryTypeDef",
     "CreateClusterInputTypeDef",
     "CreateClusterOutputTypeDef",
+    "CreateClusterVersionEntryTypeDef",
     "CreateStreamInputTypeDef",
     "CreateStreamOutputTypeDef",
     "DeleteClusterInputTypeDef",
@@ -52,6 +55,7 @@ __all__ = (
     "DeleteStreamOutputTypeDef",
     "EmptyResponseMetadataTypeDef",
     "EncryptionDetailsTypeDef",
+    "EphemeralDetailsTypeDef",
     "GetClusterInputTypeDef",
     "GetClusterInputWaitExtraTypeDef",
     "GetClusterInputWaitTypeDef",
@@ -95,6 +99,7 @@ __all__ = (
     "UntagResourceInputTypeDef",
     "UpdateClusterInputTypeDef",
     "UpdateClusterOutputTypeDef",
+    "VersionEntryResponseTypeDef",
     "WaiterConfigTypeDef",
 )
 
@@ -108,6 +113,9 @@ class ClusterSummaryTypeDef(TypedDict):
     identifier: str
     arn: str
 
+class CreateClusterVersionEntryTypeDef(TypedDict):
+    version: str
+
 class MetricGroupRequestTypeDef(TypedDict):
     metricGroup: Literal["STATEMENT_STATISTICS"]
 
@@ -115,6 +123,9 @@ class EncryptionDetailsTypeDef(TypedDict):
     encryptionType: EncryptionTypeType
     encryptionStatus: EncryptionStatusType
     kmsKeyArn: NotRequired[str]
+
+class EphemeralDetailsTypeDef(TypedDict):
+    clusterWillBeDeletedAt: datetime
 
 class MetricGroupResponseTypeDef(TypedDict):
     metricGroup: Literal["STATEMENT_STATISTICS"]
@@ -135,6 +146,12 @@ class ResponseMetadataTypeDef(TypedDict):
     HTTPHeaders: dict[str, str]
     RetryAttempts: int
     HostId: NotRequired[str]
+
+class VersionEntryResponseTypeDef(TypedDict):
+    version: str
+    action: VersionActionType
+    status: VersionStatusType
+    statusReason: NotRequired[str]
 
 class DeleteClusterInputTypeDef(TypedDict):
     identifier: str
@@ -352,6 +369,9 @@ class CreateClusterOutputTypeDef(TypedDict):
     recoveryDetails: RecoveryDetailsTypeDef
     source: ClusterSourceDetailsTypeDef
     metricGroups: list[MetricGroupResponseTypeDef]
+    versions: list[VersionEntryResponseTypeDef]
+    ephemeral: EphemeralDetailsTypeDef
+    earlyAccess: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
 
 class GetClusterOutputTypeDef(TypedDict):
@@ -370,6 +390,9 @@ class GetClusterOutputTypeDef(TypedDict):
     creationProgressPercent: int
     statusReason: ClusterStatusReasonTypeDef
     metricGroups: list[MetricGroupResponseTypeDef]
+    versions: list[VersionEntryResponseTypeDef]
+    ephemeral: EphemeralDetailsTypeDef
+    earlyAccess: list[str]
     ResponseMetadata: ResponseMetadataTypeDef
 
 CreateStreamInputTypeDef = TypedDict(
@@ -427,3 +450,6 @@ class CreateClusterInputTypeDef(TypedDict):
     source: NotRequired[ClusterSourceTypeDef]
     metricGroups: NotRequired[Sequence[MetricGroupRequestTypeDef]]
     bypassPolicyLockoutSafetyCheck: NotRequired[bool]
+    ephemeral: NotRequired[str]
+    earlyAccess: NotRequired[Sequence[str]]
+    versions: NotRequired[Sequence[CreateClusterVersionEntryTypeDef]]

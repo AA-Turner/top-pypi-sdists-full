@@ -2,7 +2,7 @@
  * This is the Qt Designer plugin that collects all the Python plugins it can
  * find as a widget collection to Designer.
  *
- * Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+ * Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
  * 
  * This file is part of PyQt5.
  * 
@@ -128,25 +128,16 @@ PyCustomWidgets::PyCustomWidgets(QObject *parent) : QObject(parent),
 
             Py_Initialize();
 
-#ifdef WITH_THREAD
             // Make sure we don't have the GIL.
-#if PY_VERSION_HEX < 0x03070000
-            PyEval_InitThreads();
-#endif
             PyEval_SaveThread();
-#endif
         }
 
         // Import the plugins with the GIL held.
-#if defined(WITH_THREAD)
         PyGILState_STATE gil_state = PyGILState_Ensure();
-#endif
 
         bool fatal = importPlugins(dir, plugins);
 
-#if defined(WITH_THREAD)
         PyGILState_Release(gil_state);
-#endif
 
         if (fatal)
             break;
@@ -178,7 +169,6 @@ bool PyCustomWidgets::importPlugins(const QString &dir, const QStringList &plugi
     // Convert the directory to a Python object with native separators.
     QString native_dir = QDir::toNativeSeparators(dir);
 
-#if PY_VERSION_HEX >= 0x03030000
     PyObject *dobj = PyUnicode_FromKindAndData(PyUnicode_2BYTE_KIND, native_dir.constData(), native_dir.length());
 
     if (!dobj)
@@ -186,41 +176,6 @@ bool PyCustomWidgets::importPlugins(const QString &dir, const QStringList &plugi
         PyErr_Print();
         return false;
     }
-#elif PY_VERSION_HEX >= 0x03000000
-#if defined(Py_UNICODE_WIDE)
-    QVector<uint> ucs4 = native_dir.toUcs4();
-
-    PyObject *dobj = PyUnicode_FromUnicode(0, ucs4.size());
-
-    if (!dobj)
-    {
-        PyErr_Print();
-        return false;
-    }
-
-    memcpy(PyUnicode_AS_UNICODE(dobj), ucs4.constData(),
-            ucs4.size() * sizeof (Py_UNICODE));
-#else
-    PyObject *dobj = PyUnicode_FromUnicode(0, native_dir.length());
-
-    if (!dobj)
-    {
-        PyErr_Print();
-        return false;
-    }
-
-    memcpy(PyUnicode_AS_UNICODE(dobj), native_dir.utf16(),
-            native_dir.length() * sizeof (Py_UNICODE));
-#endif
-#else
-    PyObject *dobj = PyString_FromString(native_dir.toLatin1().constData());
-
-    if (!dobj)
-    {
-        PyErr_Print();
-        return false;
-    }
-#endif
 
     // Add the directory to sys.path.
     int rc = PyList_Append(sys_path, dobj);

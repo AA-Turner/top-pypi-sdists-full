@@ -4,7 +4,7 @@ This is the one module of the package that imports pandas.  The package
 imports it the first time a pandas object is grouped; importing it by hand
 registers the ``npg`` accessor of the ``DataFrame`` and the ``Series``.
 
-The answers are a ``Series`` or a ``DataFrame`` with the keys as the index,
+The results are a ``Series`` or a ``DataFrame`` with the keys as the index,
 as pandas answers its own groupby.  What differs is said in ``docs/pandas.md``.
 """
 
@@ -23,12 +23,8 @@ __all__ = ["PandasFrame", "groupby"]
 
 
 def _compose_key(name: Hashable, keys: pd.Series | pd.Index) -> KeyColumn:
-    """The key column of a pandas one.
-
-    The numpy dtypes are labelled as they are.  The columns of the other
-    ones are labelled through their codes: a categorical column has them
-    already, and the strings and the other extension dtypes get them of pandas.
-    """
+    """The key column of a pandas one: numpy dtypes as they are, other columns through their codes
+    (a categorical's own, else ``pd.factorize``)."""
     dtype = keys.dtype
     if isinstance(dtype, np.dtype) and dtype.kind != "O":
         return KeyColumn(name, keys.to_numpy())
@@ -37,7 +33,7 @@ def _compose_key(name: Hashable, keys: pd.Series | pd.Index) -> KeyColumn:
         codes = keys.cat.codes if isinstance(keys, pd.Series) else keys.codes
 
         def restore(uniques: npt.NDArray[Any]) -> Any:
-            # the code of a missing key is -1 in pandas as well
+            # pandas gives a missing key the code -1
             return pd.Categorical.from_codes(uniques, dtype=dtype)
 
     else:
@@ -49,6 +45,12 @@ def _compose_key(name: Hashable, keys: pd.Series | pd.Index) -> KeyColumn:
             return pd.Index(categories.array.take(uniques, allow_fill=True), dtype=categories.dtype)
 
     return KeyColumn(name, np.asarray(codes), restore=restore, is_missing=is_code_missing)
+
+
+def _compose_strings(values: np.ma.MaskedArray[Any, Any]) -> Any:
+    """The strings of an answer with missing ones, missing where masked, in the dtype pandas gives a
+    column of numpy strings: ``str`` from pandas 3 on, ``object`` before."""
+    return pd.Series(values.data).mask(np.ma.getmaskarray(values)).array
 
 
 class PandasFrame(Frame[Any]):
@@ -92,11 +94,20 @@ class PandasFrame(Frame[Any]):
             return np.asarray(column.to_numpy(dtype=dtype.numpy_dtype))
         return np.asarray(column.to_numpy())
 
+    def find_missing_objects(self, name: Hashable, values: npt.NDArray[np.object_]) -> npt.NDArray[np.bool_]:
+        column = self._data if self._is_series else self._data[name]
+        # the nan of ``str``, the NA of ``string`` and None alike
+        return np.asarray(column.isna().to_numpy(), dtype=bool)
+
     def build_result(self, grouping: Grouping, columns: dict[Hashable, npt.NDArray[Any]], *, as_column: bool) -> Any:
         if len(grouping.keys) == 1:
             index = pd.Index(grouping.keys[0], name=grouping.names[0])
         else:
             index = pd.MultiIndex.from_arrays(grouping.keys, names=grouping.names)
+        columns = {
+            name: _compose_strings(values) if isinstance(values, np.ma.MaskedArray) else values
+            for name, values in columns.items()
+        }
         if as_column or self._is_series:
             (name, values), *_ = columns.items()
             if self._is_series:
@@ -118,7 +129,7 @@ def groupby(
     skipna: bool = True,
     label: bool | None = None,
 ) -> GroupBy[Any]:
-    """Group the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
+    """The groupby of the rows of a ``DataFrame`` or a ``Series`` by the keys ``by``.
 
     ``by`` is the name of a column, a ``Series`` or an array of keys, or a
     list of them.  See :func:`numpy_groupies.grouping.groupby`.
@@ -145,7 +156,7 @@ class _Accessor:
     def groupby(
         self, by: Any, *, sort: bool = True, dropna: bool = True, skipna: bool = True, label: bool | None = None
     ) -> GroupBy[Any]:
-        """Group the rows by the keys ``by`` - see :func:`numpy_groupies.groupby`."""
+        """The groupby of the rows by the keys ``by`` - see :func:`numpy_groupies.groupby`."""
         return groupby(self._data, by, sort=sort, dropna=dropna, skipna=skipna, label=label)
 
 

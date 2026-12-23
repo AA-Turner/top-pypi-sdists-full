@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
-import copy
 import dataclasses
 import functools
 import importlib
@@ -23,7 +22,6 @@ from collections.abc import (
 )
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from types import SimpleNamespace
 from typing import Any, TypeVar, Union
 
 from bitfab import subtree
@@ -60,6 +58,13 @@ from bitfab.constants import INTEGRATION_FIXTURES_KEY, _replay_context
 from bitfab.integration_fixture import (
     create_integration_fixture_context,
     has_integration_fixture,
+)
+from bitfab.redact_text import (
+    RedactedError,
+    never_raising_redact,
+    redacted_error,
+    redacted_value,
+    takes_two,
 )
 from bitfab.serialize import deserialize_value, serialize_value
 from bitfab.warn_once import warn_once
@@ -249,18 +254,6 @@ def _current_trace_id() -> str | None:
     return active["trace_id"] if active is not None else None
 
 
-def _takes_two(function: Callable[..., Any]) -> bool:
-    try:
-        parameters = list(inspect.signature(function).parameters.values())
-    except (TypeError, ValueError):
-        return False
-    positional = (
-        inspect.Parameter.POSITIONAL_ONLY,
-        inspect.Parameter.POSITIONAL_OR_KEYWORD,
-    )
-    return len([p for p in parameters if p.kind in positional]) >= 2
-
-
 def _session_tool_fixture_name(trace_function_key: str, tool: str, index: int) -> str:
     return f"browserbase-{tool}:{trace_function_key}:{index}"
 
@@ -348,36 +341,6 @@ def _without_browser_keys(text: str) -> str:
     return _BROWSER_KEY.sub(r"\1[removed]", text)
 
 
-def _redacted(
-    value: Any, redact: Callable[[str], str], keep_objects: bool = False
-) -> Any:
-    if isinstance(value, str):
-        return redact(value)
-    if isinstance(value, (bytes, bytearray)):
-        return f"[{len(value)} bytes]"
-    if isinstance(value, Mapping):
-        return {
-            key: _redacted(item, redact, keep_objects) for key, item in value.items()
-        }
-    if isinstance(value, (list, tuple)):
-        items = [_redacted(item, redact, keep_objects) for item in value]
-        return items if isinstance(value, list) else tuple(items)
-    fields = getattr(value, "__dict__", None)
-    if fields is None:
-        return value
-    plain_data = (
-        hasattr(type(value), "model_fields")
-        or dataclasses.is_dataclass(value)
-        or isinstance(value, SimpleNamespace)
-    )
-    if not plain_data:
-        return value if keep_objects else redact(repr(value))
-    copied = copy.copy(value)
-    for name, item in fields.items():
-        object.__setattr__(copied, name, _redacted(item, redact, keep_objects))
-    return copied
-
-
 def _text_bytes(value: Any) -> int:
     if isinstance(value, str):
         return len(value)
@@ -388,39 +351,6 @@ def _text_bytes(value: Any) -> int:
     if hasattr(type(value), "model_fields") or dataclasses.is_dataclass(value):
         return _text_bytes(getattr(value, "__dict__", {}))
     return 0
-
-
-class _RedactedError(Exception):
-    original: BaseException
-
-
-def _redacted_error(error: Exception, redact: Callable[[str], str]) -> _RedactedError:
-    made: _RedactedError = type(type(error).__name__, (_RedactedError,), {})(
-        redact(str(error))
-    )
-    made.original = error
-    return made
-
-
-def _with_context(redact: Callable[..., str]) -> Redact:
-    if _takes_two(redact):
-        return redact
-    return lambda text, _context: redact(text)
-
-
-def _never_raises(redact: Redact) -> Redact:
-    def safely(text: str, context: BrowserbaseStepContext) -> str:
-        try:
-            return subtree.unrecorded(redact, text, context)
-        except Exception as error:
-            warn_once(
-                "browserbase-redact-failed",
-                f"redact raised {type(error).__name__}, so the text it was given "
-                "was left out of the recording.",
-            )
-            return "[redact failed]"
-
-    return safely
 
 
 def _call_record(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -1063,7 +993,7 @@ def _replay_context_of(given: Mapping[str, Any] | None) -> dict[str, Any] | None
 
 
 def _built(build_browser: Callable[..., Any], session: Any, replay_context: Any) -> Any:
-    if _takes_two(build_browser):
+    if takes_two(build_browser):
         return build_browser(session, replay_context)
     return build_browser(session)
 
@@ -1085,7 +1015,7 @@ class BitfabBrowserbaseIntegration:
         client: Any,
         trace_function_key: str,
         browserbase_client: Any = None,
-        mock_steps_on_replay: bool = True,
+        mock_steps_on_replay: bool = False,
         redact: Callable[..., str] | None = None,
         metadata: StepMetadata | None = None,
         should_record: Callable[[BrowserbaseStepContext], bool] | None = None,
@@ -1115,9 +1045,8 @@ class BitfabBrowserbaseIntegration:
         )
         self._given_redact = redact
         self._own_redact: Redact | None = (
-            _never_raises(_with_context(redact)) if redact is not None else None
+            never_raising_redact(redact, "browserbase") if redact is not None else None
         )
-        self._sandbox_redact: Redact | None = None
         self._metadata = metadata
         self._should_record = should_record
         self._keeps_body: KeepsBody | None = body_filter(
@@ -1131,22 +1060,10 @@ class BitfabBrowserbaseIntegration:
 
     @property
     def _keeps_objects(self) -> bool:
-        return self._own_redact is None and self._sandbox_redact is None
-
-    def _use_sandbox_redact(
-        self, sandbox_redact: Callable[..., str] | None
-    ) -> Callable[..., str] | None:
-        if self._given_redact is not None:
-            return self._given_redact
-        self._sandbox_redact = (
-            None
-            if sandbox_redact is None
-            else _never_raises(_with_context(sandbox_redact))
-        )
-        return sandbox_redact
+        return self._own_redact is None
 
     def _redact_for(self, context: BrowserbaseStepContext) -> Callable[[str], str]:
-        own = self._own_redact or self._sandbox_redact
+        own = self._own_redact
         if own is None:
             return _without_browser_keys
         return lambda text: own(_without_browser_keys(text), context)
@@ -1383,12 +1300,12 @@ class BitfabBrowserbaseIntegration:
         it, and ends the session when the block is done. ``build_browser`` can
         be the same function you pass to :meth:`run_step`.
 
-        Opened this way, replaying your whole agent needs no session: each step
-        returns its recorded result, and calls that only prepare the page
+        With ``mock_steps_on_replay=True``, replaying your whole agent then
+        needs no session: each step returns its recorded result, and calls that only prepare the page
         (``set_viewport_size``, ``route``, ``wait_for_timeout``) do nothing. A
-        session is opened during a replay only when your agent asks the page
-        something that was not recorded, such as ``count()`` or ``title()``,
-        and with ``mock_steps_on_replay=False``. An MCP server does not need
+        session is opened during such a replay only when your agent asks the
+        page something that was not recorded, such as ``count()`` or
+        ``title()``. Left out, the steps run live in a new session. An MCP server does not need
         this, because the results of its ``start`` and ``end`` tools are
         recorded.
 
@@ -1602,7 +1519,7 @@ class BitfabBrowserbaseIntegration:
         )
 
     def _recorded_result(self, result: Any, context: BrowserbaseStepContext) -> Any:
-        return _redacted(
+        return redacted_value(
             _without_browser_objects(result),
             self._redact_for(context),
             self._keeps_objects,
@@ -1611,7 +1528,7 @@ class BitfabBrowserbaseIntegration:
     def _recorded_arguments(
         self, arguments: dict[str, Any], context: BrowserbaseStepContext
     ) -> dict[str, Any]:
-        return _redacted(arguments, self._redact_for(context), self._keeps_objects)
+        return redacted_value(arguments, self._redact_for(context), self._keeps_objects)
 
     def _step_run(
         self, handle: _Handle, step: str, arguments: dict[str, Any]
@@ -1652,7 +1569,7 @@ class BitfabBrowserbaseIntegration:
                 redact = run.redact
                 if redact(str(error)) == str(error):
                     raise
-                raise _redacted_error(error, redact) from None
+                raise redacted_error(error, redact) from None
             except BaseException:
                 settle = False
                 raise
@@ -1676,7 +1593,7 @@ class BitfabBrowserbaseIntegration:
             return await self._span(step, run)(browser_step)(
                 step, self._recorded_arguments(arguments, called_from)
             )
-        except _RedactedError as stand_in:
+        except RedactedError as stand_in:
             original = stand_in.original
         raise original
 
@@ -1703,7 +1620,7 @@ class BitfabBrowserbaseIntegration:
                 redact = run.redact
                 if redact(str(error)) == str(error):
                     raise
-                raise _redacted_error(error, redact) from None
+                raise redacted_error(error, redact) from None
             finally:
                 if recorder is not None and start is not None:
                     ending = on_browser_loop(
@@ -1723,7 +1640,7 @@ class BitfabBrowserbaseIntegration:
             return self._span(step, run)(browser_step)(
                 step, self._recorded_arguments(arguments, called_from)
             )
-        except _RedactedError as stand_in:
+        except RedactedError as stand_in:
             original = stand_in.original
         raise original
 
@@ -1742,16 +1659,24 @@ class BitfabBrowserbaseIntegration:
         if is_root and replay_context is not None and self._records():
             self._keep_on_root(
                 replay_context_fixture_name(self._trace_function_key),
-                _redacted(replay_context, run.redact, keep_objects=True),
+                redacted_value(replay_context, run.redact, keep_objects=True),
             )
 
     def _wants(self, run: _StepRun) -> bool:
         if not self._records():
             return False
+        run.declined = not self._wants_own_copy(run)
+        shared = captured_step.get()
+        if run.declined and (shared is None or not shared.wanted):
+            run.skipped = "should_record"
+            return False
+        return True
+
+    def _wants_own_copy(self, run: _StepRun) -> bool:
         if self._should_record is None:
             return True
         try:
-            wanted = bool(subtree.unrecorded(self._should_record, run.context))
+            return bool(subtree.unrecorded(self._should_record, run.context))
         except Exception as error:
             warn_once(
                 "browserbase-should-record-failed",
@@ -1759,9 +1684,6 @@ class BitfabBrowserbaseIntegration:
                 "page was recorded as if it had returned True.",
             )
             return True
-        if not wanted:
-            run.skipped = "should_record"
-        return wanted
 
     async def _begin_capture_async(
         self, run: _StepRun
@@ -1849,12 +1771,12 @@ class BitfabBrowserbaseIntegration:
             get_current_span().set_metadata(metadata)
 
     def _mark_skipped(self, run: _StepRun) -> None:
-        reason = run.skipped
-        if reason is None:
-            return
         shared = captured_step.get()
         if shared is not None:
-            shared.skipped = reason
+            shared.skipped = run.skipped
+        reason = "should_record" if run.declined else run.skipped
+        if reason is None:
+            return
         get_current_span().set_metadata({"browserbase.capture_skipped": reason})
         if reason != "not_connected" and self._is_step_root():
             self._keep_on_root(
@@ -1864,6 +1786,11 @@ class BitfabBrowserbaseIntegration:
 
     def _attach(self, record: StepRecord | None, run: _StepRun) -> None:
         if record is None:
+            return
+        shared = captured_step.get()
+        if shared is not None:
+            shared.web_data = record.web_data
+        if run.declined:
             return
         redact = run.redact
         before, after = record.before, record.after
@@ -1880,13 +1807,16 @@ class BitfabBrowserbaseIntegration:
                 for problem in record.problems
             ]
         get_current_span().add_context({"browser": seen})
-        shared = captured_step.get()
-        if shared is not None:
-            shared.web_data = record.web_data
-        if self._is_step_root():
-            self._keep_on_root(
-                web_data_fixture_name(self._trace_function_key), record.web_data
-            )
+        root = _trace_root_span_context()
+        if root is not None and self._is_step_root():
+            name = web_data_fixture_name(self._trace_function_key)
+            self._keep_on_root(name, record.web_data)
+            if shared is not None:
+                shared.kept_on = {
+                    "traceId": root["traceId"],
+                    "spanId": root["spanId"],
+                    "name": name,
+                }
 
     def _replay_redact(
         self, step: str, arguments: dict[str, Any], web_data: dict[str, Any]
@@ -2024,7 +1954,7 @@ class BitfabBrowserbaseIntegration:
         CurrentSpan(root).add_context(
             create_integration_fixture_context(
                 _session_tool_fixture_name(self._trace_function_key, tool, index),
-                serialize_value(_redacted(result, redact, self._keeps_objects)),
+                serialize_value(redacted_value(result, redact, self._keeps_objects)),
             )
         )
 
@@ -2285,6 +2215,7 @@ class _StepRun:
     context: BrowserbaseStepContext
     deadline: float | None = None
     skipped: str | None = None
+    declined: bool = False
 
     @property
     def redact(self) -> Callable[[str], str]:

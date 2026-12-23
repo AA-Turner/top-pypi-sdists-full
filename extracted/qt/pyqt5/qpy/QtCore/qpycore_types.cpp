@@ -1,6 +1,6 @@
 // This contains the meta-type used by PyQt.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -31,11 +31,11 @@
 #include "qpycore_classinfo.h"
 #include "qpycore_enums_flags.h"
 #include "qpycore_misc.h"
-#include "qpycore_objectified_strings.h"
 #include "qpycore_pyqtproperty.h"
 #include "qpycore_pyqtsignal.h"
 #include "qpycore_pyqtslot.h"
 #include "qpycore_qmetaobjectbuilder.h"
+#include "qpycore_state.h"
 #include "qpycore_types.h"
 
 #include "sipAPIQtCore.h"
@@ -96,12 +96,8 @@ static qpycore_metaobject *create_dynamic_metaobject(sipWrapperType *wt)
     // Get the super-type's meta-object.
     PyTypeObject *tp_base;
 
-#if PY_VERSION_HEX >= 0x03040000
     tp_base = reinterpret_cast<PyTypeObject *>(
             PyType_GetSlot(pytype, Py_tp_base));
-#else
-    tp_base = pytype->tp_base;
-#endif
 
     builder.setSuperClass(qpycore_get_qmetaobject((sipWrapperType *)tp_base));
 
@@ -171,7 +167,7 @@ static qpycore_metaobject *create_dynamic_metaobject(sipWrapperType *wt)
     // Add the slots to the meta-object.
     for (int s = 0; s < qo->pslots.count(); ++s)
     {
-        const Chimera::Signature *slot_signature = qo->pslots.at(s)->slotSignature();
+        const ChimeraSignature *slot_signature = qo->pslots.at(s)->slotSignature();
         const QByteArray &sig = slot_signature->signature;
 
         QMetaMethodBuilder slot_builder = builder.addSlot(sig);
@@ -276,8 +272,14 @@ static qpycore_metaobject *create_dynamic_metaobject(sipWrapperType *wt)
 
             // See if the name of the setter follows the Designer convention.
             // If so tell the UI compilers not to use setProperty().
+            PyObject *dunder_name = PyUnicode_InternFromString("__name__");
+            if (!dunder_name)
+                return 0;
+
             PyObject *setter_name_obj = PyObject_GetAttr(pp->pyqtprop_set,
-                    qpycore_dunder_name);
+                    dunder_name);
+
+            Py_DECREF(dunder_name);
 
             if (setter_name_obj)
             {
@@ -343,15 +345,11 @@ static int trawl_hierarchy(PyTypeObject *pytype, qpycore_metaobject *qo,
 
     PyObject *tp_bases;
 
-#if PY_VERSION_HEX >= 0x03040000
     if (PyType_HasFeature(pytype, Py_TPFLAGS_HEAPTYPE))
         tp_bases = reinterpret_cast<PyObject *>(
                 PyType_GetSlot(pytype, Py_tp_bases));
     else
         tp_bases = 0;
-#else
-    tp_bases = pytype->tp_bases;
-#endif
 
     if (!tp_bases)
         return 0;
@@ -361,12 +359,6 @@ static int trawl_hierarchy(PyTypeObject *pytype, qpycore_metaobject *qo,
     for (Py_ssize_t i = 0; i < PyTuple_Size(tp_bases); ++i)
     {
         PyTypeObject *sup = (PyTypeObject *)PyTuple_GetItem(tp_bases, i);
-
-#if PY_MAJOR_VERSION < 3
-        /* Ignore classic classes as mixins. */
-        if (PyClass_Check((PyObject *)sup))
-            continue;
-#endif
 
         if (PyType_IsSubtype(sup, sipTypeAsPyTypeObject(sipType_QObject)))
             continue;
@@ -384,6 +376,7 @@ static int trawl_type(PyTypeObject *pytype, qpycore_metaobject *qo,
         QMetaObjectBuilder &builder, QList<const qpycore_pyqtSignal *> &psigs,
         QMap<uint, PropertyData> &pprops)
 {
+    QtCoreState *ms = get_qtcore_state();
     int rc = 0;
     Py_ssize_t pos = 0;
     PyObject *key, *value, *dict;
@@ -391,11 +384,18 @@ static int trawl_type(PyTypeObject *pytype, qpycore_metaobject *qo,
     if ((dict = sipPyTypeDictRef(pytype)) == NULL)
         return -1;
 
+    PyObject *dunder_pyqtsignature = PyUnicode_InternFromString(
+            "__pyqtSignature__");
+    if (!dunder_pyqtsignature)
+    {
+        Py_DECREF(dict);
+        return -1;
+    }
+
     while (PyDict_Next(dict, &pos, &key, &value))
     {
         // See if it is a slot, ie. it has been decorated with pyqtSlot().
-        PyObject *sig_obj = PyObject_GetAttr(value,
-                qpycore_dunder_pyqtsignature);
+        PyObject *sig_obj = PyObject_GetAttr(value, dunder_pyqtsignature);
 
         if (sig_obj)
         {
@@ -407,7 +407,7 @@ static int trawl_type(PyTypeObject *pytype, qpycore_metaobject *qo,
                 {
                     // Set up the skeleton slot.
                     PyObject *decoration = PyList_GetItem(sig_obj, i);
-                    Chimera::Signature *slot_signature = Chimera::Signature::fromPyObject(decoration);
+                    ChimeraSignature *slot_signature = ChimeraSignature::fromPyObject(decoration);
 
                     // Check if a slot of the same signature has already been
                     // defined.  This typically happens with sub-classed
@@ -442,7 +442,7 @@ static int trawl_type(PyTypeObject *pytype, qpycore_metaobject *qo,
             const char *ascii_key = sipString_AsASCIIString(&key);
 
             // See if the value is of interest.
-            if (PyObject_TypeCheck(value, qpycore_pyqtProperty_TypeObject))
+            if (PyObject_TypeCheck(value, ms->pyqtProperty_Type))
             {
                 // It is a property.
 
@@ -466,7 +466,7 @@ static int trawl_type(PyTypeObject *pytype, qpycore_metaobject *qo,
                 if (mo)
                     builder.addRelatedMetaObject(mo);
             }
-            else if (PyObject_TypeCheck(value, qpycore_pyqtSignal_TypeObject))
+            else if (PyObject_TypeCheck(value, ms->pyqtSignal_Type))
             {
                 // It is a signal.
 
@@ -498,6 +498,7 @@ static int trawl_type(PyTypeObject *pytype, qpycore_metaobject *qo,
         }
     }
 
+    Py_DECREF(dunder_pyqtsignature);
     Py_DECREF(dict);
 
     return rc;
@@ -515,7 +516,7 @@ static const QMetaObject *get_scope_qmetaobject(const Chimera *ct)
     if (!ct->typeDef())
         return 0;
 
-    const sipTypeDef *td = sipTypeScope(ct->typeDef());
+    sipTypeID td = sipTypeScope(ct->typeDef());
 
     if (!td)
         return 0;
@@ -530,7 +531,7 @@ static const QMetaObject *get_scope_qmetaobject(const Chimera *ct)
 
 // Return the QMetaObject for a type.
 const QMetaObject *qpycore_get_qmetaobject(sipWrapperType *wt,
-        const sipTypeDef *base_td)
+        sipTypeID base_td)
 {
     if (wt)
     {

@@ -586,6 +586,9 @@ OPERATIONS: dict[str, OperationSpec] = {
         method="POST",
         path="/accounts/{accountId}/collaboration-invites/{mediaId}/responses",
     ),
+    "listCollaborativeMedia": OperationSpec(
+        method="GET", path="/accounts/{accountId}/collaborative-media", cursor="query"
+    ),
     "createLocationSearch": OperationSpec(
         method="POST", path="/accounts/{accountId}/location-searches"
     ),
@@ -781,6 +784,9 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "openManagedAdAccount": OperationSpec(
         method="POST", path="/ads/managed-ad-accounts", idempotency_required=True
+    ),
+    "createManagedAdsOnboarding": OperationSpec(
+        method="POST", path="/ads/managed-onboardings", idempotency_required=True
     ),
     "getManagedAdAccount": OperationSpec(
         method="GET", path="/ads/managed-ad-accounts/{managedAdAccountId}"
@@ -1056,6 +1062,9 @@ OPERATIONS: dict[str, OperationSpec] = {
         path="/ads/managed-accounts/{managedAdAccountId}/page",
         idempotency_required=True,
     ),
+    "cancelManagedAdAccountPageShare": OperationSpec(
+        method="DELETE", path="/ads/managed-accounts/{managedAdAccountId}/page"
+    ),
     "getManagedAdAccountMerchantCenter": OperationSpec(
         method="GET", path="/ads/managed-accounts/{managedAdAccountId}/merchant-center"
     ),
@@ -1078,6 +1087,10 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "createManagedAdAccountPageCheck": OperationSpec(
         method="POST", path="/ads/managed-accounts/{managedAdAccountId}/page/checks"
+    ),
+    "refreshManagedAdAccountPageInstagram": OperationSpec(
+        method="POST",
+        path="/ads/managed-accounts/{managedAdAccountId}/page/instagram-refreshes",
     ),
     "createManagedAdAccountPagePortfolio": OperationSpec(
         method="POST",
@@ -1261,6 +1274,11 @@ OPERATIONS: dict[str, OperationSpec] = {
     "listAdAccountAppleLowVolumeSearchTerms": OperationSpec(
         method="GET",
         path="/ad-accounts/{adAccountId}/apple-low-volume-search-terms",
+        cursor="query",
+    ),
+    "listAdAccountAppleProductPages": OperationSpec(
+        method="GET",
+        path="/ad-accounts/{adAccountId}/apple-product-pages",
         cursor="query",
     ),
     "listAdAccountLocalServicesLeads": OperationSpec(
@@ -1468,6 +1486,12 @@ OPERATIONS: dict[str, OperationSpec] = {
     "getAdAccountMetrics": OperationSpec(method="GET", path="/metrics/ad-accounts"),
     "listConversionGoalDays": OperationSpec(
         method="GET", path="/metrics/ad-accounts/conversion-goals", cursor="query"
+    ),
+    "listCreativeAssets": OperationSpec(
+        method="GET", path="/metrics/ad-accounts/creative-assets"
+    ),
+    "listLandingPages": OperationSpec(
+        method="GET", path="/metrics/ad-accounts/landing-pages", cursor="query"
     ),
     "listConversionActionDays": OperationSpec(
         method="GET", path="/metrics/ad-accounts/conversion-actions", cursor="query"
@@ -2287,8 +2311,14 @@ OPERATIONS: dict[str, OperationSpec] = {
     "getSipTrunk": OperationSpec(
         method="GET", path="/phone-numbers/sip-trunks/{sipTrunkId}"
     ),
+    "updateSipTrunk": OperationSpec(
+        method="PATCH", path="/phone-numbers/sip-trunks/{sipTrunkId}"
+    ),
     "deleteSipTrunk": OperationSpec(
         method="DELETE", path="/phone-numbers/sip-trunks/{sipTrunkId}"
+    ),
+    "listSipTrunkCarrierCalls": OperationSpec(
+        method="GET", path="/phone-numbers/sip-trunks/{sipTrunkId}/carrier-calls"
     ),
     "rotateSipTrunkCredentials": OperationSpec(
         method="POST", path="/phone-numbers/sip-trunks/{sipTrunkId}/credentials"
@@ -3559,6 +3589,12 @@ OPERATIONS: dict[str, OperationSpec] = {
     ),
     "updateWorkspaceAdChangeApproval": OperationSpec(
         method="PATCH", path="/workspaces/{workspaceId}/ad-change-approval"
+    ),
+    "getWorkspaceManagedAdsWhiteLabel": OperationSpec(
+        method="GET", path="/workspaces/{workspaceId}/managed-ads-white-label"
+    ),
+    "updateWorkspaceManagedAdsWhiteLabel": OperationSpec(
+        method="PATCH", path="/workspaces/{workspaceId}/managed-ads-white-label"
     ),
     "getWorkspaceNotificationSettings": OperationSpec(
         method="GET", path="/workspaces/{workspaceId}/notification-settings"

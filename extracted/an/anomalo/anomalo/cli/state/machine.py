@@ -405,6 +405,8 @@ class StateMachine:
     def _compute_actions(
         self, from_state: State, to_state: State, permit_destroy: bool = False
     ) -> List[Action]:
+        # Emission order is the plan's tie-break (plan.py takes the earliest-emitted ready action),
+        # so keep the sorted() calls below.
         actions: List[Action] = []
         for table_ref in sorted(from_state.tables.keys() | to_state.tables.keys()):
             # Consider table configuration

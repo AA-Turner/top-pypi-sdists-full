@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ahash::AHashMap;
 
 use crate::StatsigErr::StackOverflowError;
+use crate::evaluation::cmab_hydration::HydrationCmabDraws;
 use crate::evaluation::dynamic_value::DynamicValue;
 use crate::evaluation::evaluator_result::EvaluatorResult;
 use crate::event_logging::id_list_accesses::IdListAccessRecorder;
@@ -39,7 +40,7 @@ pub(crate) enum NestedGateOutcome {
     },
 }
 
-type NestedGateMemo = AHashMap<InternedString, NestedGateMemoEntry>;
+pub(super) type NestedGateMemo = AHashMap<InternedString, NestedGateMemoEntry>;
 
 // Only allocated for user-supplied adapters. Recovery reuses what was observed on
 // the real evaluation path instead of calling application code a second time.
@@ -51,7 +52,7 @@ type OverrideObservations = AHashMap<
 #[derive(Clone, Default)]
 pub(super) struct RecordedInputs<'a> {
     pub overrides: Option<Box<OverrideObservations>>,
-    pub cmab_draws: Vec<(&'a str, f64)>,
+    pub cmab_draws: Vec<(std::borrow::Cow<'a, str>, f64)>,
     pub country_lookup_failed: bool,
     pub ua_parser_failed: bool,
 }
@@ -116,6 +117,10 @@ pub struct EvaluatorContext<'a> {
     pub(super) is_probe: bool,
     pub(super) evaluation_time: Option<i64>,
     pub(super) recorded: RecordedInputs<'a>,
+    pub(crate) hydration_cmab_draws: Option<HydrationCmabDraws>,
+    pub(crate) lazy_config_continuation:
+        Option<super::lazy_config_continuation::LazyConfigContinuation>,
+    pub(super) allow_lazy_config_suspension: bool,
     pub gcir_hashes: Vec<u64>,
 }
 
@@ -166,6 +171,9 @@ impl<'a> EvaluatorContext<'a> {
             is_probe: false,
             evaluation_time: None,
             recorded: RecordedInputs::default(),
+            hydration_cmab_draws: None,
+            lazy_config_continuation: None,
+            allow_lazy_config_suspension: false,
             gcir_hashes: Vec::new(),
         }
     }

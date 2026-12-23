@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 
+import argparse
 import gc
-import getopt
 import json
 import logging
 import pathlib
@@ -9,9 +9,11 @@ import re
 import sys
 from typing import (
     Any,
+    NoReturn,
 )
 
 import whoisdomain as whois  # to be compatible with dannycork
+from whoisdomain.idnDomain import domainToAscii
 
 log = logging.getLogger(__name__)
 
@@ -145,21 +147,21 @@ class ResponseCleaner:
         percentSeen = False
         for line in z:
             lline = line
-            if preambleSeen is False:
+            if not preambleSeen:
                 if lline.startswith("["):
                     self.my_response_dict["Preamble"].append(lline)
                     lline = "PRE;" + lline
                     continue
                 preambleSeen = True
 
-            if preambleSeen is True and percentSeen is False:
+            if preambleSeen and not percentSeen:
                 if lline.startswith("%"):
                     self.my_response_dict["Percent"].append(lline)
                     lline = "PERCENT;" + lline
                     continue
                 percentSeen = True
 
-            if postambleSeen is False:
+            if not postambleSeen:
                 valid = [
                     "-- ",
                     ">>> ",
@@ -168,7 +170,7 @@ class ResponseCleaner:
                 if lline.startswith(tuple(valid)):
                     postambleSeen = True
 
-            if postambleSeen is True:
+            if postambleSeen:
                 self.my_response_dict["Postamble"].append(lline)
                 lline = "POST;" + lline
                 continue
@@ -208,7 +210,7 @@ class ResponseCleaner:
 
 
 def prepItem(d: str) -> None:
-    if PrintJson is False:
+    if not PrintJson:
         print()
         print(f"test domain: <<<<<<<<<< {d} >>>>>>>>>>>>>>>>>>>>")
 
@@ -263,7 +265,6 @@ def testItem1(
 
     # use the new query (can also simply use q2()
 
-    # w = whois.query(domain=d, pc=pc)
     w = testItem(d=d, pc=pc)
 
     if w is None:
@@ -280,7 +281,7 @@ def testItem1(
     # if we return not None: the elements that ars always there ars domain_name , tld, dnssec
 
     wd = w.__dict__
-    if PrintJson is True:
+    if PrintJson:
         # datetime fields (creation_date, expiration_date, updated_date, ...) as their str() form
         print(json.dumps(wd, default=str))
 
@@ -299,8 +300,6 @@ def testItem1(
                 print((ss + "'%s'") % (k, xType(v), v))
             else:
                 print((ss + "%s") % (k, xType(v), v))
-
-    # print("\n", whois.get_last_raw_whois_data())
 
 
 def errorItem(d: str, e: Any, what: str = "Generic") -> None:
@@ -343,20 +342,16 @@ def testDomains(aList: list[str]) -> None:  # ruff: ignore[complex-structure]
             errorItem(dd, e, what="WhoisQuotaExceeded")
         except whois.WhoisPrivateRegistryError as e:
             errorItem(dd, e, what="WhoisPrivateRegistry")
+        except whois.WhoisReservedDomainError as e:
+            errorItem(dd, e, what="WhoisReservedDomain")
         except whois.WhoisCommandTimeoutError as e:
             errorItem(dd, e, what="WhoisCommandTimeout")
 
 
 def getTestFileOne(fPath: str, fileData: dict[str, Any]) -> None:
-    if not pathlib.Path(fPath).is_file():  # only files
-        return
-
-    if not fPath.endswith(".txt"):  # ending in .txt
-        return
-
-    bName = fPath[:-4]
-    fileData[bName] = []
-    xx = fileData[bName]
+    # -f: any file name; the .txt filter is only for -D (getTestFilesAll)
+    fileData[fPath] = []
+    xx = fileData[fPath]
 
     with pathlib.Path(fPath).open(encoding="utf-8") as f:
         for line in f:
@@ -368,15 +363,14 @@ def getTestFileOne(fPath: str, fileData: dict[str, Any]) -> None:
             if aa[0] not in xx:
                 xx.append(aa[0])
 
-    return
-
 
 def getTestFilesAll(
     tDir: str,
     fileData: dict[str, Any],
 ) -> None:
-    for item in pathlib.Path(tDir).iterdir():
-        getTestFileOne(str(item), fileData)
+    for item in sorted(pathlib.Path(tDir).iterdir()):
+        if item.is_file() and item.name.endswith(".txt"):
+            getTestFileOne(str(item), fileData)
 
 
 def getAllCurrentTld() -> list[str]:
@@ -385,12 +379,11 @@ def getAllCurrentTld() -> list[str]:
 
 def appendHintOrMeta(
     rr: list[str],
-    # allRegex: str | None,
     tld: str,
 ) -> None:
     global TestAllTld, TestRunOnly
 
-    if TestAllTld is True:
+    if TestAllTld:
         hint = whois.getTestHint(tld)
         hint = hint or f"meta.{tld}"
         rr.append(f"{hint}")
@@ -400,19 +393,17 @@ def appendHintOrMeta(
 
 def appendHint(
     rr: list[str],
-    # allRegex: str | None,
     tld: str,
 ) -> None:
     global TestAllTld, TestRunOnly
 
-    if TestAllTld is True:
+    if TestAllTld:
         hint = whois.getTestHint(tld)
         if hint:
             rr.append(f"{hint}")
 
 
 def makeMetaAllCurrentTld(
-    # allHaving: str | None = None,
     allRegex: str | None = None,
 ) -> list[str]:
     rr: list[str] = []
@@ -441,110 +432,148 @@ def makeTestAllCurrentTld(
     return rr
 
 
-def showAllCurrentTld() -> None:
-    print("Tld's currently supported")
-    for tld in getAllCurrentTld():
-        print(tld)
-
-
-def ShowRuleset(tld: str) -> None:
+def rulesetKey(arg: str) -> str | None:
+    # -R: the tld key for a tld or a domain (google.com -> com, www.bbc.co.uk -> co.uk, nic.рф -> рф / xn--p1ai)
     rr = whois.get_TLD_RE()
-    if tld in rr:
-        for key in sorted(rr[tld].keys()):
-            rule = f"{rr[tld][key]}"
-            if "re.compile" in rule:
-                rule = rule.split("re.compile(")[1]
-                rule = rule.split(", re.IGNORECASE)")[0]
-            print(key, rule, "IGNORECASE")
+    name = arg.strip().lower().strip(".")
+    if not name:
+        return None
+    if name in rr:
+        return name
+    try:
+        name = domainToAscii(name)
+    except whois.WhoisExceptionError:
+        return None
+    key = whois.filterTldToSupportedPattern(name.split("."))
+    return key if key in rr else None
 
 
-def usage() -> None:
-    name = pathlib.Path(sys.argv[0]).name
+def ShowRuleset(arg: str) -> bool:
+    # one line per key: the regex (or finder arguments) and IGNORECASE when the rule ignores case;
+    # a domain gets a header line with its tld; an unknown tld: message on stderr, False
+    tld = rulesetKey(arg)
+    if tld is None:
+        print(f"{arg}: no ruleset (tld not supported)", file=sys.stderr)
+        return False
+    if tld != arg.strip().lower().strip("."):
+        print(f"# {arg} -> {tld}")
+    rr = whois.get_TLD_RE()
+    for key in sorted(rr[tld].keys()):
+        value = rr[tld][key]
+        if not callable(value):
+            print(key, value)
+            continue
+        rule = getattr(value, "rule", None)
+        if rule is None:
+            print(key, getattr(value, "__qualname__", repr(value)).split(".")[0])
+            continue
+        suffix = " IGNORECASE" if getattr(value, "ignoreCase", False) else ""
+        print(f"{key} {rule}{suffix}")
+    return True
 
-    print(f"""
-{name}
-    [ -h | --usage ]
-        print this text and exit
 
-    [ -V | --Version ]
-        print the build version string
-        and exit
+EPILOG = """examples:
+    # two domains, verbose (on stderr)
+    {name} -v -d meta.org -d meta.com
 
-    [ -S | --SupportedTld ]
-        print all known top level domains
-        and exit
+    # one domain as json, only the expiration date
+    {name} -j -d google.com | jq -r .expiration_date
 
-    [ -a | --all]
-        test all existing tld currently supported
-        and exit
+    # all supported tld
+    {name} -a
 
-    [ -f <filename> | --file = <filename> " ]
-        use the named file to test all domains (one domain per line)
-        lines starting with # or empty lines are skipped, anything after the domain is ignored
-        the option can be repeated to specify more then one file
-        exits after processing all the files
+    # the domains in a file, ignore whois cli exit codes
+    {name} -I -f domains.txt
 
-    [ -D <directory> | --Directory = <directory> " ]
-        use the named directory, ald use all files ending in .txt as files containing domains
-        files are processed as in the -f option so comments and empty lines are skipped
-        the option can be repeated to specify more then one directory
-        exits after processing all the dirs
+    # all *.txt files in a directory
+    {name} -D lists/
+"""
 
-    [ -d <domain> | --domain = <domain> " ]
-        only analyze the given domains
-        the option can be repeated to specify more domain's
 
-    [ -v | --verbose ]
-        set verbose to True,
-        verbose output will be printed on stderr only
+class CliParser(argparse.ArgumentParser):
+    """An option error prints the message on stderr and the full help on stdout, exit 2."""
 
-    [ -j | --json ]
-        print each result as json
+    def error(self, message: str) -> NoReturn:
+        print(f"{self.prog}: {message}", file=sys.stderr)
+        self.print_help()
+        sys.exit(2)
 
-    [ -I | --IgnoreReturncode ]
-        sets the IgnoreReturncode to True,
 
-    [ -p | --print ]
-        also print text containing the raw output of the cli whois
+def buildParser(name: str) -> CliParser:
+    p = CliParser(
+        prog=name,
+        description="Whois and rdap lookup of domain names.",
+        epilog=EPILOG.format(name=name),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("-V", "--Version", action="store_true", help="print the build version string and exit")
+    p.add_argument("-S", "--SupportedTld", action="store_true", help="print all known top level domains and exit")
+    p.add_argument("-a", "--all", action="store_true", help="test all existing tld currently supported and exit")
+    p.add_argument("-r", "--reg", metavar="REGEX", help="like --all, but only the tld matching the regex")
+    p.add_argument("-t", "--test", action="store_true", help="like --all, but only the tld that have a test domain (_test) and only that domain")
+    p.add_argument("-T", "--Testing", action="store_true", help="print the test domains (_test) of all tld and exit")
+    p.add_argument(
+        "-f",
+        "--file",
+        metavar="FILE",
+        action="append",
+        default=[],
+        help="test all domains in the file (one domain per line; # comments and empty lines are skipped, anything after the "
+        "domain is ignored); repeatable; exits after processing all the files",
+    )
+    p.add_argument(
+        "-D",
+        "--Directory",
+        metavar="DIR",
+        action="append",
+        default=[],
+        help="like -f for every file ending in .txt in the directory; repeatable; exits after processing all the dirs",
+    )
+    p.add_argument("-d", "--domain", metavar="DOMAIN", action="append", default=[], help="only analyze the given domain; repeatable")
+    p.add_argument("-v", "--verbose", action="store_true", help="verbose output, on stderr only")
+    p.add_argument("-j", "--json", action="store_true", help="print each result as json")
+    p.add_argument("-I", "--IgnoreReturncode", action="store_true", help="parse the whois answer even if the whois cli exits with an error code")
+    p.add_argument("-p", "--print", action="store_true", help="also print the raw output of the cli whois")
+    p.add_argument(
+        "-R",
+        "--Ruleset",
+        action="store_true",
+        help="dump the ruleset for the tld of each -d (a tld or a domain) and exit; exit 1 if a tld is not supported",
+    )
+    p.add_argument("-C", "--Cleanup", metavar="FILE", help="run the cleanup of whois.query on the file, print it and exit")
+    only = p.add_mutually_exclusive_group()
+    only.add_argument("--rdapOnly", action="store_true", help="only use rdap (https); default: rdap first, whois as fallback")
+    only.add_argument("--whoisOnly", action="store_true", help="only use the whois cli")
+    p.add_argument(
+        "--useTruststore",
+        action="store_true",
+        help="rdap: verify certificates with the OS trust store (truststore), for TLS-inspecting proxies whose CA fails the strict checks of Python >= 3.13",
+    )
+    p.add_argument("--withRedacted", action="store_true", help="also show fields the registry marks as redacted")
+    p.add_argument(
+        "--withPublicSuffix",
+        action="store_true",
+        help="add the field public_suffix (from the library 'tld', e.g. www.dublin.airport.aero -> airport.aero)",
+    )
+    p.add_argument(
+        "--extractServers",
+        action="store_true",
+        help="whois: run the whois cli with --verbose and add the field servers (the whois servers queried)",
+    )
+    p.add_argument("--stripHttpStatus", action="store_true", help="remove the http(s)://icann.org/epp# part from the status values")
+    p.add_argument("--withNoIgnoreWww", action="store_true", help="do not strip a leading www. from the domain")
+    return p
 
-    [ -R | --Ruleset ]
-        dump the ruleset for the requested tld and exit
-        should be combined with -d to specify tld's
 
-    [ -C <file> | --Cleanup <file> ]
-        read the input file specified and run the same cleanup as in whois.query,
-        then exit
+def mustExist(path: str, *, isDir: bool) -> None:
+    ok = pathlib.Path(path).is_dir() if isDir else pathlib.Path(path).is_file()
+    if not ok:
+        print(f"{path} cannot be found or is not a {'directory' if isDir else 'file'}", file=sys.stderr)
+        sys.exit(101)
 
-    [ --rdapOnly | --whoisOnly ]
-        only use rdap (https) or only use the whois cli; default: rdap first, whois as fallback
 
-    [ --useTruststore ]
-        rdap: verify certificates with the OS trust store (truststore),
-        for TLS-inspecting proxies whose CA fails the strict checks of Python >= 3.13
-
-    # test two domains with verbose and IgnoreReturncode
-    example: {name} -v -I -d meta.org -d meta.com
-
-    # test all supported tld's with verbose and IgnoreReturncode
-    example: {name} -v -I -a
-
-    # test one specific file with verbose and IgnoreReturncode
-    example: {name} -v -I -f tests/ok-domains.txt
-
-    # test one specific directory with verbose and IgnoreReturncode
-    example: {name} -v -I -D tests
-
-""")
-
-    """
-    TODO
-    --all --reg <re>
-        from all tld a regex match sub selection
-
-    --all --having <name>
-        from all but only the ones haveing a certain field
-    """
-    sys.exit(1)
+def unique(items: list[str]) -> list[str]:
+    return list(dict.fromkeys(items))
 
 
 def showFailures() -> None:
@@ -555,222 +584,118 @@ def showFailures() -> None:
                 print(i, j, Failures[i][j])
 
 
-def main() -> None:  # ruff: ignore[complex-structure, too-many-statements]
-    global PrintJson, Verbose, IgnoreReturncode, PrintGetRawWhoisResult, Ruleset, SIMPLISTIC, WithRedacted, TestAllTld, TestRunOnly, WithPublicSuffix, WithExtractServers, WithStripHttpStatus, WithNoIgnoreWww, RdapOnly, WhoisOnly, UseTruststore  # ruff: ignore[line-too-long]  # pylint: disable=line-too-long
+def setGlobals(args: argparse.Namespace) -> None:
+    global PrintJson, Verbose, IgnoreReturncode, PrintGetRawWhoisResult, Ruleset, WithRedacted, TestAllTld, TestRunOnly, WithPublicSuffix, WithExtractServers, WithStripHttpStatus, WithNoIgnoreWww, RdapOnly, WhoisOnly, UseTruststore  # ruff: ignore[line-too-long]  # pylint: disable=line-too-long
+
+    Verbose = args.verbose
+    if Verbose:
+        logging.basicConfig(level="DEBUG")
+    PrintGetRawWhoisResult = args.print
+    PrintJson = args.json
+    IgnoreReturncode = args.IgnoreReturncode
+    Ruleset = args.Ruleset
+    WithExtractServers = args.extractServers
+    WithStripHttpStatus = args.stripHttpStatus
+    WithRedacted = args.withRedacted
+    WithPublicSuffix = args.withPublicSuffix
+    WithNoIgnoreWww = args.withNoIgnoreWww
+    RdapOnly = args.rdapOnly
+    WhoisOnly = args.whoisOnly
+    UseTruststore = args.useTruststore
+    # -f wins over -a / -r / -t (as with getopt when -f came last)
+    TestAllTld = not args.file and (args.all or args.reg is not None or args.test)
+    TestRunOnly = args.test
+
+
+def runFiles(paths: list[str], *, isDir: bool) -> None:
+    fileData: dict[str, Any] = {}
+    for path in paths:
+        if isDir:
+            getTestFilesAll(path, fileData)
+        else:
+            getTestFileOne(path, fileData)
+    for x in fileData.values():
+        testDomains(x)
+    showFailures()
+    sys.exit(0)
+
+
+def runPrintAndExit(args: argparse.Namespace) -> None:
+    global TestAllTld
+
+    # print-and-exit options, in a fixed order (getopt acted in argument order)
+    if args.Version:
+        print(whois.getVersion())
+        sys.exit(0)
+
+    if args.SupportedTld:
+        for tld in sorted(whois.validTlds()):
+            print(tld)
+        sys.exit(0)
+
+    if args.Testing:
+        # print out all names of tld where we have _test
+        TestAllTld = True
+        for item in sorted(makeTestAllCurrentTld(None)):
+            print(item)
+        sys.exit(0)
+
+    # check all paths before any lookup
+    for d in args.Directory:
+        mustExist(d, isDir=True)
+    for f in args.file:
+        mustExist(f, isDir=False)
+    if args.Cleanup is not None:
+        mustExist(args.Cleanup, isDir=False)
+
+    if args.Cleanup is not None:
+        rc = ResponseCleaner(args.Cleanup)
+        _, _ = rc.cleanupWhoisResponse()
+        rc.printMe()
+        sys.exit(0)
+
+
+def main() -> None:
+    global SIMPLISTIC
 
     name: str = pathlib.Path(sys.argv[0]).name
-    SIMPLISTIC = True
-    if name == "test2.py":
-        SIMPLISTIC = False
+    SIMPLISTIC = name != "test2.py"
 
-    try:
-        opts, _ = getopt.getopt(
-            sys.argv[1:],
-            "TtjRSpvVIhaf:d:D:r:H:C:",
-            [
-                "Testing",
-                "test",
-                "json",
-                "Ruleset",
-                "SupportedTld",
-                "print",
-                "verbose",
-                "Version",
-                "IgnoreReturncode",
-                "all",
-                "file=",
-                "Directory=",
-                "domain=",
-                "reg=",
-                "having=",
-                "Cleanup=",
-                "withRedacted",
-                "withPublicSuffix",
-                "extractServers",
-                "stripHttpStatus",
-                "withNoIgnoreWww",
-                "rdapOnly",
-                "whoisOnly",
-                "useTruststore",
-            ],
-        )
-    except getopt.GetoptError:
-        usage()
-        sys.exit(2)
+    parser = buildParser(name)
+    args = parser.parse_args()
 
-    # TestAllTld: bool = False
+    runPrintAndExit(args)
 
-    # allHaving: str | None = None  # from all supported tld only process the ones having this :: TODO ::
-    allRegex: str | None = None  # from all supported tld process only the ones matching this regex
+    setGlobals(args)
+    log.debug("%s SIMPLISTIC: %s", name, SIMPLISTIC)
 
-    directory: str | None = None
-    dirs: list[str] = []
-
-    filename: str | None = None
-    files: list[str] = []
-
-    domain: str | None = None
-    domains: list[str] = []
-
-    fileData: dict[str, Any] = {}
-
-    # CLAUDE: Better still, migrate the CLI from getopt to argparse.
-    for opt, arg in opts:
-        if opt in {"-S", "--SupportedTld"}:
-            for tld in sorted(whois.validTlds()):
-                print(tld)
-            sys.exit(0)
-
-        if opt in {"-V", "--Version"}:
-            print(whois.getVersion())
-            sys.exit(0)
-
-        if opt == "-h":
-            usage()
-            sys.exit(0)
-
-        if opt in {"-a", "--all"}:
-            TestAllTld = True
-
-        #        if opt in {"-H", "--having"}:
-        #            TestAllTld = True
-        #            allHaving = str(arg)
-
-        if opt in {"-r", "--reg"}:
-            TestAllTld = True
-            allRegex = str(arg)
-
-        if opt in {"-v", "--verbose"}:
-            Verbose = True
-            logging.basicConfig(level="DEBUG")
-
-        if opt in {"-p", "--print"}:
-            PrintGetRawWhoisResult = True
-
-        if opt in {"-j", "--json"}:
-            PrintJson = True
-
-        if opt in {"-I", "--IgnoreReturncode"}:
-            IgnoreReturncode = True
-
-        if opt in {"-T", "--Testing"}:
-            # print out all names of tld where we have _test
-            TestAllTld = True
-            rr = makeTestAllCurrentTld(None)
-            for item in sorted(rr):
-                print(item)
-            sys.exit(0)
-
-        if opt in {"-t", "--test"}:
-            # collect all _test entries defined and only run those,
-            # o not run the default meta.tld
-            TestAllTld = True
-            TestRunOnly = True
-
-        if opt in {"-R", "--Ruleset"}:
-            Ruleset = True
-
-        if opt in {"-D", "--Directory"}:
-            directory = arg
-            isDir = pathlib.Path(directory).is_dir()
-            if isDir is False:
-                print(f"{directory} cannot be found or is not a directory", file=sys.stderr)
-                sys.exit(101)
-
-        if opt in {"-C", "--Cleanup"}:
-            inFile = arg
-            isFile = pathlib.Path(arg).is_file()
-            if isFile is False:
-                print(f"{inFile} cannot be found or is not a file", file=sys.stderr)
-                sys.exit(101)
-
-            rc = ResponseCleaner(inFile)
-            _, _ = rc.cleanupWhoisResponse()
-            rc.printMe()
-            sys.exit(0)
-
-        if opt in {"-f", "--file"}:  # a set
-            filename = arg
-            isFile = pathlib.Path(filename).is_file()
-            if isFile is False:
-                print(f"{filename} cannot be found or is not a file", file=sys.stderr)
-                sys.exit(101)
-
-            if filename not in files:
-                files.append(filename)
-                TestAllTld = False
-
-        if opt in {"-d", "--domain"}:  # set
-            domain = arg
-            if domain not in domains:
-                domains.append(domain)
-
-        if opt == "--extractServers":
-            WithExtractServers = True
-
-        if opt == "--stripHttpStatus":
-            WithStripHttpStatus = True
-
-        if opt == "--withRedacted":
-            WithRedacted = True
-
-        if opt == "--withPublicSuffix":
-            WithPublicSuffix = True
-
-        if opt == "--withNoIgnoreWww":
-            WithNoIgnoreWww = True
-
-        if opt == "--rdapOnly":
-            RdapOnly = True
-
-        if opt == "--whoisOnly":
-            WhoisOnly = True
-
-        if opt == "--useTruststore":
-            UseTruststore = True
-
-    msg = f"{name} SIMPLISTIC: {SIMPLISTIC}"
-    log.debug(msg)
-
-    if Ruleset is True and domains:
-        for domain in domains:
-            ShowRuleset(domain)
-        sys.exit(0)
+    domains = unique(args.domain)
+    if Ruleset and domains:
+        found = [ShowRuleset(domain) for domain in domains]
+        sys.exit(0 if all(found) else 1)
 
     if TestAllTld:
-        if TestRunOnly is False:
-            testDomains(makeMetaAllCurrentTld(allRegex))
+        # -t: only the _test entries, not the default meta.tld
+        if not TestRunOnly:
+            testDomains(makeMetaAllCurrentTld(args.reg))
         else:
-            testDomains(makeTestAllCurrentTld(allRegex))
-
+            testDomains(makeTestAllCurrentTld(args.reg))
         showFailures()
         sys.exit(0)
 
-    if dirs:
-        fileData = {}
-        for dName in dirs:
-            getTestFilesAll(dName, fileData)
-        for x in fileData.values():
-            testDomains(x)
-        showFailures()
-        sys.exit(0)
+    if args.Directory:
+        runFiles(unique(args.Directory), isDir=True)
 
-    if files:
-        fileData = {}
-        for testFile in files:
-            getTestFileOne(testFile, fileData)
-        for x in fileData.values():
-            testDomains(x)
-        showFailures()
-        sys.exit(0)
+    if args.file:
+        runFiles(unique(args.file), isDir=False)
 
     if domains:
         testDomains(domains)
         showFailures()
         sys.exit(0)
 
-    usage()
-    sys.exit(0)
+    parser.print_help()  # nothing to do
+    sys.exit(1)
 
 
 if __name__ == "__main__":

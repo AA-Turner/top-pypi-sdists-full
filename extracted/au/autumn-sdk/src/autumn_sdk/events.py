@@ -271,7 +271,7 @@ class Events(BaseSDK):
         :param customer_id: Customer ID to aggregate events for
         :param account_id: Account ID to aggregate events for: every customer in the account. Pass this or customer_id, not both. Group by \"$account_member_id\" to split the result per customer.
         :param entity_id: Entity ID to filter aggregated events for (e.g., per-seat or per-resource limits)
-        :param group_by: Property to group events by (e.g. \"properties.region\"), or \"$customer_id\" / \"$entity_id\" / \"$plan_id\" to group by those columns. When aggregate_on is \"deducted\", \"$feature_id\" groups deductions by the tracked feature that consumed each balance. With account_id, \"$account_member_id\" splits usage, counts and deductions per customer in the account.
+        :param group_by: Property to group events by (e.g. \"properties.region\"), or \"$customer_id\" / \"$entity_id\" / \"$plan_id\" to group by those columns. When aggregate_on is \"deducted\", \"$feature_id\" groups deductions by the tracked feature that consumed each balance. With account_id, \"$account_member_id\" splits usage, counts and deductions per customer in the account. Groups add up to the ungrouped figure: usage with no entity, or without the property, is returned under the group \"null\".
         :param range: Time range to aggregate events for. Either range or custom_range must be provided
         :param bin_size: Size of the time bins to aggregate events for. Defaults to hour if range is 24h, otherwise day
         :param custom_range: Custom time range to aggregate events for. If provided, range must not be provided
@@ -406,7 +406,7 @@ class Events(BaseSDK):
         :param customer_id: Customer ID to aggregate events for
         :param account_id: Account ID to aggregate events for: every customer in the account. Pass this or customer_id, not both. Group by \"$account_member_id\" to split the result per customer.
         :param entity_id: Entity ID to filter aggregated events for (e.g., per-seat or per-resource limits)
-        :param group_by: Property to group events by (e.g. \"properties.region\"), or \"$customer_id\" / \"$entity_id\" / \"$plan_id\" to group by those columns. When aggregate_on is \"deducted\", \"$feature_id\" groups deductions by the tracked feature that consumed each balance. With account_id, \"$account_member_id\" splits usage, counts and deductions per customer in the account.
+        :param group_by: Property to group events by (e.g. \"properties.region\"), or \"$customer_id\" / \"$entity_id\" / \"$plan_id\" to group by those columns. When aggregate_on is \"deducted\", \"$feature_id\" groups deductions by the tracked feature that consumed each balance. With account_id, \"$account_member_id\" splits usage, counts and deductions per customer in the account. Groups add up to the ungrouped figure: usage with no entity, or without the property, is returned under the group \"null\".
         :param range: Time range to aggregate events for. Either range or custom_range must be provided
         :param bin_size: Size of the time bins to aggregate events for. Defaults to hour if range is 24h, otherwise day
         :param custom_range: Custom time range to aggregate events for. If provided, range must not be provided

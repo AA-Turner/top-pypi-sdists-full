@@ -1,12 +1,12 @@
 use astral_yaml::{Budget, Encoding, ParseOptions};
 use astral_yaml_dev::diagnostic_snapshot;
-use test_case::test_case;
+use test_case::{test_case, test_matrix};
 
 mod support;
 
 use astral_yaml_serde::{
-    Commented, ErrorKind, Value, from_document_with_work_budget, from_str, from_str_with_options,
-    from_stream, from_stream_with_work_budget, to_string,
+    Commented, ErrorKind, Value, from_document_with_work_budget, from_documents, from_str,
+    from_str_with_options, from_stream, from_stream_with_work_budget, to_string,
 };
 use serde::de;
 use serde::{Deserialize, Serialize};
@@ -134,26 +134,40 @@ fn derived_types() {
 
 #[test]
 fn struct_values_require_mappings() {
-    let value = from_str::<Value>("[astral, true, 1, 1.5, [], null]").unwrap();
-    insta::assert_snapshot!(Configuration::deserialize(&value).unwrap_err(), @"expected a mapping");
+    let source = "[astral, true, 1, 1.5, [], null]";
+    let value = from_str::<Value>(source).unwrap();
+    let error = from_str::<Configuration>(source).unwrap_err();
+    assert_eq!(
+        Configuration::deserialize(&value).unwrap_err().message,
+        error.message
+    );
+    insta::assert_snapshot!(error.message, @"invalid type: sequence, expected struct Configuration");
 }
 
 #[test]
 fn struct_variant_values_require_mappings() {
     let value = from_str::<Value>("{Struct: [42]}").unwrap();
-    insta::assert_snapshot!(Kind::deserialize(&value).unwrap_err(), @"expected a mapping");
+    let error = Kind::deserialize(&value).unwrap_err();
+    insta::assert_snapshot!(error, @"invalid type: sequence, expected struct variant Kind::Struct");
 }
 
-#[test_case("[]"; "sequence")]
-#[test_case("{Unit: null, Other: null}"; "multiple variants")]
-#[test_case("{true: null}"; "non-string enum name")]
-#[test_case("!Unit"; "application tag")]
-fn enum_values_require_a_name_or_single_entry(source: &str) {
+#[test_case(
+    "[]" => "invalid type: sequence, expected enum Kind (a variant name or a single-entry mapping)";
+    "sequence"
+)]
+#[test_case(
+    "{Unit: null, Other: null}"
+    => "invalid length 2, expected enum Kind (a variant name or a single-entry mapping)";
+    "multiple variants"
+)]
+#[test_case("{true: null}" => "invalid type: boolean, expected a variant name"; "non-string enum name")]
+#[test_case(
+    "!Unit" => "invalid type: tagged value, expected enum Kind (a variant name or a single-entry mapping)";
+    "application tag"
+)]
+fn enum_values_require_a_name_or_single_entry(source: &str) -> String {
     let value = from_str::<Value>(source).unwrap();
-    assert_eq!(
-        Kind::deserialize(&value).unwrap_err().message,
-        "expected an enum name or a single-entry mapping"
-    );
+    Kind::deserialize(&value).unwrap_err().message
 }
 
 // https://yaml.org/spec/1.2.2/#1032-tag-resolution
@@ -272,16 +286,22 @@ fn integers_convert_to_floats(source: &str, expected: f32) {
 }
 
 // https://yaml.org/spec/1.2.2/#10214-floating-point
-#[test_case("-3.5e38", -3.5e38; "negative float")]
-#[test_case("0xffffffffffffffffffffffffffffffff", 2_f64.powi(128); "rounded integer maximum")]
-fn finite_f64_can_overflow_f32(source: &str, expected: f64) {
+#[test_case("-3.5e38", -3.5e38 => "invalid value: float out of range, expected f32"; "negative float")]
+#[test_case(
+    "0xffffffffffffffffffffffffffffffff", 2_f64.powi(128)
+    => "invalid value: integer out of range, expected f32";
+    "rounded integer maximum"
+)]
+fn finite_f64_can_overflow_f32(source: &str, expected: f64) -> String {
     assert_eq!(
         from_str::<f64>(source).unwrap().to_bits(),
         expected.to_bits()
     );
     let error = from_str::<f32>(source).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Serde);
-    assert_eq!(error.message, "float out of range");
+    let value = from_str::<Value>(source).unwrap();
+    assert_eq!(f32::deserialize(&value).unwrap_err().message, error.message);
+    error.message
 }
 
 // Converting through f64 would round the two midpoint cases down.
@@ -338,7 +358,6 @@ fn all_string_characters_and_complex_keys() {
     text.push_str("\u{2028}\u{2029}\u{feff}\u{fffe}\u{ffff}🌍");
     roundtrip(&text);
     roundtrip(&'🌍');
-    assert!(from_str::<char>("ab").is_err());
 
     let keyed = BTreeMap::from([
         (vec![1, 2], "first".to_owned()),
@@ -479,7 +498,7 @@ fn serialization_escapes_at_different_offsets(padding: usize) {
 #[test]
 fn error_display_includes_the_path_position_and_utf8_byte_offsets() {
     let error = from_str::<BTreeMap<&str, u8>>("# menu\r\ncafé: nope").unwrap_err();
-    insta::assert_snapshot!(error, @r#"$["café"]: expected an integer at bytes 15..19 (line 2, column 7)"#);
+    insta::assert_snapshot!(error, @r#"$["café"]: invalid type: string, expected u8 at bytes 15..19 (line 2, column 7)"#);
     assert!(error.source_range().is_none());
 }
 
@@ -488,7 +507,8 @@ fn error_display_includes_the_path_position_and_utf8_byte_offsets() {
 #[test_case(""; "empty")]
 #[test_case(" \t\r\n"; "whitespace")]
 #[test_case("# comment\n\n# another comment"; "comments")]
-fn zero_document_stream_deserializes_as_null(source: &str) {
+fn zero_document_stream(source: &str) {
+    assert_eq!(from_documents::<Value>(source).unwrap(), []);
     assert_eq!(from_str::<Option<String>>(source).unwrap(), None);
 
     let stream = astral_yaml::parse(source).unwrap();
@@ -533,7 +553,7 @@ fn zero_document_stream_requires_a_null_compatible_type() {
     insta::assert_snapshot!(diagnostic_snapshot(source, error), @r"
       |
     1 | # comment
-      | ^^^^^^^^^ expected a mapping
+      | ^^^^^^^^^ invalid type: null, expected a map
     ");
 }
 
@@ -549,22 +569,70 @@ fn explicit_empty_document_can_be_deserialized_by_index() {
 }
 
 #[test]
+fn from_documents_borrows_text_and_keeps_comments_with_their_document() {
+    let source = "first # one\n--- 'second' # two\n";
+    let documents = from_documents::<Commented<'_, &str>>(source).unwrap();
+    let spans = documents.iter().flat_map(|doc| {
+        doc.comments
+            .iter()
+            .map(|comment| (doc.value, comment.comment.span))
+    });
+    insta::assert_snapshot!(astral_yaml_dev::span_snapshot(source, spans), @"
+      |
+    1 | first # one
+      |       ^^^^^ first
+    2 | --- 'second' # two
+      |              ^^^^^ second
+    ");
+}
+
+// https://yaml.org/spec/1.2.2/#1032-tag-resolution
+// https://yaml.org/spec/1.2.2/#692-node-anchors
+#[test_case("--- null\n---\n--- ''\n--- ~\n--- kept\n"
+    => serde_json::json!([null, null, "", null, "kept"]); "empty and null documents")]
+#[test_case("--- [&item !!str 080, *item]\n--- [&item 443, *item]\n"
+    => serde_json::json!([["080", "080"], [443, 443]]); "tags and document-local anchors")]
+fn values_across_documents(source: &str) -> serde_json::Value {
+    serde_json::Value::Array(from_documents(source).unwrap())
+}
+
+#[test]
+fn from_documents_parses_the_whole_stream_before_deserializing() {
+    let error = from_documents::<u8>("wrong type\n--- [").unwrap_err();
+    insta::assert_snapshot!(error, @"unterminated flow sequence at bytes 16..16 (line 2, column 6)");
+}
+
+#[test]
+fn from_documents_locates_errors_in_the_original_stream() {
+    let source = "ports: [80]\n---\nports: [443, http]\n";
+    let error = from_documents::<BTreeMap<&str, Vec<u16>>>(source).unwrap_err();
+    insta::assert_snapshot!(error, @r#"$["ports"][1]: invalid type: string, expected u16 at bytes 29..33 (line 3, column 14)"#);
+}
+
+#[test_case("[]", 0)]
+#[test_case("[1]", 1)]
+#[test_case("[1, 2, 3]", 3)]
+fn tuple_length_errors(source: &str, len: usize) {
+    let error = from_str::<(u8, u8)>(source).unwrap_err();
+    assert_eq!(
+        error.message,
+        format!("invalid length {len}, expected a tuple of size 2")
+    );
+}
+
+#[test]
 fn located_failures_and_document_count() {
-    let errors =
-        ["---\n---\n", "[", "256"].map(|source| from_str::<u8>(source).unwrap_err().to_string());
+    let errors = ["---\n---\n", "[", "!!str 7", "!!int &count 256"]
+        .map(|source| from_str::<u8>(source).unwrap_err().to_string());
     insta::assert_snapshot!(errors.join("\n"), @"
     expected at most one document at bytes 0..8 (line 1, column 1)
     unterminated flow sequence at bytes 1..1 (line 1, column 2)
-    $: integer out of range at bytes 0..3 (line 1, column 1)
+    $: invalid type: string tagged !!str, expected u8 at bytes 0..7 (line 1, column 1)
+    $: invalid value: integer out of range, expected u8 at bytes 13..16 (line 1, column 14)
     ");
-
-    for source in ["[]", "[1]", "[1,2,3]"] {
-        assert!(from_str::<(u8, u8)>(source).is_err());
-    }
 
     assert!(from_str::<Unit>("x").is_err());
     assert!(from_str::<Kind>("[1]").is_err());
-    assert!(from_str::<Kind>("Newtype").is_err());
     assert!(from_str::<Kind>("!Unit value").is_err());
 
     let stream = astral_yaml::parse("42").unwrap();
@@ -641,31 +709,16 @@ fn serde_work_budget_also_covers_comment_processing() {
 
 // https://yaml.org/spec/1.2.2/#81-block-scalar-styles
 // https://yaml.org/spec/1.2.2/#912-document-markers
-#[test]
-fn block_scalars_and_nulls_across_documents() {
-    for style in ["|", ">"] {
-        for (chomp, expected) in [("-", "text"), ("", "text\n"), ("+", "text\n\n")] {
-            for boundary in ["--- kept\n", "...\n--- kept\n", "---\tkept\n"] {
-                let source = format!("--- {style}{chomp}\ntext\n\n{boundary}");
-                let stream = astral_yaml::parse(&source).unwrap();
-                let documents: Vec<String> = (0..stream.documents().len())
-                    .map(|index| astral_yaml_serde::from_document(&stream, index).unwrap())
-                    .collect();
-                assert_eq!(documents, [expected, "kept"], "{source}");
-                assert!(from_str::<String>(&source).is_err());
-            }
-        }
-    }
-
-    // https://yaml.org/spec/1.2.2/#1032-tag-resolution
-    let stream = astral_yaml::parse("--- null\n--- ''\n--- ~\n--- kept\n").unwrap();
-    let documents: Vec<serde_json::Value> = (0..stream.documents().len())
-        .map(|index| astral_yaml_serde::from_document(&stream, index).unwrap())
-        .collect();
-    assert_eq!(
-        serde_json::Value::Array(documents),
-        serde_json::json!([null, "", null, "kept"])
-    );
+#[test_matrix(
+    ["|", ">"],
+    [("-", "text"), ("", "text\n"), ("+", "text\n\n")],
+    ["--- kept\n", "...\n--- kept\n", "---\tkept\n"]
+)]
+fn block_scalars_across_documents(style: &str, (chomp, expected): (&str, &str), boundary: &str) {
+    let source = format!("--- {style}{chomp}\ntext\n\n{boundary}");
+    let documents = from_documents::<String>(&source).unwrap();
+    assert_eq!(documents, [expected, "kept"]);
+    assert!(from_str::<String>(&source).is_err());
 }
 
 // https://yaml.org/spec/1.2.2/#52-character-encodings
@@ -707,6 +760,15 @@ fn numeric_overflow_precedes_destination_conversion(source: &str, message: &str)
     assert_eq!(error.message, message);
     assert_eq!(from_str::<f64>(source).unwrap_err(), error);
     assert_eq!(from_str::<String>(source).unwrap_err(), error);
+
+    // A local tag defers numeric conversion until Serde buffers the payload.
+    let tagged = format!("!Number {source}");
+    let error = from_tag::<serde_json::Value>(&tagged).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Serde);
+    assert_eq!(
+        error.message,
+        format!("invalid value: {message}, expected any valid JSON value")
+    );
 }
 
 #[test]

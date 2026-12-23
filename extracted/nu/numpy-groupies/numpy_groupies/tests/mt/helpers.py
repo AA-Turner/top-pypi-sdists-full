@@ -39,6 +39,21 @@ GROUP_PARALLEL = [
     "mode",
 ]
 
+# the operations whose chunks fold in the order of their index: the first and
+# the last value, and the position of the best one
+ORDERED = ["first", "last", "nanfirst", "nanlast"]
+ARGUMENTS = ["argmax", "argmin", "nanargmax", "nanargmin"]
+
+# the moments, whose chunks merge their running central moments
+MOMENTS = ["skew", "kurt", "nanskew", "nankurt"]
+
+# callables of the caller, which take the path over the groups
+CUSTOM = [
+    lambda x: x.sum(),
+    lambda x: float(np.sort(x)[len(x) // 2]),
+    lambda x: x.max() - x.min(),
+]
+
 N_GROUPS = 100
 N_VALUES = 200_000
 
@@ -57,7 +72,7 @@ def thread_counts() -> list[int]:
     return counts
 
 
-def assert_same(got: np.ndarray, wanted: np.ndarray, rtol: float = 0) -> None:
+def assert_same(actual: np.ndarray, desired: np.ndarray, rtol: float = 0) -> None:
     """The two results have to be the same, nan cells included.
 
     ``assert_allclose`` and not ``assert_array_equal``: the fill value of the
@@ -66,7 +81,7 @@ def assert_same(got: np.ndarray, wanted: np.ndarray, rtol: float = 0) -> None:
     them equal.  ``rtol`` of zero is the bit for bit comparison, the one the
     parallel path of these operations is held to.
     """
-    np.testing.assert_allclose(got, wanted, rtol=rtol, atol=0, equal_nan=True)
+    np.testing.assert_allclose(actual, desired, rtol=rtol, atol=0, equal_nan=True)
 
 
 def run_both_ways(group_idx: np.ndarray, values: np.ndarray, func: str, **kwargs: object) -> tuple:
@@ -96,4 +111,4 @@ def is_planned_parallel(
     """
     weight = max(state_bytes, state_size * 8)
     machine = mt.MachineLimits(cache_size, n_threads, 0)
-    return bool(mt.mt_thread_plan(n_groups, n_threads, n_values, state_size, weight, machine) > 1)
+    return bool(mt.mt_thread_plan(n_groups, n_threads, n_values, weight, machine) > 1)

@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, HashSet, hash_map::Entry},
     future::Future,
     marker::PhantomData,
     path::{Path, PathBuf},
@@ -90,6 +90,20 @@ const WEAK_STORE_SWEEP_INTERVAL: usize = 4096;
 pub struct MmapWriteOptions<'a> {
     pub specs_url: &'a str,
     pub dynamic_values: Option<crate::DynamicValuesOptions>,
+}
+
+impl MmapWriteOptions<'_> {
+    pub(crate) fn into_statsig_options(
+        self,
+        experimental_flags: Option<HashSet<String>>,
+    ) -> StatsigOptions {
+        StatsigOptions {
+            specs_url: Some(self.specs_url.to_owned()),
+            dynamic_values: self.dynamic_values,
+            experimental_flags,
+            ..StatsigOptions::default()
+        }
+    }
 }
 
 impl<'a, T: AsRef<str> + ?Sized> From<&'a T> for MmapWriteOptions<'a> {
@@ -649,13 +663,19 @@ impl InternedStore {
         options: impl Into<MmapWriteOptions<'a>>,
         previous: Option<&MmapSyncCursor>,
     ) -> Result<MmapWriteOutcome, StatsigErr> {
+        Self::fetch_and_write_mmap_with_flags_if_changed(sdk_key, options, None, previous).await
+    }
+
+    /// Conditional mmap write with per-call [`StatsigOptions::experimental_flags`].
+    /// Pass `None` or an empty set to use the default behavior.
+    pub async fn fetch_and_write_mmap_with_flags_if_changed<'a>(
+        sdk_key: &str,
+        options: impl Into<MmapWriteOptions<'a>>,
+        experimental_flags: Option<HashSet<String>>,
+        previous: Option<&MmapSyncCursor>,
+    ) -> Result<MmapWriteOutcome, StatsigErr> {
         let formats = mmap_writer::WriteFormats::from_env()?;
-        let write_options = options.into();
-        let options = StatsigOptions {
-            specs_url: Some(write_options.specs_url.to_owned()),
-            dynamic_values: write_options.dynamic_values,
-            ..StatsigOptions::default()
-        };
+        let options = options.into().into_statsig_options(experimental_flags);
         mmap_writer::fetch_and_write_mmap(sdk_key, Some(&options), previous, formats).await
     }
 

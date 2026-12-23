@@ -238,13 +238,15 @@ def send_in_parts(
     path: str | os.PathLike[str],
     progress: Callable[[int], object] = lambda _sent: None,
     sleep: Callable[[float], None] = time.sleep,
+    on_contact: Callable[[], object] = lambda: None,
 ) -> str:
     """Send the weights at ``path`` in parts and return the upload's id, which
     ``check-model/`` takes as ``weights_upload`` once the platform has checked
     the whole file. ``progress`` is called with each part's byte count.
 
     The file is hashed once up front, the whole and each expected part
-    together; each part is then sent from a slice of the open file."""
+    together; each part is then sent from a slice of the open file.
+    ``on_contact`` is called just before the platform is first asked."""
     from tracebloc.api.multipart import FileSlice
 
     size = os.path.getsize(path)
@@ -254,6 +256,7 @@ def send_in_parts(
             f"{IN_PARTS_CAP_BYTES / GIB:.0f} GiB limit"
         )
     sha256, part_hashes = _hashes(path, _EXPECTED_PART_BYTES)
+    on_contact()
     upload = _start(client, path, sha256)
     upload_id, part_bytes = upload["id"], upload["part_bytes"]
     if part_bytes != _EXPECTED_PART_BYTES:
@@ -289,16 +292,19 @@ def attach_weights(
     path: str | os.PathLike[str],
     files: MutableMapping[str, Any],
     values: MutableMapping[str, Any],
+    on_contact: Callable[[], object] = lambda: None,
 ) -> IO[bytes] | None:
     """Put the weights at ``path`` on a ``check-model/`` request: as its
     ``upload_weights`` file within one request's cap, else sent in parts first
     and named as ``weights_upload``. Returns the file it opened, for the caller
-    to close."""
+    to close. ``on_contact`` is passed on to ``send_in_parts``."""
     if not needs_parts(path):
         handle = open(path, "rb")
         files["upload_weights"] = handle
         return handle
     size = os.path.getsize(path)
     with tqdm(total=size, unit="B", unit_scale=True, desc="Weights upload") as bar:
-        values["weights_upload"] = send_in_parts(client, path, progress=bar.update)
+        values["weights_upload"] = send_in_parts(
+            client, path, progress=bar.update, on_contact=on_contact
+        )
     return None

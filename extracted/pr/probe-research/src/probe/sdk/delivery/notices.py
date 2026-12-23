@@ -17,7 +17,7 @@ from .. import errors
 from .journal.journal import Journal, take_folder_rebuilds
 from ..artifact.kept_coordinates import warn_recorded_kept
 from .ops.ignored_points import warn_recorded_ignored
-from .status_fields import StatusField
+from .status_fields import StatusField, get_oldest_awaited
 from .journal.failures.dead_letters import cap_causes, count_cause, get_refusal_reason, make_dead_letter
 
 # Eager, not lazy (review of #2056): first importing a module during
@@ -422,7 +422,7 @@ class DeliveryNoticesMixin:
                     + (f" for {minutes} min" if minutes is not None else "")
                     + f": the server refused this machine's credential (401/403) since {started}",
                 )
-            oldest = status.get(StatusField.OLDEST_PENDING)
+            oldest = get_oldest_awaited(status)
             pending = int(status.get(StatusField.PENDING) or 0)
             # Progress since the last look -- this client's writes landing, or
             # the queue shrinking -- means a drain is working through it, if

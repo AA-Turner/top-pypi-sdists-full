@@ -82,6 +82,7 @@ const METRIC_NAV = {
     requests: {tab: "requests"},
     logs: {tab: "logs"},
     errors: {tab: "logs", level: "ERROR"},
+    stats: {tab: "stats"},
 };
 
 const jobsTableColgroup = () =>
@@ -1049,25 +1050,48 @@ function detailPanelHtml(label, panelId, timeText, bodyHtml, extraClass = "") {
     return `<article class="${cls}"><header class="item-panel-head"><div class="item-panel-title"><span class="item-panel-label">${esc(label)}</span> <span class="item-panel-id">${esc(String(panelId))}</span>${timePart}</div></header>${bodyHtml}</article>`;
 }
 
-function overviewSectionRow(label) {
-    return `<tr class="overview-section-row"><td colspan="2">${esc(label)}</td></tr>`;
+const overviewPh = (text = "—") => `<span class="item-placeholder">${esc(text)}</span>`;
+
+const overviewArgTokens = (k, v) => {
+    if (k === "start_urls" && Array.isArray(v)) return v.map((u) => esc(String(u)));
+    if (Array.isArray(v)) return [`${esc(k)}=${v.map((x) => esc(String(x))).join(",")}`];
+    if (v != null && typeof v === "object") return [`${esc(k)}=${esc(JSON.stringify(v))}`];
+    return [`${esc(k)}=${esc(String(v))}`];
+};
+
+function overviewMetricLink(jobId, count, navKey) {
+    const label = fmtNum(count);
+    const nav = METRIC_NAV[navKey];
+    return nav ? jobNavLink(jobId, label, nav, "overview-metric-link") : esc(label);
 }
 
 function renderOverviewTab(body, job) {
-    const rows = [requestFieldRow("Started", fmtTime(job.started_at)), requestFieldRow("Finished", fmtTime(job.finished_at)), requestFieldRow("Outcome", outcomePill(job.finish_reason, job.status)), requestFieldRow("Elapsed", esc(job.elapsed_seconds != null ? `${job.elapsed_seconds}s` : "—")), requestFieldRow("Scrape rate", esc(job.items_per_min != null ? `${job.items_per_min}/min` : "—")), overviewSectionRow("Spider args"),];
-
-    const args = job.spider_args && typeof job.spider_args === "object" ? job.spider_args : null;
-    const argKeys = args ? Object.keys(args) : [];
-    if (argKeys.length) {
-        argKeys.forEach((k) => {
-            rows.push(requestFieldRow(k, itemValueCell(args[k], 0, `spider-args/${k}`)));
-        });
-    } else {
-        rows.push(requestFieldRow("—", '<span class="item-placeholder">No crawl arguments recorded</span>'));
-    }
-
-    const panel = detailPanelHtml("Job", job.job_id || "—", fmtTime(job.started_at), fieldsTableHtml(rows.join("")), "overview-panel");
-    body.innerHTML = jobStaticTabHtml(panel);
+    const id = job.job_id || "";
+    const spider = (job.spider_name || "").trim();
+    const args = job.spider_args;
+    const argKeys = args && typeof args === "object" ? Object.keys(args) : [];
+    const argsHtml = argKeys.length
+        ? `<span class="overview-args">${argKeys.flatMap((k) => overviewArgTokens(k, args[k])).join(", ")}</span>`
+        : overviewPh("No arguments recorded");
+    const rows = [
+        ["ID", `<span class="mono">${esc(id || "—")}</span>`],
+        ["Outcome", outcomePill(job.finish_reason, job.status)],
+        ["Spider", spider ? `<a href="#/?spider=${encodeURIComponent(spider)}" class="overview-spider-link">${esc(spider)}</a>` : overviewPh()],
+        ["Arguments", argsHtml],
+        ["Start time", fmtTime(job.started_at)],
+        ["Finish time", fmtTime(job.finished_at)],
+        ["Runtime", esc(fmtJobElapsed(job))],
+        ["Scrape rate", esc(fmtJobRate(job))],
+        ["Errors", overviewMetricLink(id, job.errors_count, "errors")],
+        ["Items", overviewMetricLink(id, job.items_count, "items")],
+        ["Log", overviewMetricLink(id, job.logs_count, "logs")],
+        ["Requests", overviewMetricLink(id, job.requests_count, "requests")],
+        ["Stats", overviewMetricLink(id, job.stats_count, "stats")],
+    ].map(([label, html]) => requestFieldRow(label, html)).join("");
+    const table = `<table class="stats-table overview-details-table"><tbody>${rows}</tbody></table>`;
+    body.innerHTML = jobStaticTabHtml(
+        `<article class="item-panel overview-panel"><header class="item-panel-head"><div class="item-panel-title"><span class="item-panel-label">Job details</span></div></header>${table}</article>`
+    );
 }
 
 function formatStatValue(v) {
@@ -1090,7 +1114,7 @@ function renderStatsTab(container, job) {
         .map((k) => requestFieldRow(k, formatStatValue(stats[k])))
         .join("");
     container.innerHTML = jobStaticTabHtml(
-        detailPanelHtml("Stats", keys.length, fmtTime(job.finished_at || job.started_at), fieldsTableHtml(rows), "stats-panel")
+        `<article class="item-panel stats-panel"><header class="item-panel-head"><div class="item-panel-title"><span class="item-panel-label">Stats</span></div></header>${fieldsTableHtml(rows)}</article>`
     );
 }
 
@@ -1232,7 +1256,7 @@ const LOGS_TAB = {
             return `${logsToolbar()}${emptyState("📋", "No logs", "No log lines were stored for this job.")}`;
         }
         const panelBody = `<table class="logs-table"><thead><tr><th class="log-idx">#</th><th>Time</th><th>Level</th><th>Message</th></tr></thead><tbody data-infinite-list="logs">${chunk}</tbody></table>`;
-        const panel = detailPanelHtml("Logs", fmtNum(data.total), "", panelBody, "logs-panel");
+        const panel = `<article class="item-panel logs-panel"><header class="item-panel-head"><div class="item-panel-title"><span class="item-panel-label">Logs</span></div></header>${panelBody}</article>`;
         return `${logsToolbar()}<div class="items-list">${panel}</div>${footer}`;
     },
     afterPage: (container, jobId, {reset}) => bindOnReset(container, reset, [["#log-level", "change", (e) => {

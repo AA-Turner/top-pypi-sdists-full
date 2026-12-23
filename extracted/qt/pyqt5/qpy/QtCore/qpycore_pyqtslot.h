@@ -1,6 +1,6 @@
 // This defines the definition of the PyQtSlot class.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -24,7 +24,8 @@
 
 #include <Python.h>
 
-#include "qpycore_chimera.h"
+
+class ChimeraSignature;
 
 
 class PyQtSlot
@@ -38,13 +39,13 @@ public:
     };
 
     PyQtSlot(PyObject *method, PyObject *type,
-            const Chimera::Signature *slot_signature);
-    PyQtSlot(PyObject *callable, const Chimera::Signature *slot_signature);
+            const ChimeraSignature *slot_signature);
+    PyQtSlot(PyObject *callable, const ChimeraSignature *slot_signature);
     ~PyQtSlot();
 
     PyQtSlot::Result invoke(void **qargs, bool no_receiver_check) const;
     bool invoke(void **qargs, PyObject *self, void *result) const;
-    const Chimera::Signature *slotSignature() const {return signature;}
+    const ChimeraSignature *slotSignature() const {return signature;}
 
     void clearOther();
     int visitOther(visitproc visit, void *arg);
@@ -59,13 +60,10 @@ private:
 
     PyObject *mfunc;
     PyObject *mself;
-#if PY_MAJOR_VERSION < 3
-    PyObject *mclass;
-#endif
     PyObject *mself_wr;
     PyObject *other;
 
-    const Chimera::Signature *signature;
+    const ChimeraSignature *signature;
 
     // By forcing the use of pointers we don't need to worry about managing the
     // reference counts of the component Python objects.

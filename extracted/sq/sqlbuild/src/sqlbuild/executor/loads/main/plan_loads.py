@@ -19,7 +19,7 @@ from sqlbuild.executor.loads._helpers.tables import (
     required_tables,
     selected_tables,
 )
-from sqlbuild.executor.loads.constants import MISSING_LOAD_TABLE_CODE
+from sqlbuild.executor.loads.constants import LOAD_LISTED_LATER, MISSING_LOAD_TABLE_CODE
 from sqlbuild.executor.loads.main._load_sessions import load_sessions
 from sqlbuild.executor.loads.models import LoadProject
 
@@ -33,8 +33,10 @@ def plan_loads(
     base_connection: Any,
     database: str | None,
     loader_connection_config: dict[str, object] | None = None,
+    deferred: frozenset[str] = frozenset(),
+    rebuild_allowed: bool = False,
 ) -> PlanOutput:
-    """`plan` with each load's SQLLoad plan, through the sessions the build loads through."""
+    """`plan` with each load's SQLLoad plan; a `deferred` load says it lists its files later."""
     if not plan.load_entries:
         return plan
     config: dict[str, object] = load_config(
@@ -48,7 +50,9 @@ def plan_loads(
         opened = adapter.connect(dict(connection_config))
     try:
         entries: tuple[LoadPlanEntry, ...] = tuple(
-            _planned_entry(
+            dataclasses.replace(entry, plan_lines=(LOAD_LISTED_LATER,))
+            if entry.name in deferred
+            else _planned_entry(
                 entry=entry,
                 plan=plan,
                 project=LoadProject(*projects[entry.name]),
@@ -60,6 +64,7 @@ def plan_loads(
                     database=database,
                     loads=SOURCE_LOADS,
                 ),
+                rebuild_allowed=rebuild_allowed,
             )
             for entry in plan.load_entries
         )
@@ -75,6 +80,7 @@ def _planned_entry(
     plan: PlanOutput,
     project: LoadProject,
     sessions: dict[str, dict[str, object]],
+    rebuild_allowed: bool,
 ) -> LoadPlanEntry:
     planned: dict[str, Any] = json.loads(
         plan_sqlload_project(
@@ -83,7 +89,7 @@ def _planned_entry(
             plan=(
                 selected_tables(entry=entry, source_map=plan.source_map),
                 required_tables(entry=entry, source_map=plan.source_map),
-                entry.is_reload,
+                (entry.is_reload, rebuild_allowed),
             ),
         )
     )

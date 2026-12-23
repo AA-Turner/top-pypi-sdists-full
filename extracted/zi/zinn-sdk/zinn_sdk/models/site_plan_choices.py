@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
 
 from attrs import define as _attrs_define
 
@@ -42,6 +43,10 @@ class SitePlanChoices:
             entry plan of the application the site runs (a Moodle site on Application Hosting answers `app_moodle_pro`),
             when that plan is on sale on the site's own line. Empty when the site runs no mapped application; the client
             then uses its line's trial plan.: the line default sent a Moodle trial site to Joomla.
+        org_id (UUID | Unset): `getSubscriptionPlanChoices` only. The org that owns the subscription. A member of
+            several orgs can open any plan they hold `billing.view` on by id, whichever org the dashboard has active, so the
+            screen compares this with the active org and says whose plan it is (with a switch) rather than showing it
+            silently under the wrong org.
         renewal_unpaid (bool | Unset): A renewal is unpaid and only a cheaper plan the usage fits may be chosen.
             Choosing one cancels the unpaid renewal and opens ONE unpaid order at the cheaper price (`pay_order_id` on the
             change result), paid at once with any method; paying it reinstates the plan and its sites. Upgrades carry
@@ -61,6 +66,7 @@ class SitePlanChoices:
     shared_with: int
     coverage: None | SitePlanCoverage
     choose_plan_code: str | Unset = UNSET
+    org_id: UUID | Unset = UNSET
     renewal_unpaid: bool | Unset = UNSET
     paypal_rejoin: bool | Unset = UNSET
     lve_ladder: list[str] | Unset = UNSET
@@ -94,6 +100,10 @@ class SitePlanChoices:
 
         choose_plan_code = self.choose_plan_code
 
+        org_id: str | Unset = UNSET
+        if not isinstance(self.org_id, Unset):
+            org_id = str(self.org_id)
+
         renewal_unpaid = self.renewal_unpaid
 
         paypal_rejoin = self.paypal_rejoin
@@ -116,6 +126,8 @@ class SitePlanChoices:
         )
         if choose_plan_code is not UNSET:
             field_dict["choose_plan_code"] = choose_plan_code
+        if org_id is not UNSET:
+            field_dict["org_id"] = org_id
         if renewal_unpaid is not UNSET:
             field_dict["renewal_unpaid"] = renewal_unpaid
         if paypal_rejoin is not UNSET:
@@ -177,6 +189,13 @@ class SitePlanChoices:
 
         choose_plan_code = d.pop("choose_plan_code", UNSET)
 
+        _org_id = d.pop("org_id", UNSET)
+        org_id: UUID | Unset
+        if isinstance(_org_id, Unset):
+            org_id = UNSET
+        else:
+            org_id = UUID(_org_id)
+
         renewal_unpaid = d.pop("renewal_unpaid", UNSET)
 
         paypal_rejoin = d.pop("paypal_rejoin", UNSET)
@@ -191,6 +210,7 @@ class SitePlanChoices:
             shared_with=shared_with,
             coverage=coverage,
             choose_plan_code=choose_plan_code,
+            org_id=org_id,
             renewal_unpaid=renewal_unpaid,
             paypal_rejoin=paypal_rejoin,
             lve_ladder=lve_ladder,

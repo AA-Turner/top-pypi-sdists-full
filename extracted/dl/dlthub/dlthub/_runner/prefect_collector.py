@@ -9,7 +9,7 @@ from dlt.common.schema.typing import TTableSchema
 from dlt.common import logger as dlt_logger
 from dlt.pipeline.trace import PipelineTrace
 from dlt.pipeline.typing import TPipelineStep
-from dlt.common.pipeline import SupportsPipeline
+from dlt.common.pipeline import SupportsPipeline, SupportsPipelineTrace
 from dlt.common.runtime.exec_info import get_execution_context
 from dlthub._runner.plus_log_collector import PlusLogCollector
 from dlt.common.runtime.collector import LogCollector
@@ -86,14 +86,14 @@ class PrefectCollector(PlusLogCollector):
         self.create_progress_artifacts = create_progress_artifacts
         # Dict to store progress artifact IDs for each stage
         self.progress_artifact_ids: Dict[str, UUID] = {}
-        self.pipeline_instance: SupportsPipeline = None
+        self.pipeline_instance: SupportsPipelineTrace = None
         # Store the pipeline instance for artifact creation
 
     def on_start_trace(
-        self, trace: PipelineTrace, step: TPipelineStep, pipeline: SupportsPipeline
+        self, trace: PipelineTrace, step: TPipelineStep, pipeline: SupportsPipelineTrace
     ) -> None:
         """Called when a pipeline trace starts - store the pipeline instance."""
-        self.pipeline_instance = pipeline  # liskov substitution principle violation?
+        self.pipeline_instance = pipeline
 
     def _start(self, step: str) -> None:
         """Start tracking with Prefect task tags."""
@@ -243,7 +243,7 @@ class PrefectCollector(PlusLogCollector):
         return f"- {markdown_line}"
 
     def _add_pipeline_info_to_markdown(
-        self, markdown_lines: List[str], pipeline: SupportsPipeline
+        self, markdown_lines: List[str], pipeline: SupportsPipelineTrace
     ) -> None:
         """Add pipeline and execution context information to markdown lines.
 
@@ -257,7 +257,7 @@ class PrefectCollector(PlusLogCollector):
         # Pipeline basic info
         markdown_lines.append(f"- **Pipeline Name**: {pipeline.pipeline_name}")
         markdown_lines.append(f"- **Working Directory**: {pipeline.working_dir}")
-        markdown_lines.append(f"- **First Run**: {pipeline.first_run}")
+        markdown_lines.append(f"- **First Run**: {getattr(pipeline, 'first_run', 'N/A')}")
         markdown_lines.append(f"- **Default Schema**: {pipeline.default_schema_name}")
 
         # Destination info from pipeline state

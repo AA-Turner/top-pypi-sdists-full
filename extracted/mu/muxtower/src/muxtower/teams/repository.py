@@ -2,7 +2,7 @@ import sqlite3
 from datetime import UTC, datetime
 
 from muxtower.infra.db import Database
-from muxtower.teams.ports import Task, TeamRecord
+from muxtower.teams.ports import Release, Task, TeamRecord
 
 
 class SqliteTeamRepository:
@@ -59,7 +59,19 @@ def _task(r: sqlite3.Row) -> Task:
     delivered = datetime.fromisoformat(r["delivered_at"]) if r["delivered_at"] else None
     at = datetime.fromisoformat(r["at"])
     return Task(
-        r["id"], at, r["from_id"], r["from_label"], r["to_id"], r["text"], r["status"], delivered, r["held_reason"]
+        r["id"],
+        at,
+        r["from_id"],
+        r["from_label"],
+        r["to_id"],
+        r["text"],
+        r["status"],
+        delivered,
+        r["held_reason"],
+        r["prompt"],
+        r["failed"],
+        r["typed_id"],
+        datetime.fromisoformat(r["failed_before"]) if r["failed_before"] else None,
     )
 
 
@@ -87,13 +99,53 @@ class SqliteTaskRepository:
         text = task.text if task.status == "held" else task.text[:TEXT_KEPT]
         with self.db.connect() as conn:
             conn.execute(
-                "UPDATE team_tasks SET text = ?, status = ?, delivered_at = ?, held_reason = ? WHERE id = ?",
+                "UPDATE team_tasks SET text = ?, status = ?, delivered_at = ?, held_reason = ?, prompt = ?, failed = ?,"
+                " typed_id = ?, failed_before = ?"
+                " WHERE id = ?",
                 (
                     text,
                     task.status,
                     task.delivered_at.isoformat() if task.delivered_at else None,
                     task.held_reason,
+                    task.prompt,
+                    task.failed,
+                    task.typed_id,
+                    task.failed_before.isoformat() if task.failed_before else None,
                     task.id,
+                ),
+            )
+
+    def releases(self) -> dict[str, Release]:
+        with self.db.connect() as conn:
+            rows = conn.execute("SELECT * FROM task_releases").fetchall()
+        return {
+            r["session_id"]: Release(
+                datetime.fromisoformat(r["since"]),
+                r["step"],
+                datetime.fromisoformat(r["due_at"]) if r["due_at"] else None,
+                bool(r["asked"]),
+                datetime.fromisoformat(r["released_at"]) if r["released_at"] else None,
+                datetime.fromisoformat(r["signed_in_at"]) if r["signed_in_at"] else None,
+            )
+            for r in rows
+        }
+
+    def save_release(self, session_id: str, release: Release | None) -> None:
+        with self.db.connect() as conn:
+            if release is None:
+                conn.execute("DELETE FROM task_releases WHERE session_id = ?", (session_id,))
+                return
+            conn.execute(
+                "INSERT OR REPLACE INTO task_releases"
+                " (session_id, since, step, due_at, asked, released_at, signed_in_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    session_id,
+                    release.since.isoformat(),
+                    release.step,
+                    release.due_at.isoformat() if release.due_at else None,
+                    release.asked,
+                    release.released_at.isoformat() if release.released_at else None,
+                    release.signed_in_at.isoformat() if release.signed_in_at else None,
                 ),
             )
 
@@ -101,6 +153,21 @@ class SqliteTaskRepository:
         with self.db.connect() as conn:
             rows = conn.execute("SELECT * FROM team_tasks WHERE status = 'held' ORDER BY id").fetchall()
         return [_task(r) for r in rows]
+
+    def last_delivered(self) -> list[Task]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM team_tasks WHERE prompt IS NOT NULL AND failed IS NULL AND id IN"
+                " (SELECT max(id) FROM team_tasks WHERE status = 'delivered' GROUP BY to_id)"
+            ).fetchall()
+        return [_task(r) for r in rows]
+
+    def undelivered_as(self, typed_id: str) -> Task | None:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM team_tasks WHERE typed_id = ? AND status = 'undeliverable'", (typed_id,)
+            ).fetchone()
+        return _task(row) if row else None
 
     def involving(self, session_id: str, limit: int) -> list[Task]:
         with self.db.connect() as conn:

@@ -9,7 +9,7 @@
 #include "optimaru/solution/editor.hpp"
 #include "optimaru/settings.hpp"
 #include "optimaru/select/schemes.hpp"
-#include "optimaru/score/decomposed_objective.hpp"
+#include "optimaru/score/calculation/decomposed_objective.hpp"
 #include "optimaru/solver_config.hpp"
 #include "vrp/model/domain.hpp"
 
@@ -38,10 +38,9 @@ namespace vrp {
 // together or all wait, in an order that respects Visit::afterVisitIndices.
 // When a plan has groups, they are placed whole before the engine's
 // construction runs and a group operator joins the move mix
-// (vrp/search/moves/group_moves.hpp), which carries a group between vehicles as one unit.
+// (vrp/move/custom/group_moves.hpp), which carries a group between vehicles as one unit.
 // The two constraints are scored by visitGroupCost and visitOrderCost, which belong
-// to the constraint assembly, so solve(plan) hands a plan with groups to the
-// default assembly instead of scoring it on the four core constraints.
+// to the default constraint assembly that solve(plan) scores every plan on.
 //
 // Profile visits: a vehicle's ProfileVisits entry names the visits it may not
 // serve and those it is preferred for (profileForbiddenVisitCost,
@@ -67,8 +66,8 @@ public:
     //                     constant in wall-time as the per-step cost rises
     //                     (measured on CVRPLIB Set X; see solver.cpp)
     //   on_new_best       (steps, bestScore). bestScore has the same three
-    //                     levels as the final plan.score of the same solve: on
-    //                     the plugin path both are read off the calculator
+    //                     levels as the final plan.score of the same solve:
+    //                     both are read off the constraint assembly
     //                     before the medium fold, so a soft total of 10^9 or
     //                     more stays on soft in both.
     //   acceptance        the shared AcceptanceConfig: the rule (late
@@ -113,7 +112,7 @@ public:
 
         // --- adaptive ruin & recreate (ALNS) ------------------------------
         // Search strategies registered as move operators from
-        // core/optimaru/search/strategies/.
+        // core/optimaru/move/strategies/.
         // The weights are deliberately small: all three cost far more than one
         // sampled move (a descent sweep scans a whole list pair, the other two
         // run a repair), so they earn their keep at a few percent of steps and
@@ -136,7 +135,8 @@ public:
         // depot legs that only disappear when the LAST visit leaves, so every
         // intermediate step is uphill. 0.10 measured best; 0.02 gives +8.6%/36
         // and the difference between them is small (see the repair note in
-        // core's insert/repair.hpp about nearby anchors during a route ruin).
+        // core's move/strategies/ruin_recreate/recreate/repair.hpp about nearby anchors during a
+        // route ruin).
         double route_elimination_weight = 0.10;
         int route_elimination_max_size = 12;
         // Ejection chain: insert an unassigned visit (or take an infeasible
@@ -161,11 +161,10 @@ public:
         // descend (relocate / swap / 2-opt / 2-opt* / Or-opt / CROSS around
         // each visit's nearby neighbours) until the touched routes are locally
         // optimal, and let the acceptor judge the result. 0 disables it. It
-        // runs on move previews, which every VRP path serves: O(1) from
-        // prefix sums on the monolithic path when no visit waits for its
-        // window, one walk of the candidate route when visits wait
-        // (incremental_calculator.hpp), and a per-component re-cost of the
-        // candidate routes on the plugin path (DecomposedObjective).
+        // runs on move previews, which the constraint assembly serves
+        // (DecomposedObjective): from shared prefix sums and time-window
+        // segments (score/constraint/route_sums.hpp), and a per-component re-cost
+        // of the written-out candidate route for the components that need it.
         //
         // Defaults measured on CVRPLIB X-n289-k60 / X-n895-k37 (10s, seeds
         // 0-1, mean gap to BKS): off 12.5%; weight 0.05 with ruin 5-15 and
@@ -177,8 +176,15 @@ public:
         int iterated_local_search_max_ruin = 8;
         int iterated_local_search_max_segment = 1;
         std::int64_t iterated_local_search_max_evaluations = 5000000;
+        // Only the visits next to a change are examined again (StrategySettings).
+        // On by default: paired 30-second solves of the default configuration (seeds 0-1),
+        // mean gap to the best known: Gehring & Homberger -0.51 points on index 1 and 10 of
+        // every class and size and -0.57 on index 4 and 7 (72 of 120 pairs better, 40 worse),
+        // CVRPLIB Set X -0.28 on four instances per size bucket (29 better, 10 worse), Solomon
+        // unchanged (+0.08, 35 better, 36 worse).
+        bool iterated_local_search_near = true;
 
-        // --- visit groups (vrp/search/moves/group_moves.hpp) -----------------------------
+        // --- visit groups (vrp/move/custom/group_moves.hpp) -----------------------------
         // groupRuinRecreate: take a group out, alone or with up to
         // group_ruin_max_visits more visits (the groups and single visits of
         // nearby stops, or other groups), and put each unit back whole at its
@@ -222,6 +228,20 @@ public:
         // the lost reach on Set X (see iterated_local_search_weight).
         int driving_time_nearby_size = 25;
         double driving_time_nearby_probability = 1.0;
+        // Time windows in the nearby lists (vrp/model/nearby.hpp): a visit's
+        // neighbours are ranked by driving time plus wait_weight times the
+        // least wait and late_weight times the least lateness between the two
+        // visits, the nearer of both directions. Both 0 (the default): by
+        // driving time alone. A negative (or NaN) weight counts as 0. Paired 30-second solves on
+        // the 60 Gehring & Homberger instances (two seeds) with wait_weight 0.02 and late_weight 1:
+        // mean gap to the best known 1.25% against 1.41%, fewer vehicles on the wide-window R2 and
+        // RC2 instances; the Solomon set unchanged; a plan without windows ranks as before.
+        // Measured again on the default configuration (no Enterprise recipe, same protocol, two
+        // seeds): -0.36 points on held-out Gehring & Homberger instances (index 4 and 7), all of
+        // it from 600 visits up (-0.7 to -1.1 there, 0 at 200 and 400), and +0.09 on Solomon
+        // (22 pairs better, 40 worse): left off by default for that reason.
+        double driving_time_nearby_wait_weight = 0.0;
+        double driving_time_nearby_late_weight = 0.0;
     };
 
     Solver() = default;
@@ -229,9 +249,8 @@ public:
 
     // Solves in place: mutates plan.vehicles[*].visitIndices and
     // plan.unassignedVisitIndices, and stores the best score found in
-    // plan.score. Scored on the four core constraints, unless the plan has visit
-    // groups or profile visit lists (needsConstraintAssembly): then on the
-    // default constraint assembly (vrp/constraints.hpp), every start on an
+    // plan.score. Scored on the default constraint assembly
+    // (vrp/constraints.hpp, addDefaultConstraints), every start on an
     // assembly of its own (the factory overload below).
     void solve(VehicleRoutePlan& plan);
 
@@ -261,7 +280,7 @@ public:
     // is called once per start, on the calling thread and before any start
     // runs, so it may read state that is not thread-safe. on_new_best reports
     // the first start only, and a start that reaches the target stops the
-    // others, as on the core constraints. With one start this is the overload above
+    // others. With one start this is the overload above
     // on the one calculator the factory makes.
     void solve(VehicleRoutePlan& plan, const CalculatorFactory& makeCalculator);
 
@@ -310,23 +329,8 @@ void checkIndicesAndQuantities(const VehicleRoutePlan& plan);
 // reads one window sees. Run where checkVisitGroups runs.
 void checkSchedulesAndLoads(VehicleRoutePlan& plan);
 
-// Whether the four core constraints leave something of the plan unscored:
-// visit groups (hasVisitGroups), profile visit lists (hasProfileVisits), a
-// visit with several windows (hasTimeWindows), breaks (hasBreaks), extra
-// capacity dimensions (hasCapacityDimensions), loads picked up on the route
-// (hasPickups), backhauls (hasBackhauls) or reload stops (hasReloads).
-// solve(plan) and calculateScore score such a plan on the default assembly,
-// which also holds backhaulOrderCost for the vehicles that keep their
-// backhauls last.
-inline bool needsConstraintAssembly(const VehicleRoutePlan& plan) {
-    return plan.hasVisitGroups() || plan.hasProfileVisits() || plan.hasTimeWindows() ||
-           plan.hasBreaks() || plan.hasCapacityDimensions() || plan.hasLoadProfiles();
-}
-
 // The score of a plan as it stands, the way solve(plan) scores it: on the
-// four core constraints (ScoreCalculator::score), unless the plan has
-// something those constraints do not price (needsConstraintAssembly): then on
-// the default constraint assembly.
+// default constraint assembly.
 // Refreshes the derived fields and stores the score in plan.score. Throws
 // std::invalid_argument for the groups and orders solve() refuses.
 Score calculateScore(VehicleRoutePlan& plan);

@@ -332,3 +332,61 @@ fn incomplete_replay_keeps_new_coverage_without_consuming_the_checkpoint() {
         Some((20, 10, 300))
     );
 }
+
+#[test]
+fn local_selection_requires_a_file_and_leaves_remote_revisions_alone() {
+    use serde_json::{Value, from_value, json};
+    let proxy = Url::parse("https://sfp.test/gateway/v1/id_list_membership").unwrap();
+    let select = |row: &Value| {
+        from_value::<ListFiles>(row.clone())
+            .unwrap()
+            .select(Some(&proxy))
+    };
+    let mut row =
+        json!({"name":"qa","size":10,"creationTime":1,"fileID":"1","url":"original","ts":17});
+    for descriptor in [None, Some(Value::Null), Some(json!({"size":"pending"}))] {
+        if let Some(descriptor) = descriptor {
+            row["encodedFile"] = descriptor;
+        }
+        let selected = select(&row);
+        assert!(!selected.is_remote());
+        assert_eq!(selected.metadata.name, "qa");
+        let version = selected.metadata.file_version();
+        assert_eq!((version.size, version.creation_time), (10, 1));
+        assert!(version.file_id.is_none());
+        assert!(version.membership_revision().is_none());
+        assert!(selected.metadata.url.is_empty());
+    }
+
+    let id = "idlist-v2.sha256-48.1";
+    row["encodedFile"] = json!({"companyID":"co","fileID":id,"encoding":"sha256-48","size":40});
+    let selected = select(&row);
+    assert_eq!(selected.metadata.file_id.as_deref(), Some(id));
+    assert_eq!(
+        selected.metadata.url,
+        format!("https://sfp.test/gateway/v1/download_id_list_file/co%2F{id}?private=true")
+    );
+    let no_proxy = from_value::<ListFiles>(row.clone()).unwrap().select(None);
+    assert!(no_proxy.metadata.url.is_empty());
+    for (field, value) in [
+        ("companyID", Value::Null),
+        ("companyID", json!("..")),
+        ("companyID", json!("co%2Fother")),
+        ("fileID", json!(format!("{id}?sig=opaque"))),
+    ] {
+        let mut invalid = row.clone();
+        invalid["encodedFile"][field] = value;
+        assert!(select(&invalid).metadata.url.is_empty());
+    }
+    row["lookupMode"] = json!("future-mode");
+    assert_eq!(select(&row).metadata.file_id.as_deref(), Some(id));
+    row["lookupMode"] = json!("remote");
+    let selected = select(&row);
+    assert!(selected.is_remote());
+    assert_eq!(selected.metadata.url, "original");
+    let revision = selected.propagation_update();
+    assert_eq!(
+        (revision.file_id.as_deref(), revision.size, revision.ts),
+        (Some("1"), 10, Some(17))
+    );
+}

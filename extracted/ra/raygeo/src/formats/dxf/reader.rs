@@ -105,7 +105,10 @@ pub struct DxfHeader {
 }
 
 /// The scale assumed for a drawing that states no units.
-pub const DEFAULT_UNITS_TO_MM: f64 = 1000.0;
+///
+/// Laser-cutting drawings are almost always in millimetres, so a file
+/// that never declares its unit is read 1:1 rather than rescaled.
+pub const DEFAULT_UNITS_TO_MM: f64 = 1.0;
 
 /// Converts a `$INSUNITS` code to the factor that brings a coordinate to
 /// millimetres.
@@ -113,9 +116,9 @@ pub const DEFAULT_UNITS_TO_MM: f64 = 1000.0;
 /// Returns `None` for unitless drawings (`0`) and for codes raygeo does
 /// not know, so the caller can decide on a default.
 ///
-/// A drawing with no `$INSUNITS` at all is treated as metres, which is
-/// the default AutoCAD and other writers assume. Resolving it as
-/// millimetres would shrink such files by a factor of a thousand.
+/// A drawing that never declares its unit is treated as millimetres
+/// ([`DEFAULT_UNITS_TO_MM`]): for laser cutting that is the common case,
+/// and a file exported in another unit should declare it in `$INSUNITS`.
 pub fn insunits_to_mm(insunits: i64) -> Option<f64> {
     match insunits {
         1 => Some(25.4),
@@ -138,16 +141,10 @@ pub fn insunits_to_mm(insunits: i64) -> Option<f64> {
 
 /// The unit conversion to use for the document.
 ///
-/// A file with no HEADER section at all was written by something that
-/// omits units entirely, and those drawings are conventionally in
-/// metres. A file that has a header but leaves `$INSUNITS` out is read
-/// as its native units.
-fn resolved_units_to_mm(header: &DxfHeader, has_header_section: bool) -> f64 {
-    match insunits_to_mm(header.insunits) {
-        Some(scale) => scale,
-        None if !has_header_section => DEFAULT_UNITS_TO_MM,
-        None => 1.0,
-    }
+/// A declared `$INSUNITS` wins. A drawing that states no unit, with or
+/// without a HEADER section, is read as millimetres.
+fn resolved_units_to_mm(header: &DxfHeader) -> f64 {
+    insunits_to_mm(header.insunits).unwrap_or(DEFAULT_UNITS_TO_MM)
 }
 
 /// Reads a DXF document.
@@ -224,8 +221,7 @@ fn read_impl(data: &str, structure: Structure) -> RaygeoResult<ReadResult> {
     let sections = collect_sections(&items);
     let empty = Vec::new();
     let header = parse_header(sections.get("HEADER").unwrap_or(&empty));
-    let has_header_section = sections.contains_key("HEADER");
-    let units_to_mm = resolved_units_to_mm(&header, has_header_section);
+    let units_to_mm = resolved_units_to_mm(&header);
     let styles = parse_styles(sections.get("TABLES").unwrap_or(&empty));
     let mut issues = Vec::new();
     let blocks = parse_blocks(
@@ -248,8 +244,7 @@ fn read_impl(data: &str, structure: Structure) -> RaygeoResult<ReadResult> {
         &mut issues,
     );
     let resolved = resolve_blocks(content, &blocks, structure, &mut issues);
-    let output =
-        build_output(resolved.entities, &header, has_header_section, issues);
+    let output = build_output(resolved.entities, &header, issues);
     Ok(ReadResult {
         output,
         inserts: resolved.inserts,
@@ -666,7 +661,6 @@ fn push_issue(issues: &mut Vec<String>, message: String) {
 fn build_output(
     entities: Vec<Entity>,
     header: &DxfHeader,
-    has_header_section: bool,
     issues: Vec<String>,
 ) -> ReadOutput {
     let mut min_z = f64::INFINITY;
@@ -701,7 +695,7 @@ fn build_output(
     ReadOutput {
         layers,
         bounds,
-        units_to_mm: resolved_units_to_mm(header, has_header_section),
+        units_to_mm: resolved_units_to_mm(header),
         is_y_down: false,
         z_range: (min_z, max_z),
         issues,

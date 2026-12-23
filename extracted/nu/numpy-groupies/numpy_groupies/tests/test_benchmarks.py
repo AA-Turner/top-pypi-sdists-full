@@ -1,14 +1,5 @@
-"""The participants of the benchmark suite, and the calibration tool.
-
-The benchmark is a tool of its own and not part of the package, but the
-participants are the implementations of this package - a mistake in one of
-them would show up in the numbers of the table and nowhere else.  The
-calibration tool of the multithreaded kernels is not a participant either -
-it measures the kernels against each other and fits the cost model to the
-measurements, and a mistake in it would show up in the constants of the
-model and nowhere else.  The parts of it that decide are tested in the
-second section: the measurement of a pair of calls, the crossover of the
-paths and the report of the decisions.
+"""The participants of the benchmark suite and the calibration tool of the multithreaded
+kernels: a mistake in them would show only in the numbers of the table and the model.
 """
 
 import math
@@ -17,13 +8,14 @@ import time
 import numpy as np
 import pytest
 
-from numpy_groupies import aggregate, aggregate_np
+from numpy_groupies import aggregate_np
 from numpy_groupies.benchmarks import (
     COLUMN_ORDER,
     _assert_same_result,
     _byte_snapshot,
     _numbagg,
     _restore,
+    _ufunc,
     _versions_line,
     benchmark_data,
     compose_threads_note,
@@ -35,14 +27,15 @@ from numpy_groupies.benchmarks import (
     temporal_benchmark_data,
 )
 from numpy_groupies.benchmarks._shared import scatter_groups
+from numpy_groupies.machine import PHYSICAL_CORES
 from numpy_groupies.npg_numba import mt as package_mt
 
 
 def test_function_names_of_package():
 
     assert select_funcs(None) == tuple(func_list)
-    namen = [getattr(func, "__name__", func) for func in func_list]
-    assert "min" in namen and "max" in namen
+    names = [getattr(func, "__name__", func) for func in func_list]
+    assert "min" in names and "max" in names
     chosen = select_funcs("min,max")
     assert [getattr(func, "__name__", func) for func in chosen] == ["min", "max"]
 
@@ -109,7 +102,6 @@ def test_pandas_column_does_not_copy_data(rng):
     assert np.shares_memory(series.to_numpy(), values)
 
 
-@pytest.mark.skipif(_numbagg is None, reason="numbagg is not installed")
 def test_numbagg_column_exists_in_numbagg():
     # the benchmark does not hold numbagg at one thread and does not measure
     # it twice: the threads of the machine are numbagg's own business, and a
@@ -134,7 +126,9 @@ PARTICIPANT_MIXED = PARTICIPANT_CLEAN.copy()
 PARTICIPANT_MIXED[[3, 6, 7, 10, 16, 17]] = np.nan
 
 
-# the functions a participant has no counterpart of - the rest it answers
+# the functions a participant has no counterpart of - the rest it answers;
+# a participant whose library is missing or too old for it (the pandas one
+# needs pandas 3) raises an ImportError and is skipped
 _UFUNC_FUNCS = {"sum", "prod", "min", "max", "len", "all", "any", "anynan", "allnan"}
 _NUMBAGG_FUNCS = {"len", "all", "any", "anynan", "allnan", "nansum", "nanprod", "nansumofsquares", "nanmin", "nanmax"}
 _NUMBAGG_FUNCS |= {"nanlen", "nanall", "nanany", "nanmean", "nanvar", "nanstd", "nanfirst", "nanlast"}
@@ -151,44 +145,38 @@ MISSING_FUNCS = {
 @pytest.mark.parametrize("values", [PARTICIPANT_CLEAN, PARTICIPANT_MIXED], ids=["clean", "mixed"])
 @pytest.mark.parametrize("func", func_list, ids=lambda func: getattr(func, "__name__", func))
 @pytest.mark.parametrize("participant", sorted(MISSING_FUNCS))
-def test_participant_answers_what_package_answers(participant, func, values):
+def test_participant_matches_package(participant, func, values):
     """A number measured on another answer says nothing: a plain function
     answers a group that holds a nan with the nan, a nan function leaves the
     nans out, a group of nans alone is a group without values - or the
     participant says that it has no such function, where it has none.  The
     answer is the one of the first column of the benchmark, the one every
-    answer is compared with: the numpy backend, or the numba one where numpy
-    has no such function."""
-    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
+    answer is compared with: the numpy backend."""
+    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}", exc_type=ImportError)
     func_name = getattr(func, "__name__", func)
     if func_name in MISSING_FUNCS[participant]:
         with pytest.raises(NotImplementedError):
             module.aggregate(PARTICIPANT_LABELS, values, func=func)
         return
-    try:
-        want = aggregate_np(PARTICIPANT_LABELS, values, func=func)
-    except NotImplementedError:
-        # the running extremes and products the numpy backend has not: the
-        # numba column is the first one there
-        want = aggregate(PARTICIPANT_LABELS, values, func=func)
-    _assert_same_result(module.aggregate(PARTICIPANT_LABELS, values, func=func), want, func_name)
+    desired = aggregate_np(PARTICIPANT_LABELS, values, func=func)
+    _assert_same_result(module.aggregate(PARTICIPANT_LABELS, values, func=func), desired, func_name)
 
 
 @pytest.mark.parametrize("participant", sorted(MISSING_FUNCS))
 def test_participant_refuses_temporal_values(participant):
     """The participants are measured on numbers: a temporal value is a
     function they do not have, and its cell shows "----"."""
-    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
+    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}", exc_type=ImportError)
     values = np.arange(4).astype("datetime64[ns]")
     with pytest.raises(NotImplementedError):
         module.aggregate(np.array([0, 0, 1, 1]), values, func="min")
 
 
 @pytest.mark.parametrize("participant", ["_pandas", "_polars"])
-def test_participant_answers_empty_array_for_group_without_value(participant):
-    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}")
-    got = module.aggregate(np.array([0, 2]), np.array([1.0, 2.0]), func="array")
-    _assert_same_result(got, aggregate_np(np.array([0, 2]), np.array([1.0, 2.0]), func="array"), "array")
+def test_participant_returns_empty_array_for_group_without_value(participant):
+    module = pytest.importorskip(f"numpy_groupies.benchmarks.{participant}", exc_type=ImportError)
+    actual = module.aggregate(np.array([0, 2]), np.array([1.0, 2.0]), func="array")
+    _assert_same_result(actual, aggregate_np(np.array([0, 2]), np.array([1.0, 2.0]), func="array"), "array")
 
 
 def _sum_of_distinct(values):
@@ -199,7 +187,7 @@ def _sum_of_distinct(values):
 def test_pandas_callable_numba_refuses_runs_in_interpreter():
     """A callable the numba engine refused once is not handed to it again: a
     timed call would pay for the refusal every time."""
-    _pandas = pytest.importorskip("numpy_groupies.benchmarks._pandas")
+    _pandas = pytest.importorskip("numpy_groupies.benchmarks._pandas", exc_type=ImportError)
     labels, values = np.array([0, 0, 1]), np.array([1.0, 1.0, 2.0])
     for _ in range(2):
         np.testing.assert_array_equal(_pandas.aggregate(labels, values, func=_sum_of_distinct), [1.0, 2.0])
@@ -238,21 +226,21 @@ def test_versions_line_names_machine_and_threads_of_participants():
     pytest.importorskip("polars")
     line = _versions_line([("numpy", None), ("numba", None), ("polars", None)])
     assert read_cpu_model() in line
-    assert f"{package_mt.physical_core_count()} cores" in line
+    assert f"{PHYSICAL_CORES} cores" in line
     assert compose_threads_note(["numpy", "numba", "polars"]) in line
     assert compose_threads_note(["numpy"]) == ""
     assert compose_threads_note(["numba"]).startswith("numba ")
 
 
 def test_groups_are_scattered_by_their_labels():
-    got = scatter_groups(np.array([3, 0]), np.array([1.5, 2.5]), "min")
-    np.testing.assert_array_equal(got, [2.5, np.nan, np.nan, 1.5])
+    actual = scatter_groups(np.array([3, 0]), np.array([1.5, 2.5]), "min")
+    np.testing.assert_array_equal(actual, [2.5, np.nan, np.nan, 1.5])
     # a position that is not there, a count of nothing
     np.testing.assert_array_equal(scatter_groups(np.array([2]), np.array([7]), "argmax"), [-1, -1, 7])
     np.testing.assert_array_equal(scatter_groups(np.array([2]), np.array([7]), "len"), [0, 0, 7])
     # a row per group, and a group the library left out of its answer
-    got = scatter_groups(np.array([1]), np.array([[1.0, 2.0]]), "topk", size=3)
-    np.testing.assert_array_equal(got, [[np.nan, np.nan], [1.0, 2.0], [np.nan, np.nan]])
+    actual = scatter_groups(np.array([1]), np.array([[1.0, 2.0]]), "topk", size=3)
+    np.testing.assert_array_equal(actual, [[np.nan, np.nan], [1.0, 2.0], [np.nan, np.nan]])
 
 
 @pytest.mark.skipif(_numbagg is None, reason="numbagg is not installed")
@@ -263,16 +251,31 @@ def test_numbagg_column_reports_missing_counterpart():
         _numbagg.aggregate(np.array([0, 1]), np.array([1.0, 2.0]), func="median")
 
 
+@pytest.mark.parametrize("func", ["sum", "prod"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        np.array([2**63, 1, 3], dtype=np.uint64),
+        np.array([100, 100, 3], dtype=np.uint8),
+        np.array([-100, 100, 3], dtype=np.int8),
+    ],
+    ids=["uint64", "uint8", "int8"],
+)
+def test_ufunc_column_accumulates_integers_exactly(func, values):
+    """The ufunc column sums and multiplies integers in the wide integer of
+    their sign, as the package does: no float64 for uint64."""
+    actual = _ufunc.aggregate(np.array([0, 0, 1]), values, func=func)
+    desired = aggregate_np(np.array([0, 0, 1]), values, func=func)
+    np.testing.assert_array_equal(actual, desired)
+    assert actual.dtype.kind == desired.dtype.kind
+
+
 # ---------------------------------------------------------------------------
 # the calibration tool of the multithreaded kernels
 
 
 def test_pair_is_measured_in_same_round():
-    """The two calls of a pair are measured one after the other.
-
-    A hitch of the machine then hits both of them and not only one of them,
-    and the fastest of the rounds is the one that counts.
-    """
+    """The two calls of a pair are measured one after the other, the fastest round counts."""
     calls = []
 
     def first():
@@ -288,12 +291,7 @@ def test_pair_is_measured_in_same_round():
 
 
 def test_measurement_reports_spread():
-    """The fastest call and the median of the calls.
-
-    The spread between them is the load of the machine - a machine that is
-    busy measures a median that is far above the fastest call, and the
-    numbers of such a run are worth nothing.
-    """
+    """The fastest call and the median: their spread is the load of the machine."""
     calls = []
 
     def call():
@@ -336,6 +334,19 @@ def test_crossover_grid_does_not_reach_is_no_number():
     assert "beyond the grid" in mt._values(cross)
 
 
+@pytest.mark.parametrize(
+    ("cross", "below", "desired"),
+    [
+        (2000.0, 1000.0, "warm at 2,000 values (below 1,000 values it does not pay)"),
+        (1000.0, 0.0, "warm at 1,000 values (it pays at every measured size)"),
+        (float("inf"), 8000.0, "warm at beyond the grid (below 8,000 values it does not pay)"),
+    ],
+    ids=["straddled", "pays at every size", "beyond the grid"],
+)
+def test_crossover_line_names_a_size_below_only_where_one_was_measured(cross, below, desired):
+    assert mt.compose_crossover("warm", cross, below) == desired
+
+
 def test_decision_of_package_matches_model():
     """What the package decides for a measurement, and what its model says.
 
@@ -348,9 +359,9 @@ def test_decision_of_package_matches_model():
     if machine.physical_cores < 2:
         assert decision is None
     else:
-        expected = package_mt.estimate_thread_ratio(1000, 2, 1_000_000, 16, machine.cache_size, machine.physical_cores)
-        assert modelled == pytest.approx(expected)
-        assert decision == (expected <= package_mt.MT_MAX_RATIO)
+        desired = package_mt.estimate_thread_ratio(1000, 2, 1_000_000, 16, machine.cache_size, machine.physical_cores)
+        assert modelled == pytest.approx(desired)
+        assert decision == (desired <= package_mt.MT_MAX_RATIO)
 
     row = {"path": "gather", "n_values": 1_000_000, "n_groups": 1, "n_threads": 6}
     decision, modelled = mt._package_decision(row)
@@ -359,8 +370,14 @@ def test_decision_of_package_matches_model():
         and package_mt.estimate_mt_ratio(0, 6, 1_000_000, 0) <= package_mt.MT_MAX_RATIO
     )
 
+    row = {"path": "group", "op": "median", "n_values": 500_000, "n_groups": 1000, "n_threads": 4}
+    decision, modelled = mt._package_decision(row)
+    ns_per_value = mt.PACKAGE_NS_PER_VALUE["median"]
+    assert decision == package_mt.should_use_group_mt(1000, 4, 500_000, ns_per_value)
+    assert modelled == pytest.approx(package_mt.estimate_group_mt_ratio(1000, 4, 500_000, ns_per_value))
 
-def test_model_has_no_answer_beyond_cores():
+
+def test_model_has_no_estimate_beyond_cores():
     """The plan picks among the thread counts up to the physical cores: a
     measurement of more threads is reported, and compared with nothing."""
     machine = package_mt.MachineLimits(32 << 20, 4, 0)
@@ -489,15 +506,17 @@ def test_fit_of_group_path_finds_constants():
     assert model.share == pytest.approx(0.3, rel=0.05)
     assert model.per_thread == pytest.approx(0.45, rel=0.05)
     assert model.fixed_us == pytest.approx(12.0, rel=0.05)
-    assert package_mt is not None
 
 
 def test_spread_of_measurements_is_reported():
-    """The quality of the measurements - the fastest against the median."""
+    """The quality of the measurements - each median against its own fastest
+    call, the sequential and the parallel one; a slow parallel path is no spread."""
     rows = [
         {"seq_us": 100.0, "mt_us": 50.0, "seq_median_us": 110.0, "mt_median_us": 60.0},
         {"seq_us": 200.0, "mt_us": 100.0, "seq_median_us": 600.0, "mt_median_us": 300.0},
+        {"seq_us": 10.0, "mt_us": 100.0, "seq_median_us": 10.0, "mt_median_us": 100.0},
     ]
-    median, worst = mt._spread(rows)
-    assert median >= 1.0
-    assert worst >= median
+    actual = mt._spread(rows)
+    # the spreads 1.1, 1.2, 3.0, 3.0, 1.0, 1.0
+    desired = (1.2, 3.0)
+    assert actual == pytest.approx(desired)

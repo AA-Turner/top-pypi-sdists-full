@@ -1,6 +1,6 @@
 // This is the implementation of the QQmlListProperty class.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -30,10 +30,6 @@
 #include "sipAPIQtQml.h"
 
 
-// The type object.
-PyTypeObject *qpyqml_QQmlListProperty_TypeObject;
-
-
 // Forward declarations.
 extern "C" {
 static PyObject *QQmlListProperty_call(PyObject *, PyObject *args,
@@ -56,18 +52,9 @@ PyDoc_STRVAR(QQmlListProperty_doc,
 // This implements the QQmlListProperty Python type.  It is a sub-type of the
 // standard string type that is callable.
 
-#if PY_MAJOR_VERSION >= 3
-#define TPFLAGS     Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE|Py_TPFLAGS_UNICODE_SUBCLASS
-#define BASE_TYPE   PyUnicode_Type
-#else
-#define TPFLAGS     Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE|Py_TPFLAGS_STRING_SUBCLASS
-#define BASE_TYPE   PyString_Type
-#endif
-
-#if PY_VERSION_HEX >= 0x03040000
 // Define the slots.
 static PyType_Slot qpyqml_QQmlListProperty_Slots[] = {
-    {Py_tp_base,        (void *)&BASE_TYPE},
+    {Py_tp_base,        (void *)&PyUnicode_Type},
     {Py_tp_call,        (void *)QQmlListProperty_call},
     {Py_tp_doc,         (void *)QQmlListProperty_doc},
     {0,                 0}
@@ -79,88 +66,20 @@ static PyType_Spec qpyqml_QQmlListProperty_Spec = {
     "PyQt5.QtQml.QQmlListProperty",
     0,
     0,
-    TPFLAGS,
+    Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE|Py_TPFLAGS_UNICODE_SUBCLASS,
     qpyqml_QQmlListProperty_Slots
 };
-#else
-// Define the type.
-PyTypeObject qpyqml_QQmlListProperty_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-#if PY_VERSION_HEX >= 0x02050000
-    "PyQt5.QtQml.QQmlListProperty",
-#else
-    const_cast<char *>("PyQt5.QtQml.QQmlListProperty"),
-#endif
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    QQmlListProperty_call,
-    0,
-    0,
-    0,
-    0,
-    TPFLAGS,
-    QQmlListProperty_doc,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-#if PY_VERSION_HEX >= 0x03040000
-    0,
-#endif
-};
-#endif
 
 
 // Initialise the type and return true if there was no error.
 bool qpyqml_QQmlListProperty_init_type()
 {
-#if PY_VERSION_HEX >= 0x03040000
-    qpyqml_QQmlListProperty_TypeObject = (PyTypeObject *)PyType_FromSpec(
+    QtQmlState *ms = get_qtqml_state();
+
+    ms->listproperty_type = (PyTypeObject *)PyType_FromSpec(
             &qpyqml_QQmlListProperty_Spec);
 
-    return qpyqml_QQmlListProperty_TypeObject;
-#else
-    qpyqml_QQmlListProperty_Type.tp_base = &BASE_TYPE;
-
-    if (PyType_Ready(&qpyqml_QQmlListProperty_Type) < 0)
-        return false;
-
-    qpyqml_QQmlListProperty_TypeObject = &qpyqml_QQmlListProperty_Type;
-
-    return true;
-#endif
+    return ms->listproperty_type;
 }
 
 
@@ -422,18 +341,6 @@ static void list_clear(QQmlListProperty<QObject> *p)
 // Raise an exception for an unexpected result.
 static void bad_result(PyObject *py_res, const char *context)
 {
-#if PY_MAJOR_VERSION >= 3
     PyErr_Format(PyExc_TypeError, "unexpected result from %s function: %S",
             context, py_res);
-#else
-    PyObject *py_res_s = PyObject_Str(py_res);
-
-    if (py_res_s != NULL)
-    {
-        PyErr_Format(PyExc_TypeError, "unexpected result from %s function: %s",
-                context, PyString_AsString(py_res_s));
-
-        Py_DECREF(py_res_s);
-    }
-#endif
 }

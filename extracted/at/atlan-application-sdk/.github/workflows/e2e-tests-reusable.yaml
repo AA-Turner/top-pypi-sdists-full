@@ -416,7 +416,7 @@ jobs:
       - name: Mint a read token for common-app-server
         id: host-token
         if: steps.detect.outputs.hosted == 'true'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
@@ -471,7 +471,7 @@ jobs:
       - name: Mint a read token for those repos
         id: build-token
         if: steps.detect.outputs.hosted == 'true'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
@@ -493,7 +493,7 @@ jobs:
         if: steps.detect.outputs.hosted == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.14"
+          version: "0.13.15"
 
       # Writes hosted-api-apps.overrides.toml for this app only, then re-stages,
       # re-locks and re-syncs atlan.yaml (common-app-server's e2e_host_build.py).
@@ -567,7 +567,7 @@ jobs:
     steps:
       - name: Mint a read token for common-app-server
         id: host-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
@@ -605,7 +605,7 @@ jobs:
 
       - name: Mint a read token for those repos
         id: build-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
@@ -934,7 +934,7 @@ jobs:
       - name: Mint the common-app-server lease token
         id: host-lease-token
         if: needs.prepare-host-image.outputs.hosted == 'true'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
@@ -945,7 +945,7 @@ jobs:
       - name: Mint a token to read the hosted apps' runs
         id: host-runs-token
         if: needs.prepare-host-image.outputs.hosted == 'true'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
@@ -1183,7 +1183,7 @@ jobs:
       # It follows the resolve step because the probe target is the resolved
       # tenant: a connected client alone does not prove the tenant is routed.
       - name: Connect to Twingate (e2e tenant)
-        timeout-minutes: 12
+        timeout-minutes: 14
         uses: ./application-sdk-scripts/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
@@ -1231,7 +1231,7 @@ jobs:
       - name: Mint a read token for common-app-server
         id: host-token
         if: needs.prepare-host-image.outputs.hosted == 'true'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
@@ -1697,7 +1697,7 @@ jobs:
       # fetch below (dataforge's api host and provisioned sources admit only
       # the VPN egress IPs too), so that path no longer dials its own.
       - name: Connect to Twingate (e2e tenant and dataforge)
-        timeout-minutes: 12
+        timeout-minutes: 14
         uses: ./application-sdk-scripts/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
@@ -1779,7 +1779,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.14"
+          version: "0.13.15"
           enable-cache: true
 
       - uses: atlanhq/application-sdk/.github/actions/sdr-e2e@main
@@ -1937,7 +1937,7 @@ jobs:
       - name: Mint the common-app-server lease token
         id: host-lease-token
         if: always() && needs.prepare-host-image.outputs.hosted == 'true'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}

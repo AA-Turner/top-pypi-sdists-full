@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: tag-publish
-Version: 1.6.4
+Version: 1.6.5
 Summary: Tools used to publish Python packages, Docker images and Helm charts for GitHub tag and branch
 License-Expression: BSD-2-Clause
 License-File: LICENSE

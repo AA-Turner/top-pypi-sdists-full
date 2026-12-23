@@ -9,6 +9,7 @@
 
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/ASTVisitor.h"
+#include "slang/ast/Bitstream.h"
 #include "slang/ast/Compilation.h"
 #include "slang/ast/EvalContext.h"
 #include "slang/diagnostics/AnalysisDiags.h"
@@ -534,6 +535,10 @@ Expression& DataTypeExpression::fromSyntax(Compilation& compilation, const DataT
     return *compilation.emplace<DataTypeExpression>(type, syntax.sourceRange());
 }
 
+bool TypeReferenceExpression::isEquivalentImpl(const TypeReferenceExpression& rhs) const {
+    return targetType.isMatching(rhs.targetType);
+}
+
 void TypeReferenceExpression::serializeTo(ASTSerializer& serializer) const {
     serializer.write("targetType", targetType);
 }
@@ -587,6 +592,18 @@ ConstantValue LValueReferenceExpression::evalImpl(EvalContext& context) const {
         return nullptr;
 
     return lvalue->load();
+}
+
+// Binds an event expression that is used only to tell a system function or an
+// assertion which clock to use. It doesn't actually pass any time, so usage inside
+// of an always_comb shouldn't report an error about that; clear out the context's
+// procedure to avoid it.
+static TimingControl& bindClockingEvent(const PropertyExprSyntax& syntax,
+                                        const ASTContext& argContext) {
+    ASTContext context(argContext);
+    context.clearSymbolCtx();
+    context.flags |= ASTFlags::NonProcedural;
+    return TimingControl::bind(syntax, context);
 }
 
 Expression& ClockingEventExpression::fromSyntax(const ClockingPropertyExprSyntax& syntax,
@@ -697,7 +714,7 @@ bool AssertionInstanceExpression::checkAssertionArg(const PropertyExprSyntax& pr
             return !bound.bad();
         }
         case SymbolKind::EventType: {
-            auto& bound = TimingControl::bind(propExpr, ctx);
+            auto& bound = bindClockingEvent(propExpr, ctx);
             result = &bound;
             return !bound.bad();
         }
@@ -707,8 +724,8 @@ bool AssertionInstanceExpression::checkAssertionArg(const PropertyExprSyntax& pr
             break;
     }
 
-    // For all other types, we need a normal expression that
-    // is cast compatible with the target type.
+    // For all other types, we need a normal expression that is cast compatible
+    // with the target type, which includes types that can be bit-stream cast [6.22.4].
     if (!regExpr) {
         ctx.addDiag(diag::AssertionArgNeedsRegExpr, propExpr.sourceRange()) << type;
         return false;
@@ -719,8 +736,16 @@ bool AssertionInstanceExpression::checkAssertionArg(const PropertyExprSyntax& pr
         return false;
 
     if (!type.isCastCompatible(*bound.type)) {
-        ctx.addDiag(diag::AssertionArgTypeMismatch, propExpr.sourceRange()) << *bound.type << type;
-        return false;
+        if (!type.isBitstreamCastable(*bound.type)) {
+            ctx.addDiag(diag::AssertionArgTypeMismatch, propExpr.sourceRange())
+                << *bound.type << type;
+            return false;
+        }
+
+        if (!Bitstream::checkClassAccess(type, ctx, propExpr.sourceRange()) ||
+            !Bitstream::checkClassAccess(bound, ctx)) {
+            return false;
+        }
     }
 
     auto formalParent = formal.getParentScope();
@@ -1155,7 +1180,10 @@ struct CheckerArgVisitor : public ASTVisitor<CheckerArgVisitor, VisitFlags::AllG
 
         // Checker arguments that contain references to automatic variables or
         // const cast expressions can only be used in assertion expressions.
+        // Immediate and deferred assertions in checker procedures count too,
+        // matching concurrent assertions there, as other tools allow.
         if (context.flags.has(ASTFlags::AssertionExpr) ||
+            context.flags.has(ASTFlags::ImmediateAssertionCond) ||
             formal.getParentScope()->asSymbol().kind != SymbolKind::CheckerInstanceBody) {
             return;
         }
@@ -1310,7 +1338,7 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
                      instanceCtx.flags.has(ASTFlags::AllowClockingBlock)) {
                 // In an event expression, a referenced argument gets interpreted
                 // as an event expression itself and not as an assertion expression.
-                auto& timing = TimingControl::bind(*propExpr, argCtx);
+                auto& timing = bindClockingEvent(*propExpr, argCtx);
                 return *comp.emplace<ClockingEventExpression>(comp.getVoidType(), timing, range);
             }
             else {
@@ -1338,7 +1366,7 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
             // are allowed, regardless of what the actual argument expression looks like.
             if (instanceCtx.flags.has(ASTFlags::EventExpression) &&
                 instanceCtx.flags.has(ASTFlags::AllowClockingBlock)) {
-                auto& timing = TimingControl::bind(*propExpr, argCtx);
+                auto& timing = bindClockingEvent(*propExpr, argCtx);
                 return *comp.emplace<ClockingEventExpression>(comp.getVoidType(), timing, range);
             }
 
@@ -1354,8 +1382,9 @@ Expression& AssertionInstanceExpression::bindPort(const Symbol& symbol, SourceRa
             expr.sourceRange = range;
 
             if (!instanceCtx.flags.has(ASTFlags::LValue) && !expr.type->isMatching(type)) {
-                return *comp.emplace<ConversionExpression>(type, ConversionKind::Explicit, expr,
-                                                           range);
+                auto kind = type.isCastCompatible(*expr.type) ? ConversionKind::Explicit
+                                                              : ConversionKind::BitstreamCast;
+                return *comp.emplace<ConversionExpression>(type, kind, expr, range);
             }
 
             return expr;

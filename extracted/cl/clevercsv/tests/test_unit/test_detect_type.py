@@ -7,9 +7,8 @@ Author: Gertjan van den Burg
 
 """
 
+import time
 import unittest
-
-from typing import List
 
 from clevercsv.detect_type import TypeDetector
 from clevercsv.detect_type import type_score
@@ -23,7 +22,7 @@ class TypeDetectorTestCase(unittest.TestCase):
     # NUMBERS
 
     def test_number(self) -> None:
-        yes_number: List[str] = [
+        yes_number: list[str] = [
             "1",
             "2",
             "34",
@@ -89,7 +88,7 @@ class TypeDetectorTestCase(unittest.TestCase):
         for num in yes_number:
             with self.subTest(num=num):
                 self.assertTrue(self.td.is_number(num))
-        no_number: List[str] = [
+        no_number: list[str] = [
             "0000.213654",
             "123.465.798",
             "0.5e0.5",
@@ -113,7 +112,7 @@ class TypeDetectorTestCase(unittest.TestCase):
     # DATES
 
     def test_date(self) -> None:
-        yes_date: List[str] = [
+        yes_date: list[str] = [
             "031219",
             "03122019",
             "03-12-19",
@@ -164,7 +163,7 @@ class TypeDetectorTestCase(unittest.TestCase):
         for date in yes_date:
             with self.subTest(date=date):
                 self.assertTrue(self.td.is_date(date))
-        no_date: List[str] = [
+        no_date: list[str] = [
             "2018|01|02",
             "30/07-88",
             "12.01-99",
@@ -179,14 +178,14 @@ class TypeDetectorTestCase(unittest.TestCase):
     # DATETIME
 
     def test_datetime(self) -> None:
-        yes_dt: List[str] = [
+        yes_dt: list[str] = [
             "2019-01-12T04:01:23Z",
             "2021-09-26T12:13:31+01:00",
         ]
         for dt in yes_dt:
             with self.subTest(dt=dt):
                 self.assertTrue(self.td.is_datetime(dt))
-        no_date: List[str] = []
+        no_date: list[str] = []
         for date in no_date:
             with self.subTest(date=date):
                 self.assertFalse(self.td.is_datetime(dt))
@@ -195,7 +194,7 @@ class TypeDetectorTestCase(unittest.TestCase):
 
     def test_url(self) -> None:
         # Some cases copied from https://mathiasbynens.be/demo/url-regex
-        yes_url: List[str] = [
+        yes_url: list[str] = [
             "Cocoal.icio.us",
             "Websquash.com",
             "bbc.co.uk",
@@ -267,7 +266,7 @@ class TypeDetectorTestCase(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertTrue(self.td.is_url(url))
 
-        no_url: List[str] = [
+        no_url: list[str] = [
             "//",
             "///",
             "///a",
@@ -310,7 +309,7 @@ class TypeDetectorTestCase(unittest.TestCase):
         # These tests are by no means inclusive and ought to be extended in the
         # future.
 
-        yes_alphanum: List[str] = ["this is a cell", "1231 pounds"]
+        yes_alphanum: list[str] = ["this is a cell", "1231 pounds"]
         for unicode_alphanum in yes_alphanum:
             with self.subTest(unicode_alphanum=unicode_alphanum):
                 self.assertTrue(self.td.is_unicode_alphanum(unicode_alphanum))
@@ -320,7 +319,7 @@ class TypeDetectorTestCase(unittest.TestCase):
                     )
                 )
 
-        no_alphanum: List[str] = ["https://www.gertjan.dev"]
+        no_alphanum: list[str] = ["https://www.gertjan.dev"]
         for unicode_alpanum in no_alphanum:
             with self.subTest(unicode_alpanum=unicode_alpanum):
                 self.assertFalse(self.td.is_unicode_alphanum(unicode_alpanum))
@@ -330,7 +329,7 @@ class TypeDetectorTestCase(unittest.TestCase):
                     )
                 )
 
-        only_quoted: List[str] = ["this string, with a comma"]
+        only_quoted: list[str] = ["this string, with a comma"]
         for unicode_alpanum in only_quoted:
             with self.subTest(unicode_alpanum=unicode_alpanum):
                 self.assertFalse(
@@ -345,12 +344,12 @@ class TypeDetectorTestCase(unittest.TestCase):
                 )
 
     def test_bytearray(self) -> None:
-        yes_bytearray: List[str] = [
+        yes_bytearray: list[str] = [
             "bytearray(b'')",
             "bytearray(b'abc,*&@\"')",
             "bytearray(b'bytearray(b'')')",
         ]
-        no_bytearray: List[str] = [
+        no_bytearray: list[str] = [
             "bytearray(b'abc",
             "bytearray(b'abc'",
             "bytearray('abc')",
@@ -368,7 +367,7 @@ class TypeDetectorTestCase(unittest.TestCase):
     # Unix path
 
     def test_unix_path(self) -> None:
-        yes_path: List[str] = [
+        yes_path: list[str] = [
             "/Users/person/abc/def-ghi/blabla.csv.test",
             "/home/username/share/a/_b/c_d/e.py",
             "/home/username/share",
@@ -384,6 +383,46 @@ class TypeDetectorTestCase(unittest.TestCase):
         for path in no_path:
             with self.subTest(path=path):
                 self.assertFalse(self.td.is_unix_path(path))
+
+    # Percentage
+
+    def test_percentage(self) -> None:
+        yes_pct = ["50%", "50.5%", "-12.3%", "50 %"]
+        no_pct = ["", "%", "%%", "50%%", "50%%%", "abc%"]
+        for cell in yes_pct:
+            with self.subTest(cell=cell):
+                self.assertTrue(self.td.is_percentage(cell))
+        for cell in no_pct:
+            with self.subTest(cell=cell):
+                self.assertFalse(self.td.is_percentage(cell))
+
+    def test_regex_no_catastrophic_backtracking(self) -> None:
+        cases = [
+            (
+                "number_dot",
+                lambda: self.td.is_number("0." + "1" * 10000 + "x"),
+            ),
+            (
+                "number_comma",
+                lambda: self.td.is_number("0," + "1" * 10000 + "x"),
+            ),
+            (
+                "alphanum",
+                lambda: self.td.is_unicode_alphanum("a" * 10000 + "@"),
+            ),
+            (
+                "alphanum_quoted",
+                lambda: self.td.is_unicode_alphanum(
+                    "a" * 10000 + "@", is_quoted=True
+                ),
+            ),
+            ("url", lambda: self.td.is_url("a." * 6000)),
+        ]
+        for name, fn in cases:
+            with self.subTest(name=name):
+                t0 = time.perf_counter()
+                self.assertFalse(fn())
+                self.assertLess(time.perf_counter() - t0, 0.5)
 
     """
     Type Score tests

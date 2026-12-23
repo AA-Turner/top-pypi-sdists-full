@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: rfdetr
-Version: 1.13.2
+Version: 1.14.0
 Summary: RF-DETR: real-time transformer for object detection, instance segmentation and keypoint detection
 Author-email: "Roboflow, Inc" <develop@roboflow.com>
 Maintainer-email: Jiri Borovec <jiri@roboflow.com>
@@ -13,7 +13,6 @@ Classifier: Intended Audience :: Education
 Classifier: Intended Audience :: Science/Research
 Classifier: License :: OSI Approved :: Apache Software License
 Classifier: Programming Language :: Python :: 3
-Classifier: Programming Language :: Python :: 3.10
 Classifier: Programming Language :: Python :: 3.11
 Classifier: Programming Language :: Python :: 3.12
 Classifier: Programming Language :: Python :: 3.13
@@ -26,16 +25,16 @@ Classifier: Typing :: Typed
 Classifier: Operating System :: POSIX
 Classifier: Operating System :: Unix
 Classifier: Operating System :: MacOS
-Requires-Python: >=3.10
+Requires-Python: >=3.11
 Description-Content-Type: text/markdown
 License-File: LICENSE
 Requires-Dist: requests
 Requires-Dist: numpy
-Requires-Dist: torch>=2.2.0
-Requires-Dist: torchvision>=0.17.0
+Requires-Dist: torch>=2.5.0
+Requires-Dist: torchvision>=0.20.0
 Requires-Dist: tqdm
 Requires-Dist: pydantic<3,>=2.0
-Requires-Dist: supervision>=0.29.0
+Requires-Dist: supervision>=0.34.0
 Requires-Dist: pillow>=11.0
 Requires-Dist: pyDeprecate<0.17,>=0.12
 Provides-Extra: stream
@@ -47,15 +46,15 @@ Requires-Dist: peft; extra == "lora"
 Provides-Extra: train
 Requires-Dist: peft; extra == "train"
 Requires-Dist: pytorch_lightning!=2.6.2,!=2.6.3,<3,>=2.6; extra == "train"
-Requires-Dist: torchmetrics[detection]<1.9.0,>=1.8.2; extra == "train"
-Requires-Dist: hotcoco<1.3,>=1.2.1; extra == "train"
+Requires-Dist: torchmetrics[detection]<1.10.0,>=1.8.2; extra == "train"
+Requires-Dist: hotcoco<1.7,>=1.2.1; extra == "train"
 Requires-Dist: faster-coco-eval>=1.7.2; extra == "train"
 Requires-Dist: ultrafast-pycocotools<0.2,>=0.1.13; extra == "train"
 Requires-Dist: vernier<0.7,>=0.6.0; extra == "train"
 Requires-Dist: pycocotools; extra == "train"
 Requires-Dist: scipy; extra == "train"
 Requires-Dist: simplejpeg<2,>=1.9; extra == "train"
-Requires-Dist: torch-hungarian<0.2.0,>=0.1.0; extra == "train"
+Requires-Dist: torch-hungarian<0.5.0,>=0.2.0; extra == "train"
 Requires-Dist: roboflow; extra == "train"
 Provides-Extra: cuda
 Requires-Dist: transformer-engine[pytorch]<3,>=2.19; (sys_platform == "linux" and platform_machine == "x86_64") and extra == "cuda"
@@ -66,8 +65,7 @@ Provides-Extra: data
 Requires-Dist: webdataset<2,>=1.0; extra == "data"
 Provides-Extra: onnx
 Requires-Dist: onnx<2.0,>=1.16.0; extra == "onnx"
-Requires-Dist: onnxruntime<1.24; python_version < "3.11" and extra == "onnx"
-Requires-Dist: onnxruntime; python_version >= "3.11" and extra == "onnx"
+Requires-Dist: onnxruntime; extra == "onnx"
 Provides-Extra: tensorrt
 Requires-Dist: onnxruntime-gpu; extra == "tensorrt"
 Requires-Dist: tensorrt<11.5,>=8.6.1; extra == "tensorrt"
@@ -149,7 +147,7 @@ https://github.com/user-attachments/assets/add23fd1-266f-4538-8809-d7dd5767e8e6
 
 ## Install
 
-To install RF-DETR, install the `rfdetr` package in a [**Python>=3.10**](https://www.python.org/) environment with `pip`.
+To install RF-DETR, install the `rfdetr` package in a [**Python>=3.11**](https://www.python.org/) environment with `pip`.
 
 ```bash
 pip install rfdetr
@@ -178,7 +176,7 @@ RF-DETR achieves state-of-the-art results in both object detection and instance 
 
 ### Detection
 
-<img alt="Object detection accuracy vs latency on COCO and RF100-VL: RF-DETR against YOLO11, YOLO26, LW-DETR and D-FINE" src="https://raw.githubusercontent.com/roboflow/rf-detr/0a3c21b362e0655b3b89d5bce66e74a264a317f5/docs/assets/benchmark-detection.svg" />
+<img alt="Object detection accuracy vs latency on COCO and RF100-VL: RF-DETR against YOLO11, YOLO26, LW-DETR and D-FINE" src="https://raw.githubusercontent.com/roboflow/rf-detr/768216f51d8003ac7d681b32c6f6ae3f2bbf488a/docs/assets/benchmark-detection.svg" />
 
 <details>
 <summary>See object detection benchmark numbers</summary>
@@ -224,7 +222,7 @@ RF-DETR achieves state-of-the-art results in both object detection and instance 
 
 ### Segmentation
 
-<img alt="Instance segmentation accuracy vs latency on COCO: RF-DETR-Seg against YOLOv8, YOLOv11 and YOLO26" src="https://raw.githubusercontent.com/roboflow/rf-detr/0a3c21b362e0655b3b89d5bce66e74a264a317f5/docs/assets/benchmark-segmentation.svg" />
+<img alt="Instance segmentation accuracy vs latency on COCO: RF-DETR-Seg against YOLOv8, YOLOv11 and YOLO26" src="https://raw.githubusercontent.com/roboflow/rf-detr/768216f51d8003ac7d681b32c6f6ae3f2bbf488a/docs/assets/benchmark-segmentation.svg" />
 
 <details>
 <summary>See instance segmentation benchmark numbers</summary>
@@ -259,7 +257,7 @@ RF-DETR achieves state-of-the-art results in both object detection and instance 
 
 ### Keypoints
 
-<img alt="RF-DETR Keypoint mAP vs latency chart comparing against YOLO26-pose and YOLO11-pose on MS COCO" src="https://raw.githubusercontent.com/roboflow/rf-detr/0a3c21b362e0655b3b89d5bce66e74a264a317f5/docs/assets/benchmark-keypoints.svg" />
+<img alt="RF-DETR Keypoint mAP vs latency chart comparing against YOLO26-pose and YOLO11-pose on MS COCO" src="https://raw.githubusercontent.com/roboflow/rf-detr/768216f51d8003ac7d681b32c6f6ae3f2bbf488a/docs/assets/benchmark-keypoints.svg" />
 
 <details>
 <summary>See keypoint detection benchmark numbers</summary>
@@ -430,7 +428,7 @@ RF-DETR supports training for object detection, instance segmentation, and keypo
 
 Visit our [documentation website](https://rfdetr.roboflow.com) to learn more about how to use RF-DETR.
 
-New to the architecture? Watch [How RF-DETR works](https://www.youtube.com/watch?v=v8TolAE2Tcg), a visual walkthrough of detection, segmentation and keypoints, or read the [written version](https://rfdetr.roboflow.com/learn/how-it-works/).
+New to the architecture? Watch [How RF-DETR works](https://www.youtube.com/watch?v=v8TolAE2Tcg), a visual walkthrough of detection, segmentation and keypoints, or read the [written version](https://rfdetr.roboflow.com/latest/learn/how-it-works/).
 
 ## License
 
@@ -438,7 +436,7 @@ RF-DETR is commercially usable. Licensing is split by component:
 
 | Component                                                                                | License                                                                                                 | What it means in practice                                                                                                                                                              |
 | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rfdetr` package (training, inference and export code)                                   | [Apache 2.0](https://github.com/roboflow/rf-detr/blob/0a3c21b362e0655b3b89d5bce66e74a264a317f5/LICENSE)                                                                                   | Commercially usable out of the box: you can ship it in closed-source, commercial products, including self-hosted deployments, without paying a license fee or open-sourcing your code. |
+| `rfdetr` package (training, inference and export code)                                   | [Apache 2.0](https://github.com/roboflow/rf-detr/blob/768216f51d8003ac7d681b32c6f6ae3f2bbf488a/LICENSE)                                                                                   | Commercially usable out of the box: you can ship it in closed-source, commercial products, including self-hosted deployments, without paying a license fee or open-sourcing your code. |
 | RF-DETR Nano, Small, Medium and Large detection                                          | Apache 2.0                                                                                              | Same as above.                                                                                                                                                                         |
 | RF-DETR-Seg, every size (Nano through 2XLarge)                                           | Apache 2.0                                                                                              | Same as above.                                                                                                                                                                         |
 | RF-DETR Keypoint (Preview)                                                               | Apache 2.0                                                                                              | Same as above.                                                                                                                                                                         |
@@ -468,7 +466,7 @@ We welcome and appreciate all contributions! If you notice any issues or bugs, h
 
 ## Project Activity
 
-<img src="https://raw.githubusercontent.com/roboflow/rf-detr/develop/docs/assets/weekly-metrics.svg" alt="Weekly Activity and Growth Metrics" role="img" width="100%" />
+<img src="https://raw.githubusercontent.com/roboflow/rf-detr/repo-stats/weekly-metrics.svg" alt="Weekly Activity and Growth Metrics" role="img" width="100%" />
 
 PyPI downloads cover completed Monday-to-Sunday periods and exclude known mirrors. New stars are calculated from consecutive scheduled GitHub snapshots.
 

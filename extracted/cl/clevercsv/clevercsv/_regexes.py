@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 
-from typing import Dict
-from typing import List
-from typing import Pattern
+from re import Pattern
 
 import regex
 
@@ -13,12 +11,12 @@ import regex
 PATTERN_NUMBER_1: Pattern[str] = regex.compile(
     r"^(?=[+-\.\d])"
     r"[+-]?"
-    r"(?:0|[1-9]\d*)?"
+    r"(?:0|[1-9]\d*+)?"
     r"("
     r"("
     r"(?P<dot>((?<=\d)\.|\.(?=\d)))?"
     r"("
-    r"?(dot)(?P<yes_dot>\d*(\d*[eE][+-]?\d+)?)"
+    r"?(dot)(?P<yes_dot>\d*+([eE][+-]?\d+)?)"
     r"|"
     r"(?P<no_dot>((?<=\d)[eE][+-]?\d+)?)"
     r")"
@@ -26,7 +24,7 @@ PATTERN_NUMBER_1: Pattern[str] = regex.compile(
     r"|"
     r"("
     r"(?P<comma>,)?"
-    r"(?(comma)(?P<yes_comma>\d+(\d+[eE][+-]?\d+)?)"
+    r"(?(comma)(?P<yes_comma>\d++((?<=\d\d)[eE][+-]?\d+)?)"
     r"|"
     r"(?P<no_comma>((?<=\d)[eE][+-]?\d+)?)"
     r")"
@@ -50,16 +48,18 @@ PATTERN_NUMBER_3: Pattern[str] = regex.compile(
 PATTERN_URL: Pattern[str] = regex.compile(
     r"("
     r"(https?|ftp):\/\/(?!\-)"
-    r")?"
+    r"|"
+    r"(?<![\p{L}\p{N}-.])"
+    r")"
     r"("
-    r"((?:[\p{L}\p{N}-]+\.)+([a-z]{2,}|local)(\.[a-z]{2,3})?)"
+    r"((?:[\p{L}\p{N}-]{1,63}+\.){1,126}([a-z]{2,}|local)(\.[a-z]{2,3})?)"
     r"|"
     r"localhost(\:\d{1,5})?"
     r"|"
     r"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(\:\d{1,5})?)"
     r")"
-    r"(\/[\p{L}\p{N}_\/()~?=&%\-\#\.:]*)?"
-    r"(\.[a-z]+)?"
+    r"(\/[\p{L}\p{N}_\/()~?=&%\-\#\.:]*+)?"
+    r"(\.[a-z]++)?"
 )
 
 PATTERN_EMAIL: Pattern[str] = regex.compile(
@@ -170,7 +170,7 @@ PATTERN_DATE: Pattern[str] = regex.compile(
 
 # Used this site: https://unicode-search.net/unicode-namesearch.pl
 # Specials allowed in unicode_alphanum regex if is_quoted = False
-SPECIALS_ALLOWED: List[str] = [
+SPECIALS_ALLOWED: list[str] = [
     "-",
     "_",
     # Periods
@@ -188,53 +188,53 @@ SPECIALS_ALLOWED: List[str] = [
     "\uff08",
     "\uff09",
     # Question marks
-    "\u003F",
-    "\u00BF",
-    "\u037E",
-    "\u055E",
-    "\u061F",
+    "\u003f",
+    "\u00bf",
+    "\u037e",
+    "\u055e",
+    "\u061f",
     "\u1367",
     "\u1945",
     "\u2047",
     "\u2048",
     "\u2049",
-    "\u2CFA",
-    "\u2CFB",
-    "\u2E2E",
-    "\uA60F",
-    "\uA6F7",
-    "\uFE16",
-    "\uFE56",
-    "\uFF1F",
+    "\u2cfa",
+    "\u2cfb",
+    "\u2e2e",
+    "\ua60f",
+    "\ua6f7",
+    "\ufe16",
+    "\ufe56",
+    "\uff1f",
     chr(69955),  # chakma question mark
     chr(125279),  # adlam initial question mark
     # Exclamation marks
     "\u0021",
-    "\u00A1",
-    "\u01C3",
-    "\u055C",
-    "\u07F9",
-    "\u109F",
+    "\u00a1",
+    "\u01c3",
+    "\u055c",
+    "\u07f9",
+    "\u109f",
     "\u1944",
-    "\u203C",
+    "\u203c",
     "\u2048",
     "\u2049",
-    "\uAA77",
-    "\uFE15",
-    "\uFE57",
-    "\uFF01",
+    "\uaa77",
+    "\ufe15",
+    "\ufe57",
+    "\uff01",
     chr(125278),  # adlam initial exclamation mark
 ]
 
 # Additional specials allowed in unicode_alphanum_quoted regex
-QUOTED_SPECIALS_ALLOWED: List[str] = [
+QUOTED_SPECIALS_ALLOWED: list[str] = [
     ",",
-    "\u060C",
+    "\u060c",
     "\u1363",
     "\u1802",
     "\u1808",
-    "\uFF0C",
-    "\uFE50",
+    "\uff0c",
+    "\ufe50",
 ]
 
 ALPHANUM_SPECIALS: str = regex.escape(r"".join(SPECIALS_ALLOWED))
@@ -242,13 +242,13 @@ ALPHANUM_SPECIALS: str = regex.escape(r"".join(SPECIALS_ALLOWED))
 # Regex for alphanumeric text
 PATTERN_ALPHANUM: Pattern[str] = regex.compile(
     r"("
-    r"\p{N}?\p{L}+"
+    r"\p{N}?\p{L}++"
     r"["
-    r"\p{N}\p{L}\ " + ALPHANUM_SPECIALS + r"]*"
+    r"\p{N}\p{L}\ " + ALPHANUM_SPECIALS + r"]*+"
     r"|"
     r"\p{L}?"
     r"["
-    r"\p{N}\p{L}\ " + ALPHANUM_SPECIALS + r"]+"
+    r"\p{N}\p{L}\ " + ALPHANUM_SPECIALS + r"]++"
     r")"
 )
 
@@ -258,13 +258,13 @@ ALPANUM_QUOTED_SPECIALS: str = regex.escape(
 # Regex for alphanumeric text in quoted strings
 PATTERN_ALPHANUM_QUOTED: Pattern[str] = regex.compile(
     r"("
-    r"\p{N}?\p{L}+"
+    r"\p{N}?\p{L}++"
     r"["
-    r"\p{N}\p{L}\ " + ALPANUM_QUOTED_SPECIALS + r"]*"
+    r"\p{N}\p{L}\ " + ALPANUM_QUOTED_SPECIALS + r"]*+"
     r"|"
     r"\p{L}?"
     r"["
-    r"\p{N}\p{L}\ " + ALPANUM_QUOTED_SPECIALS + r"]+"
+    r"\p{N}\p{L}\ " + ALPANUM_QUOTED_SPECIALS + r"]++"
     r")"
 )
 
@@ -286,7 +286,7 @@ PATTERN_UNIX_PATH: Pattern[str] = regex.compile(
 # Map of regular expresions for type detection #
 ################################################
 
-DEFAULT_TYPE_REGEXES: Dict[str, Pattern[str]] = {
+DEFAULT_TYPE_REGEXES: dict[str, Pattern[str]] = {
     "number_1": PATTERN_NUMBER_1,
     "number_2": PATTERN_NUMBER_2,
     "number_3": PATTERN_NUMBER_3,

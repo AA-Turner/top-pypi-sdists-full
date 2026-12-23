@@ -512,6 +512,7 @@ class AppendMixin:
                     recount=False,
                     pending_delta=1,
                     enqueued_at=op.get("enqueued_at"),
+                    is_awaited=not is_after_finish(op),
                     pending_bytes_delta=int((op.get("upload") or {}).get("size_bytes") or 0),
                     sync=bookkeeping,
                 )
@@ -987,7 +988,7 @@ class AppendMixin:
             spool.file.unlink(missing_ok=True)
             spool.inflight_file.unlink(missing_ok=True)
         return imported
-from probe.sdk.delivery.ops.ops import AFTER_KEY, BUNDLE_UPLOADED_KEY, CATALOG_HOST, CATALOG_MANIFEST, DIAGNOSTIC_BUNDLE, FIRST_SENT_KEY, HOST_KEY, KEYED_HTTP, NOTE_CHANGE, PAGE_CHECKOUT_KEY, REGISTRATIONS_PATH, SUB_NOTE_CHANGE, TAG_CHANGE, RUN_CREATE_KINDS, SentWrite, get_host_blob_name  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import AFTER_KEY, BUNDLE_UPLOADED_KEY, CATALOG_HOST, CATALOG_MANIFEST, DIAGNOSTIC_BUNDLE, FIRST_SENT_KEY, HOST_KEY, KEYED_HTTP, NOTE_CHANGE, PAGE_CHECKOUT_KEY, REGISTRATIONS_PATH, SUB_NOTE_CHANGE, TAG_CHANGE, RUN_CREATE_KINDS, SentWrite, get_host_blob_name, is_after_finish  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.headroom import OutboxFull  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.journal.uploads import _publish_blob  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.ops.ops import SCHEMA  # noqa: E402 -- pieces need each other; the front door loads this one first

@@ -80,6 +80,12 @@ UpdateCatalogParamsFeaturesItem1Combine = Literal[
 r"""How grants of this feature from several plans combine. 'sum' (default) adds them up. 'max' or 'min' keeps only the highest or lowest grant among plan items with no price; priced items always add on top. Metered and credit system features only."""
 
 
+UpdateCatalogParamsFeaturesItem1UsageLayout1 = Literal[
+    "per_feature",
+    "single_line",
+]
+
+
 class UpdateCatalogParamsFeaturesItem1DisplayTypedDict(TypedDict):
     r"""Singular and plural display names for the feature in your user interface."""
 
@@ -493,6 +499,8 @@ class UpdateCatalogParamsFeaturesItem2TypedDict(TypedDict):
     r"""How grants of this feature from several plans combine. 'sum' (default) adds them up. 'max' or 'min' keeps only the highest or lowest grant among plan items with no price; priced items always add on top. Metered and credit system features only."""
     monetary_credits: NotRequired[bool]
     r"""Credit systems only. When true, a credit is money: invoices show every feature's usage at its list price (credits × the plan's price per credit), then one 'Credits applied' line for what the included balance covered. When false or omitted, credits are units and only overage is billed, on one line."""
+    usage_layout: NotRequired[Nullable[UpdateCatalogParamsFeaturesItem1UsageLayout1]]
+    r"""Credit systems only. How this credit system's usage is laid out on invoices, overriding the organization's invoice_settings.credit_usage_layout: 'per_feature' shows a line per feature at list price, then discounts and one 'Credits applied' line; 'single_line' shows one credits line for what is billed beyond the credits available. Omit to leave it as it is; null clears the override, so the organization's setting applies. Read when a balance is created: existing subscriptions keep their layout. Credits priced at exactly 1 per credit, and prices with usage discounts, always show a line per feature."""
     display: NotRequired[UpdateCatalogParamsFeaturesItem1DisplayTypedDict]
     r"""Singular and plural display names for the feature in your user interface."""
     credit_schema: NotRequired[
@@ -539,6 +547,9 @@ class UpdateCatalogParamsFeaturesItem2(BaseModel):
     monetary_credits: Optional[bool] = None
     r"""Credit systems only. When true, a credit is money: invoices show every feature's usage at its list price (credits × the plan's price per credit), then one 'Credits applied' line for what the included balance covered. When false or omitted, credits are units and only overage is billed, on one line."""
 
+    usage_layout: OptionalNullable[UpdateCatalogParamsFeaturesItem1UsageLayout1] = UNSET
+    r"""Credit systems only. How this credit system's usage is laid out on invoices, overriding the organization's invoice_settings.credit_usage_layout: 'per_feature' shows a line per feature at list price, then discounts and one 'Credits applied' line; 'single_line' shows one credits line for what is billed beyond the credits available. Omit to leave it as it is; null clears the override, so the organization's setting applies. Read when a balance is created: existing subscriptions keep their layout. Credits priced at exactly 1 per credit, and prices with usage discounts, always show a line per feature."""
+
     display: Optional[UpdateCatalogParamsFeaturesItem1Display] = None
     r"""Singular and plural display names for the feature in your user interface."""
 
@@ -578,6 +589,7 @@ class UpdateCatalogParamsFeaturesItem2(BaseModel):
                 "consumable",
                 "combine",
                 "monetary_credits",
+                "usage_layout",
                 "display",
                 "credit_schema",
                 "model_markups",
@@ -589,7 +601,7 @@ class UpdateCatalogParamsFeaturesItem2(BaseModel):
                 "processors",
             ]
         )
-        nullable_fields = set(["model_markups", "provider_markups"])
+        nullable_fields = set(["usage_layout", "model_markups", "provider_markups"])
         serialized = handler(self)
         m = {}
 
@@ -3653,6 +3665,16 @@ UpdateCatalogResponseFeaturesItemCombine = Union[
 r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
 
 
+UpdateCatalogResponseFeaturesItemUsageLayout = Union[
+    Literal[
+        "per_feature",
+        "single_line",
+    ],
+    UnrecognizedStr,
+]
+r"""Credit systems only: this credit system's own invoice layout for new balances ('per_feature' or 'single_line'). Omitted when it has none and follows the organization's invoice_settings.credit_usage_layout."""
+
+
 class UpdateCatalogResponseFeaturesItemCreditSchemaItem3MultipliersValueTypedDict(
     TypedDict
 ):
@@ -4160,6 +4182,8 @@ class UpdateCatalogResponseFeaturesItemTypedDict(TypedDict):
     r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
     monetary_credits: NotRequired[bool]
     r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
+    usage_layout: NotRequired[UpdateCatalogResponseFeaturesItemUsageLayout]
+    r"""Credit systems only: this credit system's own invoice layout for new balances ('per_feature' or 'single_line'). Omitted when it has none and follows the organization's invoice_settings.credit_usage_layout."""
     event_names: NotRequired[List[str]]
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
     credit_schema: NotRequired[
@@ -4208,6 +4232,9 @@ class UpdateCatalogResponseFeaturesItem(BaseModel):
     monetary_credits: Optional[bool] = None
     r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
 
+    usage_layout: Optional[UpdateCatalogResponseFeaturesItemUsageLayout] = None
+    r"""Credit systems only: this credit system's own invoice layout for new balances ('per_feature' or 'single_line'). Omitted when it has none and follows the organization's invoice_settings.credit_usage_layout."""
+
     event_names: Optional[List[str]] = None
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
 
@@ -4241,6 +4268,7 @@ class UpdateCatalogResponseFeaturesItem(BaseModel):
             [
                 "combine",
                 "monetary_credits",
+                "usage_layout",
                 "event_names",
                 "credit_schema",
                 "model_markups",

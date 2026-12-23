@@ -135,7 +135,7 @@ class RecordedBrowser:
         if name.startswith("expect_") or (reads and answers.is_async):
             raise RuntimeError(
                 f"{name} needs a browser, and replaying your agent does not open "
-                "one. Pass mock_steps_on_replay=False to run the browser steps "
+                "one. Leave out mock_steps_on_replay to run the browser steps "
                 "live instead."
             )
         if reads:

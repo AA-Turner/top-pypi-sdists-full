@@ -100,7 +100,8 @@ fn closes(input: &Input, context: &Context) -> PResult<bool> {
 	Ok(closes)
 }
 
-/// Parse the link segment of a masked link, including its title.
+/// Parse the link segment of a masked link, including its title. Also returns whether the URL was
+/// wrapped in `<>`.
 ///
 /// The title is shown to the reader on hover, so it carries the same guard as the text segment: a
 /// title that reads as a link masks a destination the reader never sees. Like the text segment's,
@@ -117,12 +118,13 @@ fn closes(input: &Input, context: &Context) -> PResult<bool> {
 pub fn segment<S: Span>(
 	input: &mut Input,
 	context: &Context,
-) -> PResult<(Url, Option<String>, S::Syntax)> {
+) -> PResult<(Url, bool, Option<String>, S::Syntax)> {
 	let link_grammar = context.clone().with_scope(Scope::MaskedLinkLink);
 
 	let open = input.token::<S, _>(TokenKind::DestinationOpen, |input| input.char('('))?;
 	// TODO: handle matched parentheses inside the link content
 	let auto = input.attempt(|input| auto::auto::<S>(input, context))?;
+	let bracketed = auto.is_some();
 	let (url, url_syntax) = if let Some(auto) = auto {
 		auto
 	} else {
@@ -163,5 +165,5 @@ pub fn segment<S: Span>(
 		None => (None, S::Syntax::default()),
 	};
 	let syntax = open.join(url_syntax).join(title_syntax).join(close);
-	Ok((url, title, syntax)).trace()
+	Ok((url, bracketed, title, syntax)).trace()
 }

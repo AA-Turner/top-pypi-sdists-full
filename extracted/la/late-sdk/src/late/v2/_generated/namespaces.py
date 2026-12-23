@@ -6948,6 +6948,74 @@ class AccountsNamespace:
             ),
         )
 
+    def list_collaborative_media(
+        self,
+        *,
+        account_id: str,
+        query: t.ListCollaborativeMediaQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.ListCollaborativeMediaResponse:
+        return cast(
+            "t.ListCollaborativeMediaResponse",
+            self._transport.send(
+                operation_id="listCollaborativeMedia",
+                path={"accountId": account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    async def alist_collaborative_media(
+        self,
+        *,
+        account_id: str,
+        query: t.ListCollaborativeMediaQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.ListCollaborativeMediaResponse:
+        return cast(
+            "t.ListCollaborativeMediaResponse",
+            await self._transport.asend(
+                operation_id="listCollaborativeMedia",
+                path={"accountId": account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def list_collaborative_media_all(
+        self,
+        *,
+        account_id: str,
+        query: t.ListCollaborativeMediaQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> Iterator[t.ListCollaborativeMediaItem]:
+        return cast(
+            "Iterator[t.ListCollaborativeMediaItem]",
+            self._transport.paginate(
+                operation_id="listCollaborativeMedia",
+                path={"accountId": account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def alist_collaborative_media_all(
+        self,
+        *,
+        account_id: str,
+        query: t.ListCollaborativeMediaQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> AsyncIterator[t.ListCollaborativeMediaItem]:
+        return cast(
+            "AsyncIterator[t.ListCollaborativeMediaItem]",
+            self._transport.apaginate(
+                operation_id="listCollaborativeMedia",
+                path={"accountId": account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
     def create_location_search(
         self,
         *,
@@ -11636,35 +11704,25 @@ class AdsNamespace:
         )
 
     def confirm_managed_business_email(
-        self,
-        *,
-        enrollment_id: str,
-        body: t.ConfirmManagedBusinessEmailBody,
-        **options: Unpack[CallOptions],
+        self, *, enrollment_id: str, **options: Unpack[CallOptions]
     ) -> t.ConfirmManagedBusinessEmailResponse:
         return cast(
             "t.ConfirmManagedBusinessEmailResponse",
             self._transport.send(
                 operation_id="confirmManagedBusinessEmail",
                 path={"enrollmentId": enrollment_id},
-                body=body,
                 options=options,
             ),
         )
 
     async def aconfirm_managed_business_email(
-        self,
-        *,
-        enrollment_id: str,
-        body: t.ConfirmManagedBusinessEmailBody,
-        **options: Unpack[CallOptions],
+        self, *, enrollment_id: str, **options: Unpack[CallOptions]
     ) -> t.ConfirmManagedBusinessEmailResponse:
         return cast(
             "t.ConfirmManagedBusinessEmailResponse",
             await self._transport.asend(
                 operation_id="confirmManagedBusinessEmail",
                 path={"enrollmentId": enrollment_id},
-                body=body,
                 options=options,
             ),
         )
@@ -11901,6 +11959,26 @@ class AdsNamespace:
             ),
         )
 
+    def create_managed_ads_onboarding(
+        self, *, body: t.CreateManagedAdsOnboardingBody, **options: Unpack[CallOptions]
+    ) -> t.CreateManagedAdsOnboardingResponse:
+        return cast(
+            "t.CreateManagedAdsOnboardingResponse",
+            self._transport.send(
+                operation_id="createManagedAdsOnboarding", body=body, options=options
+            ),
+        )
+
+    async def acreate_managed_ads_onboarding(
+        self, *, body: t.CreateManagedAdsOnboardingBody, **options: Unpack[CallOptions]
+    ) -> t.CreateManagedAdsOnboardingResponse:
+        return cast(
+            "t.CreateManagedAdsOnboardingResponse",
+            await self._transport.asend(
+                operation_id="createManagedAdsOnboarding", body=body, options=options
+            ),
+        )
+
     def get_managed_ad_account(
         self, *, managed_ad_account_id: str, **options: Unpack[CallOptions]
     ) -> t.GetManagedAdAccountResponse:
@@ -11926,20 +12004,28 @@ class AdsNamespace:
         )
 
     def get_managed_ad_budget(
-        self, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.GetManagedAdBudgetQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetManagedAdBudgetResponse:
         return cast(
             "t.GetManagedAdBudgetResponse",
-            self._transport.send(operation_id="getManagedAdBudget", options=options),
+            self._transport.send(
+                operation_id="getManagedAdBudget", query=query, options=options
+            ),
         )
 
     async def aget_managed_ad_budget(
-        self, **options: Unpack[CallOptions]
+        self,
+        *,
+        query: t.GetManagedAdBudgetQuery | None = None,
+        **options: Unpack[CallOptions],
     ) -> t.GetManagedAdBudgetResponse:
         return cast(
             "t.GetManagedAdBudgetResponse",
             await self._transport.asend(
-                operation_id="getManagedAdBudget", options=options
+                operation_id="getManagedAdBudget", query=query, options=options
             ),
         )
 
@@ -15323,6 +15409,30 @@ class AdsNamespace:
             ),
         )
 
+    def cancel_managed_ad_account_page_share(
+        self, *, managed_ad_account_id: str, **options: Unpack[CallOptions]
+    ) -> t.CancelManagedAdAccountPageShareResponse:
+        return cast(
+            "t.CancelManagedAdAccountPageShareResponse",
+            self._transport.send(
+                operation_id="cancelManagedAdAccountPageShare",
+                path={"managedAdAccountId": managed_ad_account_id},
+                options=options,
+            ),
+        )
+
+    async def acancel_managed_ad_account_page_share(
+        self, *, managed_ad_account_id: str, **options: Unpack[CallOptions]
+    ) -> t.CancelManagedAdAccountPageShareResponse:
+        return cast(
+            "t.CancelManagedAdAccountPageShareResponse",
+            await self._transport.asend(
+                operation_id="cancelManagedAdAccountPageShare",
+                path={"managedAdAccountId": managed_ad_account_id},
+                options=options,
+            ),
+        )
+
     def get_managed_ad_account_merchant_center(
         self, *, managed_ad_account_id: str, **options: Unpack[CallOptions]
     ) -> t.GetManagedAdAccountMerchantCenterResponse:
@@ -15494,6 +15604,30 @@ class AdsNamespace:
             "t.CreateManagedAdAccountPageCheckResponse",
             await self._transport.asend(
                 operation_id="createManagedAdAccountPageCheck",
+                path={"managedAdAccountId": managed_ad_account_id},
+                options=options,
+            ),
+        )
+
+    def refresh_managed_ad_account_page_instagram(
+        self, *, managed_ad_account_id: str, **options: Unpack[CallOptions]
+    ) -> t.RefreshManagedAdAccountPageInstagramResponse:
+        return cast(
+            "t.RefreshManagedAdAccountPageInstagramResponse",
+            self._transport.send(
+                operation_id="refreshManagedAdAccountPageInstagram",
+                path={"managedAdAccountId": managed_ad_account_id},
+                options=options,
+            ),
+        )
+
+    async def arefresh_managed_ad_account_page_instagram(
+        self, *, managed_ad_account_id: str, **options: Unpack[CallOptions]
+    ) -> t.RefreshManagedAdAccountPageInstagramResponse:
+        return cast(
+            "t.RefreshManagedAdAccountPageInstagramResponse",
+            await self._transport.asend(
+                operation_id="refreshManagedAdAccountPageInstagram",
                 path={"managedAdAccountId": managed_ad_account_id},
                 options=options,
             ),
@@ -17683,6 +17817,74 @@ class AdsNamespace:
             "AsyncIterator[t.ListAdAccountAppleLowVolumeSearchTermsItem]",
             self._transport.apaginate(
                 operation_id="listAdAccountAppleLowVolumeSearchTerms",
+                path={"adAccountId": ad_account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def list_ad_account_apple_product_pages(
+        self,
+        *,
+        ad_account_id: str,
+        query: t.ListAdAccountAppleProductPagesQuery,
+        **options: Unpack[CallOptions],
+    ) -> t.ListAdAccountAppleProductPagesResponse:
+        return cast(
+            "t.ListAdAccountAppleProductPagesResponse",
+            self._transport.send(
+                operation_id="listAdAccountAppleProductPages",
+                path={"adAccountId": ad_account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    async def alist_ad_account_apple_product_pages(
+        self,
+        *,
+        ad_account_id: str,
+        query: t.ListAdAccountAppleProductPagesQuery,
+        **options: Unpack[CallOptions],
+    ) -> t.ListAdAccountAppleProductPagesResponse:
+        return cast(
+            "t.ListAdAccountAppleProductPagesResponse",
+            await self._transport.asend(
+                operation_id="listAdAccountAppleProductPages",
+                path={"adAccountId": ad_account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def list_ad_account_apple_product_pages_all(
+        self,
+        *,
+        ad_account_id: str,
+        query: t.ListAdAccountAppleProductPagesQuery,
+        **options: Unpack[CallOptions],
+    ) -> Iterator[t.ListAdAccountAppleProductPagesItem]:
+        return cast(
+            "Iterator[t.ListAdAccountAppleProductPagesItem]",
+            self._transport.paginate(
+                operation_id="listAdAccountAppleProductPages",
+                path={"adAccountId": ad_account_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    def alist_ad_account_apple_product_pages_all(
+        self,
+        *,
+        ad_account_id: str,
+        query: t.ListAdAccountAppleProductPagesQuery,
+        **options: Unpack[CallOptions],
+    ) -> AsyncIterator[t.ListAdAccountAppleProductPagesItem]:
+        return cast(
+            "AsyncIterator[t.ListAdAccountAppleProductPagesItem]",
+            self._transport.apaginate(
+                operation_id="listAdAccountAppleProductPages",
                 path={"adAccountId": ad_account_id},
                 query=query,
                 options=options,
@@ -22925,6 +23127,66 @@ class MetricsNamespace:
             "AsyncIterator[t.ListConversionGoalDaysItem]",
             self._transport.apaginate(
                 operation_id="listConversionGoalDays", query=query, options=options
+            ),
+        )
+
+    def list_creative_assets(
+        self, *, query: t.ListCreativeAssetsQuery, **options: Unpack[CallOptions]
+    ) -> t.ListCreativeAssetsResponse:
+        return cast(
+            "t.ListCreativeAssetsResponse",
+            self._transport.send(
+                operation_id="listCreativeAssets", query=query, options=options
+            ),
+        )
+
+    async def alist_creative_assets(
+        self, *, query: t.ListCreativeAssetsQuery, **options: Unpack[CallOptions]
+    ) -> t.ListCreativeAssetsResponse:
+        return cast(
+            "t.ListCreativeAssetsResponse",
+            await self._transport.asend(
+                operation_id="listCreativeAssets", query=query, options=options
+            ),
+        )
+
+    def list_landing_pages(
+        self, *, query: t.ListLandingPagesQuery, **options: Unpack[CallOptions]
+    ) -> t.ListLandingPagesResponse:
+        return cast(
+            "t.ListLandingPagesResponse",
+            self._transport.send(
+                operation_id="listLandingPages", query=query, options=options
+            ),
+        )
+
+    async def alist_landing_pages(
+        self, *, query: t.ListLandingPagesQuery, **options: Unpack[CallOptions]
+    ) -> t.ListLandingPagesResponse:
+        return cast(
+            "t.ListLandingPagesResponse",
+            await self._transport.asend(
+                operation_id="listLandingPages", query=query, options=options
+            ),
+        )
+
+    def list_landing_pages_all(
+        self, *, query: t.ListLandingPagesQuery, **options: Unpack[CallOptions]
+    ) -> Iterator[t.ListLandingPagesItem]:
+        return cast(
+            "Iterator[t.ListLandingPagesItem]",
+            self._transport.paginate(
+                operation_id="listLandingPages", query=query, options=options
+            ),
+        )
+
+    def alist_landing_pages_all(
+        self, *, query: t.ListLandingPagesQuery, **options: Unpack[CallOptions]
+    ) -> AsyncIterator[t.ListLandingPagesItem]:
+        return cast(
+            "AsyncIterator[t.ListLandingPagesItem]",
+            self._transport.apaginate(
+                operation_id="listLandingPages", query=query, options=options
             ),
         )
 
@@ -29821,6 +30083,40 @@ class PhoneNumbersNamespace:
             ),
         )
 
+    def update_sip_trunk(
+        self,
+        *,
+        sip_trunk_id: str,
+        body: t.UpdateSipTrunkBody,
+        **options: Unpack[CallOptions],
+    ) -> t.UpdateSipTrunkResponse:
+        return cast(
+            "t.UpdateSipTrunkResponse",
+            self._transport.send(
+                operation_id="updateSipTrunk",
+                path={"sipTrunkId": sip_trunk_id},
+                body=body,
+                options=options,
+            ),
+        )
+
+    async def aupdate_sip_trunk(
+        self,
+        *,
+        sip_trunk_id: str,
+        body: t.UpdateSipTrunkBody,
+        **options: Unpack[CallOptions],
+    ) -> t.UpdateSipTrunkResponse:
+        return cast(
+            "t.UpdateSipTrunkResponse",
+            await self._transport.asend(
+                operation_id="updateSipTrunk",
+                path={"sipTrunkId": sip_trunk_id},
+                body=body,
+                options=options,
+            ),
+        )
+
     def delete_sip_trunk(
         self, *, sip_trunk_id: str, **options: Unpack[CallOptions]
     ) -> t.DeleteSipTrunkResponse:
@@ -29841,6 +30137,40 @@ class PhoneNumbersNamespace:
             await self._transport.asend(
                 operation_id="deleteSipTrunk",
                 path={"sipTrunkId": sip_trunk_id},
+                options=options,
+            ),
+        )
+
+    def list_sip_trunk_carrier_calls(
+        self,
+        *,
+        sip_trunk_id: str,
+        query: t.ListSipTrunkCarrierCallsQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.ListSipTrunkCarrierCallsResponse:
+        return cast(
+            "t.ListSipTrunkCarrierCallsResponse",
+            self._transport.send(
+                operation_id="listSipTrunkCarrierCalls",
+                path={"sipTrunkId": sip_trunk_id},
+                query=query,
+                options=options,
+            ),
+        )
+
+    async def alist_sip_trunk_carrier_calls(
+        self,
+        *,
+        sip_trunk_id: str,
+        query: t.ListSipTrunkCarrierCallsQuery | None = None,
+        **options: Unpack[CallOptions],
+    ) -> t.ListSipTrunkCarrierCallsResponse:
+        return cast(
+            "t.ListSipTrunkCarrierCallsResponse",
+            await self._transport.asend(
+                operation_id="listSipTrunkCarrierCalls",
+                path={"sipTrunkId": sip_trunk_id},
+                query=query,
                 options=options,
             ),
         )
@@ -43122,6 +43452,64 @@ class WorkspacesNamespace:
             "t.UpdateWorkspaceAdChangeApprovalResponse",
             await self._transport.asend(
                 operation_id="updateWorkspaceAdChangeApproval",
+                path={"workspaceId": workspace_id},
+                body=body,
+                options=options,
+            ),
+        )
+
+    def get_workspace_managed_ads_white_label(
+        self, *, workspace_id: str, **options: Unpack[CallOptions]
+    ) -> t.GetWorkspaceManagedAdsWhiteLabelResponse:
+        return cast(
+            "t.GetWorkspaceManagedAdsWhiteLabelResponse",
+            self._transport.send(
+                operation_id="getWorkspaceManagedAdsWhiteLabel",
+                path={"workspaceId": workspace_id},
+                options=options,
+            ),
+        )
+
+    async def aget_workspace_managed_ads_white_label(
+        self, *, workspace_id: str, **options: Unpack[CallOptions]
+    ) -> t.GetWorkspaceManagedAdsWhiteLabelResponse:
+        return cast(
+            "t.GetWorkspaceManagedAdsWhiteLabelResponse",
+            await self._transport.asend(
+                operation_id="getWorkspaceManagedAdsWhiteLabel",
+                path={"workspaceId": workspace_id},
+                options=options,
+            ),
+        )
+
+    def update_workspace_managed_ads_white_label(
+        self,
+        *,
+        workspace_id: str,
+        body: t.UpdateWorkspaceManagedAdsWhiteLabelBody,
+        **options: Unpack[CallOptions],
+    ) -> t.UpdateWorkspaceManagedAdsWhiteLabelResponse:
+        return cast(
+            "t.UpdateWorkspaceManagedAdsWhiteLabelResponse",
+            self._transport.send(
+                operation_id="updateWorkspaceManagedAdsWhiteLabel",
+                path={"workspaceId": workspace_id},
+                body=body,
+                options=options,
+            ),
+        )
+
+    async def aupdate_workspace_managed_ads_white_label(
+        self,
+        *,
+        workspace_id: str,
+        body: t.UpdateWorkspaceManagedAdsWhiteLabelBody,
+        **options: Unpack[CallOptions],
+    ) -> t.UpdateWorkspaceManagedAdsWhiteLabelResponse:
+        return cast(
+            "t.UpdateWorkspaceManagedAdsWhiteLabelResponse",
+            await self._transport.asend(
+                operation_id="updateWorkspaceManagedAdsWhiteLabel",
                 path={"workspaceId": workspace_id},
                 body=body,
                 options=options,

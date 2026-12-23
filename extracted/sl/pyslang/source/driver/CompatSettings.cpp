@@ -10,6 +10,7 @@
 #include "slang/analysis/AnalysisOptions.h"
 #include "slang/ast/Compilation.h"
 #include "slang/diagnostics/AnalysisDiags.h"
+#include "slang/diagnostics/CompilationDiags.h"
 #include "slang/diagnostics/DeclarationsDiags.h"
 #include "slang/diagnostics/DiagnosticEngine.h"
 #include "slang/diagnostics/ExpressionsDiags.h"
@@ -38,7 +39,8 @@ using namespace analysis;
     CompilationFlags::AllowArrayConcatAssignPattern, \
     CompilationFlags::AllowLibModuleRedefinition, \
     CompilationFlags::AllowCrossAutoBinMax, \
-    CompilationFlags::InferInputPortsAsVars
+    CompilationFlags::InferInputPortsAsVars, \
+    CompilationFlags::RelaxArrayStateConversions
 
 static constexpr CompilationFlags vcsCompFlags[] = {VCS_COMP_FLAGS};
 static constexpr CompilationFlags allCompFlags[] = {
@@ -102,6 +104,8 @@ void CompatSettings::configureDiagnostics(DiagnosticEngine& diagEngine) const {
                  diag::MisplacedTrailingSeparator,
                  diag::InitializerRequired,
                  diag::ConcatWithStringInt,
+                 diag::NonstandardNullEdge,
+                 diag::ComparisonPatternInferredType,
              }) {
             diagEngine.setBaselineSeverity(d, DiagnosticSeverity::Error);
         }
@@ -133,7 +137,6 @@ void CompatSettings::configureDiagnostics(DiagnosticEngine& diagEngine) const {
                  diag::SplitDistWeightOp,
                  diag::DPIPureTask,
                  diag::SpecifyPathConditionExpr,
-                 diag::SolveBeforeDisallowed,
                  diag::ForeachCallExpr,
                  diag::DynamicNotProcedural,
                  diag::QualifiersOnOutOfBlock,
@@ -155,6 +158,20 @@ void CompatSettings::configureDiagnostics(DiagnosticEngine& diagEngine) const {
                  diag::ParameterDoesNotExist,
                  diag::Redefinition,
                  diag::RedefinitionDifferentType,
+                 diag::EmptyAssociativePattern,
+                 diag::VirtualIfaceHierRef,
+                 diag::UdpDupDiffOutput,
+                 diag::IfNoneEdgeSensitive,
+                 diag::NonstandardStreamSizeCast,
+                 diag::FormatMismatchedType,
+                 diag::FormatNoArgument,
+                 diag::FormatUnspecifiedType,
+                 diag::BindTypeParamNotFound,
+                 diag::NonPublicRandomizeOverride,
+                 diag::GenericClassScopeResolution,
+                 diag::ConstVarNoInitializer,
+                 diag::EmptyClassParamAssignment,
+                 diag::QualifierNotFirst,
              }) {
             diagEngine.setBaselineSeverity(d, DiagnosticSeverity::Error);
         }

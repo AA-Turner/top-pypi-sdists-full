@@ -24,11 +24,12 @@ On outside its reach, a feature is handled by its KIND:
 The standalone executables run only the features their C++ route carries
 and whose reach covers their level (``EXE_FEATURES`` in
 ``standalone/exe_features.h``, which ``scripts/gen_exe_features_header.py``
-writes from this module: every feature that reaches an executable; among them momwire#1860's four levers,
+writes from this module: every feature that reaches an executable; among them momwire#1860's three levers,
 reach 9, so every executable but nec42-sinusoidal's, and the one fill-reuse
 switch ``pair_reuse``, reach 11, which every executable accepts and maps to
 its own route's reuse). One started with any other ``MOMWIRE_X_`` variable
-on refuses before it reads a deck (:data:`EXE_REFUSAL`).
+on refuses before it reads a deck (:data:`EXE_REFUSAL`), but for a retired
+feature's, which it accepts with the same notice (:data:`RETIRED`).
 
 A feature that each solver family runs in its own way carries one
 :class:`FamilyReach` per family (``families``): that family's reach, kind
@@ -48,6 +49,12 @@ line 2 names only the features the running solver honours (:func:`stamp`'s
 solver ignores is neither read by it nor stamped. A feature withheld on the
 running family is not named either.
 
+A RETIRED feature (:data:`RETIRED`) has no entry and no route: its flag is
+gone, and every caller gets the one answer it left. Its keyword, its
+variable and a warm server's ``feature=<name>`` are still accepted, so no
+old caller or deck fails; asking for the deleted path prints one notice
+(:func:`retired_note`) and is otherwise ignored.
+
 With every feature at its default nothing here changes a byte of line 2:
 the stamp names only a feature that is on where its default is off. With every
 feature off -- the default-on ones turned off explicitly -- the printout is
@@ -63,6 +70,7 @@ import os
 import sys
 import warnings
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from ._basis_names import canonical_engine
 
@@ -208,6 +216,116 @@ def removed_env_note(var: str) -> str:
 
 _removed_env_warned = False
 
+
+@dataclass(frozen=True)
+class Retired:
+    """A feature whose flag is gone (CLAUDE.md, "Retirement is a third,
+    separate step"): its entry, its route and its tests deleted, its name
+    kept here so that every old way of asking for it is still accepted.
+
+    `answer` is what every caller now gets: False for a retired OPT-IN
+    feature (its on path was deleted, so everyone gets the default off
+    answer), True for a retired default-on one (its off path was deleted).
+    Asking for the other value -- the deleted path -- by the keyword, the
+    variable (``env``) or a warm server's key prints :func:`retired_note`
+    once and is otherwise ignored; asking for `answer` is accepted quietly.
+    `path` names, for that notice, what is used instead."""
+
+    name: str
+    release: str  # the release that retired it
+    issue: int  # the issue that retired it
+    answer: bool  # what every caller now gets
+    path: str  # what the notice says is used instead
+    env: str
+    kwarg: str | None = None
+
+
+# The retired features: {name: Retired}. Read by `bind` (the keyword), by
+# every query naming one (`requested`, `enabled`, `check`, `default_on`,
+# `certified`, `honours`, `family`, `withheld`: each has a retired answer),
+# and by `_warn_removed_env` / `take_retired_env_notes` (the variable; the
+# drop-in shell prints the latter on its real stderr); never by `active` or
+# `stamp`, so line 2 never names one as a feature. The executables read this table as
+# RETIRED_FEATURES in standalone/exe_features.h (scripts/gen_exe_features_
+# header.py) and restate the notice; the warm-server clients'
+# FEATURE_RETIRED (`momwire_serve_client`, the C client) leave a retired
+# name out of the server key, so a call asking for one reaches the server
+# every other call does. tests/test_features_registry.py holds them equal.
+#
+# crossing_table (momwire#1860 L5, opt-in since 2026-11-09): retired in
+# 0.110.0 on Steve's call (2026-12-18, momwire#1878: "yes: retire the opt-in
+# `crossing_table` now that `crossing_cheb` is the default"). Its error
+# against the exact evaluation is a floor near 1e-3 that a finer mesh does
+# not lower and a finer table barely does (d4_slant / bs2 at mesh x9:
+# 1.1e-3 at lambda/100, 7.0e-4 at lambda/800, a 751 MB table), while the
+# default crossing_cheb is within 6.3e-10 of exact (momwire#1878, 12-22).
+RETIRED = MappingProxyType(
+    {
+        r.name: r
+        for r in (
+            Retired(
+                name="crossing_table",
+                release="0.110.0",
+                issue=1878,
+                answer=False,
+                path="the default crossing evaluation",
+                env="MOMWIRE_X_CROSSING_TABLE",
+                kwarg="crossing_table",
+            ),
+        )
+    }
+)
+RETIRED_NOTE = (
+    "{name} was retired in {release} (momwire#{issue}); "
+    "the option is ignored and {path} is used"
+)
+
+
+def retired_note(name: str) -> str:
+    """The one sentence a request for retired feature `name`'s deleted path
+    prints (:data:`RETIRED`)."""
+    r = RETIRED[name]
+    return RETIRED_NOTE.format(
+        name=r.name, release=r.release, issue=r.issue, path=r.path
+    )
+
+
+def retired_env_notes() -> list[str]:
+    """The notes the environment asks for: one :func:`retired_note` for each
+    retired feature whose variable is set to its deleted path (a value whose
+    on-ness is not `answer`), in registry order."""
+    notes = []
+    for r in RETIRED.values():
+        value = _set(r.env)
+        if value is not None and (value.lower() in _ON) != r.answer:
+            notes.append(retired_note(r.name))
+    return notes
+
+
+_retired_env_noted = False
+
+
+def take_retired_env_notes() -> list[str]:
+    """The environment's retired notes (:func:`retired_env_notes`) for a
+    launcher to print on its own stderr, once a process: the first call
+    returns them and the later calls, and the library's own
+    ``FutureWarning`` for them (:func:`_warn_removed_env`), say nothing."""
+    global _retired_env_noted
+    if _retired_env_noted:
+        return []
+    _retired_env_noted = True
+    return retired_env_notes()
+
+
+def _note_retired(name: str, value: object, stacklevel: int = 3) -> bool:
+    """Retired feature `name` asked `value` (None: not asked): note it when
+    that asks for the deleted path, and return the answer every caller gets."""
+    r = RETIRED[name]
+    if value is not None and bool(value) != r.answer:
+        warnings.warn(retired_note(name), FutureWarning, stacklevel=stacklevel)
+    return r.answer
+
+
 # The executables' refusal, word for word (`feature_refusal` in
 # standalone/momwire_razor2p.cpp; the test holds the two equal).
 EXE_REFUSAL = (
@@ -307,6 +425,12 @@ class Feature:
     # "faster" switch to a front end: it moves the printed answer, toward
     # the converged one, and a front end labels it "more accurate".
     corrects: int = 0
+    # The basis names (canonical, `_basis_names`) of a family in `solvers`
+    # on which the feature can never act, so line 2 does not name it there
+    # (`stamp`): the family honours it, but nothing it changes exists on that
+    # basis, and the answer is the off answer bit for bit. feed_break on bs1:
+    # a degree-1 spline is C0 at every knot already.
+    inert: tuple[str, ...] = ()
 
     @property
     def stable(self) -> bool:
@@ -663,40 +787,6 @@ FEATURES: dict[str, Feature] = {
             drift=1e-9,
             offer=True,
             default=True,
-        ),
-        # The crossing table (momwire#1860 L5): the crossing rows inside a
-        # fixed wavelength-scaled grid read from one table per frequency, the
-        # singular part taken out in closed form. A new C++ path and a coarse
-        # accuracy class (printed Zin within ~0.1 ohm on the EFHW decks).
-        # Reach 9, as factored_columns. Opt-in: its drift class is over
-        # DEFAULT_DRIFT_MAX, and it stays off by default (Steve, 11-15).
-        # drift 5e-3 (momwire#1955, was 1e-3): measured 3.6e-3 on fat_slant
-        # and 2.5e-3 on fat_hub (a 19 mm vertical, Delta/a 2.2, over four short
-        # buried radials), 4e-4 on aca, under 1e-3 on the EFHW decks. Set
-        # against the ground itself: +/-10 % in eps_r or sigma moves those
-        # same decks' Zin by 0.7-4.5 %, so 5e-3 stays well inside what a user
-        # can know about their soil.
-        Feature(
-            name="crossing_table",
-            reach=9,
-            env="MOMWIRE_X_CROSSING_TABLE",
-            solvers=("bspline", "razor"),
-            kind="native",
-            issue=1860,
-            since="2026-11-09",
-            kwarg="crossing_table",
-            paths=("tests/test_crossing_table_1860.py",),
-            label="table for wires crossing the ground",
-            summary=(
-                "Where a wire crosses the ground (an EFHW over a ground rod), read "
-                "the entries near the crossing from one table per frequency instead"
-                " of computing each. Coarser: input impedance moves by about 0.1 "
-                "ohm on an EFHW and up to about 0.4 % on a fat vertical over a "
-                "small buried screen, well under what a 10 % error in the ground's"
-                " constants does."
-            ),
-            drift=5e-3,
-            offer=True,
         ),
         # bs2's crossing route fills the above x above Sommerfeld remainder
         # at the no-rod deck's rule (momwire#1860 B1): the base order plus
@@ -1063,11 +1153,10 @@ FEATURES: dict[str, Feature] = {
             # the drift is the rule's bound with margin rather than a corpus
             # maximum. It is an a-priori estimate fitted on measurements, not
             # a proof: every stress point came in at most 0.46 of it, and the
-            # worst measured anywhere is 24x under 5e-8. Composed with
-            # crossing_table the anchors interpolate the table's values,
-            # which are not smooth in k: 2.0e-8 against crossing_table alone
-            # on the vertical, inside this drift but outside the rule, and
-            # under the table's own 8.9e-4.
+            # worst measured anywhere is 24x under 5e-8. (Composed with the
+            # opt-in crossing_table, retired in 0.110.0, momwire#1878, the
+            # anchors interpolated the table's values, which are not smooth
+            # in k: 2.0e-8 against the table alone, inside this drift.)
             drift=5e-8,
             offer=False,
         ),
@@ -1554,14 +1643,21 @@ FEATURES: dict[str, Feature] = {
         # is the flag-off route, bit for bit. A feed neither on a knot nor on a
         # centre is solved as off with a FeedBreakDeclined warning; the break
         # never acts on the segment or smoothed feed models, or at degree 1
-        # (already C0). Step 2 of the promotion path (every route gives the
-        # dense broken answer): a deck it acts on steps the sector route aside
-        # to the dense solve, whether the keyword or the variable asked for
-        # it; the H-matrix and array-block routes carry the break (they fill
-        # the same basis; the array-block operator cache keys it, and a partly
-        # fed array's two element shapes leave the lattice FFT); `port_sites`
-        # serves the broken basis with a moving port that carries no break of
-        # its own (tests/test_feed_break_routes_2407.py).
+        # (already C0, so bs1 is `inert` and line 2 does not name it there).
+        # Steps 2 and 3a of the promotion path (every route gives the dense
+        # broken answer): the H-matrix and array-block routes carry the break
+        # (they fill the same basis; the array-block operator cache keys it,
+        # and a partly fed array's two element shapes leave the lattice FFT);
+        # the sector route carries it where each break's image under the
+        # reading taken is a break (a feed on the mast; a load on every
+        # radial, which the harmonic reading's port rule already demands),
+        # since every reading pairs a wire's bases with its image's in order,
+        # and steps aside to the dense solve, keyword or variable, where one
+        # is not (a lone loaded radial under the split, a lone loaded head
+        # wire under a mirror group) or where the symmetric idealisation
+        # moves a break off its knot or centre; `port_sites` serves the broken
+        # basis with a moving port that carries no break of its own
+        # (tests/test_feed_break_routes_2407.py).
         #
         # It CORRECTS an unconverged term rather than approximating one. On a
         # 10 m dipole at 14 MHz against licensed NEC-5's limit in R, the off
@@ -1589,9 +1685,14 @@ FEATURES: dict[str, Feature] = {
         # 0.7 bounds them. The NEC-5 corpus moves 0 of 108: its seam already
         # cuts a wire at a knot feed into a node gap (this feature's basis).
         #
-        # Reach 1, the hosted app, the lowest a new feature takes. Python-kind:
-        # a basis built from the shipped kernels, so a drop-in runs it stamped
-        # uncertified, and so does Python on any platform below its reach.
+        # Reach history. Reach 1 (2026-12-17), the hosted app, the lowest a
+        # new feature takes. Reach 9 (2026-12-21, Steve: promote everywhere;
+        # momwire#2407): every level bs2 runs on, the Python routes and
+        # drop-ins (levels 1 to 5) and the nec5-bs2 and nec42-bs2
+        # executables (6 to 9), as kcl_nullspace's reach 9. Not 10 or 11:
+        # those executables have no bs2 route. Still off by default;
+        # default-on is its own, later PR. Python-kind: a basis built from the
+        # shipped kernels.
         #
         # The executables' C++ route carries it (momwire#2407 follow-up): bs2's
         # front (`BSplineSeamEngine::build`, `_bspline_front_core.cpp`, both
@@ -1602,16 +1703,19 @@ FEATURES: dict[str, Feature] = {
         # feed_break`), and the in-process hook `bspline_nec4_printout(features=
         # ["feed_break"])` holds that route to the Python slot byte for byte,
         # arrays to the bit, in every lane (tests/test_feed_break_cxx_2407.py).
-        # At reach 1 it has no EXE_FEATURES row, so a release executable still
-        # refuses the variable (exit 2, its one sentence); a certification
-        # build (CMake MW_EXE_CERTIFY=feed_break on bspline_nec5 or
-        # bspline_nec42) runs it and stamps it uncertified on line 2, as the
-        # drop-in does, which is how its bytes are held to the launcher's
-        # before the reach is raised. On the NEC-5 dialect it never acts: the
-        # seam already cuts a knot feed into a node gap, so only line 2 moves.
+        # Its EXE_FEATURES row (reach 9, off by default) lets nec5-bs2 and
+        # nec42-bs2 run MOMWIRE_X_FEED_BREAK=1 as their launchers do, line 2
+        # naming `+feed_break` with no "uncertified" note; nec5-razor2p
+        # takes the variable and ignores it (EXE_IGNORED), as Python's razor2p
+        # does; nec42-sinusoidal and nec2c-sinusoidal (levels 10, 11) refuse
+        # it on. tests/test_standalone_nopython.py (nec5-bs2 and nec5-razor2p,
+        # Linux, Windows, macOS) and tests/test_standalone_nec42.py
+        # (nec42-bs2) hold each executable to its launcher. On the NEC-5
+        # dialect it never acts: the seam already cuts a knot feed into a node
+        # gap, so only line 2 moves.
         Feature(
             name="feed_break",
-            reach=1,
+            reach=9,
             env="MOMWIRE_X_FEED_BREAK",
             solvers=("bspline",),
             kind="python",
@@ -1640,6 +1744,7 @@ FEATURES: dict[str, Feature] = {
             drift=0.7,
             offer=True,
             corrects=2407,
+            inert=("bs1",),
         ),
     )
 }
@@ -1849,7 +1954,8 @@ def _set(var: str) -> str | None:
 
 def _warn_removed_env() -> None:
     """Once per process, say of each removed variable that is set that it is
-    ignored (:data:`REMOVED_ENV`)."""
+    ignored (:data:`REMOVED_ENV`), and of each retired feature's variable
+    that asks for its deleted path that it is (:data:`RETIRED`)."""
     global _removed_env_warned
     if _removed_env_warned:
         return
@@ -1857,6 +1963,8 @@ def _warn_removed_env() -> None:
     for var in REMOVED_ENV:
         if _set(var) is not None:
             warnings.warn(removed_env_note(var), FutureWarning, stacklevel=4)
+    for note in take_retired_env_notes():
+        warnings.warn(note, FutureWarning, stacklevel=4)
 
 
 def _env_value(feature: Feature) -> bool | None:
@@ -1880,7 +1988,14 @@ def requested(name: str, kwarg_value: object = None) -> bool | None:
     """What was asked of `name`: the keyword's value when one was passed (not
     None), else its variable's (:func:`_env_value`), else None, when nothing
     asked and the default decides. A route with a default of its own (the
-    NEC-2 launcher's `nec2_end_cap`) reads this to apply it only then."""
+    NEC-2 launcher's `nec2_end_cap`) reads this to apply it only then. A
+    retired feature (:data:`RETIRED`) answers None the same way when nothing
+    asked (keyword None, variable unset), else what every caller gets."""
+    if name in RETIRED:
+        _warn_removed_env()
+        if kwarg_value is None and _set(RETIRED[name].env) is None:
+            return None
+        return _note_retired(name, kwarg_value)
     if kwarg_value is not None:
         return bool(kwarg_value)
     return _env_value(FEATURES[name])
@@ -1893,7 +2008,9 @@ def _env_on(feature: Feature) -> bool:
 def default_on(name: str, context: str | None = None) -> bool:
     """Whether `name` is on when nothing asks either way: a default-on
     feature where it is certified (`context` defaulting to the running
-    one), else no."""
+    one), else no. A retired one: what every caller gets."""
+    if name in RETIRED:
+        return RETIRED[name].answer
     feature = FEATURES[name]
     if not feature.default:
         return False
@@ -1902,7 +2019,10 @@ def default_on(name: str, context: str | None = None) -> bool:
 
 def family(name: str, solver: str | None) -> FamilyReach | None:
     """Feature `name`'s row for solver family `solver` (``families``), or
-    None when it has none (the feature's own reach, kind and drift apply)."""
+    None when it has none (the feature's own reach, kind and drift apply).
+    A retired feature has none."""
+    if name in RETIRED:
+        return None
     for fam in FEATURES[name].families:
         if fam.solver == solver:
             return fam
@@ -1918,7 +2038,10 @@ def _decide(
     """(asked on, withheld): what :func:`enabled` decides before refusing.
 
     The order: the keyword, then the variable, then a pragma, then the
-    default. On, a native family row outside its reach is withheld."""
+    default. On, a native family row outside its reach is withheld. A
+    retired feature: what every caller gets, never withheld."""
+    if name in RETIRED:
+        return RETIRED[name].answer, False
     if kwarg_value is not None:
         on = bool(kwarg_value)
     else:
@@ -1941,7 +2064,11 @@ def enabled(
     :class:`FeatureNotCertified`.
 
     On solver family `solver`, a native row outside its reach is off rather
-    than refused (:func:`withheld`)."""
+    than refused (:func:`withheld`). A retired feature (:data:`RETIRED`) is
+    what every caller gets, noted when asked otherwise, and never refused."""
+    if name in RETIRED:
+        _warn_removed_env()
+        return _note_retired(name, kwarg_value)
     on, held = _decide(name, kwarg_value, solver, context)
     if held:
         return False
@@ -1951,6 +2078,8 @@ def enabled(
 
 
 def _withheld_here(name: str, solver: str | None, context: str | None) -> bool:
+    if name in RETIRED:
+        return False
     fam = family(name, solver)
     if fam is None or fam.kind != "native":
         return False
@@ -1967,13 +2096,17 @@ def withheld(
 ) -> bool:
     """Whether `name` was asked for on family `solver` and stayed off because
     that family's row is native and outside its reach here (:func:`enabled`'s
-    soft refusal), so a solver can say why it did not reuse."""
+    soft refusal), so a solver can say why it did not reuse. A retired
+    feature never is: nothing of it is left to withhold."""
     return _decide(name, kwarg_value, solver, context)[1]
 
 
 def honours(name: str, solver: str) -> bool:
     """Whether the solver family `solver` (a :data:`SOLVERS` name, a solver
-    class's ``FEATURE_SOLVER``) honours feature `name`."""
+    class's ``FEATURE_SOLVER``) honours feature `name`. No family honours
+    a retired one (:data:`RETIRED`): no solver reads it."""
+    if name in RETIRED:
+        return False
     return solver in FEATURES[name].solvers
 
 
@@ -2008,9 +2141,22 @@ def bind(
     refuse it outside its reach (razor's `exact_kernel_series`). Each must be
     a feature with a kwarg that `kind` honours, and is not passed as a value
     too. It is not resolved here, is absent from ``solver.features_bound``,
-    and is kept on ``solver.features_deferred``."""
+    and is kept on ``solver.features_deferred``.
+
+    A keyword naming a RETIRED feature (:data:`RETIRED`), which a constructor
+    keeps so an old caller does not fail, is accepted: one that asks for the
+    deleted path is noted (:func:`retired_note`), and it is absent from
+    ``solver.features_bound`` (there is nothing to resolve)."""
     if kind not in SOLVERS:
         raise ValueError(f"no solver family {kind!r} in the feature registry")
+    for name in [n for n in kwargs if n in RETIRED]:
+        _note_retired(name, kwargs.pop(name), stacklevel=4)
+    retired = sorted(set(deferred) & set(RETIRED))
+    if retired:
+        raise TypeError(
+            f"bind: {', '.join(retired)} is retired (momwire._features.RETIRED) and "
+            "cannot be deferred: there is nothing left to resolve"
+        )
     unknown = sorted((set(kwargs) | set(deferred)) - set(FEATURES))
     if unknown:
         raise TypeError(f"bind: no feature named {', '.join(unknown)}")
@@ -2203,7 +2349,10 @@ def certified(
 ) -> bool:
     """Whether `name` is certified where it is running: on solver family
     `solver`, as far as that family's row reaches (:func:`family`), else as
-    far as the feature does."""
+    far as the feature does. A retired feature (:data:`RETIRED`) is: what
+    every caller now gets is the default path, which runs everywhere."""
+    if name in RETIRED:
+        return True
     level = current_level(
         context, basis=basis, platform=platform, variant=variant, toolchain=toolchain
     )
@@ -2213,7 +2362,10 @@ def certified(
 
 def check(name: str, context: str | None = None) -> None:
     """Refuse a NATIVE feature outside its reach; a Python one always runs.
-    `context` defaults to the running one (:func:`context_scope`)."""
+    `context` defaults to the running one (:func:`context_scope`). A retired
+    one (:data:`RETIRED`) has no route left to refuse."""
+    if name in RETIRED:
+        return
     context = _CONTEXT.get() if context is None else context
     feature = FEATURES[name]
     if feature.kind != "native" or certified(name, context):
@@ -2234,21 +2386,33 @@ def _runs_on(name: str, solver: str, context: str) -> bool:
     return honours(name, solver) and not _withheld_here(name, solver, context)
 
 
-def stamped(context: str | None = None, solver: str | None = None) -> list[str]:
+def stamped(
+    context: str | None = None,
+    solver: str | None = None,
+    basis: str | None = None,
+) -> list[str]:
     """The names :func:`stamp` puts on line 2, in its order: the features the
     environment turns on where their default is off and that run on `solver`
-    (None: every one on). Line 2 names a feature TRIED, never one served;
-    the printout's served notes (`momwire._served`) say which served."""
+    (None: every one on), less those inert on `basis` (`Feature.inert`;
+    None: none is). Line 2 names a feature TRIED, never one served; the
+    printout's served notes (`momwire._served`) say which served. A feature
+    that cannot act on the basis is not tried there."""
     context = _CONTEXT.get() if context is None else context
+    canon = None if basis is None else canonical_engine(basis, warn=False)
     return [
         n
         for n in active()
         if not default_on(n, context)
         and (solver is None or _runs_on(n, solver, context))
+        and canon not in FEATURES[n].inert
     ]
 
 
-def stamp(context: str | None = None, solver: str | None = None) -> str:
+def stamp(
+    context: str | None = None,
+    solver: str | None = None,
+    basis: str | None = None,
+) -> str:
     """What a printout's line 2 adds for the features the environment turns
     on where their default is off: ``""`` when there are none (the line is
     then byte-identical to one without features), else ``"+a+b"``, followed
@@ -2262,9 +2426,10 @@ def stamp(context: str | None = None, solver: str | None = None) -> str:
     one that honours none; :func:`basis_solver`): only the features that run
     on it are named (:func:`_runs_on`), so a variable that solver ignores
     never reaches line 2 (momwire#1980). None, a caller that does not know
-    the solver, names every feature on."""
+    the solver, names every feature on. `basis`, the running basis's name,
+    leaves out a feature inert on it (`Feature.inert`)."""
     context = _CONTEXT.get() if context is None else context
-    names = stamped(context, solver)
+    names = stamped(context, solver, basis)
     if not names:
         return ""
     text = "".join(f"+{n}" for n in names)
@@ -2278,7 +2443,10 @@ def _certified_as_run(name: str, solver: str | None, context: str) -> bool:
     certified, and so is its row for family `solver` when it has one (with
     `solver` None, every family's row the environment turns it on for that
     is not withheld). A feature reaches as far as its widest family; what
-    runs on a family is that family's row."""
+    runs on a family is that family's row. A retired one: True, as
+    :func:`certified` (it is never on in the environment, :func:`active`)."""
+    if name in RETIRED:
+        return True
     if not certified(name, context):
         return False
     feature = FEATURES[name]

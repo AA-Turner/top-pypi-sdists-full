@@ -5,7 +5,6 @@ use http_transport::IdListHttpTransport;
 mod snapshot_http;
 use super::SharedInitialBaseCache;
 use super::id_list_load_timing::{self, Phase};
-use super::id_list_updates::id_list_range_start;
 use super::{
     IdList, IdListManifest, IdListManifestEntry, IdListMetadata, IdListUpdateBatch,
     PreparedIdListUpdate,
@@ -72,6 +71,12 @@ struct AdapterSignals {
     handoff: ReentrantMutex<()>,
 }
 
+#[cfg(test)]
+#[derive(Default)]
+struct AdapterTestInstrumentation {
+    lazy_revision_reads: AtomicUsize,
+}
+
 #[derive(Clone)]
 enum HttpIdListsListener {
     Store(Arc<SpecStore>),
@@ -118,6 +123,8 @@ pub struct StatsigHttpIdListsAdapter {
     sync_interval_duration: Duration,
     ops_stats: Arc<OpsStatsForInstance>,
     pub(crate) load_timings_enabled: bool,
+    #[cfg(test)]
+    test_instrumentation: AdapterTestInstrumentation,
     signals: Arc<AdapterSignals>,
     file_failures: RefreshFailureTracker,
     /// Temporary per-list singleflight entries. Concurrent callers for the same
@@ -169,9 +176,17 @@ impl StatsigHttpIdListsAdapter {
             sync_interval_duration,
             ops_stats,
             load_timings_enabled: id_list_load_timing::collection_enabled(Some(options)),
+            #[cfg(test)]
+            test_instrumentation: AdapterTestInstrumentation::default(),
             signals: Arc::default(),
             file_failures: RefreshFailureTracker::default(),
             lazy_id_lists: (options.lazy_load_id_lists == Some(true)).then(|| LazyIdLists {
+                load_on_init: options
+                    .id_lists_to_load_on_init
+                    .iter()
+                    .flatten()
+                    .map(|name| (name.clone(), RefreshFailureTracker::default()))
+                    .collect(),
                 manifest: Default::default(),
                 build_permits: None,
                 #[cfg(test)]
@@ -215,6 +230,13 @@ impl StatsigHttpIdListsAdapter {
         let _output_scope = self.output_policy.enter();
         self.transport.network.shutdown();
         self.signals.wake_poller.notify_waiters();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lazy_revision_read_count_for_test(&self) -> usize {
+        self.test_instrumentation
+            .lazy_revision_reads
+            .load(Ordering::SeqCst)
     }
 
     #[cfg(test)]
@@ -446,7 +468,12 @@ impl StatsigHttpIdListsAdapter {
             if !update_batch.matches_cursors(&curr_manifest, &current) {
                 continue;
             }
-            update_batch.preserve_concurrent_loads(current, manifest.as_ref(), &new_manifest);
+            update_batch.preserve_concurrent_loads(
+                current,
+                manifest.as_ref(),
+                &new_manifest,
+                |row| self.transport.selected_file(row),
+            )?;
 
             let next_manifest = if update_batch.expected.is_some() {
                 Some(new_manifest)
@@ -454,18 +481,102 @@ impl StatsigHttpIdListsAdapter {
                 *manifest = Some(new_manifest);
                 None
             };
-            return self
-                .publish_id_list_updates(
+            self.publish_id_list_updates(
+                listener,
+                update_batch,
+                Some(refresh_guard),
+                Some(LazyManifestPublication {
+                    guard: manifest,
+                    next: next_manifest,
+                }),
+                None,
+            )
+            .await?;
+            break;
+        }
+
+        // Publish the manifest and ordinary refresh first. Missing selected bodies
+        // are independent preloads: a persistent failure must not freeze other lists.
+        if lazy.load_on_init.is_empty() {
+            return Ok(());
+        }
+        let mut preloads = stream::iter(lazy.load_on_init.keys().cloned().map(|name| async move {
+            let mut downloads = 0;
+            let result = self
+                .preload_id_list(lazy, &name, trigger, refresh_guard, &mut downloads)
+                .await;
+            (result, downloads)
+        }))
+        .buffer_unordered(ID_LIST_DOWNLOAD_CONCURRENCY);
+        let mut failure = None;
+        while let Some((result, downloads)) = preloads.next().await {
+            *successful_downloads += downloads;
+            if let Err(error) = result {
+                // Preserve throttle recovery/shutdown signals when another selection fails too.
+                if failure.as_ref().is_none_or(|previous| {
+                    (is_deferred(&error) && !is_deferred(previous))
+                        || matches!(
+                            error,
+                            StatsigErr::NetworkError(NetworkError::ShutdownError(_))
+                        )
+                }) {
+                    failure = Some(error);
+                }
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    async fn preload_id_list(
+        &self,
+        lazy: &LazyIdLists,
+        name: &str,
+        trigger: RefreshTrigger,
+        refresh_guard: &Arc<OwnedMutexGuard<()>>,
+        successful_downloads: &mut u64,
+    ) -> Result<(), StatsigErr> {
+        loop {
+            let (entry, listener, current) = {
+                let manifest = self.while_running(lazy.manifest.read()).await?;
+                let Some(entry) = manifest.as_ref().and_then(|manifest| manifest.get(name)) else {
+                    // A selected name absent from this manifest remains eligible next poll.
+                    return Ok(());
+                };
+                self.transport.selected_file(entry)?;
+                let listener = self.current_listener()?;
+                let current = listener.as_ref().get_current_id_list_metadata();
+                if current.contains_key(name) {
+                    // Loaded selections participate in the ordinary refresh instead.
+                    return Ok(());
+                }
+                (entry.clone(), listener, current)
+            };
+            let target = entry.metadata.clone();
+            let update_batch = self
+                .fetch_id_list_updates(
+                    self.base_sources(&listener),
+                    FetchReason::Preload(trigger, &lazy.load_on_init[name]),
+                    &current,
+                    HashMap::from([(name.to_owned(), entry)]),
+                    successful_downloads,
+                )
+                .await?;
+            // Reuse the on-demand cursor checks so a concurrent getter cannot be
+            // overwritten. Merge publication leaves unrelated loaded lists intact.
+            if let LazyLoadOutcome::Complete = self
+                .publish_lazy_list_to_listener(
+                    lazy,
+                    name,
+                    &target,
                     listener,
+                    &current,
                     update_batch,
                     Some(refresh_guard),
-                    Some(LazyManifestPublication {
-                        guard: manifest,
-                        next: next_manifest,
-                    }),
-                    None,
                 )
-                .await;
+                .await?
+            {
+                return Ok(());
+            }
         }
     }
 
@@ -486,13 +597,25 @@ impl StatsigHttpIdListsAdapter {
         new_manifest: IdListManifest,
         successful_downloads: &mut u64,
     ) -> Result<IdListUpdateBatch, StatsigErr> {
-        let (publication_mode, background, build) = match reason {
+        let (publication_mode, background, build, file_failures) = match reason {
             FetchReason::Refresh(trigger) => (
                 IdListPublicationMode::Replace,
                 trigger == RefreshTrigger::Background,
                 None,
+                &self.file_failures,
             ),
-            FetchReason::Lazy(build) => (IdListPublicationMode::Merge, false, build),
+            FetchReason::Lazy(build) => (
+                IdListPublicationMode::Merge,
+                false,
+                build,
+                &self.file_failures,
+            ),
+            FetchReason::Preload(trigger, file_failures) => (
+                IdListPublicationMode::Merge,
+                trigger == RefreshTrigger::Background,
+                None,
+                file_failures,
+            ),
         };
         let batch = self.plan_id_list_updates(
             curr_manifest,
@@ -506,7 +629,7 @@ impl StatsigHttpIdListsAdapter {
         }
         let batch = Mutex::new(batch);
         let result = self
-            .download_id_lists_with_fallback(&batch, background, build)
+            .download_id_lists_with_fallback(&batch, background, build, file_failures)
             .await;
         let mut batch = batch.into_inner();
         if let Err(error) = result {
@@ -551,22 +674,16 @@ impl StatsigHttpIdListsAdapter {
             update_batch
                 .propagation
                 .insert(name.clone(), entry.propagation_update());
-            let metadata = entry.metadata;
             let current = curr_manifest.get(&name);
-            let Some(range_start) = id_list_range_start(current, &metadata) else {
-                update_batch.keep(name, metadata);
-                continue;
-            };
-            match self
-                .transport
-                .get_override_id_list_download_url(&metadata.url)
-            {
-                Ok(primary_url) => jobs.push(IdListDownloadJob {
+            match self.transport.plan_download(&entry, current) {
+                Ok(None) => update_batch.keep(name, entry.metadata),
+                Ok(Some((primary_url, range_start))) => jobs.push(IdListDownloadJob {
+                    can_download_snapshots: can_download_snapshots
+                        && !entry.metadata.is_encoded_file(),
                     name,
                     primary_url,
-                    metadata,
+                    metadata: entry.metadata,
                     range_start,
-                    can_download_snapshots,
                 }),
                 Err(error) if self.partial_refresh => {
                     update_batch.file_failure.get_or_insert(error);
@@ -598,6 +715,7 @@ impl StatsigHttpIdListsAdapter {
         batch: &Mutex<IdListDownloadBatch<'_>>,
         background: bool,
         build: Option<&PrivateBuildAttempt>,
+        file_failures: &RefreshFailureTracker,
     ) -> Result<(), StatsigErr> {
         self.transport
             .network
@@ -609,7 +727,7 @@ impl StatsigHttpIdListsAdapter {
                 |is_fallback, _| self.download_pending_id_lists(batch, is_fallback, build),
                 |error| self.transport.retry_decision(error),
                 |outcome| {
-                    let eligible = self.file_failures.record(outcome, background);
+                    let eligible = file_failures.record(outcome, background);
                     let has_fallback = batch
                         .lock()
                         .pending
@@ -859,6 +977,7 @@ impl StatsigHttpIdListsAdapter {
                         listener,
                         &load.installed_metadata,
                         update_batch,
+                        None,
                     )
                     .await?
                 }
@@ -885,6 +1004,7 @@ impl StatsigHttpIdListsAdapter {
         let entry = manifest.get(name).ok_or_else(|| {
             StatsigErr::CustomError(format!("ID list {name} is missing from the manifest"))
         })?;
+        let target = self.transport.selected_file(entry)?;
         let listener = self.current_listener()?;
         let sources = self.base_sources(&listener);
         let (destination, installed_metadata) = match (listener, parallel) {
@@ -908,7 +1028,7 @@ impl StatsigHttpIdListsAdapter {
                 (LazyLoadDestination::Listener(listener), metadata)
             }
         };
-        if self.lazy_list_ready(sources, installed_metadata.get(name), &entry.metadata) {
+        if self.lazy_list_ready(sources, installed_metadata.get(name), target) {
             return Ok(None);
         }
         Ok(Some(LazyIdListLoad {
@@ -962,6 +1082,7 @@ impl StatsigHttpIdListsAdapter {
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn publish_lazy_list_to_listener(
         &self,
         lazy: &LazyIdLists,
@@ -970,6 +1091,7 @@ impl StatsigHttpIdListsAdapter {
         listener: HttpIdListsListener,
         planned_metadata: &IdListsResponse,
         update_batch: IdListUpdateBatch,
+        refresh_guard: Option<&Arc<OwnedMutexGuard<()>>>,
     ) -> Result<LazyLoadOutcome, StatsigErr> {
         let started = id_list_load_timing::start_phase();
         let manifest = lazy.manifest.clone().write_owned().await;
@@ -987,7 +1109,7 @@ impl StatsigHttpIdListsAdapter {
         self.publish_id_list_updates(
             listener,
             update_batch,
-            None,
+            refresh_guard,
             Some(LazyManifestPublication {
                 guard: manifest,
                 next: None,
@@ -1011,6 +1133,7 @@ impl StatsigHttpIdListsAdapter {
             return true;
         };
         update.start > 0
+            && !target.is_encoded_file()
             && ((sources.cache && SharedInitialBaseCache::eligible(target))
                 || (sources.snapshots && self.transport.can_download_snapshots()))
     }
@@ -1027,8 +1150,8 @@ impl StatsigHttpIdListsAdapter {
             .ok_or_else(|| {
                 StatsigErr::CustomError(format!("ID list {name} is missing from the manifest"))
             })?;
-        Ok(self.is_current_listener(listener)
-            && target.file_version() == latest.metadata.file_version())
+        let latest = self.transport.selected_file(latest)?;
+        Ok(self.is_current_listener(listener) && target.file_version() == latest.file_version())
     }
 
     async fn with_manifest_for_private_commit(
@@ -1073,6 +1196,10 @@ impl StatsigHttpIdListsAdapter {
         &self,
         names: &[String],
     ) -> HashMap<String, Option<[u8; 32]>> {
+        #[cfg(test)]
+        self.test_instrumentation
+            .lazy_revision_reads
+            .fetch_add(1, Ordering::SeqCst);
         let Some(lazy) = &self.lazy_id_lists else {
             return HashMap::new();
         };
@@ -1328,6 +1455,7 @@ fn parallel_lazy_builds_enabled(options: &StatsigOptions, env: Option<&std::ffi:
 
 enum FetchReason<'a> {
     Refresh(RefreshTrigger),
+    Preload(RefreshTrigger, &'a RefreshFailureTracker),
     Lazy(Option<&'a PrivateBuildAttempt>),
 }
 
@@ -1373,6 +1501,10 @@ struct PrivateIdListLoad<'a> {
 }
 
 struct LazyIdLists {
+    /// Explicit eager exceptions. Built only for lazy instances; duplicates collapse here.
+    /// Each selection counts its own failed background polls toward CDN fallback,
+    /// independently of successful refreshes or other failing preloads.
+    load_on_init: HashMap<String, RefreshFailureTracker>,
     /// Polls and listener replacements take the write lock. A private lazy load reads
     /// the manifest when planning, then checks it again under a read lock at publication.
     manifest: Arc<AsyncRwLock<Option<IdListManifest>>>,

@@ -10,31 +10,35 @@
 # License for the specific language governing permissions and limitations
 # under the License.
 
+import collections.abc
+
 from docutils import nodes
 from docutils.parsers import rst
-from docutils.statemachine import ViewList
-from sphinx.util import logging
+from docutils.statemachine import StringList
+import sphinx.application
 from sphinx.util.nodes import nested_parse_with_titles
 
 from reno import config
 
-LOG = logging.getLogger(__name__)
 
-
-def _multi_line_string(s, indent=''):
+def _multi_line_string(
+    s: str, indent: str = ''
+) -> collections.abc.Generator[str, None, None]:
     output_lines = s.splitlines()
     if not output_lines[0].strip():
         output_lines = output_lines[1:]
-    for l in output_lines:
-        yield indent + l
+    for x in output_lines:
+        yield indent + x
 
 
-def _format_option_help(options):
+def _format_option_help(
+    options: list[config.Opt],
+) -> collections.abc.Generator[str, None, None]:
     "Produce RST lines for the configuration options."
     for opt in sorted(options, key=lambda opt: opt.name):
-        yield '``{}``'.format(opt.name)
-        for l in _multi_line_string(opt.help, '  '):
-            yield l
+        yield f'``{opt.name}``'
+        for x in _multi_line_string(opt.help, '  '):
+            yield x
         yield ''
         if isinstance(opt.default, str) and '\n' in opt.default:
             # Multi-line string
@@ -42,24 +46,21 @@ def _format_option_help(options):
             yield ''
             yield '  ::'
             yield ''
-            for l in _multi_line_string(opt.default, '    '):
-                yield l
+            for x in _multi_line_string(opt.default, '    '):
+                yield x
         else:
-            yield '  Defaults to ``{!r}``'.format(opt.default)
+            yield f'  Defaults to ``{opt.default!r}``'
         yield ''
 
 
 class ShowConfigDirective(rst.Directive):
-
     option_spec = {}
-
     has_content = True
 
-    def run(self):
-        result = ViewList()
+    def run(self) -> list[nodes.Node]:
+        result = StringList()
         source_name = '<' + __name__ + '>'
         for line in _format_option_help(config._OPTIONS):
-            LOG.info(line)
             result.append(line, source_name)
 
         node = nodes.section()
@@ -69,5 +70,5 @@ class ShowConfigDirective(rst.Directive):
         return node.children
 
 
-def setup(app):
+def setup(app: sphinx.application.Sphinx) -> None:
     app.add_directive('show-reno-config', ShowConfigDirective)

@@ -5,7 +5,10 @@ CleverCSV Command line application.
 
 """
 
+import sys
+
 from wilderness import Application
+from wilderness import Command
 
 from .. import __version__
 from .commands import CodeCommand
@@ -60,7 +63,7 @@ class CleverCSVApplication(Application):
             "2. CleverCSV documentation\n"
             "   https://clevercsv.readthedocs.io\n\n"
             "3. Wrangling Messy CSV Files by Detecting Row and Type Patterns\n"
-            "   https://gertjanvandenburg.com/papers/VandenBurg_Nazabal_Sutton_-_Wrangling_Messy_CSV_Files_by_Detecting_Row_and_Type_Patterns_2019.pdf"
+            "   https://arxiv.org/abs/1811.11242"
         ),
     }
 
@@ -85,6 +88,14 @@ class CleverCSVApplication(Application):
         self.add_argument(
             "-v", "--verbose", help="Enable verbose mode", action="store_true"
         )
+
+    def run_command(self, command: Command) -> int:
+        try:
+            return command.handle()
+        except OSError as err:
+            path = f"{err.filename}: " if err.filename else ""
+            print(f"Error: {path}{err.strerror or err}", file=sys.stderr)
+            return 1
 
 
 def build_application() -> Application:

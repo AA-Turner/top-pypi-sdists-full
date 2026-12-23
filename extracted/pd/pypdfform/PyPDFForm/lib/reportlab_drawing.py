@@ -11,7 +11,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
 from .cache import cached
-from .constants import fieldFlags, required
+from .constants import FIELD_FLAGS, REQUIRED_FLAG_NAME
 
 
 def draw_page(
@@ -53,7 +53,7 @@ def _get_default_field_flags(acro_form_class: type, acro_form_func: str) -> tupl
         tuple: The default field flags split into individual flag names.
     """
     default_flags = signature(getattr(acro_form_class, acro_form_func)).parameters.get(
-        fieldFlags
+        FIELD_FLAGS
     )
     return (
         tuple(default_flags.default.split(" "))
@@ -71,11 +71,11 @@ def field_page(
         for method, parameters in fields:
             options = parameters.copy()
             flags = set(_get_default_field_flags(type(canvas.acroForm), method))
-            if options.pop(required, False):
-                flags.add(required)
+            if options.pop(REQUIRED_FLAG_NAME, False):
+                flags.add(REQUIRED_FLAG_NAME)
             else:
-                flags.discard(required)
-            options[fieldFlags] = " ".join(flags)
+                flags.discard(REQUIRED_FLAG_NAME)
+            options[FIELD_FLAGS] = " ".join(flags)
             getattr(canvas.acroForm, method)(**options)
         canvas.showPage()
         canvas.save()
@@ -138,7 +138,7 @@ def draw_text(canvas: Canvas, **kwargs) -> None:
 
 def draw_line(canvas: Canvas, **kwargs) -> None:
     """
-    Draws a line on the given canvas with the specified source and destination coordinates, and color.
+    Draws a line between the given coordinates in the specified color.
 
     Args:
         canvas (Canvas): The ReportLab Canvas object to draw on.

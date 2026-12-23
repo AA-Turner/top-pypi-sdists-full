@@ -9,7 +9,7 @@ import time
 from collections import Counter
 from typing import Any
 
-from ..scanner import ScanDepth, count_character_classes, get_scanner
+from ..scanner import ScanDepth, count_character_classes, decode_escapes, get_scanner, is_token_shaped
 
 #: Source files, where `name = <expression>` is ordinary code. The scanner's
 #: key-name tier (``anchored-secret``) exists for transcripts, where a false
@@ -96,6 +96,14 @@ _TRAILING = ".,;:)]}\"'`"
 #: 550 s. A line cut at the reach reads as going on; a key cut at the lookback
 #: still ends in its anchor word.
 _VERDICT_REACH = 1024
+#: The `=` of `token: "SomeType" = "..."`, right after the type's closing quote.
+_TYPED_VALUE = re.compile(r"\s*=(?!=)")
+#: What carries a value on past its closing quote: an operator, a method call, a second literal, or a comment about it
+#: (`"Token " + "..."`, `"dev" if DEBUG else "..."`, `"dev"  # prod: ...`). Not `,` or `;`: the next argument or
+#: statement is another value.
+_VALUE_GOES_ON = re.compile(
+    r"\s*(?:=(?!=)|[+|&?%*.\[]|(?:if|or|and|as)\b)|\s+[A-Za-z]{0,2}[\"']|[,;]?\s*(?:#|//|/\*)"
+)
 _VERDICT_LOOKBACK = 256
 _FIRST_WORD = re.compile(r"\s*(\S*)")
 _WORD_RUN = re.compile(r"\w+")
@@ -237,19 +245,39 @@ def _anchored_verdict(text: str, f: Any, source: bool, uses: Any = None) -> tupl
     elif source and _code_shaped(first, text, uses):
         return False, key
     declared = before[: tail.start()] if key.lower() == "default" else key
-    if source and _is_token_vocabulary(declared, text[f.start:f.end]):
-        return False, None  # `PROTEIN_TOKEN_ALPHABET = "ACDE..."`: ML vocabulary, not a key
+    if source and _is_token_vocabulary(declared, text[f.start:f.end], _get_context(text, f.start, line_end)):
+        # `PROTEIN_TOKEN_ALPHABET = "ACDE..."`: ML vocabulary, not a key. A quoted value before `=` is a type
+        # (`token: "ApiTok1" = "..."`): the caller reads the value after it.
+        literal = _get_value(text, f.start, line_end, "")
+        is_type = literal and tail.group("sep") == ":" and _TYPED_VALUE.match(text, f.start + len(literal) + 1)
+        return False, key if is_type else None
     return True, None
 
 
-def _is_token_vocabulary(declaration: str, value: str) -> bool:
+def _is_token_vocabulary(declaration: str, span: str, context: str) -> bool:
     """Whether every credential-named name in ``declaration`` uses the bare `token` as ML vocabulary (D3): the
     key (`TOKEN: Final` reads `TOKEN`), or for a `default=` everything the line names before it
-    (`add_argument("--token-alphabet", default=...)`). One name that is a key keeps the hit."""
+    (`add_argument("--token-alphabet", default=...)`). One name that is a key keeps the hit, unless neither the
+    hit's ``span`` nor its ``context`` (the whole literal, or the rest of the line) can hold a key
+    (B7: `ANSWER_TOKEN = "FinalAnswer"`, `token: (N_atom,) LongTensor`)."""
     if _OTHER_TOKEN_ANCHOR.search(declaration) or _has_other_anchor(declaration):
         return False
     names = [name for name in _DECLARED_NAME.findall(declaration) if _ANCHOR_WORD.search(name)]
-    return bool(names) and all(_is_vocabulary_name(name, value) for name in names)
+    if not names:
+        return False
+    return not _can_hold_key(span, context) or all(_is_vocabulary_name(name, span) for name in names)
+
+
+def _can_hold_key(span: str, context: str) -> bool:
+    """Whether a bare-`token` value could be a key: token-shaped, or text that sets another credential
+    (`"user password=..."`, `"access_token=..."`)."""
+    if is_token_shaped(span) or is_token_shaped(context):
+        return True
+    text = decode_escapes(span)
+    end = max(text.rfind(":"), text.rfind("=")) + 1
+    return bool(_OTHER_TOKEN_ANCHOR.search(text, 0, end)) or any(
+        m.group().lower() != "token" for m in _ANCHOR_WORD.finditer(text, 0, end)
+    )
 
 
 def _has_other_anchor(declaration: str) -> bool:
@@ -282,6 +310,14 @@ def _get_value(text: str, start: int, line_end: int, first: str) -> str:
         close = text.find(text[start - 1], start, line_end)
         return text[start:close] if close >= 0 else ""
     return first
+
+
+def _get_context(text: str, start: int, line_end: int) -> str:
+    """All of the value at ``start`` that can hold a key: its literal, or the rest of the line when it is unquoted
+    (`token: ApiTok1 = Field("a8Kd...")`) or goes on past its closing quote."""
+    literal = _get_value(text, start, line_end, "")
+    is_whole = literal and not _VALUE_GOES_ON.match(text, start + len(literal) + 1, line_end)
+    return literal if is_whole else text[start:line_end]
 
 
 def _is_label(text: str, start: int, line_end: int, key: str, first: str) -> bool:
@@ -318,11 +354,10 @@ def _is_code_example(text: str, finding: Any) -> bool:
 
 
 def _vendor_rules(text: str) -> set[str]:
-    """Every rule but the key-name one, over ``text`` with the decoding layer."""
-    return {
-        g.rule for g in _FULL_SCANNER.scan(text)
-        if g.rule != _KEY_NAME_RULE and not _placeholder_uri(text, g)
-    }
+    """Every rule but the key-name one, over ``text`` with the decoding layer. The vendor shapes are read on their
+    own too: the full scan names overlapping hits once, so `?token=hf_...` can come back as the key-name rule."""
+    findings = [*_FULL_SCANNER.scan(text), *_VENDOR_SCANNER.scan(text)]
+    return {g.rule for g in findings if g.rule != _KEY_NAME_RULE and not _placeholder_uri(text, g)}
 
 
 def _placeholder_uri(text: str, f: Any) -> bool:
@@ -343,7 +378,8 @@ def _counted_rules(
       separator is a comparison or belongs to a non-credential key on the same
       line (`add_argument("--token", help=...)`, `# noqa:`); its value is a slot
       (`{counter}`, `$2::uuid`); or, in source files, the value's FIRST word is
-      code (see ``_code_shaped``). A quoted literal always counts.
+      code (see ``_code_shaped``). A quoted literal counts, but under a bare `token` key any value must
+      be able to be a key (``_can_hold_key``, B7).
     - A dropped span is scanned again with the full rules and decoding, so a
       vendor token the scanner merged into it (it keeps one name for
       overlapping hits) still counts; and a dropped typed field
@@ -416,7 +452,9 @@ def _counted_rules(
                 typed = {
                     g.rule for g in _FULL_SCANNER.scan(synthetic)
                     if not _placeholder_uri(synthetic, g)
-                    and not (g.rule == _KEY_NAME_RULE and _is_token_vocabulary(key, synthetic[g.start:g.end]))
+                    and not (g.rule == _KEY_NAME_RULE and _is_token_vocabulary(
+                        key, synthetic[g.start:g.end], _get_context(text, default.start("lit"), line_end)
+                    ))
                 }
                 if typed:
                     rules |= typed
@@ -524,8 +562,11 @@ def credential_rules(
     finds (``artifacts.credential_findings``), but it stores the bytes
     regardless -- so what this check misses IS stored. Known misses: a token
     split across strings or lines; a bare credential with no recognizable shape
-    or key name; decoding (base64, escapes) above FULL_SCAN_MAX_BYTES; and the
-    scanner residuals listed in agent/TODOS.md (all-letter values under camelCase
+    or key name; in a source file under a bare `token` key (B7), one under 16
+    characters, one broken up by spaces or symbols, one on a later line or
+    in another argument, or one with no digit beside other text when its letters
+    are one case or read as words; decoding (base64, escapes) above
+    FULL_SCAN_MAX_BYTES; and the scanner residuals listed in agent/TODOS.md (all-letter values under camelCase
     keys, owner-less `*_key` names, URL passwords with `/`). Compressed archives
     are opened separately (``_archive_rules``); a notebook's code cells are read
     again, JSON-decoded, as Python source (``_notebook_rules``).

@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from textwrap import dedent
 
+from conllu import parse
 from conllu.models import Metadata, SentenceGenerator, SentenceList, Token, TokenList, TokenTree
 from conllu.parser import ParseException, serialize
 from tests.helpers import capture_print
@@ -88,6 +89,13 @@ class TestTokenList(unittest.TestCase):
         self.assertIsNot(tokenlist1, tokenlist2)
         self.assertEqual(tokenlist1, tokenlist2)
 
+    def test_copy_does_not_share_metadata(self):
+        tokenlist1 = TokenList([{"id": 1}], {"meta": "data"})
+        tokenlist2 = tokenlist1.copy()
+        tokenlist2.extend(TokenList([{"id": 2}], {"meta": "other"}))
+        self.assertEqual(tokenlist1.metadata, {"meta": "data"})
+        self.assertEqual(tokenlist2.metadata, {"meta": "other"})
+
     def test_extend_tokenlist_no_metadata_with_list(self):
         tokenlist1 = TokenList([{"id": 1}, {"id": 2}, {"id": 3}])
         tokenlist2 = [{"id": 4}, {"id": 5}, {"id": 6}]
@@ -120,6 +128,67 @@ class TestTokenList(unittest.TestCase):
         tokenlist.append({"id": 2})
         self.assertEqual(tokenlist, TokenList([{"id": 1}, {"id": 2}]))
         self.assertEqual(type(tokenlist[1]), Token)
+
+    def test_append_preserves_columns_when_fields_are_omitted(self):
+        sentence = parse("1\tGo\tgo\tVERB\t_\t_\t0\troot\t_\t_")[0]
+        sentence.append({"id": 2, "form": "now", "head": 1, "deprel": "advmod"})
+
+        self.assertEqual(sentence.serialize().splitlines()[1], "2\tnow\t_\t_\t_\t_\t1\tadvmod\t_\t_")
+
+    def test_extend_preserves_internal_gaps_and_short_rows(self):
+        sentence = parse("1\tGo")[0]
+        sentence.extend([{"id": 2, "form": "now", "head": 1, "deprel": "advmod"}])
+        self.assertEqual(sentence.serialize(), "1\tGo\n2\tnow\t_\t_\t_\t_\t1\tadvmod\n\n")
+
+    def test_insert_preserves_custom_column_order(self):
+        sentence = TokenList(default_fields=["id", "form", "tag"])
+        token = Token({"tag": "VERB", "id": 1})
+        sentence.insert(0, token)
+
+        self.assertIs(sentence[0], token)
+        self.assertEqual(sentence.serialize(), "1\t_\tVERB\n\n")
+
+    def test_shared_token_uses_column_order_of_each_list(self):
+        source = parse("1\tGo\tV", fields=["id", "form", "tag"])[0]
+        target = TokenList(default_fields=["id", "tag", "form"])
+        target.append(source[0])
+
+        self.assertIs(target[0], source[0])
+        self.assertEqual(source.serialize(), "1\tGo\tV\n\n")
+        self.assertEqual(target.serialize(), "1\tV\tGo\n\n")
+
+    def test_default_fields_iterator_survives_serialization(self):
+        sentence = TokenList(default_fields=iter(["id", "form", "tag"]))
+        sentence.serialize()
+        sentence.append({"id": 1, "form": "Go"})
+        self.assertEqual(sentence.serialize(), "1\tGo\t_\n\n")
+
+        sentence.append({"id": 2, "tag": "ADV"})
+        self.assertEqual(sentence.serialize(), "1\tGo\t_\n2\t_\tADV\n\n")
+
+    def test_extend_preserves_legacy_pos_columns(self):
+        sentence = parse("1\tGo\tgo\tVERB\tVB\t_\t0\troot\t_\t_")[0]
+        fields = ["id", "form", "lemma", "upostag", "xpostag", "feats", "head", "deprel", "deps", "misc"]
+        row = "2\tnow\tnow\tADV\tRB\t_\t1\tadvmod\t_\t_"
+        legacy = parse(row, fields=fields)[0]
+        sentence.extend(legacy)
+
+        self.assertEqual(sentence.serialize().splitlines()[1], row)
+        token = parse(sentence.serialize())[0][1]
+        self.assertEqual((token["upos"], token["xpos"], token["head"], token["deprel"]), ("ADV", "RB", 1, "advmod"))
+
+    def test_append_uses_pos_aliases_without_adding_placeholders(self):
+        sentence = TokenList(default_fields=["id", "upostag", "xpostag"])
+        token = Token({"xpos": "VB", "id": 1, "upos": "VERB"})
+        sentence.append(token)
+
+        self.assertEqual(sentence.serialize(), "1\tVERB\tVB\n\n")
+        self.assertEqual(list(token), ["xpos", "id", "upos"])
+
+    def test_explicit_pos_columns_are_distinct(self):
+        sentence = TokenList(default_fields=["id", "upos", "xpos", "upostag", "xpostag"])
+        sentence.append({"id": 1, "upostag": "old", "xpos": "new"})
+        self.assertEqual(sentence.serialize(), "1\t_\tnew\told\t_\n\n")
 
     def test_insert(self):
         tokenlist = TokenList()
@@ -358,6 +427,18 @@ class TestFilter(unittest.TestCase):
             tokenlist.metadata,
         )
 
+    def test_filtering_does_not_change_the_original(self):
+        tokenlist = TokenList(
+            [{"id": 1, "form": "a"}, {"id": 2, "form": "dog"}],
+            {"meta": "data"},
+            default_fields=["id", "form", "lemma"],
+        )
+        filtered = tokenlist.filter(form="dog")
+        filtered.metadata["meta"] = "other"
+        self.assertEqual(filtered, TokenList([{"id": 2, "form": "dog"}], {"meta": "other"}))
+        self.assertEqual(tokenlist, TokenList([{"id": 1, "form": "a"}, {"id": 2, "form": "dog"}], {"meta": "data"}))
+        self.assertEqual(filtered.default_fields, ["id", "form", "lemma"])
+
     def test_and_filtering(self):
         tokenlist = TokenList([
             {"id": 1, "form": "a", "field": "x"},
@@ -479,6 +560,29 @@ class TestFilter(unittest.TestCase):
                 Token({'id': 1, 'feats': {'Case': 'Nom', 'Number': 'Sing'}}),
                 Token({'id': 2, 'feats': {'Mood': 'Ind', 'Number': 'Sing'}})
             ])
+        )
+
+    def test_mapping_field_filtering(self):
+        tokenlist = TokenList([
+            Token({'id': 1, 'form': 'The', 'feats': {'Definite': 'Def'}}),
+            Token({'id': 2, 'form': 'dog', 'feats': None}),
+        ])
+
+        self.assertEqual(
+            tokenlist.filter(feats=None),
+            TokenList([Token({'id': 2, 'form': 'dog', 'feats': None})])
+        )
+        self.assertEqual(
+            tokenlist.filter(feats={'Definite': 'Def'}),
+            TokenList([Token({'id': 1, 'form': 'The', 'feats': {'Definite': 'Def'}})])
+        )
+        self.assertEqual(
+            tokenlist.filter(feats=lambda x: x is not None and 'Definite' in x),
+            TokenList([Token({'id': 1, 'form': 'The', 'feats': {'Definite': 'Def'}})])
+        )
+        self.assertEqual(
+            tokenlist.filter(form__sub='x'),
+            TokenList([])
         )
 
 
@@ -626,6 +730,13 @@ class TestSentenceList(unittest.TestCase):
         self.assertNotEqual(id(sentences), id(sentences2))
         self.assertEqual(sentences, sentences2)
 
+    def test_copy_and_slice_do_not_share_metadata(self):
+        sentences = SentenceList([TokenList([{"id": 1}])], metadata={"a": 1})
+        for sentences2 in (sentences.copy(), sentences[:]):
+            sentences2.extend(SentenceList([TokenList([{"id": 2}])], metadata={"a": 2}))
+            self.assertEqual(sentences2.metadata, {"a": 2})
+            self.assertEqual(sentences.metadata, {"a": 1})
+
     def test_extend(self):
         sentences = SentenceList([TokenList([{"id": 1}])], metadata={"a": 1})
         sentences2 = SentenceList([TokenList([{"id": 2}])], metadata={"b": 2})
@@ -699,3 +810,33 @@ class TestSentenceGenerator(unittest.TestCase):
 
         self.assertEqual(list(SentenceGenerator(two_sentences())), [tokenlist1, tokenlist2])
         self.assertEqual(next(SentenceGenerator(two_sentences())), tokenlist1)
+
+
+class TestDeepTrees(unittest.TestCase):
+    def _deep_chain(self, count: int) -> TokenList:
+        return TokenList([
+            Token([("id", i), ("form", f"w{i}"), ("head", i - 1), ("deprel", "dep")])
+            for i in range(1, count + 1)
+        ])
+
+    def test_to_tree_handles_deep_chains(self):
+        # A long chain of heads recursed once per level before; 1200 tokens
+        # blew past the default interpreter recursion limit (#156).
+        tree = self._deep_chain(1200).to_tree()
+        self.assertEqual(tree.token["id"], 1)
+        flat = tree.to_list()
+        self.assertEqual(len(flat), 1200)
+
+    def test_to_tree_handles_deep_chains_with_multiple_roots(self):
+        tokenlist = self._deep_chain(1200)
+        tokenlist.append(Token([("id", 1201), ("form", "r2"), ("head", 0), ("deprel", "root")]))
+        tree = tokenlist.to_tree()
+        # The fake root is the parent of both real roots.
+        self.assertEqual(tree.token["id"], 0)
+        # The fake root is itself a token in the flattened list.
+        self.assertEqual(len(tree.to_list()), 1202)
+
+    def test_print_tree_handles_deep_chains(self):
+        tree = self._deep_chain(1200).to_tree()
+        result = capture_print(tree.print_tree)
+        self.assertEqual(len(result.strip().split("\n")), 1200)

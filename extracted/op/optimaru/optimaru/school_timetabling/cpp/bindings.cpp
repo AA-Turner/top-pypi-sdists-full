@@ -23,11 +23,11 @@
 
 #include "st/canonical_constraints.hpp"
 #include "st/model/canonical_domain.hpp"
-#include "st/score/canonical_score_calculator.hpp"
+#include "st/score/calculation/canonical_score_calculator.hpp"
 #include "st/canonical_solver.hpp"
 #include "st/model/domain.hpp"
-#include "st/score/objective_weights.hpp"
-#include "st/score/score_calculator.hpp"
+#include "st/score/calculation/objective_weights.hpp"
+#include "st/score/calculation/score_calculator.hpp"
 #include "st/solver.hpp"
 #include "optimaru/python/constraint_binding.hpp"
 #include "optimaru/python/placement_binding.hpp"
@@ -64,7 +64,7 @@ void fresh(Timetable& table) {
 // What the quickstart and the canonical Solver::Config share on top of the
 // fields optimaru::python::bind_solver_config binds for every use case: the
 // descent knobs and the move mix. The mode-specific fields (the canonical
-// fast-path `weights` and guided-search knobs, the quickstart same-group
+// `weights` and guided-search knobs, the quickstart same-group
 // nearby knobs) are bound next to each class below.
 template <typename Config>
 void bindSolverConfigCommon(py::class_<Config>& cls) {
@@ -80,24 +80,17 @@ void bindSolverConfigCommon(py::class_<Config>& cls) {
 // ---------------------------------------------------------------------------
 // The Python names are python_name() of the components' registry names
 // (teacherGapCost -> teacher_gap_cost), resolved against the default
-// assembly by opy::apply_constraints — no name table of our own. The one
-// domain-specific piece is the TeacherMaskHub: the five teacher-mask
-// components of ONE calculator share one projection, so a pick added to a
-// calculator that already holds family members joins their hub
-// (cn::sharedTeacherMaskHub) — the factory is defaultConstraints(hub).
+// assembly by opy::apply_constraints — no name table of our own.
 //
 // A name may be picked several times: apply_constraints calls the factory
-// once more per repeat and appends that copy. Every call hands out the SAME
-// hub (the calculator's, or one made here for an empty calculator), so the
-// repeated teacher-mask instances subscribe to the projection the others
-// read — the hub counts its subscribers and applies each event once.
+// once more per repeat and appends that copy. The instances about
+// classes, teachers and rooms, repeats included, read the calculator's one
+// Occupancy (a shared context the calculator owns).
 
 // The constraints `picks` names (None = the whole default set), with their
 // knobs applied, poured into `calc`.
 void addPicks(cn::DecomposedCalculator& calc, const py::object& picks) {
-    std::shared_ptr<cn::TeacherMaskHub> hub = cn::sharedTeacherMaskHub(calc);
-    if (hub == nullptr) hub = std::make_shared<cn::TeacherMaskHub>();
-    opy::apply_constraints([&] { return cn::defaultConstraints(hub); }, picks).into(calc);
+    opy::apply_constraints([] { return cn::defaultConstraints(); }, picks).into(calc);
 }
 
 // The catalog order (the default set's emplace order) as Python names.
@@ -165,7 +158,7 @@ constexpr WeightField kWeightFields[] = {
         {"non_preferred_period_cost", &cn::ObjectiveWeights::nonPreferredPeriodCost},
 };
 
-// One fast-path soft weight (an ObjectiveWeights argument or field), checked
+// One soft weight (an ObjectiveWeights argument or field), checked
 // like a constraint pick's weight knob and in the same words: a real number
 // (not a bool), finite and >= 0.
 double checkedWeight(const char* field, const py::object& value) {
@@ -181,14 +174,14 @@ double checkedWeight(const char* field, const py::object& value) {
 }
 
 void bindCanon(py::module_& canon) {
-    // The soft weights of the monolithic fast path (Settings.weights),
+    // The soft weights of solve(table) (Solver::Config::weights),
     // named like the soft constraints; the defaults are the components'
-    // kDefaultWeight. Never part of the model, never read by the plugin path.
+    // kDefaultWeight. Never part of the model, never read by an assembly.
     const cn::ObjectiveWeights defaultWeights{};
     py::class_<cn::ObjectiveWeights> objectiveWeights(
             canon, "ObjectiveWeights", py::module_local(),
-            "Soft weights of the monolithic fast path (solve(...) without "
-            "constraints=), one per soft constraint; the defaults are the C++ "
+            "Soft weights of solve(...) without constraints=, one per soft constraint; the "
+            "defaults are the C++ "
             "components' kDefaultWeight.");
     objectiveWeights
             .def(py::init([](const py::object& teacherGapCost, const py::object& teacherWorkdayCost,
@@ -534,8 +527,8 @@ void bindCanon(py::module_& canon) {
 
     optimaru::python::bind_solver_config(config);
     bindSolverConfigCommon(config);
-    // The fast path's soft weights (solve(table) only; the model carries
-    // none, the plugin path's components carry their own).
+    // The soft weights of the default constraints (solve(table) only; the
+    // model carries none, a caller's assembly its own).
     config.def_readwrite("weights", &cn::Solver::Config::weights);
     // Same-class nearby swap bias (see canonical_solver.hpp).
     config.def_readwrite("same_class_nearby", &cn::Solver::Config::same_class_nearby);
@@ -565,7 +558,7 @@ void bindCanon(py::module_& canon) {
                         solver.solve(table);
                     },
                     py::arg("table"))
-            // Same, but with a caller-assembled plugin calculator: the search
+            // Same, but with a caller-assembled calculator: the search
             // and the final table.score both use that assembly (custom weights
             // included; single-start — see canonical_solver.hpp).
             .def(

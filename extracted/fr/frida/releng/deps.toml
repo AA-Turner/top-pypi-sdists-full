@@ -1,5 +1,5 @@
 [dependencies]
-version = "20261217"
+version = "20261222"
 bootstrap_version = "20250801"
 
 [ninja]
@@ -118,7 +118,7 @@ options = [
 
 [glib]
 name = "GLib"
-version = "a986c709d2c2e9814b78ad729ab2f35457e60c4b"
+version = "7c2e1974ed059b7d58a6266ffde8098c0fd698f6"
 url = "https://github.com/frida-forks/glib.git"
 options = [
     "-Dcocoa=disabled",
@@ -294,7 +294,7 @@ options = [
 [lwip]
 when = "not machine.is_freestanding"
 name = "lwIP"
-version = "a43b2f341177df98301406ba47c5431f99b06adf"
+version = "22df6ce5c1ee91de280722ea9196b2fd783f7913"
 url = "https://github.com/frida-forks/lwip.git"
 options = [
     "-Dipv4=disabled",
@@ -454,7 +454,7 @@ when = """ \
        ) \
        """
 name = "CFabric"
-version = "0fc7403d3a4ce4f720b45a46c4a406dbb4026a70"
+version = "a97cd7f40a1c5e2818ffef1e11af9e2e402c6dfc"
 url = "https://github.com/frida-forks/cfabric.git"
 options = [
     "-Dtests=disabled",

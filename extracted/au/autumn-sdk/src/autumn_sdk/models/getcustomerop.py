@@ -1369,6 +1369,16 @@ GetCustomerCombine = Union[
 r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
 
 
+GetCustomerUsageLayout = Union[
+    Literal[
+        "per_feature",
+        "single_line",
+    ],
+    UnrecognizedStr,
+]
+r"""Credit systems only: this credit system's own invoice layout for new balances ('per_feature' or 'single_line'). Omitted when it has none and follows the organization's invoice_settings.credit_usage_layout."""
+
+
 class GetCustomerMultipliers3TypedDict(TypedDict):
     match: Dict[str, str]
     r"""Event properties this entry applies to. Every key must equal the tracked property, compared as strings."""
@@ -1845,6 +1855,8 @@ class GetCustomerFeatureTypedDict(TypedDict):
     r"""How grants of this feature from several plans combine: 'sum' adds them up, 'max' / 'min' keep the highest / lowest grant among plan items with no price. Omitted when 'sum'."""
     monetary_credits: NotRequired[bool]
     r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
+    usage_layout: NotRequired[GetCustomerUsageLayout]
+    r"""Credit systems only: this credit system's own invoice layout for new balances ('per_feature' or 'single_line'). Omitted when it has none and follows the organization's invoice_settings.credit_usage_layout."""
     event_names: NotRequired[List[str]]
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
     credit_schema: NotRequired[List[GetCustomerCreditSchemaUnionTypedDict]]
@@ -1887,6 +1899,9 @@ class GetCustomerFeature(BaseModel):
     monetary_credits: Optional[bool] = None
     r"""Credit systems only: true when a credit is money, so invoices show every feature's usage at its list price and one 'Credits applied' line. Omitted when false."""
 
+    usage_layout: Optional[GetCustomerUsageLayout] = None
+    r"""Credit systems only: this credit system's own invoice layout for new balances ('per_feature' or 'single_line'). Omitted when it has none and follows the organization's invoice_settings.credit_usage_layout."""
+
     event_names: Optional[List[str]] = None
     r"""Event names that trigger this feature's balance. Allows multiple features to respond to a single event."""
 
@@ -1914,6 +1929,7 @@ class GetCustomerFeature(BaseModel):
             [
                 "combine",
                 "monetary_credits",
+                "usage_layout",
                 "event_names",
                 "credit_schema",
                 "model_markups",

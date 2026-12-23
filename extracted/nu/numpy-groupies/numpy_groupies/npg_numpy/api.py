@@ -1,5 +1,5 @@
 """The entry point of the numpy implementation: ``aggregate`` behind the driver
-the numpy based backends share.
+(``driver.aggregate_with``) it shares with the comparison backends of the benchmarks.
 """
 
 from collections.abc import Callable, Sequence
@@ -30,26 +30,31 @@ def aggregate(
     dtype: npt.DTypeLike | None = None,
     axis: int | None = None,
     out: AResult | None = None,
+    skip_negative_idx: bool = False,
     **kwargs: Any,
 ) -> AResult:
-    return aggregate_with(
-        dispatch,
-        group_idx,
-        a,
-        func,
-        size=size,
-        fill_value=fill_value,
-        order=order,
-        dtype=dtype,
-        axis=axis,
-        out=out,
-        **kwargs,
-    )
+    # a nan or an infinity the arithmetic of a group makes is its answer, and
+    # no fault of the call: no implementation warns about it
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        return aggregate_with(
+            dispatch,
+            group_idx,
+            a,
+            func,
+            size=size,
+            fill_value=fill_value,
+            order=order,
+            dtype=dtype,
+            axis=axis,
+            out=out,
+            skip_negative_idx=skip_negative_idx,
+            **kwargs,
+        )
 
 
 aggregate.__doc__ = (
     """
-    This is the pure numpy implementation of aggregate.
+    This is the numpy implementation of aggregate.
     """
     + aggregate_common_doc
 )

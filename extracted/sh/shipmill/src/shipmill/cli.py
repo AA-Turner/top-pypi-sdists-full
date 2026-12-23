@@ -178,6 +178,7 @@ read.
 """
 
 import argparse
+import contextlib
 import dataclasses
 import datetime as dt
 import functools
@@ -247,6 +248,7 @@ from shipmill import (
     spec_open,
     state_counts,
     status,
+    views,
 )
 from shipmill import claims as claims_mod
 from shipmill import history as history_mod
@@ -338,6 +340,7 @@ from shipmill.app_gh import (
     StatusWrite,
     as_app,
     as_host,
+    as_person,
     body_edit,
     body_reader,
     bundled_repo_flag,
@@ -372,6 +375,7 @@ from shipmill.app_gh import (
     repo_value,
     route_write,
     run_gh,
+    run_routed,
     sent_texts,
     status_args,
     status_body,
@@ -463,8 +467,12 @@ from shipmill.doctor import (
     read_plugin_rows,
     repo_visibility,
     session_app_on_host,
+    trust_on_host,
 )
+from shipmill.domain import author as author_rules
+from shipmill.domain import graph_filter
 from shipmill.domain.grammar import RepoName
+from shipmill.domain.graph_filter import ItemGraphFilter
 from shipmill.downstream import (
     AppDispatcher,
     AppRuns,
@@ -480,6 +488,7 @@ from shipmill.downstream import (
     start,
 )
 from shipmill.errors import ReleaseError
+from shipmill.forge import permission as forge_permission
 from shipmill.gate import (
     NEEDS_SANDBOX,
     PRUNE,
@@ -652,21 +661,31 @@ from shipmill.tick_read import settle as tick_settle
 from shipmill.upgrades import UpgradeId, apply, find, offers, pending
 from shipmill.upgrades import propose as propose_upgrades
 from shipmill.version import Version
-from shipmill.views import GraphView
 from shipmill.walk import DECISION_LABEL, SWEEP, VIEWS, Swept
 from shipmill.worktrees import ClaudeSessions, Sessions, judge, prune, table
 from shipmill.worktrees import report as worktrees_report
 
-# spec 163 (D-214): each `items show --view`, the pure function of present.py that gives its graph
-GRAPH_VIEWS: Mapping[GraphView, Callable[[model.ItemGraph], model.ItemGraph]] = {
-    GraphView.TREE: present.view_tree,
-    GraphView.TAKE: present.view_take,
-    GraphView.WAITS: present.view_waits,
-    GraphView.WAITED_BY: present.view_waited_by,
-    GraphView.MEMBERS: present.view_members,
+# spec 163 (D-214): each `items show --view`, the pure function of the graph that gives its graph
+# (`domain.graph_filter`, P-4)
+GRAPH_VIEWS: Mapping[ItemGraphFilter, Callable[[model.ItemGraph], model.ItemGraph]] = {
+    ItemGraphFilter.TREE: graph_filter.view_tree,
+    ItemGraphFilter.TAKE: graph_filter.view_take,
+    ItemGraphFilter.WAITS: graph_filter.view_waits,
+    ItemGraphFilter.WAITED_BY: graph_filter.view_waited_by,
+    ItemGraphFilter.MEMBERS: graph_filter.view_members,
 }
 # #3177: the tree a view asks for, which its text prints as `<heading>: none` when empty
-GRAPH_ASKED: Mapping[GraphView, tuple[str, ...]] = {GraphView.MEMBERS: ("members",)}
+GRAPH_ASKED: Mapping[ItemGraphFilter, tuple[str, ...]] = {ItemGraphFilter.MEMBERS: ("members",)}
+
+
+def _graph_filter(text: str) -> ItemGraphFilter:
+    """`--view`'s value as its filter"""
+    return ItemGraphFilter(text)
+
+
+# argparse names its type in a refusal (`invalid GraphView value: 'x'`): the name it printed before
+# P-1 renamed `views.GraphView` to `ItemGraphFilter`, so the refusal reads as before (S-166-2)
+_graph_filter.__name__ = "GraphView"
 
 
 def _outputs(path: Path | None, values: Mapping[str, str]) -> None:
@@ -1029,9 +1048,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     q.add_argument(
         "--view",
-        type=GraphView,
-        choices=tuple(GraphView),
-        default=GraphView.TREE,
+        type=_graph_filter,
+        choices=tuple(ItemGraphFilter),
+        default=ItemGraphFilter.TREE,
         help=(
             "print the part of the graph that answers one question: tree, the whole graph (the default); take,"
             " will the gate take it; waits, what it waits on; waited-by, what waits on it; members, what belongs"
@@ -2252,6 +2271,8 @@ def main(
             (lambda: now) if now is not None else (lambda: dt.datetime.now(dt.UTC)),
             item_graphql or _item_graphql,
             _item_login_of(reader, key, user_home),
+            # D-223: the repo's permission read where main reads GitHub itself, none for given reads
+            permission_of=forge_permission.RepoPermission if item_reads is None else _no_permission,
         )
 
     if args.command == "gh":
@@ -2267,6 +2288,7 @@ def main(
             feed,
             probe,
             tee,
+            gh_runner or run_routed,  # S-166-28: a runner given alone runs a component's read too
         )
         reach = _GhHub(api or UrllibApi(), signer or Openssl(), web or UrllibWeb())
         return _gh(root, passed, reach, env, user_home, gh_runner or run_gh, readers)
@@ -2283,6 +2305,7 @@ def main(
             feed,
             probe,
             tee,
+            gh_runner or run_routed,
         )
         reach = _GhHub(api or UrllibApi(), signer or Openssl(), web or UrllibWeb())
         through = _GhPath(reach, env, user_home, readers)
@@ -2454,6 +2477,7 @@ def main(
             goal_reads or _goal_reads,
             reading.graphql_of,
             reading.login_of,
+            reading.permission_of,
         )
     if args.command == "history":
         return _history(
@@ -2621,6 +2645,10 @@ def main(
             leaks=LeakProbe(private_home, gitleaks_version, lambda: repo_visibility(root, slug)),
             identity=identity_on_host(key, user_home, hub_signer, hub_api, lambda: dt.datetime.now(dt.UTC)),
             sandboxed=args.sandbox or (job is not None and SANDBOX_FLAG in job_arguments(job)),  # spec 087
+            # D-223: whether the gate's token reads a person's permission, the host's gh login's
+            trust=trust_on_host(
+                key, user_home, hub_signer, hub_api, lambda: dt.datetime.now(dt.UTC), lambda: _login_or_none(root)
+            ),
         )
         for check in checks:
             print(f"{check.status} {check.name}: {check.detail}")
@@ -2962,7 +2990,8 @@ def _gate(
             state_dir(git) / CACHE, args.slug, identity.app_id, identity.key, when, Openssl(), UrllibApi()
         )
         # spec 158 section 11: the issues an upgrade or a permission notice files follow in the item cache
-        return GhCli(root, env=as_app(os.environ, token), through=_write_through(root, through.settle_login()))
+        bucket = Bucket.app(identity.app_id, args.slug.partition("/")[0]).name  # S-155-3
+        return GhCli(root, env=as_app(os.environ, token, bucket), through=_write_through(root, through.settle_login()))
 
     now = dt.datetime.now(dt.UTC)
     # spec 114: the real gh, past any budget shim on PATH, so a shim never runs itself
@@ -2998,6 +3027,7 @@ def _gate(
             write=not args.dry_run,
         ),
         shim=tick_shim,
+        bucket=lambda found: tick_bucket(found).name,  # S-155-3
     )
 
     def bucket_env(bucket: Bucket) -> Mapping[str, str] | None:
@@ -3485,7 +3515,7 @@ def _gh(
     if leading.product is not None:
         component = _component_checkout(root)
         if component is not None:  # spec 065: a component's read token; the home's path below is spec 038's
-            reach = _ReadReach(api, signer, environ, home, runner)
+            reach = _ReadReach(api, signer, environ, home, readers.read)
             return _gh_component_read(component, leading.product, key, gh_args, reach)
         return _gh_product(
             root,
@@ -3554,7 +3584,8 @@ def _gh(
             login = functools.partial(status_login, readers.current, binary, env, status)
             gh_args = _status_args(status, _gh_default(environ, origin), binary, env, readers.current, login)
         edit = body_edit(gh_args, read)
-        gh_args = marked_args(gh_args, read) if edit is None else gh_args
+        # S-165-2: a session's issue gets the filed pair, an operation's record none
+        gh_args = marked_args(gh_args, read, environ, operation=composed_record) if edit is None else gh_args
         hold_relay_by_operation(gh_args, composed_relay, edit)  # S-143-8, S-150-13: a relay goes through its operation
         hold_wait_by_operation(gh_args, composed_wait, edit)  # S-147-10: a wait goes through `shipmill wait`
         hold_record_by_operation(gh_args, composed_record, edit)  # S-150-12: a question, decided, or verdict too
@@ -3596,6 +3627,7 @@ def _gh(
         repo = status.repo
     if repo is None:
         raise ReleaseError(f"{top}'s origin isn't a GitHub repo; name the repo with gh's -R owner/name")
+    app_bucket = Bucket.app(app_id, repo.partition("/")[0])  # S-155-3: named beside the App's token
     merge = merge_of(gh_args)
     trailer = identity.trailer  # S-051-3, S-051-4: author, else the deprecated credit; None: as before (S-051-2)
     if merge is not None and gh_args[0] == "api":  # S-049-10, S-119-9: before any token
@@ -3620,10 +3652,13 @@ def _gh(
     if status is not None:  # S-090-3: as the App, its bot's status comment, found with the App's token
         token = _gh_token(cache, repo, app_id, path, hub)
         default = _gh_default(environ, _known_origin(top))
-        gh_args = _status_args(status, default, binary, as_app(environ, token), readers.current, bot_login)
+        gh_args = _status_args(
+            status, default, binary, as_app(environ, token, app_bucket.name), readers.current, bot_login
+        )
     # spec 050: before any token; a merge's args pass as given, and an edit's wait for its record
     edit = body_edit(gh_args, read)
-    gh_args = marked_args(gh_args, read) if edit is None else gh_args
+    # S-165-2: a session's issue gets the filed pair, an operation's record none
+    gh_args = marked_args(gh_args, read, environ, operation=composed_record) if edit is None else gh_args
     hold_relay_by_operation(gh_args, composed_relay, edit)  # S-143-8, S-150-13: a relay goes through its operation
     hold_wait_by_operation(gh_args, composed_wait, edit)  # S-147-10: a wait goes through `shipmill wait`
     hold_record_by_operation(gh_args, composed_record, edit)  # S-150-12: a question, decided, or verdict too
@@ -3641,7 +3676,7 @@ def _gh(
             edit,
             default,
             binary,
-            as_app(environ, token),
+            as_app(environ, token, app_bucket.name),
             readers.current,
             composed_record=composed_record,
             composed=pairs,
@@ -3649,8 +3684,14 @@ def _gh(
         )
     closing = issue_close(gh_args)
     if closing is not None:  # #1313: as the App, no parent closes over a person's open sub-issue
-        hold_close(closing, _gh_default(environ, _known_origin(top)), binary, as_app(environ, token), readers.current)
-    env = as_app(environ, token)
+        hold_close(
+            closing,
+            _gh_default(environ, _known_origin(top)),
+            binary,
+            as_app(environ, token, app_bucket.name),
+            readers.current,
+        )
+    env = as_app(environ, token, app_bucket.name)
     if labelled is not None:  # #1312: as the App, before gh runs, by triage_state.py's readers
         hold_label(labelled, _gh_default(environ, _known_origin(top)), binary, env, readers.current, bot_login)
     app = functools.partial(_app_login, bot_login, trailer) if trailer else None
@@ -3706,7 +3747,9 @@ def _gh(
     fed = _status_leak(
         status,
         lambda: _leak_check(
-            sent, _Reach(binary, as_app(environ, token), readers.current, readers.probe), readers.private_home
+            sent,
+            _Reach(binary, as_app(environ, token, app_bucket.name), readers.current, readers.probe),
+            readers.private_home,
         ),
     )
     # S-051-12: every other command as the App
@@ -3718,7 +3761,7 @@ def _gh(
     teed = routed and creates_issue(route_args)
     code, printed = _run_route(runner, readers, argv, env, fed, budget if as_the_app else None, teed=teed)
     if held is not None and code == 0:  # S-056-8: as the App, whoever the merge went out as
-        _unqueue(held, binary, as_app(environ, token), readers.current)
+        _unqueue(held, binary, as_app(environ, token, app_bucket.name), readers.current)
     if settles and status is not None and code == 0:  # S-158-23: progress's other adapter
         _status_settled(top, status, repo, _settle_login(environ, home, signer, api))
     if routed:
@@ -3960,7 +4003,7 @@ def _as_decider(
         writer = decider_token(app_id, login, home, hub.api, hub.web, dt.datetime.now(dt.UTC))
     except AsApp as exc:
         return _AsApp(dict(env), None, f"author: the App; {exc}")
-    return _AsApp({**env, "GH_TOKEN": writer.token.access_token}, writer, f"author: `@{login}`, who {first.why}")
+    return _AsApp(as_person(env, writer.token.access_token), writer, f"author: `@{login}`, who {first.why}")
 
 
 def _bot_account(login: str, app_id: int, api: Api, token: str, decider: UserLogin) -> Account:
@@ -3994,6 +4037,7 @@ class _GhReaders:
     feed: GhFeed
     probe: GhProbe
     tee: GhTee = tee_gh  # S-158-37: a create's gh, whose printed URL names the item it filed
+    read: GhRunner = run_routed  # S-166-28: a component's --product read, through forge.call
 
 
 def _credit_reader(top: Path, binary: Path, env: Mapping[str, str]) -> CreditReads:
@@ -4310,7 +4354,8 @@ def _gh_product(
     if app_id is None:
         raise ReleaseError(f"{what} needs [agents] app_id in {CONFIG_PATH}; the product's token comes from that App")
     edit = body_edit(gh_args, read)  # spec 050: before any token
-    gh_args = marked_args(gh_args, read) if edit is None else gh_args
+    # S-165-2: a session's issue gets the filed pair, an operation's record none
+    gh_args = marked_args(gh_args, read, environ, operation=composed_record) if edit is None else gh_args
     hold_relay_by_operation(gh_args, False, edit)  # S-143-8, S-150-13: a relay goes through its operation
     hold_wait_by_operation(gh_args, False, edit)  # S-147-10: a wait goes through `shipmill wait`
     # S-150-12: a question, decided, or verdict too; `decision ask -R` on a listed repo's item composes its own
@@ -4327,13 +4372,14 @@ def _gh_product(
         token = product_token(cache, covered, app_id, path, now, signer, api)
     except NotInstalled as exc:
         raise ReleaseError(f"{exc}; install it with `{cli_command()} app-install {' '.join(covered)}`") from None
-    env = {**as_app(environ, token), "GH_REPO": target}
+    product_bucket = Bucket.app(app_id, target.partition("/")[0])  # spec 114, S-155-3
+    env = {**as_app(environ, token, product_bucket.name), "GH_REPO": target}
     if edit is not None:
         gh_args = edited_args(
             edit, target, binary, env, current, composed_record=composed_record, composed=composed_pairs
         )
     fed = _leak_check(_Sent(gh_args, read, stdin, top, target), _Reach(binary, env, current, probe), private_home)
-    budget = _gh_budget(environ, home, Bucket.app(app_id, target.partition("/")[0]))  # spec 114
+    budget = _gh_budget(environ, home, product_bucket)  # spec 114
     return _run_checked(runner, feed, [str(binary), *gh_args], env, fed, budget)
 
 
@@ -4464,8 +4510,9 @@ def _gh_component_read(
         save_product_token(cache, cached)
     # the session's gh helper comes first on PATH and would put the session's token on gh: skip it
     binary = resolve_gh(state_dir(Git(top)) / HELPERS, reach.environ.get("PATH", ""))
-    env = {**as_app(reach.environ, cached.value), "GH_REPO": target}
-    return reach.runner([str(binary), *gh_args], env)
+    bucket = Bucket.app(app_id, owner).name  # S-155-3: the read token's, the App's on wanted's owner
+    env = {**as_app(reach.environ, cached.value, bucket), "GH_REPO": target}
+    return reach.runner([str(binary), *gh_args], env)  # `run_gh`: a read through forge.call (S-166-28)
 
 
 def _gh_default(environ: Mapping[str, str], origin: str | None) -> str | None:
@@ -5569,7 +5616,7 @@ class _PersonReads:
         else:
             settled = no_state(top, f"{top} is not a git checkout, so it has no state folder for the read token")
             shim = None
-        reads = TickReads(settled, self.environ, shim)
+        reads = TickReads(settled, self.environ, shim, partial(_person_bucket, top, repo))  # S-155-3
         env = reads.env()
         found = reads.reads_as
         if found is None:
@@ -5587,6 +5634,13 @@ class _PersonReads:
     def state_runner(self, top: Path, repo: str) -> StateRunner:
         found = self.runner(top, repo)
         return lambda cmd: found(cmd, None)
+
+
+def _person_bucket(top: Path, repo: str, found: ReadsAs) -> str:
+    """S-155-3: the bucket of a person's read command's App read token, the App's installation on
+    the repo's owner, as `_report_shim`'s; the host's when the reads aren't the App's"""
+    app_id = app_id_of(top) if found.identity is ReadIdentity.APP else None
+    return Bucket.of_gate(app_id, repo).name
 
 
 def _report_shim(top: Path, repo: str, environ: Mapping[str, str], found: ReadsAs) -> Path | None:
@@ -6070,7 +6124,7 @@ def _progress_or_wait(
             if args.holds:
                 if live is None:
                     raise ReleaseError("progress --holds has no live read of the item")
-                holds = present.holds_text(live(top, model.ItemRef(repo, args.number), None))
+                holds = progress_mod.holds_text(live(top, model.ItemRef(repo, args.number), None))
                 written = progress_mod.with_holds(written, holds)
             done = progress_mod.run(written, _ProgressHub(top, repo, path), say)
         else:
@@ -6884,6 +6938,7 @@ def _items_show(
     goal_reads: _GoalReads = _goal_reads,
     graphql_of: Callable[[Path], item_list.GraphQL] = _item_graphql,
     login_of: _ItemLogin | None = None,
+    permission_of: Callable[[str], author_rules.Permission] = forge_permission.RepoPermission,
 ) -> int:
     """Spec 158, sections 5 and 6: `items show N` from the item cache in the checkout's state
     folder, for the checkout's repo or -R's; exit 1 when N can't be read or the cache can't open
@@ -6920,6 +6975,11 @@ def _items_show(
         return login_of(top, repo, cache, args.fresh)
 
     cache = item_cache.Cache(folder, reads(top, bot_login), clock, login=bot_login)  # S-158-31: as its reads extract
+    # D-223: the trust this answer reads asks the repo's permission read of an author whose
+    # association reads as an outsider to this token, once each, so a person's token and the
+    # gate's read the item alike; nothing of it goes into the cache (D-210)
+    trust = contextlib.ExitStack()
+    trust.enter_context(author_rules.permissions(permission_of(repo)))
     try:
         if cache.mode is item_cache.Mode.NONE:  # section 8: nothing to read from or write to
             print(f"shipmill: items show: cache: read-only: {cache.why}", file=sys.stderr)
@@ -6934,7 +6994,7 @@ def _items_show(
         verdicts = _verdict_inputs(top, cache, rules, own, graphql_of(top))
         if cache.mode is item_cache.Mode.READ_ONLY:  # D-216: said on stderr, as the answer names no cache
             print(f"shipmill: items show: cache: read-only: {cache.why or 'it opened read-only'}", file=sys.stderr)
-        # spec 162: the item graph alone, printed by present.py (D-201, D-213)
+        # spec 162: the item graph alone, printed by present by its view, views.GRAPH (D-201, D-220)
         how = present.chosen(as_json=args.json, as_text=args.text, tty=sys.stdout.isatty())
         if goal:
             read = goal_reads(top)
@@ -6989,6 +7049,20 @@ def _items_show(
         return 0
     finally:
         cache.close()
+        trust.close()
+
+
+def _login_or_none(root: Path) -> str | None:
+    """The host's gh login, None when gh can't tell it (D-223's doctor row then checks nothing)"""
+    try:
+        return host_login(root)
+    except ReleaseError:
+        return None
+
+
+def _no_permission(repo: str) -> author_rules.Permission:
+    """No permission read for repo: an association alone decides, as before D-223"""
+    return author_rules.unread
 
 
 @dataclass(frozen=True, slots=True)
@@ -7002,6 +7076,9 @@ class _ItemReading:
     graphql_of: Callable[[Path], item_list.GraphQL] = _item_graphql
     login_of: _ItemLogin | None = None
     start_of: Callable[[model.Rules], items_show.StartOf] = _start_of
+    # D-223: the repo's permission read the answer's trust asks; none (an association alone) unless
+    # given, as main gives the real one where it reads GitHub itself
+    permission_of: Callable[[str], author_rules.Permission] = _no_permission
 
 
 def _cache_days(top: Path) -> int:
@@ -7424,7 +7501,7 @@ def _print_take(item: model.ItemRef, take: model.Take, answer: claims_mod.Answer
         print(json.dumps({"item": str(item), "take": present.plain(take), "claim": claimed}, indent=2))
         return
     print(f"{item} is not claimed to build: its start's take is {take.answer.value}/{take.action.value}")
-    sys.stdout.write("".join(present.take_lines(take, item)))
+    sys.stdout.write(present.printed(views.take_lines(take, item)))
 
 
 def _claim_checkout(root: Path) -> tuple[Path, str]:
@@ -7454,7 +7531,8 @@ def _claims_gh(top: Path, repo: str, writes: bool, *, environ: Mapping[str, str]
         return GhCli(top, env={**as_host(environ), "GH_REPO": repo})
     key = require_key(session_key(identity.app_id, environ, home))
     token = _gh_token(state_dir(Git(top)) / CACHE, repo, identity.app_id, key, hub)
-    return GhCli(top, env={**as_app(environ, token), "GH_REPO": repo})
+    bucket = Bucket.app(identity.app_id, repo.partition("/")[0])  # S-155-3: named beside the App's token
+    return GhCli(top, env={**as_app(environ, token, bucket.name), "GH_REPO": repo})
 
 
 # What `decide classify --pr` reads in a checkout: the pull request, the production record, and
@@ -8907,7 +8985,7 @@ def _product(root: Path, args: argparse.Namespace, reach: HomeReach) -> int:
         return 0
     if args.product in ("met", "drop"):  # S-106-2: the maintainer's record that a goal ended
         today = dt.datetime.now(dt.UTC).date()
-        on = today if getattr(args, "on", None) is None else GoalEnd.day(args.on)
+        on = today if getattr(args, "on", None) is None else product.end_day(args.on)
         reason = str(LineText(args.reason)) if args.product == "drop" else None
         print(product.end(root, ItemId.parse(args.id), GoalEnd(on, reason)).text)
         return 0

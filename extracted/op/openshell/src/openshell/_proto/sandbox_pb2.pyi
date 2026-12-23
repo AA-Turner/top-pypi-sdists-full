@@ -423,7 +423,7 @@ class EffectiveSetting(_message.Message):
     def __init__(self, value: _Optional[_Union[SettingValue, _Mapping]] = ..., scope: _Optional[_Union[SettingScope, str]] = ...) -> None: ...
 
 class SandboxConfigSnapshot(_message.Message):
-    __slots__ = ("policy", "version", "policy_hash", "settings", "config_revision", "policy_source", "global_policy_version", "provider_env_revision", "supervisor_middleware_services", "workspace", "policy_validation_failure_mode", "extension_authentication_enabled", "configuration_admitted", "provider_attachment_epoch", "configuration_instance_id", "configuration_error", "settings_revision", "service_routes", "captured_labels")
+    __slots__ = ("policy", "version", "policy_hash", "settings", "config_revision", "policy_source", "global_policy_version", "provider_env_revision", "supervisor_middleware_services", "workspace", "policy_validation_failure_mode", "extension_authentication_enabled", "configuration_admitted", "provider_attachment_epoch", "configuration_instance_id", "configuration_error", "settings_revision", "service_routes", "captured_labels", "child_sandboxes_enabled")
     class SettingsEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -457,6 +457,7 @@ class SandboxConfigSnapshot(_message.Message):
     SETTINGS_REVISION_FIELD_NUMBER: _ClassVar[int]
     SERVICE_ROUTES_FIELD_NUMBER: _ClassVar[int]
     CAPTURED_LABELS_FIELD_NUMBER: _ClassVar[int]
+    CHILD_SANDBOXES_ENABLED_FIELD_NUMBER: _ClassVar[int]
     policy: SandboxPolicy
     version: int
     policy_hash: str
@@ -476,10 +477,11 @@ class SandboxConfigSnapshot(_message.Message):
     settings_revision: int
     service_routes: _containers.RepeatedCompositeFieldContainer[SandboxServiceRoute]
     captured_labels: _containers.ScalarMap[str, str]
-    def __init__(self, policy: _Optional[_Union[SandboxPolicy, _Mapping]] = ..., version: _Optional[int] = ..., policy_hash: _Optional[str] = ..., settings: _Optional[_Mapping[str, EffectiveSetting]] = ..., config_revision: _Optional[int] = ..., policy_source: _Optional[_Union[PolicySource, str]] = ..., global_policy_version: _Optional[int] = ..., provider_env_revision: _Optional[int] = ..., supervisor_middleware_services: _Optional[_Iterable[_Union[SupervisorMiddlewareService, _Mapping]]] = ..., workspace: _Optional[str] = ..., policy_validation_failure_mode: _Optional[str] = ..., extension_authentication_enabled: bool = ..., configuration_admitted: bool = ..., provider_attachment_epoch: _Optional[str] = ..., configuration_instance_id: _Optional[str] = ..., configuration_error: _Optional[str] = ..., settings_revision: _Optional[int] = ..., service_routes: _Optional[_Iterable[_Union[SandboxServiceRoute, _Mapping]]] = ..., captured_labels: _Optional[_Mapping[str, str]] = ...) -> None: ...
+    child_sandboxes_enabled: bool
+    def __init__(self, policy: _Optional[_Union[SandboxPolicy, _Mapping]] = ..., version: _Optional[int] = ..., policy_hash: _Optional[str] = ..., settings: _Optional[_Mapping[str, EffectiveSetting]] = ..., config_revision: _Optional[int] = ..., policy_source: _Optional[_Union[PolicySource, str]] = ..., global_policy_version: _Optional[int] = ..., provider_env_revision: _Optional[int] = ..., supervisor_middleware_services: _Optional[_Iterable[_Union[SupervisorMiddlewareService, _Mapping]]] = ..., workspace: _Optional[str] = ..., policy_validation_failure_mode: _Optional[str] = ..., extension_authentication_enabled: bool = ..., configuration_admitted: bool = ..., provider_attachment_epoch: _Optional[str] = ..., configuration_instance_id: _Optional[str] = ..., configuration_error: _Optional[str] = ..., settings_revision: _Optional[int] = ..., service_routes: _Optional[_Iterable[_Union[SandboxServiceRoute, _Mapping]]] = ..., captured_labels: _Optional[_Mapping[str, str]] = ..., child_sandboxes_enabled: bool = ...) -> None: ...
 
 class GetSandboxConfigResponse(_message.Message):
-    __slots__ = ("policy", "version", "policy_hash", "settings", "config_revision", "policy_source", "global_policy_version", "provider_env_revision", "supervisor_middleware_services", "workspace", "policy_validation_failure_mode", "extension_authentication_enabled", "provider_attachment_epoch", "configuration_admitted", "configuration_error", "configuration_instance_id", "settings_revision", "service_routes", "captured_labels")
+    __slots__ = ("policy", "version", "policy_hash", "settings", "config_revision", "policy_source", "global_policy_version", "provider_env_revision", "supervisor_middleware_services", "workspace", "policy_validation_failure_mode", "extension_authentication_enabled", "provider_attachment_epoch", "configuration_admitted", "configuration_error", "configuration_instance_id", "settings_revision", "service_routes", "captured_labels", "child_sandboxes_enabled")
     class SettingsEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -513,6 +515,7 @@ class GetSandboxConfigResponse(_message.Message):
     SETTINGS_REVISION_FIELD_NUMBER: _ClassVar[int]
     SERVICE_ROUTES_FIELD_NUMBER: _ClassVar[int]
     CAPTURED_LABELS_FIELD_NUMBER: _ClassVar[int]
+    CHILD_SANDBOXES_ENABLED_FIELD_NUMBER: _ClassVar[int]
     policy: SandboxPolicy
     version: int
     policy_hash: str
@@ -532,7 +535,8 @@ class GetSandboxConfigResponse(_message.Message):
     settings_revision: int
     service_routes: _containers.RepeatedCompositeFieldContainer[SandboxServiceRoute]
     captured_labels: _containers.ScalarMap[str, str]
-    def __init__(self, policy: _Optional[_Union[SandboxPolicy, _Mapping]] = ..., version: _Optional[int] = ..., policy_hash: _Optional[str] = ..., settings: _Optional[_Mapping[str, EffectiveSetting]] = ..., config_revision: _Optional[int] = ..., policy_source: _Optional[_Union[PolicySource, str]] = ..., global_policy_version: _Optional[int] = ..., provider_env_revision: _Optional[int] = ..., supervisor_middleware_services: _Optional[_Iterable[_Union[SupervisorMiddlewareService, _Mapping]]] = ..., workspace: _Optional[str] = ..., policy_validation_failure_mode: _Optional[str] = ..., extension_authentication_enabled: bool = ..., provider_attachment_epoch: _Optional[str] = ..., configuration_admitted: bool = ..., configuration_error: _Optional[str] = ..., configuration_instance_id: _Optional[str] = ..., settings_revision: _Optional[int] = ..., service_routes: _Optional[_Iterable[_Union[SandboxServiceRoute, _Mapping]]] = ..., captured_labels: _Optional[_Mapping[str, str]] = ...) -> None: ...
+    child_sandboxes_enabled: bool
+    def __init__(self, policy: _Optional[_Union[SandboxPolicy, _Mapping]] = ..., version: _Optional[int] = ..., policy_hash: _Optional[str] = ..., settings: _Optional[_Mapping[str, EffectiveSetting]] = ..., config_revision: _Optional[int] = ..., policy_source: _Optional[_Union[PolicySource, str]] = ..., global_policy_version: _Optional[int] = ..., provider_env_revision: _Optional[int] = ..., supervisor_middleware_services: _Optional[_Iterable[_Union[SupervisorMiddlewareService, _Mapping]]] = ..., workspace: _Optional[str] = ..., policy_validation_failure_mode: _Optional[str] = ..., extension_authentication_enabled: bool = ..., provider_attachment_epoch: _Optional[str] = ..., configuration_admitted: bool = ..., configuration_error: _Optional[str] = ..., configuration_instance_id: _Optional[str] = ..., settings_revision: _Optional[int] = ..., service_routes: _Optional[_Iterable[_Union[SandboxServiceRoute, _Mapping]]] = ..., captured_labels: _Optional[_Mapping[str, str]] = ..., child_sandboxes_enabled: bool = ...) -> None: ...
 
 class SandboxServiceRoute(_message.Message):
     __slots__ = ("endpoint_id", "name", "target_port", "authorization_mode", "resource_version", "application_hostname", "backend_http_version")

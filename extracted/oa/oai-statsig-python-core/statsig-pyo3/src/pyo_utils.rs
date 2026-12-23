@@ -1,7 +1,7 @@
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::{
     PyAnyMethods, PyBool, PyDict, PyDictMethods, PyFloat, PyInt, PyList, PyListMethods, PyModule,
-    PyString, PyStringMethods, PyTypeMethods,
+    PyString, PyStringMethods, PyTuple, PyTupleMethods, PyTypeMethods,
 };
 use pyo3::{Bound, IntoPyObject, Py, PyAny, PyErr, PyResult, PyTypeCheck, Python};
 use serde_json::{Number, Value, json};
@@ -317,7 +317,7 @@ fn py_any_ref_to_dynamic_value(value: &Bound<'_, PyAny>) -> Option<DynamicValue>
         return Some(DynamicValue::from_f64(float));
     }
 
-    if let Some(list) = try_as_list(value) {
+    if let Some(list) = try_as_array(value, py_any_ref_to_dynamic_value) {
         return Some(DynamicValue::from_dynamic_array(list));
     }
 
@@ -354,7 +354,7 @@ fn py_any_ref_to_user_value(value: &Bound<'_, PyAny>) -> Option<StatsigUserValue
         return Some(StatsigUserValue::from(value));
     }
 
-    if let Some(value) = try_as_user_list(value) {
+    if let Some(value) = try_as_array(value, py_any_ref_to_user_value) {
         return Some(StatsigUserValue::from_array(value));
     }
 
@@ -535,38 +535,26 @@ fn try_as_float<'py>(value: &'py Bound<'py, PyAny>) -> Option<f64> {
     Some(value)
 }
 
-fn try_as_list<'py>(value: &'py Bound<'py, PyAny>) -> Option<Vec<DynamicValue>> {
-    if !PyList::type_check(value) {
-        return None;
+fn try_as_array<'py, T>(
+    value: &Bound<'py, PyAny>,
+    convert: impl Fn(&Bound<'py, PyAny>) -> Option<T>,
+) -> Option<Vec<T>> {
+    let convert_item = |item: Bound<'py, PyAny>| {
+        let result = convert(&item);
+        if result.is_none() {
+            log_w!(TAG, "Skipping entry: Unsupported value type for list item");
+        }
+        result
+    };
+    if let Ok(list) = value.cast::<PyList>() {
+        let mut values = Vec::with_capacity(list.len());
+        values.extend(list.iter().filter_map(convert_item));
+        return Some(values);
     }
-
-    // SAFETY: This is what the "safe" version does internally, but its faster because we skip the Error creation
-    let pylist = unsafe { value.cast_unchecked::<PyList>() };
-    let mut values = Vec::with_capacity(pylist.len());
-    for item in pylist.iter() {
-        match py_any_ref_to_dynamic_value(&item) {
-            Some(dynamic_val) => values.push(dynamic_val),
-            None => log_w!(TAG, "Skipping entry: Unsupported value type for list item"),
-        };
-    }
-
-    Some(values)
-}
-
-fn try_as_user_list<'py>(value: &'py Bound<'py, PyAny>) -> Option<Vec<StatsigUserValue>> {
-    if !PyList::type_check(value) {
-        return None;
-    }
-
-    let pylist = unsafe { value.cast_unchecked::<PyList>() };
-    let mut values = Vec::with_capacity(pylist.len());
-    for item in pylist.iter() {
-        match py_any_ref_to_user_value(&item) {
-            Some(value) => values.push(value),
-            None => log_w!(TAG, "Skipping entry: Unsupported value type for list item"),
-        };
-    }
-
+    // Exclude named tuples and other subclasses that may represent records.
+    let tuple = value.cast_exact::<PyTuple>().ok()?;
+    let mut values = Vec::with_capacity(tuple.len());
+    values.extend(tuple.iter().filter_map(convert_item));
     Some(values)
 }
 

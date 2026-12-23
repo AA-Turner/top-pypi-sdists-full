@@ -1,11 +1,24 @@
 use super::*;
+use crate::statsig_types_raw::DynamicConfigRaw;
 use crate::{SpecsUpdate, networking::ResponseData};
 
 const EVAL_PROJ_JSON: &[u8] = include_bytes!("../../tests/data/eval_proj_dcs.json");
 
-#[test]
-fn typed_config_revision_uses_evaluated_snapshot_during_publication() {
-    let statsig = Statsig::new("secret-key", None);
+#[tokio::test]
+async fn typed_config_revision_uses_evaluated_snapshot_during_publication() {
+    for (async_getter, lazy) in [(false, false), (false, true), (true, false), (true, true)] {
+        check_typed_config_snapshot(async_getter, lazy).await;
+    }
+}
+
+async fn check_typed_config_snapshot(async_getter: bool, lazy: bool) {
+    let statsig = Statsig::new(
+        "secret-key",
+        Some(Arc::new(StatsigOptions {
+            enable_lazy_load_dc_to_lazy_load: Some(lazy),
+            ..Default::default()
+        })),
+    );
     let mut specs: Value = serde_json::from_slice(EVAL_PROJ_JSON).unwrap();
     let name = "test_custom_config";
     specs["dynamic_configs"][name]["version"] = json!(111);
@@ -54,23 +67,36 @@ fn typed_config_revision_uses_evaluated_snapshot_during_publication() {
     let user = StatsigUser::with_user_id("snapshot-user");
     let user = statsig.internalize_user(&user);
     for (version, checksum, number) in [(111, "revision-a", 1), (112, "revision-b", 2)] {
-        statsig.use_typed_config(
-            &user,
-            name,
-            DynamicConfigEvaluationOptions {
-                disable_exposure_logging: true,
-            },
-            |raw, source, revisions| {
-                assert_eq!(raw.details.version, Some(version));
-                assert_eq!(source, "Network");
-                assert_eq!(
-                    revisions,
-                    &[(name.to_string(), Some(version), Some(checksum.to_string()))]
-                );
-                let result: Value =
-                    serde_json::from_str(&raw.unperformant_to_json_string()).unwrap();
-                assert_eq!(result["value"], json!({"number": number}));
-            },
-        );
+        let check = |raw: &DynamicConfigRaw<'_>,
+                     source: &str,
+                     revisions: &[(String, Option<u32>, Option<String>)]| {
+            assert_eq!(raw.details.version, Some(version));
+            assert_eq!(source, "Network");
+            assert_eq!(
+                revisions,
+                &[(name.to_string(), Some(version), Some(checksum.to_string()))]
+            );
+            let result: Value = serde_json::from_str(&raw.unperformant_to_json_string()).unwrap();
+            assert_eq!(result["value"], json!({"number": number}));
+        };
+        let options = DynamicConfigEvaluationOptions {
+            disable_exposure_logging: true,
+        };
+        if async_getter {
+            statsig
+                .use_typed_config_with_packaged_fallback_async(
+                    &user,
+                    name,
+                    options,
+                    true,
+                    |raw, source, revisions, eligible, _| {
+                        assert!(!eligible);
+                        check(raw, source, revisions);
+                    },
+                )
+                .await;
+        } else {
+            statsig.use_typed_config(&user, name, options, check);
+        }
     }
 }

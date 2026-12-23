@@ -105,7 +105,23 @@ class BulkJobCreate:
             (five cron fields), `params.email_output` (optional) and `params.enabled`. A bad shape is refused
             `refusal.bulk.scheduledTaskInvalid`; a site that refuses it (plan, kind not offered, too often, a limit reached)
             is `refused` with the card's own sentence; a site that already has the same task (name, kind and target) is
-            `already_set`. Example: plugin_install.
+            `already_set`. `surge_boost_set` (`sites.panel_access` and `billing.payment.manage`, the surge boost card's PUT)
+            sets up surge boost on every selected site: `params.enabled` (boolean), `params.level` (1, 2 or 3) and
+            `params.monthly_cap_usd_cents` (integer). A bad shape is refused `refusal.bulk.surgeBoostInvalid`; a site not
+            offered boost or a cap outside the approved range is `refused` with the card's sentence; a site already set up
+            the same way is `already_set`. Nothing is charged by the set-up. `storage_pack_buy` (`billing.payment.manage`,
+            typed confirmation, the storage card's buy) adds one storage pack to every selected site: `params.pack_code`,
+            `params.currency` and `params.expected_totals` (site id -> the integer first charge in minor units the reader
+            was shown). A site whose first charge moved since the preview is `refused` `refusal.commerce.totalChanged`
+            before any order is placed; a site whose account cannot pay unattended is `refused`
+            `refusal.apiDefault.storagePackPaymentRequired` and nothing is charged. `build_env_update`
+            (`hosting.deploy.manage`, the Build variables card's write) sets or removes build variables on every selected
+            site: `params.set` (name -> value) and `params.remove` (names). The VALUES are staged in the secret store when
+            the job is created and deleted when it finishes; the job's stored `params` hold only `names`, `remove` and an
+            opaque `stage_ref`, so no read ever returns a value. A name not given is left untouched. Bad names or values are
+            refused `refusal.bulk.buildEnvInvalid`; a site that has no build variables (not edge-hosted, not an application
+            on our servers) is skipped `not_buildable`. Not undoable, and a finished job cannot be retried
+            (`refusal.bulk.buildEnvStagedGone`): start a new one. Example: plugin_install.
         selector (BulkSelector): Which sites a job targets.
 
             ⛔ There is no `all`. A job belongs to exactly one organization and `all` would span every tenant on the

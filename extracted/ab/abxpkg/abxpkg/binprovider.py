@@ -197,8 +197,16 @@ def mutation_locked(method=None, *, installation=False):
     if method is None:
         return functools.partial(mutation_locked, installation=installation)
 
+    signature = inspect.signature(method) if installation else None
+
     @functools.wraps(method)
     def locked(self, *args, **kwargs):
+        # Per-call dry_run is applied inside the decorated method. Check it
+        # before acquiring a lock so even the lock file stays untouched.
+        if signature is not None:
+            options = signature.bind(self, *args, **kwargs).arguments
+            if options.get("dry_run") is True:
+                return method(self, *args, **kwargs)
         with self.mutation_lock(installation=installation) as contended:
             contention_token = MUTATION_LOCK_CONTENDED.set(contended)
             try:
@@ -815,10 +823,17 @@ class BinProvider(BaseModel):
     def execution_PATH(self) -> PATHStr:
         return self.PATH
 
-    def prepare_uninstall(self, bin_name: BinName) -> bool:
+    def prepare_uninstall(
+        self,
+        bin_name: BinName,
+        *,
+        dry_run: bool | None = None,
+    ) -> bool:
         if not self.INVALIDATE_ONLY_ON_UNINSTALL:
             return False
-        self.invalidate_cache(bin_name)
+        # Binary prepares cache-only providers before it applies per-call overrides.
+        if not (self.dry_run if dry_run is None else dry_run):
+            self.invalidate_cache(bin_name)
         return True
 
     @staticmethod
@@ -3799,6 +3814,54 @@ class BinProvider(BaseModel):
                 f"🚫 {self.__class__.__name__}.{action} resolved {bin_name} with version {loaded_version} which does not satisfy max_version {max_version}",
             )
 
+    def _package_command(
+        self,
+        action: str,
+        install_args: InstallArgs,
+        postinstall_scripts: bool | None,
+        min_release_age: float | None,
+        min_version: SemVer | None,
+        no_cache: bool,
+    ) -> tuple[list[str], InstallArgs]:
+        """Build arguments without installing or probing the package manager."""
+        return [], install_args
+
+    def _dry_run_package(
+        self,
+        action: Literal["install", "update"],
+        bin_name: BinName,
+        install_args: InstallArgs | None,
+        postinstall_scripts: bool | None,
+        min_release_age: float | None,
+        min_version: SemVer | None,
+        no_cache: bool,
+    ) -> ShallowBinary:
+        verb = "Installing" if action == "install" else "Updating"
+        logger.info("DRY RUN: %s %s via %s...", verb, bin_name, self.name)
+        # Setup and capability probes can bootstrap a missing installer. Only
+        # preview commands a provider can build without calling either one.
+        if type(self)._package_command is not BinProvider._package_command:
+            cmd, _ = self._package_command(
+                action,
+                install_args or self.get_install_args(bin_name, no_cache=no_cache),
+                postinstall_scripts,
+                min_release_age,
+                min_version,
+                no_cache,
+            )
+            logger.info("  $ %s", format_command([self.INSTALLER_BIN, *cmd]))
+        return ShallowBinary.model_construct(
+            name=bin_name,
+            description=bin_name,
+            loaded_binprovider=self,
+            loaded_abspath=UNKNOWN_ABSPATH,
+            loaded_version=UNKNOWN_VERSION,
+            loaded_sha256=UNKNOWN_SHA256,
+            loaded_mtime=UNKNOWN_MTIME,
+            loaded_euid=UNKNOWN_EUID,
+            binproviders=[self],
+        )
+
     # Config readers import provider types without installing anything. Keep
     # validation intact, but compile each operation's validator on its first call.
     @final
@@ -3832,6 +3895,21 @@ class BinProvider(BaseModel):
         # bootstrap an installer for a package this provider cannot handle.
         # quiet controls subprocess output, not whether invalid targets install.
         install_args = self.get_install_args(bin_name, quiet=False, no_cache=no_cache)
+        # Read-only providers still resolve and check real version bounds.
+        # Other providers can bootstrap installers during capability probes
+        # or mutate files directly in setup, before exec() can guard a dry run.
+        install_handler = self._get_handler_for_action(
+            bin_name=bin_name,
+            handler_type="install",
+        )
+        read_only = (
+            getattr(
+                getattr(install_handler, "__func__", install_handler),
+                "__name__",
+                "",
+            )
+            == "install_noop"
+        )
         postinstall_scripts = (
             self.postinstall_scripts
             if postinstall_scripts is None
@@ -3840,6 +3918,17 @@ class BinProvider(BaseModel):
         min_release_age = (
             self.min_release_age if min_release_age is None else min_release_age
         )
+        if self.dry_run and not read_only:
+            return self._dry_run_package(
+                "install",
+                bin_name,
+                install_args,
+                postinstall_scripts,
+                min_release_age,
+                min_version,
+                no_cache,
+            )
+
         if postinstall_scripts is None:
             postinstall_scripts = not self.supports_postinstall_disable(
                 "install",
@@ -3874,8 +3963,20 @@ class BinProvider(BaseModel):
                 self.name,
             )
             postinstall_scripts = True
+        if read_only:
+            result = self.load(bin_name=bin_name, quiet=quiet, no_cache=no_cache)
+            if result is not None:
+                self._assert_version_bounds_satisfied(
+                    bin_name=bin_name,
+                    action="install",
+                    loaded_version=result.loaded_version,
+                    min_version=min_version,
+                    max_version=max_version,
+                )
+            return result
+
         installed: ShallowBinary | None = None
-        if (not no_cache or MUTATION_LOCK_CONTENDED.get()) and not self.dry_run:
+        if not no_cache or MUTATION_LOCK_CONTENDED.get():
             try:
                 installed = self.load(
                     bin_name=bin_name,
@@ -3922,29 +4023,6 @@ class BinProvider(BaseModel):
             )
             if installed:
                 return installed
-
-        install_handler = self._get_handler_for_action(
-            bin_name=bin_name,
-            handler_type="install",
-        )
-        if (
-            getattr(
-                getattr(install_handler, "__func__", install_handler),
-                "__name__",
-                "",
-            )
-            == "install_noop"
-        ):
-            result = self.load(bin_name=bin_name, quiet=quiet, no_cache=no_cache)
-            if result is not None:
-                self._assert_version_bounds_satisfied(
-                    bin_name=bin_name,
-                    action="install",
-                    loaded_version=result.loaded_version,
-                    min_version=min_version,
-                    max_version=max_version,
-                )
-            return result
 
         if min_release_age is None:
             min_release_age = (
@@ -4020,21 +4098,6 @@ class BinProvider(BaseModel):
                 raise
         finally:
             ACTIVE_EXEC_LOG_PREFIX.reset(exec_log_prefix_token)
-
-        if self.dry_run:
-            # return fake ShallowBinary if we're just doing a dry run
-            # no point trying to get real abspath or version if nothing was actually installed
-            return ShallowBinary.model_construct(
-                name=bin_name,
-                description=bin_name,
-                loaded_binprovider=self,
-                loaded_abspath=UNKNOWN_ABSPATH,
-                loaded_version=UNKNOWN_VERSION,
-                loaded_sha256=UNKNOWN_SHA256,
-                loaded_mtime=UNKNOWN_MTIME,
-                loaded_euid=UNKNOWN_EUID,
-                binproviders=[self],
-            )
 
         self.invalidate_cache(bin_name)
 
@@ -4113,6 +4176,16 @@ class BinProvider(BaseModel):
                 min_version=min_version,
                 max_version=max_version,
             )
+        update_handler = self._get_handler_for_action(
+            bin_name=bin_name,
+            handler_type="update",
+        )
+        if (
+            getattr(getattr(update_handler, "__func__", update_handler), "__name__", "")
+            == "update_noop"
+        ):
+            return None
+
         postinstall_scripts = (
             self.postinstall_scripts
             if postinstall_scripts is None
@@ -4121,6 +4194,16 @@ class BinProvider(BaseModel):
         min_release_age = (
             self.min_release_age if min_release_age is None else min_release_age
         )
+        if self.dry_run:
+            return self._dry_run_package(
+                "update",
+                bin_name,
+                None,
+                postinstall_scripts,
+                min_release_age,
+                min_version,
+                no_cache,
+            )
         if postinstall_scripts is None:
             postinstall_scripts = not self.supports_postinstall_disable(
                 "update",
@@ -4156,16 +4239,6 @@ class BinProvider(BaseModel):
                 self.name,
             )
             postinstall_scripts = True
-
-        update_handler = self._get_handler_for_action(
-            bin_name=bin_name,
-            handler_type="update",
-        )
-        if (
-            getattr(getattr(update_handler, "__func__", update_handler), "__name__", "")
-            == "update_noop"
-        ):
-            return None
 
         self.setup(
             postinstall_scripts=postinstall_scripts,
@@ -4203,19 +4276,6 @@ class BinProvider(BaseModel):
                 raise
         finally:
             ACTIVE_EXEC_LOG_PREFIX.reset(exec_log_prefix_token)
-
-        if self.dry_run:
-            return ShallowBinary.model_construct(
-                name=bin_name,
-                description=bin_name,
-                loaded_binprovider=self,
-                loaded_abspath=UNKNOWN_ABSPATH,
-                loaded_version=UNKNOWN_VERSION,
-                loaded_sha256=UNKNOWN_SHA256,
-                loaded_mtime=UNKNOWN_MTIME,
-                loaded_euid=UNKNOWN_EUID,
-                binproviders=[self],
-            )
 
         self.invalidate_cache(bin_name)
 
@@ -4264,6 +4324,15 @@ class BinProvider(BaseModel):
                 min_release_age=min_release_age,
                 min_version=min_version,
             )
+        if self.dry_run:
+            # A normal load can create launchers or update the cache. Only
+            # report a removal for a file this provider can actually see.
+            search_path = str(self.bin_dir) if self.bin_dir is not None else self.PATH
+            if not search_path or not bin_abspath(bin_name, PATH=search_path):
+                return False
+            logger.info("DRY RUN (%s): uninstall %s", self.name, bin_name)
+            return True
+
         postinstall_scripts = (
             self.postinstall_scripts
             if postinstall_scripts is None
@@ -4319,9 +4388,6 @@ class BinProvider(BaseModel):
             ACTIVE_EXEC_LOG_PREFIX.reset(exec_log_prefix_token)
 
         self.invalidate_cache(bin_name)
-
-        if self.dry_run:
-            return True
 
         if uninstall_result is not False:
             logger.info("🗑️ Uninstalled %s via %s", bin_name, self.name)
@@ -5339,6 +5405,8 @@ class EnvProvider(BinProvider):
                     "resolved_provider_name": resolved_provider.name,
                 },
             ):
+                if self.dry_run:
+                    return None
                 with self.mutation_lock():
                     self.invalidate_cache(bin_name)
                     projected_path = Path(installed_abspath)
@@ -5355,7 +5423,7 @@ class EnvProvider(BinProvider):
             no_cache=no_cache,
         )
         if result is None:
-            if projection_record is not None:
+            if projection_record is not None and not self.dry_run:
                 projected_path = Path(installed_abspath)
                 with self.mutation_lock():
                     projected_target = (
@@ -5374,7 +5442,11 @@ class EnvProvider(BinProvider):
             return result
 
         assert resolved_provider is not None
-        if result.loaded_version is not None and result.loaded_sha256 is not None:
+        if (
+            not self.dry_run
+            and result.loaded_version is not None
+            and result.loaded_sha256 is not None
+        ):
             self.write_cached_binary(
                 bin_name,
                 installed_abspath,
@@ -5479,7 +5551,7 @@ class EnvProvider(BinProvider):
                     self._max_version and version > self._max_version
                 ):
                     continue
-                if self.bin_dir is None:
+                if self.bin_dir is None or self.dry_run:
                     return abspath
                 link_path = self.bin_dir / Path(bin_name_str).name
                 with self.mutation_lock():
@@ -5544,6 +5616,11 @@ class EnvProvider(BinProvider):
                         is None
                     ):
                         link_path.unlink()
+
+        # Publishing a provider projection or pruning stale links would
+        # change the host even though the install was only requested as a dry run.
+        if self.dry_run:
+            return None
 
         for provider in self._projection_providers:
             # The base method always declines projection. Its providers cannot

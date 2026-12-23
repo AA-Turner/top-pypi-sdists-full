@@ -880,6 +880,35 @@ endmodule
     CHECK(diags[0].code == diag::DupInterfaceExternMethod);
 }
 
+TEST_CASE("Extern prototypes in interface generate blocks") {
+    auto tree = SyntaxTree::fromText(R"(
+interface I;
+    if (1) begin : g
+        extern task t();
+        extern function int f(int a);
+    end
+endinterface
+
+module m;
+    if (1) begin : g
+        extern task t();
+    end
+endmodule
+
+module top;
+    I i();
+    m m1();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::NotAllowedInGenerate);
+}
+
 TEST_CASE("Instance caching with iface port side effects and downward names") {
     auto tree = SyntaxTree::fromText(R"(
 interface I;
@@ -1438,4 +1467,115 @@ endmodule
     Compilation compilation;
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Member select on an expression of virtual interface type") {
+    auto tree = SyntaxTree::fromText(R"(
+interface sub_ifc;
+    int x;
+endinterface
+
+interface ifc;
+    int value = 5;
+    sub_ifc sub();
+    sub_ifc arr[2] ();
+    sub_ifc arr2[2][3] ();
+    function int f; return value; endfunction
+    modport mp(input value);
+endinterface
+
+class Cfg;
+    virtual ifc vif;
+    function virtual ifc get(); return vif; endfunction
+endclass
+
+module m;
+    ifc inst ();
+    virtual ifc h = inst;
+    Cfg c;
+
+    function virtual ifc get();
+        return inst;
+    endfunction
+
+    function virtual ifc.mp getmp();
+        return inst;
+    endfunction
+
+    function Cfg get_cfg();
+        return c;
+    endfunction
+
+    int i;
+    virtual sub_ifc va[2] = h.arr;
+    initial begin
+        va = get().arr;
+        i = get().arr[0].x;
+        i = h.arr[1].x;
+        get().arr[1].x = 4;
+        i = get().arr2[1][2].x;
+        i = get().value;
+        i = get().f();
+        get().value = 3;
+        i = c.get().value;
+        i = get_cfg().vif.value;
+        i = (h).value;
+        i = get().sub.x;
+        i = getmp().value;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.empty());
+}
+
+TEST_CASE("Member select on an expression of virtual interface type -- errors") {
+    auto tree = SyntaxTree::fromText(R"(
+interface sub_ifc;
+    int x;
+endinterface
+
+interface ifc;
+    int value = 5;
+    int other;
+    sub_ifc arr2[2][3] ();
+    modport mp(input value);
+endinterface
+
+module m;
+    ifc inst ();
+
+    function virtual ifc get();
+        return inst;
+    endfunction
+
+    function virtual ifc.mp getmp();
+        return inst;
+    endfunction
+
+    int i;
+    initial begin
+        i = get().foo;
+        i = getmp().other;
+        i = get().value();
+        i = get().arr2[0][1].y;
+        i = get().arr2[1].x;
+    end
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 5);
+    CHECK(diags[0].code == diag::CouldNotResolveHierarchicalPath);
+    CHECK(diags[1].code == diag::InvalidModportAccess);
+    CHECK(diags[2].code == diag::ExpressionNotCallable);
+    CHECK(diags[3].code == diag::CouldNotResolveHierarchicalPath);
+    CHECK(diags[4].code == diag::InvalidMemberAccess);
 }

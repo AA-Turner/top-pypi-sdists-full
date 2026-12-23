@@ -483,6 +483,7 @@ def _move_batch(root: "Journal", batch: list, queue: "Journal", landed: set) -> 
                 return moved, False
             op.pop("queue_filename", None)
             op["context"] = dict(queue.context or {})
+            op.pop(RUN_TOKEN_ENDED_KEY, None)  # of the token it leaves, not this queue's (`kept_key._has_dead_key`)
             queue._append(op, admitted=True, before_write=link_blob, write_op=move)
             landed.add(op.get("op_id"))
             moved += 1
@@ -501,7 +502,7 @@ MOVE_PROMOTE_SECONDS = 10.0
 
 
 from probe.sdk.delivery.journal.journal import Journal, log  # noqa: E402 -- pieces need each other; the front door loads this one first
-from probe.sdk.delivery.ops.ops import _lane_of, is_http_op, queued_ops  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.delivery.ops.ops import RUN_TOKEN_ENDED_KEY, _lane_of, is_http_op, queued_ops  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.outbox.drain.accounts import (  # noqa: E402 -- pieces need each other; the front door loads this one first
     _accounts_path,
     _read_records,

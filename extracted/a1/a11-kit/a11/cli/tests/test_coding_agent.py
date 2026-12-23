@@ -19,8 +19,11 @@ from __future__ import annotations
 import asyncio
 import datetime
 import json
+import os
 import pathlib
+import shlex
 import subprocess
+import sys
 import tempfile
 import uuid
 
@@ -28,6 +31,7 @@ import pytest
 
 import a11
 from a11 import flow
+from a11.tests.file_permissions import assert_private_file
 from a11.cli.coding_agent import ApprovalMode, CodingAgent, SandboxMode
 from a11.cli.coding_agent import tools as tools_mod
 from a11.cli.coding_agent.sandbox import run_native_process, safe_environment
@@ -35,6 +39,29 @@ from a11.cli.coding_agent.session import SessionRecord, SessionStore
 from a11.flow.reference import short_reference
 from a11.sdk.llm import Interaction, Role
 from a11.status import StatusCode, StatusException
+
+
+def _is_windows_server() -> bool:
+    return (
+        sys.platform == "win32" and sys.getwindowsversion().product_type != 1
+    )
+
+
+def _skip_if_windows_server_lacks_psec(error: StatusException) -> None:
+    if (
+        _is_windows_server()
+        and error.status.code == StatusCode.FAILED_PRECONDITION
+        and "ProcessContainer requires PSEC" in str(error)
+    ):
+        pytest.skip("Windows Server lacks Windows 11 ProcessContainer/PSEC")
+
+
+async def _run_confined(*args, **kwargs):
+    try:
+        return await run_native_process(*args, **kwargs)
+    except StatusException as error:
+        _skip_if_windows_server_lacks_psec(error)
+        raise
 
 
 async def _invoke(
@@ -51,9 +78,13 @@ async def _invoke(
             await action[port_name].finalize(inputs[port_name])
         else:
             await action[port_name].finalize()
-    result = await action["result"].consume(allow_none=True)
-    await action.wait()
-    return result
+    try:
+        result = await action["result"].consume(allow_none=True)
+        await action.wait()
+        return result
+    except StatusException as error:
+        _skip_if_windows_server_lacks_psec(error)
+        raise
 
 
 def _agent(root: pathlib.Path, mode: ApprovalMode = ApprovalMode.AUTO):
@@ -67,6 +98,19 @@ def _agent(root: pathlib.Path, mode: ApprovalMode = ApprovalMode.AUTO):
         approve=None,
     )
     return registry, agent
+
+
+def _directory_link(link: pathlib.Path, target: pathlib.Path) -> str:
+    try:
+        link.symlink_to(target, target_is_directory=True)
+        return "symlink"
+    except OSError as error:
+        if os.name != "nt" or error.winerror != 1314:
+            raise
+    import _winapi
+
+    _winapi.CreateJunction(str(target), str(link))
+    return "junction"
 
 
 def test_prompt_names_instruction_files_without_embedding_repository_state(
@@ -282,8 +326,8 @@ def test_structured_action_inputs_have_json_schemas(tmp_path):
     assert "each input and output" in agent.prompt
     assert "which reusable Flows are available" in agent.prompt
     assert "Filesystem actions accept relative paths" in agent.prompt
-    assert "Plan the next bounded unit of work before executing it" in (
-        agent.prompt
+    assert (
+        "Plan the next bounded unit of work before executing it" in agent.prompt
     )
     assert "Avoid repeating successful reads" in agent.prompt
     assert "A successful\nfocused check may suffice" in agent.prompt
@@ -293,8 +337,9 @@ def test_structured_action_inputs_have_json_schemas(tmp_path):
     assert "Start with the configured workspace" in agent.prompt
     assert "authoritative remote sources after local evidence" in agent.prompt
     assert "Explore relevant workspace sources first" in agent.prompt
-    assert "Source selection starts with relevant workspace evidence" in (
-        agent.prompt
+    assert (
+        "Source selection starts with relevant workspace evidence"
+        in agent.prompt
     )
     assert "coherent bounded sequence" in (
         registry.get_schema("run_command").description
@@ -333,8 +378,9 @@ def test_structured_action_inputs_have_json_schemas(tmp_path):
     assert "Hunk counts are inferred" in patch_schema.description
     assert "final-newline normalization" in patch_schema.description
     assert "trailing whitespace" in patch_schema.description
-    assert "@@ -oldStart,oldCount +newStart,newCount @@" in (
-        patch_schema.description
+    assert (
+        "@@ -oldStart,oldCount +newStart,newCount @@"
+        in patch_schema.description
     )
     assert "empty added line is exactly `+`" in patch_schema.description
     assert "strip trailing whitespace" in patch_schema.description
@@ -343,9 +389,8 @@ def test_structured_action_inputs_have_json_schemas(tmp_path):
         "Do not wrap it in Markdown" in patch_schema.inputs["patch"].description
     )
     assert "preflighted before any" in patch_schema.description
-    assert "`{changed_files: [workspace-relative path]}`" in (
-        patch_schema.description
-    )
+    assert "`{changed_files: [path]}`" in patch_schema.description
+    assert "canonical absolute paths" in patch_schema.description
     assert (
         "Do not pass a single object"
         in registry.get_schema("report_completion").description
@@ -399,6 +444,18 @@ def test_sandbox_environment_supplies_platform_temporary_directories():
 
     for name in ("TMPDIR", "TMP", "TEMP"):
         assert pathlib.Path(environment[name]).is_dir()
+
+
+def test_sandbox_environment_keeps_system_loading_paths_but_not_credentials(
+    monkeypatch,
+):
+    monkeypatch.setenv("A11_PRIVATE_CREDENTIAL", "do not inherit")
+    environment = safe_environment()
+    assert "A11_PRIVATE_CREDENTIAL" not in environment
+    if os.name == "nt":
+        assert pathlib.Path(environment["SYSTEMROOT"]).is_dir()
+        assert pathlib.Path(environment["COMSPEC"]).is_file()
+        assert pathlib.Path(environment["LOCALAPPDATA"]).is_dir()
 
 
 @pytest.mark.asyncio
@@ -556,6 +613,7 @@ async def test_user_input_request_can_be_answered_by_any_a11_client(tmp_path):
             },
         )
     )
+
     async def wait_for_pending_input():
         while not agent.context.pending_user_inputs:
             await asyncio.sleep(0)
@@ -598,25 +656,30 @@ async def test_native_process_is_confined_and_reports_the_kernel_policy(
             lines.append(line)
 
     reader = asyncio.create_task(read_output())
-    result = await run_native_process(
-        registry,
-        program="bash",
-        arguments=["--noprofile", "--norc", "-c", "printf 'ok\\n'"],
-        cwd=tmp_path.resolve(),
-        timeout_seconds=5,
-        output=output,
-    )
-    await output.close()
-    await reader
+    try:
+        result = await _run_confined(
+            registry,
+            program="bash",
+            arguments=["--noprofile", "--norc", "-c", "printf 'ok\\n'"],
+            cwd=tmp_path.resolve(),
+            timeout_seconds=5,
+            output=output,
+        )
+    finally:
+        await output.close()
+        await reader
 
     assert result["exit_code"] == 0
     assert lines == ["ok"]
     assert "network allowed" in str(result["sandbox"]) or (
         "network not confined" in str(result["sandbox"])
     )
-    assert "seatbelt" in str(result["sandbox"]) or "landlock" in str(
-        result["sandbox"]
+    expected_sandbox = (
+        "Windows ProcessContainer"
+        if os.name == "nt"
+        else "seatbelt" if sys.platform == "darwin" else "landlock"
     )
+    assert expected_sandbox in str(result["sandbox"])
 
     denied_output = a11.AsyncNode(
         a11.LocalChunkStore(f"coding-denied-{uuid.uuid4().hex}")
@@ -634,7 +697,7 @@ async def test_native_process_is_confined_and_reports_the_kernel_policy(
             "--noprofile",
             "--norc",
             "-c",
-            f"printf nope > {outside}",
+            f"printf nope > {shlex.quote(outside.as_posix())}",
         ],
         cwd=tmp_path.resolve(),
         timeout_seconds=5,
@@ -665,7 +728,7 @@ async def test_native_process_is_confined_and_reports_the_kernel_policy(
                 "--noprofile",
                 "--norc",
                 "-c",
-                f"printf temporary > {temporary}",
+                f"printf temporary > {shlex.quote(temporary.as_posix())}",
             ],
             cwd=tmp_path.resolve(),
             timeout_seconds=5,
@@ -691,7 +754,7 @@ async def test_native_process_stops_after_the_requested_output_lines(tmp_path):
 
     reader = asyncio.create_task(collect())
     try:
-        result = await run_native_process(
+        result = await _run_confined(
             registry,
             program="bash",
             arguments=[
@@ -734,16 +797,23 @@ async def test_native_process_refuses_sensitive_home_data(
             lines.append(str(line))
 
     reader = asyncio.create_task(read_output())
-    result = await run_native_process(
-        registry,
-        program="bash",
-        arguments=["--noprofile", "--norc", "-c", f"cat {secret}"],
-        cwd=workspace,
-        timeout_seconds=5,
-        output=output,
-    )
-    await output.close()
-    await reader
+    try:
+        result = await _run_confined(
+            registry,
+            program="bash",
+            arguments=[
+                "--noprofile",
+                "--norc",
+                "-c",
+                f"cat {shlex.quote(secret.as_posix())}",
+            ],
+            cwd=workspace,
+            timeout_seconds=5,
+            output=output,
+        )
+    finally:
+        await output.close()
+        await reader
 
     assert result["exit_code"] != 0
     assert "do-not-read" not in "\n".join(lines)
@@ -890,6 +960,8 @@ async def test_flow_infers_effectful_run_command_and_registers_it(tmp_path):
 async def test_file_tools_fall_back_when_ripgrep_is_unavailable(
     tmp_path, monkeypatch
 ):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/example.py").write_text("needle\n")
     calls: list[str] = []
 
     async def native_lines(context, program, arguments, cwd, **kwargs):
@@ -918,14 +990,14 @@ async def test_file_tools_fall_back_when_ripgrep_is_unavailable(
     )
 
     assert listed["files"] == ["src/example.py"]
-    assert matches["matches"] == [f"{tmp_path}/src/example.py:1:needle"]
+    assert matches["matches"] == [f"{tmp_path / 'src' / 'example.py'}:1:needle"]
     assert calls == ["rg", "git", "rg", "git"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("git_repo", [True, False])
 async def test_search_without_ripgrep_skips_dependencies_and_symlinks(
-    tmp_path, monkeypatch, git_repo
+    tmp_path, monkeypatch, git_repo, record_testsuite_property
 ):
     if git_repo:
         subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
@@ -935,7 +1007,10 @@ async def test_search_without_ripgrep_skips_dependencies_and_symlinks(
     for directory in ("src", "ignored", "node_modules", "build", ".venv"):
         (tmp_path / directory).mkdir()
         (tmp_path / directory / "example.txt").write_text("needle\n")
-    (tmp_path / "link").symlink_to(tmp_path / "build", target_is_directory=True)
+    record_testsuite_property(
+        f"search_directory_link_git_{git_repo}",
+        _directory_link(tmp_path / "link", tmp_path / "build"),
+    )
     (tmp_path / "src" / "dash.txt").write_text("-needle\n")
     native_lines = tools_mod._native_lines
 
@@ -949,16 +1024,107 @@ async def test_search_without_ripgrep_skips_dependencies_and_symlinks(
     result = await _invoke(
         registry, "search_text", {"query": "-needle", "path": "src"}
     )
-    assert result["matches"] == [f"{tmp_path}/src/dash.txt:1:-needle"]
+    assert result["matches"] == [f"{tmp_path / 'src' / 'dash.txt'}:1:-needle"]
 
     result = await _invoke(registry, "search_text", {"query": "needle"})
     matches = result["matches"]
-    assert f"{tmp_path}/src/example.txt:1:needle" in matches
+    assert f"{tmp_path / 'src' / 'example.txt'}:1:needle" in matches
     for directory in ("node_modules", "build", ".venv", "link"):
-        assert not any(f"/{directory}/" in match for match in matches)
+        prefix = str(tmp_path / directory) + os.sep
+        assert not any(match.startswith(prefix) for match in matches)
     assert (
-        f"{tmp_path}/ignored/example.txt:1:needle" in matches
+        f"{tmp_path / 'ignored' / 'example.txt'}:1:needle" in matches
     ) is not git_repo
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["rg", "git", "grep"])
+async def test_search_preserves_literal_text_and_unicode_paths(
+    tmp_path, monkeypatch, backend
+):
+    if backend == "git":
+        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    source = tmp_path / "src" / "雪 file.txt"
+    source.parent.mkdir()
+    text = r"needle /literal/path back\slash :42:text"
+    source.write_text(text + "\n", encoding="utf-8")
+    native_lines = tools_mod._native_lines
+
+    async def select_backend(context, program, arguments, cwd, **kwargs):
+        if program == "rg" and backend != "rg":
+            return [], {"exit_code": 127}
+        if program == "git" and backend == "grep":
+            return [], {"exit_code": 128}
+        return await native_lines(context, program, arguments, cwd, **kwargs)
+
+    monkeypatch.setattr(tools_mod, "_native_lines", select_backend)
+    registry, _ = _agent(tmp_path)
+
+    result = await _invoke(
+        registry, "search_text", {"query": "needle", "path": "src"}
+    )
+
+    assert result == {"matches": [f"{source}:1:{text}"], "truncated": False}
+
+
+@pytest.mark.asyncio
+async def test_search_fallback_excludes_directory_links_before_the_match_limit(
+    tmp_path, monkeypatch, record_testsuite_property
+):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("build/\n")
+    hidden = tmp_path / "build"
+    hidden.mkdir()
+    (hidden / "hidden.txt").write_text("needle\n" * 80)
+    record_testsuite_property(
+        "limited_search_directory_link",
+        _directory_link(tmp_path / "00-linked", hidden),
+    )
+    real = tmp_path / "zz-real.txt"
+    real.write_text("needle\n")
+    native_lines = tools_mod._native_lines
+
+    async def without_ripgrep(context, program, arguments, cwd, **kwargs):
+        if program == "rg":
+            return [], {"exit_code": 127}
+        return await native_lines(context, program, arguments, cwd, **kwargs)
+
+    monkeypatch.setattr(tools_mod, "_native_lines", without_ripgrep)
+    registry, _ = _agent(tmp_path)
+    result = await _invoke(
+        registry, "search_text", {"query": "needle", "limit": 1}
+    )
+    assert result == {"matches": [f"{real}:1:needle"], "truncated": False}
+
+
+@pytest.mark.asyncio
+async def test_file_listing_fallback_excludes_directory_links_before_the_limit(
+    tmp_path, monkeypatch, record_testsuite_property
+):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / ".gitignore").write_text("build/\n")
+    hidden = tmp_path / "build"
+    hidden.mkdir()
+    for index in range(5):
+        (hidden / f"hidden-{index}.txt").write_text("hidden\n")
+    source = tmp_path / "src"
+    source.mkdir()
+    record_testsuite_property(
+        "limited_listing_directory_link",
+        _directory_link(source / "00-linked", hidden),
+    )
+    (source / "zz-real.txt").write_text("real\n")
+    native_lines = tools_mod._native_lines
+
+    async def without_ripgrep(context, program, arguments, cwd, **kwargs):
+        if program == "rg":
+            return [], {"exit_code": 127}
+        return await native_lines(context, program, arguments, cwd, **kwargs)
+
+    monkeypatch.setattr(tools_mod, "_native_lines", without_ripgrep)
+    registry, _ = _agent(tmp_path)
+    result = await _invoke(registry, "list_files", {"path": "src", "limit": 1})
+    assert result == {"files": ["src/zz-real.txt"], "truncated": False}
 
 
 @pytest.mark.asyncio
@@ -993,6 +1159,33 @@ async def test_flow_guide_supports_progressive_syntax_discovery(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_patch_base_does_not_search_parent_repository(tmp_path):
+    parent_git = tmp_path / ".git"
+    parent_git.write_text("gitdir: missing-parent-repository\n")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    target = workspace / "original.txt"
+    target.write_text("before\n")
+    registry, _ = _agent(workspace)
+
+    result = await _invoke(
+        registry,
+        "apply_patch",
+        {
+            "patch": (
+                "diff --git a/original.txt b/original.txt\n"
+                "--- a/original.txt\n+++ b/original.txt\n"
+                "@@ -1 +1 @@\n-before\n+after\n"
+            )
+        },
+    )
+
+    assert result == {"changed_files": ["original.txt"]}
+    assert target.read_text() == "after\n"
+    assert parent_git.read_text() == "gitdir: missing-parent-repository\n"
+
+
+@pytest.mark.asyncio
 async def test_suggest_mode_refuses_a_patch_before_writing(tmp_path):
     target = tmp_path / "original.txt"
     target.write_text("old\n", encoding="utf-8")
@@ -1016,6 +1209,56 @@ async def test_suggest_mode_refuses_a_patch_before_writing(tmp_path):
 
     assert raised.value.status.code == StatusCode.PERMISSION_DENIED
     assert target.read_text(encoding="utf-8") == "old\n"
+
+
+@pytest.mark.asyncio
+async def test_patch_in_linked_project_uses_checked_canonical_directory(
+    tmp_path, record_testsuite_property
+):
+    execution = tmp_path / "execution"
+    project = tmp_path / "project"
+    execution.mkdir()
+    project.mkdir()
+    record_testsuite_property(
+        "patch_directory_link", _directory_link(execution / "project", project)
+    )
+    target = project / "original.txt"
+    target.write_text("old\n", encoding="utf-8")
+    registry = a11.ActionRegistry()
+    CodingAgent.install(
+        registry,
+        cwd=str(execution),
+        add_dirs=(str(project),),
+        approval_mode=ApprovalMode.AUTO,
+        sandbox_mode=SandboxMode.WORKSPACE_WRITE,
+        approve=None,
+    )
+    patch = "--- a/original.txt\n+++ b/original.txt\n@@ -1 +1 @@\n-old\n+new\n"
+    result = await _invoke(
+        registry, "apply_patch", {"cwd": "project", "patch": patch}
+    )
+    assert result == {"changed_files": [str(target)]}
+    assert target.read_text() == "new\n"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "original.txt").write_text("old\n")
+    with pytest.raises(StatusException) as rejected:
+        await _invoke(
+            registry, "apply_patch", {"cwd": str(outside), "patch": patch}
+        )
+    assert rejected.value.status.code == StatusCode.PERMISSION_DENIED
+    assert (outside / "original.txt").read_text() == "old\n"
+    _directory_link(project / "escape", outside)
+    with pytest.raises(StatusException):
+        await _invoke(
+            registry,
+            "apply_patch",
+            {
+                "cwd": str(project),
+                "patch": patch.replace("/original.txt", "/escape/original.txt"),
+            },
+        )
+    assert (outside / "original.txt").read_text() == "old\n"
 
 
 @pytest.mark.asyncio
@@ -1219,7 +1462,7 @@ def test_session_round_trip_is_private_and_preserves_interactions(tmp_path):
     path = store.save(record)
     restored = store.load(record.id)
 
-    assert path.stat().st_mode & 0o777 == 0o600
+    assert_private_file(path)
     assert restored.task == "task"
     assert restored.history[0].role == Role.USER
 
@@ -1238,7 +1481,11 @@ async def test_completion_returns_only_acknowledgement_with_large_history(
         "report_completion",
         {"summary": "Implemented.", "checks": checks, "remaining": ""},
     )
-    assert result == {"reported": True, "changed_file_count": 2}
+    assert result == {
+        "reported": True,
+        "changed_file_count": 2,
+        "tracking_scope": "apply_patch",
+    }
     assert len(json.dumps(result)) < 100
     assert agent.context.completion == {
         "summary": "Implemented.",

@@ -3,9 +3,17 @@ use crate::interned_string::InternedString;
 use std::{
     collections::HashMap,
     sync::{Arc, Weak, atomic::Ordering},
-    time::Instant,
+    time::{Duration, Instant},
 };
-use tokio::{sync::Notify, task::JoinSet};
+use tokio::{
+    runtime::Handle,
+    sync::Notify,
+    task::{AbortHandle, JoinSet},
+};
+
+#[cfg(all(test, not(feature = "custom_network_provider")))]
+#[path = "__tests__/lazy_dynamic_config_refresh_worker_tests.rs"]
+mod tests;
 
 struct Refresh {
     config: Weak<DeferredConfig>,
@@ -13,9 +21,15 @@ struct Refresh {
     retry_at: Option<Instant>,
 }
 
+struct Worker {
+    runtime_id: tokio::runtime::Id,
+    task: AbortHandle,
+}
+
 #[derive(Default)]
 pub(super) struct RefreshQueue {
     pending: parking_lot::Mutex<HashMap<InternedString, Refresh>>,
+    worker: parking_lot::Mutex<Option<Worker>>,
     changed: Notify,
 }
 
@@ -41,11 +55,41 @@ impl RefreshQueue {
     }
 
     pub(super) fn start(self: &Arc<Self>, resolver: &Arc<LazyConfigResolver>) {
+        if resolver.closed.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(runtime) = resolver.runtime.get_handle() {
+            self.start_on(resolver, &runtime, Instant::now() + Duration::from_secs(5));
+        }
+    }
+
+    pub(super) fn start_on(
+        self: &Arc<Self>,
+        resolver: &Arc<LazyConfigResolver>,
+        runtime: &Handle,
+        deadline: Instant,
+    ) {
+        let Some(mut worker) = self.worker.try_lock_until(deadline) else {
+            return;
+        };
+        if resolver.closed.load(Ordering::Acquire) {
+            return;
+        }
+        if let Some(existing) = worker.as_ref() {
+            if existing.runtime_id == runtime.id() && !existing.task.is_finished() {
+                return;
+            }
+            existing.task.abort();
+        }
+        // A pre-fork reset drops the old executor. Keep the queue, but register
+        // exactly one consumer on its replacement, including concurrent callers.
         let queue = Arc::clone(self);
         let weak_resolver = Arc::downgrade(resolver);
-        let _ = resolver
-            .runtime
-            .spawn("lazy_dynamic_config_refresh", move |shutdown| async move {
+        let task = resolver.runtime.try_spawn_on_with_abort_handle(
+            runtime,
+            deadline,
+            "lazy_dynamic_config_refresh",
+            move |shutdown| async move {
                 let mut tasks = JoinSet::new();
                 loop {
                     let Some(resolver) = weak_resolver.upgrade() else {
@@ -112,7 +156,12 @@ impl RefreshQueue {
                     }
                 }
                 // Dropping JoinSet cancels refresh work; slots are never published into a newer revision.
-            });
+            },
+        );
+        *worker = task.map(|task| Worker {
+            runtime_id: runtime.id(),
+            task,
+        });
     }
 }
 

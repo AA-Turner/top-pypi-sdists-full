@@ -16,7 +16,7 @@
 #include "fab/constraints.hpp"
 #include "fab/model/decoder.hpp"
 #include "fab/model/domain.hpp"
-#include "fab/score/score_calculator.hpp"
+#include "fab/score/calculation/score_calculator.hpp"
 #include "fab/solver.hpp"
 #include "optimaru/python/constraint_binding.hpp"
 #include "optimaru/python/placement_binding.hpp"
@@ -319,7 +319,7 @@ PYBIND11_MODULE(_core, m) {
             "calculate_score",
             [](SemiconductorSchedule& schedule, const py::object& constraints) {
                 ScoreCalculator::prepare(schedule);
-                // The monolith knows the default picks only; a list (repeats and
+                // The full recompute knows the default picks only; a list (repeats and
                 // offsets included) takes the assembly path.
                 if (constraints.is_none()) return ScoreCalculator::score(schedule);
                 DecomposedCalculator calculator;

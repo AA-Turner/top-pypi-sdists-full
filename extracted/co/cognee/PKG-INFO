@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: cognee
-Version: 1.6.17
+Version: 1.6.18
 Summary: Cognee - is a library for enriching LLM context with a semantic layer for better understanding and reasoning.
 Project-URL: Homepage, https://www.cognee.ai
 Project-URL: Repository, https://github.com/topoteretes/cognee
@@ -27,7 +27,7 @@ Requires-Dist: cryptography<51,>=43.0.0
 Requires-Dist: datamodel-code-generator>=0.56.0
 Requires-Dist: dateparser<2,>=1.4.3
 Requires-Dist: dlt[sqlalchemy]<1.31,>=1.9.0
-Requires-Dist: enola-cli==0.5.4
+Requires-Dist: enola-cli==0.5.9
 Requires-Dist: fakeredis[lua]>=2.32.0
 Requires-Dist: fastapi-users[sqlalchemy]>=15.0.2
 Requires-Dist: fastapi<1.0.0,>=0.116.2

@@ -14,6 +14,7 @@ import { api, apiUrl, type ProjectView, type ViewData } from "../api";
 import { noteInput } from "../awake";
 import { docNameOf, docPathOf } from "../docLinks";
 import { saveQuery, saveUrl, viewExportUrl } from "../download";
+import { SNAPSHOT, snapshotRoot } from "../snapshot";
 import {
   CHANNEL,
   NO_PACKAGES,
@@ -57,7 +58,7 @@ a{color:var(--accent)}:where(a.exv-link){text-underline-offset:2px;cursor:pointe
 /** Where the page fetches the runtime script (built into exuvia/static/view-runtime/, served under the API). */
 export function runtimeUrl(): string {
   const build = typeof __EXUVIA_BUILD__ === "string" ? __EXUVIA_BUILD__ : "dev";
-  return apiUrl(`/api/view-runtime/runtime.js?b=${build}`);
+  return SNAPSHOT ? `${snapshotRoot()}view-runtime/runtime.js?b=${build}` : apiUrl(`/api/view-runtime/runtime.js?b=${build}`);
 }
 
 let runtimeSource: Promise<string> | null = null;
@@ -87,8 +88,9 @@ function nonce(): string {
 /**
  * The iframe document: theme variables and a bootstrap script, nothing else.
  * The frame fetches nothing (a sandboxed frame's opaque origin would not be
- * allowed to reach a local server anyway): its CSP names no URL at all, so
- * a view cannot reach the API, the internet or anything else, and lets only
+ * allowed to reach a local server anyway): its CSP names no address, only
+ * bytes the frame already holds (data: and blob:, the view's own pictures,
+ * fonts, sounds and models), so a view cannot reach the API, the internet or anything else, and lets only
  * the bootstrap (by nonce) and code it evaluates (the runtime, then the
  * view's compiled files) run. `dark`: the page's theme, written on the root
  * so the frame's first paint is already in it (the runtime keeps it in step
@@ -100,8 +102,9 @@ export function frameDocument(dark = false, n = nonce()): string {
     `script-src 'nonce-${n}' 'unsafe-eval'`,
     "style-src 'unsafe-inline'",
     "img-src data: blob:",
-    "font-src data:",
-    "connect-src 'none'",
+    "font-src data: blob:",
+    "media-src data: blob:",
+    "connect-src data: blob:",
     "form-action 'none'",
     "base-uri 'none'",
   ].join("; ");

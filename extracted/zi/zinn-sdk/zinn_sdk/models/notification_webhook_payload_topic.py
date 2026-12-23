@@ -2,6 +2,7 @@ from enum import StrEnum
 
 
 class NotificationWebhookPayloadTopic(StrEnum):
+    AFFILIATE = "affiliate"
     BILLING = "billing"
     CLIENTS = "clients"
     DOMAINS = "domains"
@@ -13,7 +14,7 @@ class NotificationWebhookPayloadTopic(StrEnum):
     SITES = "sites"
     SUPPORT = "support"
     UPTIME = "uptime"
-    VALUE_12 = ""
+    VALUE_13 = ""
     VISIBILITY = "visibility"
 
     def __str__(self) -> str:

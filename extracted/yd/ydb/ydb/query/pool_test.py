@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import datetime
 import inspect
 import threading
 import time
@@ -12,6 +13,7 @@ import grpc
 import pytest
 
 from ydb import (
+    PrimitiveType,
     _apis,
     _utilities,
     connection,
@@ -93,9 +95,11 @@ class TestSessionAttachInterrupted(unittest.TestCase):
         session = self._make_session()
         stream = MagicMock()
 
-        with patch.object(type(session), "_attach_call", return_value=stream), patch.object(
-            _utilities, "SyncResponseIterator", MagicMock()
-        ), patch.object(_utilities, "get_first_message_with_timeout", side_effect=KeyboardInterrupt):
+        with (
+            patch.object(type(session), "_attach_call", return_value=stream),
+            patch.object(_utilities, "SyncResponseIterator", MagicMock()),
+            patch.object(_utilities, "get_first_message_with_timeout", side_effect=KeyboardInterrupt),
+        ):
             with self.assertRaises(KeyboardInterrupt):
                 session._attach()
 
@@ -140,8 +144,9 @@ class TestSessionAttachInterrupted(unittest.TestCase):
         stream.__next__.side_effect = blocking_next
 
         unhandled = []
-        with patch.object(type(session), "_attach_call", return_value=stream), patch.object(
-            threading, "excepthook", lambda args: unhandled.append(args.exc_value)
+        with (
+            patch.object(type(session), "_attach_call", return_value=stream),
+            patch.object(threading, "excepthook", lambda args: unhandled.append(args.exc_value)),
         ):
             with self.assertRaises(concurrent.futures.TimeoutError):
                 session._attach(first_resp_timeout=0.1)
@@ -306,6 +311,28 @@ class TestQuerySessionExecutePoolId(unittest.TestCase):
 
 
 class TestCreateExecuteQueryRequest(unittest.TestCase):
+    def test_type_mapping_is_used_for_query_parameters(self):
+        req = create_execute_query_request(
+            query="DECLARE $value AS Datetime64; SELECT $value",
+            session_id="sess-1",
+            tx_id=None,
+            commit_tx=None,
+            tx_mode=None,
+            syntax=None,
+            exec_mode=None,
+            stats_mode=None,
+            schema_inclusion_mode=None,
+            result_set_format=None,
+            arrow_format_settings=None,
+            parameters={"$value": datetime.datetime(1960, 1, 1)},
+            concurrent_result_sets=None,
+            pool_id=None,
+            type_mapping={datetime.datetime: PrimitiveType.Datetime64},
+        )
+
+        parameter = req.to_proto().parameters["$value"]
+        self.assertEqual(parameter.type.type_id, PrimitiveType.Datetime64._idn_)
+
     def test_pool_id_is_set_in_request(self):
         req = create_execute_query_request(
             query="SELECT 1",
@@ -813,9 +840,10 @@ def test_discovery_can_stop_after_recovering_from_a_failed_round():
             discovery.stop()
         return outcome != "empty"
 
-    with patch.object(discovery, "execute_discovery", side_effect=execute_round) as execute, patch.object(
-        cache, "complete_discovery", wraps=cache.complete_discovery
-    ) as complete:
+    with (
+        patch.object(discovery, "execute_discovery", side_effect=execute_round) as execute,
+        patch.object(cache, "complete_discovery", wraps=cache.complete_discovery) as complete,
+    ):
         discovery.run()
 
     assert execute.call_count == 4

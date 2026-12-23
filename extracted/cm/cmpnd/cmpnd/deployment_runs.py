@@ -165,15 +165,22 @@ class RunWaitTimeout(TimeoutError):
         status: str | None = None,
         status_reason: str | None = None,
         trace_id: str | None = None,
+        cancel_requested_at: str | None = None,
     ):
         state = ""
         if status:
             state = f" ({status}: {status_reason})" if status_reason else f" ({status})"
         trace = f" Follow its trace with `cmpnd traces show {trace_id}`." if trace_id else ""
-        super().__init__(
-            f"Deployment run {run_id} has not settled{state}.{trace} "
-            f"Resume with `{_wait_command(run_id)}`, or stop it with `{_cancel_command(run_id)}`."
-        )
+        message = f"Deployment run {run_id} has not settled{state}."
+        if status in _TERMINAL:
+            message = f"Deployment run {run_id} finished{state}, but the wait for its result timed out."
+            hint = f"Resume with `{_wait_command(run_id)}`."
+        elif cancel_requested_at:
+            hint = f"Cancellation was requested at {cancel_requested_at}. Resume with `{_wait_command(run_id)}`."
+        else:
+            hint = f"Resume with `{_wait_command(run_id)}`, or request cancellation with `{_cancel_command(run_id)}`."
+        super().__init__(f"{message}{trace} {hint}")
+        self.cancel_requested_at = cancel_requested_at
         self.status = status
         self.status_reason = status_reason
         self.trace_id = trace_id
@@ -182,8 +189,22 @@ class RunWaitTimeout(TimeoutError):
         _set_run_id(self, run_id)
 
 
+class RunResultLost(RuntimeError):
+    """The run finished but Cmpnd lost the answer before it could save it."""
+
+    error_code = "run_result_lost"
+
+    def __init__(self, run_id: str):
+        super().__init__(
+            f"Cmpnd lost the result of deployment run {run_id}. Inspect it with `cmpnd deployments runs show {run_id}`."
+        )
+        _set_run_id(self, run_id)
+
+
 class RunResultExpired(RuntimeError):
     """The run header remains available after its retained answer expires."""
+
+    error_code = "run_result_expired"
 
     def __init__(self, run_id: str):
         super().__init__(
@@ -441,6 +462,8 @@ def _submission_refusal(response: httpx.Response, deployment_id: str, *, tagged:
 
 def _raise_for_read(response: httpx.Response, run_id: str) -> None:
     if response.status_code == 410:
+        if _http._json_object(response).get("error_code") == RunResultLost.error_code:
+            raise RunResultLost(run_id)
         raise RunResultExpired(run_id)
     if response.status_code >= 400:
         raise _refusal(
@@ -500,7 +523,7 @@ class _RunClient:
         remaining = _remaining(deadline)
         if remaining is not None and remaining <= 0:
             if run_id is not None:
-                raise RunWaitTimeout(run_id)
+                raise self._timeout(run_id)
             raise TimeoutError("Deployment run read timed out before it was sent")
         response = self._send(
             "GET", url, timeout=_READ_TIMEOUT if remaining is None else min(remaining, _READ_TIMEOUT), params=params
@@ -586,17 +609,36 @@ class _RunClient:
         _raise_for_read(response, run_id)
         return _validate_run(_json(response, "status", run_id), submitted=False)
 
-    def result(self, run_id: str, deadline: float | None) -> dict[str, Any]:
-        response = self.get(f"/api/v1/deployments/runs/{run_id}/result", deadline, run_id=run_id)
-        _raise_for_read(response, run_id)
-        if response.status_code == 202:
-            raise _protocol_error(
-                f"Deployment run {run_id} has not settled. Resume with `{_wait_command(run_id)}`.", run_id
+    def cancel(self, run_id: str, deadline: float | None) -> dict[str, Any]:
+        url = self._url("POST", f"/api/v1/deployments/runs/{run_id}/cancel")
+        remaining = _remaining(deadline)
+        if remaining is not None and remaining <= 0:
+            raise TimeoutError(f"Cancellation request for deployment run {run_id} timed out before it was sent")
+        response = self._send("POST", url, timeout=_UNBOUNDED_POST_READ if remaining is None else remaining)
+        if response.status_code >= 400:
+            raise _refusal(
+                response, f"Cancellation request for deployment run {run_id} failed with {response.status_code}", run_id
             )
-        return self._result_body(response, run_id)
+        header = _validate_run(_json(response, "cancellation", run_id), submitted=False)
+        if response.status_code != (200 if header["status"] in _TERMINAL else 202):
+            raise _protocol_error(
+                f"Deployment run cancellation returned unexpected status {response.status_code}.", run_id
+            )
+        return header
 
-    @staticmethod
-    def _result_body(response: httpx.Response, run_id: str) -> dict[str, Any]:
+    def result(self, run_id: str, deadline: float | None) -> dict[str, Any]:
+        """Poll only the accepted run's result, including while Cmpnd saves it."""
+        delay = _FIRST_POLL_DELAY
+        while True:
+            response = self._poll(f"/api/v1/deployments/runs/{run_id}/result", deadline, run_id)
+            if response is not None:
+                if response.status_code != 202:
+                    break
+                header = _http._json_object(response)
+                if header.get("deployment_run_id") == run_id:
+                    self._saw(header)
+            self._pause(deadline, delay, run_id)
+            delay = min(delay * 2, _MAX_POLL_DELAY)
         body = _json(response, "result", run_id)
         if not isinstance(body, dict):
             raise _protocol_error("Deployment run result has an invalid envelope.", run_id)
@@ -617,31 +659,20 @@ class _RunClient:
     def _pause(self, deadline: float | None, delay: float, run_id: str) -> None:
         remaining = _remaining(deadline)
         if remaining is not None and remaining <= 0:
-            raise RunWaitTimeout(run_id)
+            raise self._timeout(run_id)
         pause = _jitter(max(delay, self.retry_after))
         _sleep(pause if remaining is None else min(pause, remaining))
 
-    def wait(self, run_id: str, deadline: float | None, initial: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Follow an accepted run until its retained answer is read or the budget ends.
-
-        Reads only. A read refused with 401, 403 or 404 raises at once; timeouts,
-        408, 429 and server errors are retried with backoff and jitter. When the
-        budget runs out, the timeout names the run's last status and reason.
-        """
-        self.last_header = initial
-        try:
-            return self._follow(run_id, deadline, initial)
-        except RunWaitTimeout:
-            header = self.last_header
-            if header is None:
-                raise
-            reason = header.get("status_reason")
-            raise RunWaitTimeout(
-                run_id,
-                status=header.get("status"),
-                status_reason=reason if isinstance(reason, str) else None,
-                trace_id=_trace_id(header),
-            ) from None
+    def _timeout(self, run_id: str) -> RunWaitTimeout:
+        header = self.last_header or {}
+        reason = header.get("status_reason")
+        return RunWaitTimeout(
+            run_id,
+            status=header.get("status"),
+            status_reason=reason if isinstance(reason, str) else None,
+            trace_id=_trace_id(header),
+            cancel_requested_at=header.get("cancel_requested_at"),
+        )
 
     def _saw(self, header: dict[str, Any]) -> None:
         """Record a header the wait read, and name its trace once it appears."""
@@ -652,33 +683,33 @@ class _RunClient:
             if self.on_trace is not None:
                 self.on_trace(trace_id)
 
-    def _follow(self, run_id: str, deadline: float | None, initial: dict[str, Any] | None) -> dict[str, Any]:
-        """The wait loop. It records each header it reads in ``last_header``."""
+    def wait(self, run_id: str, deadline: float | None, initial: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Follow an accepted run and its answer inside one local budget."""
         header = initial
+        self.last_header = initial
         if header is not None:
             self._saw(header)
-        need_status = header is None
         delay = _FIRST_POLL_DELAY
         status_path = f"/api/v1/deployments/runs/{run_id}"
-        while True:
-            if need_status:
-                response = self._poll(status_path, deadline, run_id)
-                if response is not None:
-                    header = _validate_run(_json(response, "status", run_id), submitted=False)
-                    self._saw(header)
-            need_status = True
-            if header is not None and header["status"] in _TERMINAL:
-                # The status is settled, so only the answer remains to be read.
-                need_status = False
-                if isinstance(header.get("result"), dict):
-                    return header
-                if header.get("result_available") is False:
-                    raise RunResultExpired(run_id)
-                response = self._poll(status_path + "/result", deadline, run_id)
-                if response is not None and response.status_code != 202:
-                    return {**header, "result": self._result_body(response, run_id)}
-            self._pause(deadline, delay, run_id)
-            delay = min(delay * 2, _MAX_POLL_DELAY)
+        pause = initial is not None
+        while header is None or header["status"] not in _TERMINAL:
+            if pause:
+                self._pause(deadline, delay, run_id)
+                delay = min(delay * 2, _MAX_POLL_DELAY)
+            pause = True
+            response = self._poll(status_path, deadline, run_id)
+            if response is not None:
+                header = _validate_run(_json(response, "status", run_id), submitted=False)
+                self._saw(header)
+        if isinstance(header.get("result"), dict):
+            return header
+        state = header.get("result_state")
+        if state == "lost":
+            raise RunResultLost(run_id)
+        if state in {"expired", "erased"}:
+            raise RunResultExpired(run_id)
+        result = self.result(run_id, deadline)
+        return {**header, "result": result, "result_state": "available", "result_available": True}
 
 
 def client_for(config: configuration.Config) -> _RunClient:

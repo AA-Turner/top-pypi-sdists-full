@@ -107,6 +107,7 @@ class SnapshotMixin:
         # The open's own snapshot queues first, so this one's env_ref and launch block are
         # the ones the run ends with (`run.execute()` records the child's this way).
         self._settle_open_snapshot()
+        cwd = get_absolute_folder(cwd) if cwd else None  # once: the code, the environment and the launch block name one folder
         cap = self._capture_snapshot(
             cwd=cwd, include_env=include_env, include_gpu=include_gpu, venv=venv,
             detect_venv=detect_venv, upload=upload, max_upload_bytes=max_upload_bytes,
@@ -595,6 +596,7 @@ class SnapshotMixin:
 
 
 from probe.sdk.run.launch.fields import get_launch_fields  # noqa: E402 -- pieces need each other; the front door loads this one first
+from probe.sdk.run.launch.program import get_absolute_folder  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.files.snapshot_queue import PendingSnapshot  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.delivery.notices import get_thread_drop_count  # noqa: E402 -- pieces need each other; the front door loads this one first
 from probe.sdk.run.files.record_route import ask_record_route, has_queued_record, send_record_old_way  # noqa: E402 -- pieces need each other; the front door loads this one first

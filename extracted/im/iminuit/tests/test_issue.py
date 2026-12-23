@@ -1,5 +1,6 @@
-import numpy as np
 import warnings
+
+import numpy as np
 import pytest
 
 
@@ -21,6 +22,7 @@ def test_issue_424():
 
 def test_issue_544():
     import pytest
+
     from iminuit import Minuit
     from iminuit.util import IMinuitWarning
 
@@ -61,12 +63,12 @@ def test_issue_643():
 
     m2 = Minuit(fcn, x=m.values["x"], y=m.values["y"], z=m.values["z"])
     # used to call MnHesse when it was not needed and quickly exhaust call limit
-    for i in range(10):
+    for _ in range(10):
         m2.minos()
 
     m2.reset()
     # used to exhaust call limit, because calls to MnHesse did not reset call count
-    for i in range(10):
+    for _ in range(10):
         m2.values = m.values
         m2.minos()
 
@@ -106,7 +108,9 @@ def grad(par):
 
 def test_issue_687():
     import pickle
+
     import numpy as np
+
     from iminuit import Minuit
 
     start = np.zeros(3)
@@ -123,8 +127,9 @@ def test_issue_687():
 
 
 def test_issue_694():
-    import pytest
     import numpy as np
+    import pytest
+
     from iminuit import Minuit
     from iminuit.cost import ExtendedUnbinnedNLL
 
@@ -163,14 +168,15 @@ def test_issue_694():
             assert m.fmin.is_above_max_edm
             break
     else:
-        assert False
+        pytest.fail("no fit gave an EDM of NaN")
 
 
 def test_issue_923():
-    from iminuit import Minuit
-    from iminuit.cost import LeastSquares
     import numpy as np
     import pytest
+
+    from iminuit import Minuit
+    from iminuit.cost import LeastSquares
 
     # implicitly needed by visualize
     pytest.importorskip("matplotlib")
@@ -200,6 +206,7 @@ def test_jax_hessian(debug):
     import jax
     from jax import numpy as jnp
     from jax.scipy.special import erf
+
     from iminuit import Minuit
 
     jax.config.update(
@@ -228,7 +235,7 @@ def test_jax_hessian(debug):
     limits = ((0, None), (None, None), (0, None))
 
     m = Minuit(
-        fcn,
+        nll,
         start_values,
         grad=jax.grad(nll),
         hessian=jax.hessian(nll),
@@ -237,6 +244,9 @@ def test_jax_hessian(debug):
     m.errordef = Minuit.LIKELIHOOD
     m.limits = limits
     m.strategy = 0  # do not explicitly compute hessian after minimisation
+    m.print_level = 3
     m.migrad()
     assert m.ngrad > 0
     assert m.nhessian > 0
+    np.testing.assert_allclose(m.fval, nll(m.values))
+    assert m.valid

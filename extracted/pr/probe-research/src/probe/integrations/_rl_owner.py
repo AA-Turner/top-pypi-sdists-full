@@ -392,9 +392,12 @@ def close_at_exit(tracker: Any) -> None:
 
 
 def get_worker_settings(environ: Mapping[str, str]) -> dict[str, str]:
-    """This driver's `PROBE_*` settings a Ray worker may see: never a credential (`SECRET_WORDS`)."""
+    """This driver's `PROBE_*` settings a Ray worker may see: never a credential (`SECRET_WORDS`), nor the driver's own
+    failed join (the worker is given its run)."""
+    from probe.sdk.run.launch.execute import UNJOINED_RUN_ENV
+
     return {name: value for name, value in environ.items()
-            if name.startswith("PROBE_") and not any(word in name for word in SECRET_WORDS)}
+            if name.startswith("PROBE_") and name != UNJOINED_RUN_ENV and not any(word in name for word in SECRET_WORDS)}
 
 
 def build_worker_env(run: Any, environ: Mapping[str, str], *, worker_token_env: str) -> dict[str, str]:

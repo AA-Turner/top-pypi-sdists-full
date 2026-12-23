@@ -19,6 +19,7 @@ use crate::adapters::dispatch::main::route::sends_rows::sends_rows;
 use crate::adapters::dispatch::main::session::ddl_guard::ddl_guard;
 use crate::adapters::dispatch::main::session::execute::execute;
 use crate::adapters::dispatch::main::session::execute_ddl::execute_ddl;
+use crate::adapters::dispatch::main::session::rebuild_definition::rebuild_definition;
 use crate::adapters::dispatch::main::session::single_text::single_text;
 use crate::adapters::dispatch::main::session::table_destination::table_destination;
 use crate::adapters::dispatch::main::session::table_shape::table_shape;
@@ -88,7 +89,9 @@ use crate::loader::_helpers::sources::read_source;
 use crate::loader::_helpers::sources::unarchived;
 use crate::loader::_helpers::sources::{unload_request, unload_source};
 use crate::loader::_helpers::specs::checked_key;
-use crate::loader::_helpers::specs::refuse_empty_session_read;
+use crate::loader::_helpers::specs::{
+    alter_build, altered_at_commit, created_at_commit, refuse_empty_session_read,
+};
 use crate::loader::_helpers::specs::{null_cursor_problem, null_cursor_rows};
 use crate::loader::_helpers::table_plan::{change_lines, replan_columns, schema_statements};
 use crate::loader::_helpers::table_plan::{
@@ -177,25 +180,6 @@ fn writes_directly(table: &TablePlan, writer: &Writer) -> bool {
         && table.logged.is_none()
         && writer.writes_directly()
         && (!table.route.as_ref().is_some_and(Route::pulls_unloaded) || unloads_directly(writer))
-}
-
-/// Whether `table` is a table planned from its data (a Python table, or one of its child tables) that its load creates in a SQL destination, and whose rows load through a staging table anyway: a merge, a `delete_insert`, or an append that stages (logged state, checks, child tables, or a merge parent's child table). It is created at its first commit rather than its first batch, so the columns its later batches bring come before the `_sqlload_*` metadata. Other appends (including ones a warehouse writer stages internally) and `replace` (`--reload`) builds keep creating it at the first batch.
-pub(crate) fn created_at_commit(table: &TablePlan) -> bool {
-    let spec = &table.spec;
-    let stages = match table.mode {
-        WriteMode::Merge { .. } | WriteMode::DeleteInsert { .. } => true,
-        WriteMode::Append => {
-            table.logged.is_some()
-                || spec.checks.is_some()
-                || spec.unnest != Unnest::None
-                || spec.root_rows
-        }
-        _ => false,
-    };
-    stages
-        && table.schema.action == TableAction::Create
-        && spec.python.is_some()
-        && table.output.is_none()
 }
 
 /// Where the batches go, from the publisher's fields: `staging` when there is one, and `columns` as the staged batches carry them.
@@ -510,7 +494,7 @@ fn written_only(batch: RecordBatch, written: &[DesiredColumn]) -> Result<RecordB
 impl Publisher {
     /// A table's load ready for its first batch: its own connection, and (unless the batches go straight into the table) a fresh staging table. A merge `--reload`'s build table is created last, so no failure here leaves it behind; from then on `close` drops it.
     pub(crate) async fn open(
-        table: TablePlan,
+        mut table: TablePlan,
         (destination, options): (&Destination, &PlanOptions),
         run: Option<RunEntry>,
     ) -> Result<Self, LoaderError> {
@@ -583,7 +567,8 @@ impl Publisher {
             }
             _ => None,
         };
-        let new_table = created_at_commit(&table);
+        let mut new_table = created_at_commit(&table) || altered_at_commit(&table);
+        let mut changes: Vec<String> = Vec::new();
         let direct = files.is_none()
             && table.spec.checks.is_none()
             && table.spec.unnest == Unnest::None
@@ -598,25 +583,31 @@ impl Publisher {
             true => None,
             false if builds => {
                 let id = staging_id(&load_id, chrono::Utc::now().naive_utc());
-                shape = match table.mode {
-                    WriteMode::Replace => {
-                        table_shape(&destination, &table.spec.destination).await?
-                    }
-                    _ => None,
-                };
+                if table.mode == WriteMode::Replace {
+                    shape = table_shape(&destination, &table.spec.destination).await?;
+                }
                 let differing = table
                     .live
                     .as_deref()
                     .filter(|_| table.mode == WriteMode::Recreate);
                 let adapter = sql_adapter(table.spec.warehouse);
                 let build = adapter.staging_relation_name(&table.spec.destination, &id);
-                let definition = shape.as_ref().map(|shape| shape.definition.as_str());
+                let rebuilt = rebuild_definition(&destination, &table.spec, differing).await?;
+                let definition = shape
+                    .as_ref()
+                    .map(|shape| shape.definition.as_str())
+                    .or(rebuilt.as_deref());
                 let create = adapter.render_create_build_table(
                     &build,
                     &table.spec.destination,
                     (&table.schema.write_columns, differing, definition),
                 );
                 execute_ddl(&destination, create).await?;
+                if new_table && matches!(table.schema.action, TableAction::Alter(_)) {
+                    let copied = definition.is_some() || adapter.builds_from_live();
+                    changes = alter_build(&destination, (&table, copied), &build).await?;
+                    (new_table, table.schema.action) = (false, TableAction::Unchanged);
+                }
                 Some(build)
             }
             false => {
@@ -654,14 +645,14 @@ impl Publisher {
         let spool = holds_commits(&table)
             .then(|| room_to_hold(&table, options.batch_bytes.unwrap_or(BATCH_BYTES)))
             .transpose()?;
-        let publisher = Self {
+        let mut publisher = Self {
             children,
             writer,
             at_end,
             builds,
             indexes: shape.map(|shape| shape.indexes).unwrap_or_default(),
             new_table,
-            changes: Vec::new(),
+            changes,
             table,
             destination,
             run,
@@ -701,6 +692,9 @@ impl Publisher {
             carried: Carried::default(),
         };
         publisher.create_marker_table().await?;
+        if publisher.direct {
+            publisher.create_table().await?;
+        }
         Ok(publisher)
     }
 
@@ -800,6 +794,7 @@ impl Publisher {
             Some(roots) => with_root_rows(batch, roots)?,
             None => batch,
         };
+        self.table.checked_integers(&batch)?;
         let adopted = adopts(&self.table.spec, self.table.live.as_deref());
         let batch = match (self.builds, adopted, self.direct) {
             (true, _, _) | (false, true, true) => {
@@ -1106,6 +1101,7 @@ impl Publisher {
             footers,
             mode: &mode,
             live: self.table.live.as_deref(),
+            narrowed: &self.table.schema.narrowed,
             source_folder: folder,
         };
         match load_files(&mut self.writer, &batch).await? {
@@ -1436,8 +1432,8 @@ impl Publisher {
         let (columns, footers) = match source_files.encoding.format {
             SourceFormat::Parquet => {
                 let footers = batch_footers(folder, files).await?;
-                let (columns, problems) =
-                    batch_columns(&footers, files, &source_files.table.columns, &replaced);
+                let known = (&source_files.table, &source_files.encoding);
+                let (columns, problems) = batch_columns(&footers, files, known, &replaced);
                 if !problems.is_empty() {
                     return Err(LoaderError::Invalid(problems.join("; ")));
                 }
@@ -1576,6 +1572,9 @@ impl Publisher {
             execute_ddl(&self.destination, changes).await?;
         }
         self.table = replanned;
+        if matches!(self.table.schema.action, TableAction::Alter(_)) && !rebuilding {
+            self.new_table = false;
+        }
         self.widen_files().await?;
         Ok(footers)
     }
@@ -1653,7 +1652,11 @@ pub(crate) async fn publish_table(
         replaced_keys: publisher.replaced.clone(),
         transforms,
         names: name_lines(&table.spec.names.columns),
-        warnings: Vec::new(),
+        warnings: table
+            .files
+            .iter()
+            .filter_map(|read| read.late_warning.clone())
+            .collect(),
         missing_columns: Vec::new(),
     })
 }

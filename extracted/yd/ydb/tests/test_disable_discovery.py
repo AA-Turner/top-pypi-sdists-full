@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import unittest.mock
 from concurrent.futures import ThreadPoolExecutor
 
@@ -73,6 +74,21 @@ def test_driver_config_has_disable_discovery_option(endpoint, database):
     assert config.disable_discovery is True
 
 
+def test_driver_config_copies_type_mapping():
+    type_mapping = {datetime.datetime: ydb.PrimitiveType.Datetime64}
+    config = ydb.DriverConfig(
+        endpoint="grpc://localhost:2136",
+        database="/local",
+        type_mapping=type_mapping,
+    )
+
+    type_mapping.clear()
+
+    assert config.type_mapping[datetime.datetime] == ydb.PrimitiveType.Datetime64
+    with pytest.raises(TypeError):
+        config.type_mapping[datetime.date] = ydb.PrimitiveType.Date
+
+
 # Driver config fixtures
 def create_driver_config(endpoint, database, disable_discovery):
     """Create a driver config with the given discovery setting."""
@@ -137,9 +153,9 @@ def test_sync_driver_discovery_disabled_mock(
                 pass  # Expected exception, we just want to ensure no discovery occurs
 
             # Verify the mock wasn't called
-            assert (
-                not mock_discovery_resolver.called
-            ), "Discovery resolver should not be called when discovery is disabled"
+            assert not mock_discovery_resolver.called, (
+                "Discovery resolver should not be called when discovery is disabled"
+            )
         finally:
             # Clean up
             driver.stop()
@@ -266,9 +282,9 @@ async def test_aio_driver_discovery_disabled_mock(
                     pass  # Other exceptions are expected as we're using mocks
 
                 # Verify the mock wasn't called
-                assert (
-                    not mock_aio_discovery_resolver.called
-                ), "Discovery resolver should not be called when discovery is disabled"
+                assert not mock_aio_discovery_resolver.called, (
+                    "Discovery resolver should not be called when discovery is disabled"
+                )
             finally:
                 # The stop method is already mocked, so we don't need to await it
                 pass

@@ -52,6 +52,7 @@ EXCLUDED_FROM_GUARD: dict[str, str] = {
     'reporting/history.py': 'Persists per-run scores for trend charts after the run; decides no verdict.',
     'reporting/html.py': 'Renders finished results as an HTML report; decides no verdict.',
     'reporting/json_reporter.py': 'Serialises finished results as a JSON report; decides no verdict.',
+    'reporting/project_paths.py': 'Makes report file paths relative to the project root; decides no verdict.',
     'reporting/percent_format.py': 'Floors a displayed percentage for the reports; decides no verdict.',
     'reporting/sonarqube_export.py': 'Exports finished results in SonarQube format; decides no verdict.',
     'reporting/stryker_export.py': 'Exports finished results in Stryker format; decides no verdict.',
@@ -74,7 +75,7 @@ RECORDED_DIGESTS: dict[str, str] = {
     # --
     'cache/hasher.py': 'c9dc2acff727bf1c552ddbecf312ea6b55091c1c442f8cdf0096a91e227ac2b7',  # pragma: allowlist secret
     # --
-    'cache/incremental.py': '8f95a84545383dd41f38d341eeffe40c1108c80f5aeef230b0aabade73eb22e2',  # pragma: allowlist secret  # noqa: E501
+    'cache/incremental.py': 'd5e2cd80293e90909609711690adb484a5a5774d268ab31be79e7370aa3ef0bf',  # pragma: allowlist secret  # noqa: E501
     # --
     'cache/periodic_flush.py': '20f5edde8b7f32596c6940faa3ada471eaf5333de2aacb91b14aa9345bd98417',  # pragma: allowlist secret  # noqa: E501
     # --
@@ -84,7 +85,7 @@ RECORDED_DIGESTS: dict[str, str] = {
     # --
     'cache/versions.py': 'e76c8c93ddefbaaf7df0d15b553a0edc9b02a9e2673103d02a95a3f04be09cfd',  # pragma: allowlist secret
     # --
-    'config.py': 'c9b4e1e46b3274cf5792d67d302cc0b5595f69ecd0f9886b030ac3d028eab4df',  # pragma: allowlist secret
+    'config.py': 'df3488241f03f620593884198ab187e736ebb9b406ffefbc1dbfe60b7c76cde0',  # pragma: allowlist secret
     # --
     'control_run.py': 'dfb60aabe94cc7967f9253882296be631b862991cddae5b2bd5cfd7155df7ddc',  # pragma: allowlist secret
     # --
@@ -118,7 +119,7 @@ RECORDED_DIGESTS: dict[str, str] = {
     # --
     'instrumentation/finder.py': '8227b3c2c1a9ae6a896ee9faf922341353ffd2f59d02b939dff1e8121aaf759b',  # pragma: allowlist secret  # noqa: E501
     # --
-    'instrumentation/gremlin.py': 'e395cdccebf405d826b8e699db383c1b876ade684afcd03c86cf202ccd99ad89',  # pragma: allowlist secret  # noqa: E501
+    'instrumentation/gremlin.py': '95da75360b79b469d690b05229a67803b85e6b844d750697550734fc6aff4620',  # pragma: allowlist secret  # noqa: E501
     # --
     'instrumentation/origin_finder.py': '8ae667c8657c3f57e1cd6b1cfac062775185fbbdde3fe011aee80b4ee79eb01d',  # pragma: allowlist secret  # noqa: E501
     # --
@@ -128,7 +129,7 @@ RECORDED_DIGESTS: dict[str, str] = {
     # --
     'instrumentation/switcher.py': '602bef0ec33b9e4f0edbb24db1497f2d9fbf57952662a5f11ec51dee262cff0e',  # pragma: allowlist secret  # noqa: E501
     # --
-    'instrumentation/transformer.py': '5cc9ebdab9026d7e233d135fee454f6e936208d02bbef73b3849da310300c63f',  # pragma: allowlist secret  # noqa: E501
+    'instrumentation/transformer.py': '408ecb0f9e0729a48fae9190741c42b42801fc3c360145b795ae8b63a68ac97f',  # pragma: allowlist secret  # noqa: E501
     # --
     'node_id_args.py': '998661feb3532ca34885f40c5a3473bba67a6a69169855e4296650efb23da3ca',  # pragma: allowlist secret
     # --
@@ -156,21 +157,19 @@ RECORDED_DIGESTS: dict[str, str] = {
     # --
     'operators/return_value.py': '6404bf9df02862e912ccd08f6b1253b1d3c46984c061660ab81e97b6667d5b50',  # pragma: allowlist secret  # noqa: E501
     # --
-    'parallel/__init__.py': 'e8924a340f82b43586372f919c082e74931c371cc38298db53113ae38093a69b',  # pragma: allowlist secret  # noqa: E501
+    'parallel/__init__.py': '0bd8134105aa04d035e29bafbd644dabeb87219268759b3b1ae27e66f164b288',  # pragma: allowlist secret  # noqa: E501
     # --
-    'parallel/aggregator.py': '1edf168a66e9a95fed83e875eeee1a5a04682312b53b17284311f4148f0796ed',  # pragma: allowlist secret  # noqa: E501
+    'parallel/aggregator.py': '487cc50007e711715c8656f430b7ff39f286a2201b189db35ec5f87164fe7207',  # pragma: allowlist secret  # noqa: E501
     # --
-    'parallel/batch_executor.py': '5bb13cd9b091a2bacf9f901cdfab0dd8f8e1e5725c7e3af2a0229245542e5379',  # pragma: allowlist secret  # noqa: E501
-    # --
-    'parallel/distribution.py': '547985ecbe111d9640a41ccbc477e1a275053b864ccf988a9402f47fc57498be',  # pragma: allowlist secret  # noqa: E501
+    'parallel/batch_executor.py': 'fc2560f431e09c89921d883f1accd3e6ef62c8ac96a641e3d135c010a4ff08c0',  # pragma: allowlist secret  # noqa: E501
     # --
     'parallel/exit_codes.py': '4b0c1b2aa2d80c2483e7b2294960f2dc59e13438a1837b48056888ad6527da14',  # pragma: allowlist secret  # noqa: E501
     # --
     'parallel/lightweight.py': 'd4c76204ffa9f76219507c268b2adbefb069249327bd3307e53587d31ed1815a',  # pragma: allowlist secret  # noqa: E501
     # --
-    'parallel/persistent_pool.py': '84a946b42d99839a32b4a4e83e7a9f156be4f8e9662ed0129a55074b3f31f3c8',  # pragma: allowlist secret  # noqa: E501
+    'parallel/persistent_pool.py': 'c2561b7085ae485d0f21aa7b73849c9e025c0a4439613a286b463c08df5e44d4',  # pragma: allowlist secret  # noqa: E501
     # --
-    'parallel/pool.py': 'ccb0f42ce0282eca29d57d15007f61ce2cc30218cd60974ddb398d5e50fb72de',  # pragma: allowlist secret
+    'parallel/pool.py': 'f025af6dad7ecfb28f16063936f1e4851fb0cff1f95806de4d04985ee0624401',  # pragma: allowlist secret
     # --
     'parallel/pool_config.py': '92d388fc68203d1e6a15ef69ab96ade058d9c3c9f3fb8a86f444f57c8e0fd74a',  # pragma: allowlist secret  # noqa: E501
     # --
@@ -178,7 +177,7 @@ RECORDED_DIGESTS: dict[str, str] = {
     # --
     'parallel/worker_kill.py': '2b2cd914a19b87efcd51d0529b6e5aed95185dc8e1d441b2887f059827081dc4',  # pragma: allowlist secret  # noqa: E501
     # --
-    'plugin.py': 'db9009f677fbf61ba92b9a7fb426610c0425bc328c737190635bcd07a3ac1f73',  # pragma: allowlist secret
+    'plugin.py': 'dee8840232a8521a3f76f7b8232d8c16eaee4d6af29eab1a5127d9638f9d9369',  # pragma: allowlist secret
     # --
     'process_tree.py': '90128785c204f1334982b6de9c309192eb91bd6343c1232cb3ab16e29c3e544a',  # pragma: allowlist secret
     # --

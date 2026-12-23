@@ -39,6 +39,7 @@ from sqlbuild.executor.loads.constants import SINK_COLLISION, SINK_COLLISION_HEL
 from sqlbuild.executor.loads.exceptions import SinkDestinationError
 from sqlbuild.executor.loads.main._load_sessions import load_sessions
 from sqlbuild.executor.loads.main._persist_load_result import persist_load_result
+from sqlbuild.executor.loads.main._routes_summary import routes_summary
 from sqlbuild.executor.loads.main._run_load import run_load
 from sqlbuild.executor.loads.main._run_sink import run_sink
 from sqlbuild.executor.loads.main._sink_destination_sessions import sink_destination_sessions
@@ -93,6 +94,7 @@ def execute_build_load_node(
             on_rows_written=callbacks.on_rows_written, label=f"load:{entry.name}"
         ),
         on_table=on_table,
+        rebuild_allowed=runtime.allow_type_change_rebuild,
     )
     failures: list[str] = [f"{table.table}: {table.error}" for table in tables if table.error]
     fields: dict[str, Any] = {
@@ -103,7 +105,10 @@ def execute_build_load_node(
         "rows_affected": sum(table.rows or 0 for table in tables),
         "duration_ms": int((time.monotonic() - start) * 1000),
         "result_payload": [_table_report(table=table) for table in tables],
-        "result_metadata": {"tables": [table.table for table in tables]},
+        "result_metadata": {
+            "tables": [table.table for table in tables],
+            "route": routes_summary(tables=tables),
+        },
         "warning_messages": tuple(chain.from_iterable(table.warnings for table in tables)),
     }
     if failures:
@@ -169,6 +174,7 @@ def execute_build_sink_node(
                 on_rows=rows_reporter(
                     on_rows_written=callbacks.on_rows_written, label=f"sink:{entry.name}"
                 ),
+                rebuild_allowed=runtime.allow_type_change_rebuild,
             )
     except RuntimeError as error:
         tables = (LoadedTable(entry.model, None, str(error), (), retryable=False),)
@@ -321,6 +327,7 @@ def _table_report(*, table: LoadedTable) -> dict[str, object]:
         "error": table.error,
         "changes": list(table.changes),
         "retryable": table.retryable,
+        "route": table.route,
     }
 
 

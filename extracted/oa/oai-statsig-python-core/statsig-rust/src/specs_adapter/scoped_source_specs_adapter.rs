@@ -8,7 +8,7 @@ use crate::networking::{DEFAULT_CDN_SPECS_URL, NetworkClient, ResponseData};
 use crate::observability::ops_stats::{
     OPS_STATS, OpsStatsForInstance, with_scoped_hydration_observability,
 };
-use crate::specs_response::proto_compression::ProtoCompression;
+use crate::specs_response::proto_compression::{ProtoCompression, ProtobufBody};
 use crate::specs_response::proto_stream_reader::{BUFFER_SIZE, read_snapshot_cursor};
 use crate::statsig_metadata::StatsigMetadata;
 use crate::{ObservabilityClient, StatsigErr, StatsigOptions, StatsigRuntime, log_e, log_w};
@@ -502,9 +502,9 @@ impl ScopedSourceSpecsAdapter {
         metadata: &ScopedConfigMetadata,
         telemetry: &mut Option<ScopedRefreshTelemetry>,
     ) -> Result<(), StatsigErr> {
-        if let Some(compression) = ProtoCompression::from_response(&payload) {
+        if let Some(ProtobufBody::Compressed { wire, .. }) = ProtobufBody::from_response(&payload) {
             payload.rewind()?;
-            let cursor = match compression {
+            let cursor = match wire {
                 ProtoCompression::Brotli => read_snapshot_cursor(brotli::Decompressor::new(
                     payload.get_stream_mut(),
                     BUFFER_SIZE,

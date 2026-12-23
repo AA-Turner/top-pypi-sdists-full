@@ -1,0 +1,81 @@
+name: Python Checks
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+jobs:
+  autoformat:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-python@v7
+      with:
+        python-version-file: pyproject.toml
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        enable-cache: false
+    - run: echo "UV_PYTHON=$pythonLocation" >> $GITHUB_ENV
+    - run: uv pip install $(uv export --no-hashes --locked | grep '^ruff==')
+    - run: uv run --locked --no-sync -- ruff format . --check
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-python@v7
+      with:
+        python-version-file: pyproject.toml
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        enable-cache: false
+    - run: echo "UV_PYTHON=$pythonLocation" >> $GITHUB_ENV
+    - run: uv pip install $(uv export --no-hashes --locked | grep '^ruff==')
+    - run: uv run --locked --no-sync -- ruff check . --output-format=github
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-python@v7
+      with:
+        python-version-file: pyproject.toml
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        enable-cache: false
+    - run: echo "UV_PYTHON=$pythonLocation" >> $GITHUB_ENV
+    - run: uv sync --locked
+    - name: Typecheck
+      run: uv run --locked -- ty check --output-format=github
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-python@v7
+      with:
+        python-version: ${{ matrix.python-version }}
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        enable-cache: false
+    - run: echo "UV_PYTHON=$pythonLocation" >> $GITHUB_ENV
+    - run: uv sync --locked
+    - name: Test with python ${{ matrix.python-version }}
+      run: uv run --locked -- pytest
+  test-minimum-versions:
+    # the oldest dependency versions pyproject.toml claims to support
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-python@v7
+      with:
+        python-version: "3.11"
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        enable-cache: false
+    - run: echo "UV_PYTHON=$pythonLocation" >> $GITHUB_ENV
+    - run: uv sync --locked
+    - run: uv pip install 'aiohttp==3.9.*' 'pytest-asyncio==0.23.*' 'pytest-aiohttp==1.0.5'
+    - run: uv run --no-sync -- pytest

@@ -27,6 +27,7 @@ use crate::specs_response::specs_hash_map::{
 };
 use crate::{StatsigErr, log_e};
 
+use super::download::VerifiedBody;
 use super::errors::{
     HydrationFailureReason, HydrationTimeoutStep, hydration_error, unsupported_entity_error,
 };
@@ -69,7 +70,7 @@ struct JsonHydrationInput {
 struct PreparedJsonStoreUpdate {
     input: JsonHydrationInput,
     verified_values: VerifiedRemoteValues,
-    downloaded_bodies: HashMap<String, Arc<Vec<u8>>>,
+    downloaded_bodies: HashMap<String, VerifiedBody>,
     failed_values: HashMap<String, HydrationFailureReason>,
     needs_sidecar_retry: bool,
     // Keep admission until the raw bodies are applied or this preparation is
@@ -363,7 +364,7 @@ fn build_hydrated_json_snapshot(
     input: JsonHydrationInput,
     data: &mut ResponseData,
     mut verified_values: VerifiedRemoteValues,
-    downloaded_bodies: HashMap<String, Arc<Vec<u8>>>,
+    downloaded_bodies: HashMap<String, VerifiedBody>,
     failed_values: &HashMap<String, HydrationFailureReason>,
     capture_data_store_bytes: bool,
 ) -> Result<HydratedJsonSnapshot, StatsigErr> {
@@ -481,7 +482,7 @@ fn hydrate_remote_json_spec(
     verified_values: &VerifiedRemoteValues,
     failed_values: &HashMap<String, HydrationFailureReason>,
     unavailable: &mut UnavailableValues,
-    capture_bodies: Option<&HashMap<String, Arc<Vec<u8>>>>,
+    capture_bodies: Option<&HashMap<String, VerifiedBody>>,
 ) -> Result<Option<HydratedJsonSpec>, StatsigErr> {
     let Some(mut config) = parse_optional_raw_json_object(config)? else {
         return Ok(None);
@@ -582,7 +583,7 @@ fn hydrate_remote_json_spec(
     let sidecar = if let Some(bodies) = capture_bodies {
         let raw_value_for_datastore =
             |value: &Arc<VerifiedRemoteValue>| match bodies.get(value.sha256()) {
-                Some(body) => serde_json::from_slice(body)
+                Some(body) => serde_json::from_slice(body.bytes())
                     .map_err(|error| StatsigErr::SerializationError(error.to_string())),
                 None => raw_json_value(&value.value),
             };

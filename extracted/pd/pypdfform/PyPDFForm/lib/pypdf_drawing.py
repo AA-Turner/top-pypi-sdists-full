@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Page geometry, content parsing limits and resource reuse for pypdf overlays."""
 
-from typing import Any
+from typing import Any, cast
 
 from pypdf import PageObject, get_configuration
 from pypdf.generic import DictionaryObject, IndirectObject
@@ -48,31 +48,48 @@ def _reuse_page_fonts(page: DictionaryObject, watermark: DictionaryObject) -> No
     fonts = get_dictionary(resources, Font) if resources is not None else None
     if not fonts:
         return
-    incoming = watermark[Resources].get(Font, DictionaryObject()).get_object()
+    overlay = cast("DictionaryObject", watermark[Resources])
+    incoming = get_dictionary(overlay, Font)
     # Leave standard-font-only drawings and coordinate grids unchanged.
-    if not any(FontDescriptor in incoming[name] for name in incoming):
+    if not incoming or not any(
+        FontDescriptor in cast("DictionaryObject", incoming[name]) for name in incoming
+    ):
         return
     for name in incoming:
-        # Avoid hashing an unrelated font file for every page that shares it.
-        base_font = get_entry(incoming[name], BaseFont)
-        incoming_digest = None
-        candidate = name
-        suffix = 0
-        while candidate in fonts:
-            ref = fonts.raw_get(candidate)
-            existing = ref.get_object() if isinstance(ref, IndirectObject) else None
-            if (
-                isinstance(existing, DictionaryObject)
-                and get_entry(existing, BaseFont) == base_font
-            ):
-                # ReportLab can give different glyph subsets the same name.
-                if incoming_digest is None:
-                    incoming_digest = get_content_digest(incoming.raw_get(name))
-                if get_content_digest(ref) == incoming_digest:
-                    incoming[name] = ref
-                    break
-            candidate = f"{name}-{suffix}"
-            suffix += 1
+        _reuse_font(fonts, incoming, name)
+
+
+def _reuse_font(fonts: DictionaryObject, incoming: DictionaryObject, name: str) -> None:
+    """Give an incoming font the reference of an identical destination font.
+
+    The names merge_page tries are checked in its order, and the first
+    identical font is reused.
+
+    Args:
+        fonts (DictionaryObject): The destination page's fonts.
+        incoming (DictionaryObject): The drawing's fonts, changed in place.
+        name (str): The name of the incoming font.
+    """
+    # Avoid hashing an unrelated font file for every page that shares it.
+    base_font = get_entry(cast("DictionaryObject", incoming[name]), BaseFont)
+    incoming_digest = None
+    candidate = name
+    suffix = 0
+    while candidate in fonts:
+        ref = fonts.raw_get(candidate)
+        existing = ref.get_object() if isinstance(ref, IndirectObject) else None
+        if (
+            isinstance(existing, DictionaryObject)
+            and get_entry(existing, BaseFont) == base_font
+        ):
+            # ReportLab can give different glyph subsets the same name.
+            if incoming_digest is None:
+                incoming_digest = get_content_digest(incoming.raw_get(name))
+            if get_content_digest(ref) == incoming_digest:
+                incoming[name] = ref
+                return
+        candidate = f"{name}-{suffix}"
+        suffix += 1
 
 
 def get_parsing_budget() -> int:

@@ -1,6 +1,6 @@
 # This is the PyQt5 build script.
 #
-# Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+# Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 # 
 # This file is part of PyQt5.
 # 
@@ -27,10 +27,6 @@ from sipbuild import (Buildable, BuildableModule, Installable, Option,
         UserException)
 
 
-# The minimum sip module ABI version needed.
-ABI_VERSION = '12.15'
-
-
 class PyQt(PyQtProject):
     """ The PyQt5 project. """
 
@@ -39,8 +35,8 @@ class PyQt(PyQtProject):
 
         # We specify the name of the sip module because PyQt-builder doesn't
         # provide it if we are creating an sdist.
-        super().__init__(abi_version=ABI_VERSION, sip_module='PyQt5.sip',
-                dunder_init=True, tag_prefix='Qt', console_scripts=[
+        super().__init__(sip_module='PyQt5.sip', dunder_init=True,
+                tag_prefix='Qt', console_scripts=[
                     'pylupdate5 = PyQt5.pylupdate_main:main',
                     'pyrcc5 = PyQt5.pyrcc_main:main',
                     'pyuic5 = PyQt5.uic.pyuic:main'])
@@ -110,6 +106,14 @@ del find_qt
 """
 
         return dunder_init
+
+    def get_limited_abi_version(self):
+        """ Return the version number of the limited ABI to use. """
+
+        # We use PyWeakref_GetObject() which was removed from the limited API
+        # in Python v3.15.  It's replacement, PyWeakref_GetRef() was added to
+        # the limited ABI in Python v3.13.
+        return (3, 13, 0) if sys.hexversion >= 0x030f0000 else None
 
     def get_options(self):
         """ Return the sequence of configurable options. """

@@ -426,9 +426,11 @@ class LinkModelDataset(DataPlanMethods, TrainingPlanMethods, AugmentationMethods
 
     def plan(self) -> dict[str, Any]:
         """The applied plan, JSON-serialisable: ``{cycles, epochs, batch_size,
-        sizing, eligible, errors: [{method, message}]}``, where ``sizing`` is
-        what memory sizing chose (``{outcome, lora, note}``) or ``None``;
-        prints nothing."""
+        sizing, input_size, eligible, errors: [{method, message}]}``, where
+        ``sizing`` is what memory sizing chose (``{outcome, lora, note}``) or
+        ``None``, and ``input_size`` is the ``[height, width]`` every image is
+        resized to, or ``None`` for a model that takes no images; prints
+        nothing."""
         return self._summary().plan()
 
     def memory_check(self) -> dict[str, Any] | None:

@@ -2,9 +2,8 @@
 
 use async_trait::async_trait;
 
-use super::{Builtin, BuiltinHelper, Context, read_stream_file};
+use super::{Builtin, BuiltinHelper, Context, OperandErrors, read_operand};
 use crate::error::Result;
-use crate::fs::vfs_join;
 use crate::interpreter::ExecResult;
 
 // Keep tr set expansion bounded before stdin/output controls can apply.
@@ -43,18 +42,7 @@ enum CutMode {
 /// Input stays bytes end to end, so `cut` never rewrites a Latin-1 or
 /// binary line to U+FFFD (L-STREAM-001 does not apply to cut).
 fn char_units(line: &[u8]) -> Vec<&[u8]> {
-    let mut units = Vec::new();
-    for chunk in line.utf8_chunks() {
-        let valid = chunk.valid();
-        let mut start = 0;
-        for ch in valid.chars() {
-            let end = start + ch.len_utf8();
-            units.push(&valid.as_bytes()[start..end]);
-            start = end;
-        }
-        units.extend(chunk.invalid().chunks(1));
-    }
-    units
+    super::byte_text::units(line).collect()
 }
 
 /// Split `line` on every occurrence of `delim` (non-empty).
@@ -214,6 +202,7 @@ impl Builtin for Cut {
             }
         };
 
+        let mut errors = OperandErrors::default();
         if files.is_empty() || files.iter().all(|f| f.as_str() == "-") {
             if let Some(stdin) = ctx.stdin_bytes() {
                 process_input(stdin, &mut output);
@@ -227,21 +216,18 @@ impl Builtin for Cut {
                     continue;
                 }
 
-                let path = if file.starts_with('/') {
-                    std::path::PathBuf::from(file)
-                } else {
-                    vfs_join(ctx.cwd, file)
-                };
-
-                let data = match read_stream_file(&*ctx.fs, &path, "cut").await {
+                let data = match read_operand(&*ctx.fs, ctx.cwd, file, "cut").await {
                     Ok(t) => t,
-                    Err(e) => return Ok(*e),
+                    Err(e) => {
+                        errors.add(*e);
+                        continue;
+                    }
                 };
                 process_input(data.as_bytes(), &mut output);
             }
         }
 
-        Ok(ExecResult::ok_bytes(output))
+        Ok(errors.finish(ExecResult::ok_bytes(output)))
     }
 }
 
@@ -389,6 +375,20 @@ impl Builtin for Tr {
         }
         if !delete && !squeeze && non_flag_args.len() < 2 {
             return Ok(Self::err("missing operand after SET1", 1));
+        }
+        // GNU rejects operands past the sets it uses instead of reading
+        // them as files: one set for `-d`, otherwise two.
+        let max_sets = if delete && !squeeze { 1 } else { 2 };
+        if let Some(extra) = non_flag_args.get(max_sets) {
+            let hint = if max_sets == 1 {
+                "\nOnly one string may be given when deleting without squeezing repeats."
+            } else {
+                ""
+            };
+            return Ok(Self::err(
+                format!("extra operand '{extra}'{hint}\nTry 'tr --help' for more information."),
+                1,
+            ));
         }
         let spec = TrSpec {
             args: &non_flag_args,

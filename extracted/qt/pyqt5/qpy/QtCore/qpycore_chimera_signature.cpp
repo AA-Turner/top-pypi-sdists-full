@@ -1,6 +1,6 @@
-// This is the implementation of the Chimera::Signature class.
+// This is the implementation of the ChimeraSignature class.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -24,15 +24,11 @@
 
 
 // Forward declarations.
-#if defined(SIP_USE_PYCAPSULE)
 extern "C" {static void Signature_delete(PyObject *cap);}
-#else
-extern "C" {static void Signature_delete(void *sig);}
-#endif
 
 
 // Destroy the signature and any type objects.
-Chimera::Signature::~Signature()
+ChimeraSignature::~ChimeraSignature()
 {
     if (!_cached)
         qDeleteAll(parsed_arguments.constBegin(), parsed_arguments.constEnd());
@@ -43,13 +39,9 @@ Chimera::Signature::~Signature()
 
 
 // Return the parsed signature wrapped in a Python object.
-PyObject *Chimera::Signature::toPyObject(Chimera::Signature *parsed_signature)
+PyObject *ChimeraSignature::toPyObject(ChimeraSignature *parsed_signature)
 {
-#if defined(SIP_USE_PYCAPSULE)
     PyObject *py = PyCapsule_New(parsed_signature, NULL, Signature_delete);
-#else
-    PyObject *py = PyCObject_FromVoidPtr(parsed_signature, Signature_delete);
-#endif
 
     if (!py)
         delete parsed_signature;
@@ -59,18 +51,14 @@ PyObject *Chimera::Signature::toPyObject(Chimera::Signature *parsed_signature)
 
 
 // Return the parsed signature extracted from a Python object.
-Chimera::Signature *Chimera::Signature::fromPyObject(PyObject *py)
+ChimeraSignature *ChimeraSignature::fromPyObject(PyObject *py)
 {
-#if defined(SIP_USE_PYCAPSULE)
-    return reinterpret_cast<Chimera::Signature *>(PyCapsule_GetPointer(py, NULL));
-#else
-    return reinterpret_cast<Chimera::Signature *>(PyCObject_AsVoidPtr(py));
-#endif
+    return reinterpret_cast<ChimeraSignature *>(PyCapsule_GetPointer(py, NULL));
 }
 
 
 // Return the name from a signature.
-QByteArray Chimera::Signature::name(const QByteArray &signature)
+QByteArray ChimeraSignature::name(const QByteArray &signature)
 {
     QByteArray nm = signature;
     int idx = signature.indexOf('(');
@@ -83,7 +71,7 @@ QByteArray Chimera::Signature::name(const QByteArray &signature)
 
 
 // Return the arguments from a signature.
-QByteArray Chimera::Signature::arguments(const QByteArray &signature)
+QByteArray ChimeraSignature::arguments(const QByteArray &signature)
 {
     QByteArray args;
 
@@ -97,17 +85,9 @@ QByteArray Chimera::Signature::arguments(const QByteArray &signature)
 }
 
 
-#if defined(SIP_USE_PYCAPSULE)
-// The PyCapsule destructor for the Chimera::Signature type.
+// The PyCapsule destructor for the ChimeraSignature type.
 static void Signature_delete(PyObject *cap)
 {
-    delete reinterpret_cast<Chimera::Signature *>(
+    delete reinterpret_cast<ChimeraSignature *>(
             PyCapsule_GetPointer(cap, NULL));
 }
-#else
-// The PyCObject destructor for the Chimera::Signature type.
-static void Signature_delete(void *sig)
-{
-    delete reinterpret_cast<Chimera::Signature *>(sig);
-}
-#endif

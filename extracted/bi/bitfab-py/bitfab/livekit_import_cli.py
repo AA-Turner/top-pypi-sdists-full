@@ -2,29 +2,33 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any, TextIO
 
 from bitfab.exit_status import exit_status
 from bitfab.livekit_cloud import (
-    OUTCOME_VERBS,
     call_entries,
     import_cloud_session,
     import_cloud_sessions,
     list_cloud_sessions,
     livekit_integration,
+    print_import,
+)
+from bitfab.livekit_reports import (
+    import_reports,
+    load_call_inputs,
+    read_report_source,
+    report_sources,
 )
 from bitfab.replay_cli import _load_registry, _parse_command_args
 from bitfab.replay_registry import ReplayRegistry, _require_registry_entry
 
 USAGE = (
     "Usage: bitfab-import-livekit --registry <path> [<pipeline>] "
-    "(--report <path or gs:// URL> | --session <RM_ session ID> | "
+    "(--report <path, folder, or gs:// URL> | --session <RM_ session ID> | "
     "--since DURATION [--room PREFIX] [--limit N]) [--livekit-project NAME] "
-    "[--job-metadata TEXT] [--userdata JSON] "
+    "[--job-metadata TEXT] [--userdata JSON] [--inputs MODULE:FUNCTION] "
     "[--call-direction inbound|outbound] [--external-id ID] [--name NAME] [--turns]"
 )
 HELP = f"{USAGE}\nRun bitfab-import-livekit --registry <path> --help for details."
@@ -65,7 +69,11 @@ def _parser() -> argparse.ArgumentParser:
             "The call's LiveKit session report as JSON (SessionReport.to_dict()), "
             "or its chat history items: a file path, a gs:// URL read with "
             "gcloud storage cat, or - for standard input. A saved "
-            "lk analytics session transcript --json also imports."
+            "lk analytics session transcript --json also imports. Pass a folder, "
+            "or a gs:// prefix such as gs://bucket/2026-12-01/, to import every "
+            ".json report under it at any depth. A call imported before is kept as "
+            "it is, or updated in place when its report or inputs changed. A "
+            "report that cannot be imported is named and the rest still go in."
         ),
     )
     source.add_argument(
@@ -113,7 +121,8 @@ def _parser() -> argparse.ArgumentParser:
         help=(
             "The job's dispatch metadata, which reports and LiveKit Cloud leave "
             "out: the text your agent reads from ctx.job.metadata. Omitted, it "
-            "is empty. With --since or --room, every call gets the same."
+            "is empty. Every call imported gets the same: use --inputs to give "
+            "each its own."
         ),
     )
     parser.add_argument(
@@ -121,6 +130,18 @@ def _parser() -> argparse.ArgumentParser:
         help=(
             "A JSON object a replay hands the agent as the scenario's userdata, "
             "as instrument(session, replay_userdata=) records it."
+        ),
+    )
+    parser.add_argument(
+        "--inputs",
+        metavar="MODULE:FUNCTION",
+        help=(
+            "A function called with each call's report (a dict) that returns "
+            "that call's job_metadata, replay_userdata, call_direction, and "
+            "agent_expectations (what the agent should have done) in a dict, "
+            "with any of them left out, or None. What it returns wins over "
+            "--job-metadata, --userdata, and --call-direction. The module is "
+            "imported from the folder the command runs in."
         ),
     )
     parser.add_argument(
@@ -135,15 +156,15 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--external-id",
         help=(
-            "Your name for the call. Defaults to its room ID. Not with --since "
-            "or --room."
+            "Your name for the call. Defaults to its room ID. Only when "
+            "importing one call."
         ),
     )
     parser.add_argument(
         "--name",
         help=(
-            "The trace's title. Defaults to LiveKit conversation <job ID>. Not "
-            "with --since or --room."
+            "The trace's title. Defaults to LiveKit conversation <job ID>. Only "
+            "when importing one call."
         ),
     )
     parser.add_argument(
@@ -156,37 +177,6 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     return parser
-
-
-def read_report_source(source: str, stdin: TextIO = sys.stdin) -> Any:
-    if source == "-":
-        text = stdin.read()
-    elif source.startswith("gs://"):
-        text = _read_from_cloud_storage(source)
-    else:
-        text = Path(source).read_text(encoding="utf-8")
-    try:
-        return json.loads(text)
-    except ValueError as error:
-        raise ValueError(f"The report at {source} is not JSON: {error}") from error
-
-
-def _read_from_cloud_storage(url: str) -> str:
-    try:
-        finished = subprocess.run(
-            ["gcloud", "storage", "cat", url],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except FileNotFoundError as error:
-        raise ValueError(
-            f"Reading {url} needs the gcloud CLI. Install it, or download the "
-            "report and pass its path."
-        ) from error
-    if finished.returncode != 0:
-        raise ValueError(f"gcloud storage cat {url} failed: {finished.stderr.strip()}")
-    return finished.stdout
 
 
 def _userdata(raw: str | None) -> dict[str, Any] | None:
@@ -281,26 +271,17 @@ def run_import_livekit_cli(
         "replay_userdata": _userdata(args.userdata),
         "call_direction": args.call_direction,
         "turns": args.turns,
+        "inputs": None if args.inputs is None else load_call_inputs(args.inputs),
     }
-    if listing:
-        session_ids = list_cloud_sessions(
-            since=args.since,
-            room=args.room,
-            limit=args.limit,
-            project=args.livekit_project,
+    reports = report_sources(args.report) if args.report else None
+    if reports is not None and (args.external_id or args.name):
+        parser.error(
+            "--external-id and --name name one call, so not with a folder of reports."
         )
-        if not session_ids:
-            print(
-                "[import] LiveKit Cloud listed no finished calls to import.",
-                file=stderr,
-            )
-        results, failed = import_cloud_sessions(
-            integration,
-            session_ids,
-            project=args.livekit_project,
-            stderr=stderr,
-            **options,
-        )
+
+    def finish_many(
+        results: list[dict[str, Any]], failed: list[dict[str, str]]
+    ) -> list[dict[str, Any]]:
         replayable = [result["id"] for result in results if result["replayable"]]
         if replayable:
             print(_replay_hint(registry_path, pipeline, replayable), file=stderr)
@@ -315,6 +296,34 @@ def run_import_livekit_cli(
         if failed:
             raise SystemExit(1)
         return printed
+
+    if reports is not None:
+        if not reports:
+            print(f"[import] No .json reports under {args.report}.", file=stderr)
+        return finish_many(
+            *import_reports(integration, reports, stderr=stderr, **options)
+        )
+    if listing:
+        session_ids = list_cloud_sessions(
+            since=args.since,
+            room=args.room,
+            limit=args.limit,
+            project=args.livekit_project,
+        )
+        if not session_ids:
+            print(
+                "[import] LiveKit Cloud listed no finished calls to import.",
+                file=stderr,
+            )
+        return finish_many(
+            *import_cloud_sessions(
+                integration,
+                session_ids,
+                project=args.livekit_project,
+                stderr=stderr,
+                **options,
+            )
+        )
     if args.session:
         imported = import_cloud_session(
             integration,
@@ -333,18 +342,7 @@ def run_import_livekit_cli(
             name=args.name,
             **options,
         )
-        verb = OUTCOME_VERBS.get(imported["outcome"], "Imported")
-        print(
-            f'[import] {verb} trace {imported["id"]} for "{integration._call_key}" '
-            f"from {args.report}.",
-            file=stderr,
-        )
-        if not imported["replayable"]:
-            print(
-                "[import] The other party never spoke in this call, so it cannot "
-                "be replayed.",
-                file=stderr,
-            )
+        print_import(integration, imported, args.report, stderr)
     if imported["replayable"]:
         print(_replay_hint(registry_path, pipeline, [imported["id"]]), file=stderr)
     if imported.get("turnIds"):

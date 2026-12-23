@@ -4,20 +4,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Protocol
 
 from pydantic import SecretStr
 
+from omnimarket.handlers.adapter_drift_state_file import DriftStateUnreadableError
 from omnimarket.nodes.node_host_drift_owner_dispatch_effect.models import (
     ModelBriefPrepared,
     ModelDriftState,
     ModelLiveLanes,
     ModelPlaceOutcome,
 )
-
-
-class DriftStateUnreadableError(Exception):
-    """The checker's state file is absent or malformed; the message names the path."""
 
 
 class LiveLanesUnreadableError(Exception):
@@ -35,8 +33,13 @@ class ProtocolDriftOpenItems(Protocol):
 
 
 class ProtocolLiveLanes(Protocol):
-    def read(self, cause_keys: tuple[str, ...]) -> ModelLiveLanes:
-        """The live lanes that name any of the cause keys; raises LiveLanesUnreadableError."""
+    def read(
+        self,
+        cause_keys: tuple[str, ...],
+        recorded_lanes: Mapping[str, str] | None = None,
+    ) -> ModelLiveLanes:
+        """The live lanes that name any of the cause keys, and the state of each recorded lane (cause key -> lane
+        name); raises LiveLanesUnreadableError."""
         ...
 
 

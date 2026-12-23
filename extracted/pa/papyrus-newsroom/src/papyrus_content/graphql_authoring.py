@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -967,10 +968,17 @@ def _aliased_get_query(field: str, fields: str, count: int) -> str:
     return f"query BatchGet{field.removeprefix('get')}({variables}) {{\n  {selections}\n}}"
 
 
-def _aliased_index_query(field: str, partition_key: str, partition_type: str, fields: str, count: int, limit: int) -> str:
+#: What a list says about a procedure's last run. The stored body and the cost are read with one procedure's history, never for a list.
+NEWEST_RUN_FIELDS = "id tenantId runStatus outcome outcomeReason requestedAt startedAt finishedAt requestedBy"
+
+
+DOWNLOAD_SLOTS_AT_ONCE = 8
+
+
+def _aliased_index_query(field: str, partition_key: str, partition_type: str, fields: str, count: int, limit: int, *, newest_first: bool = False) -> str:
     variables = ", ".join(f"$k{index}: {partition_type}!" for index in range(count))
     selections = "\n  ".join(
-        f"r{index}: {field}({partition_key}: $k{index}, limit: {int(limit)}) {{ items {{ {fields} }} nextToken }}" for index in range(count))
+        f"r{index}: {field}({partition_key}: $k{index}{', sortDirection: DESC' if newest_first else ''}, limit: {int(limit)}) {{ items {{ {fields} }} nextToken }}" for index in range(count))
     return f"query BatchIndex{field[0].upper() + field[1:]}({variables}) {{\n  {selections}\n}}"
 
 
@@ -1459,6 +1467,26 @@ class PapyrusGraphQLAuthoringClient:
                 break
         return runs
 
+    def newest_procedure_runs(self, automation_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """The newest run of each of many agents, 25 agents to one request and one row for each: what a list of procedures shows (PPY-52a02a). On a shared stack an agent's
+        partition can hold other tenants' runs, so an agent whose newest row is not this tenant's is read on its own."""
+        definition = INDEX_DEFINITIONS["procedureRunsByAutomation"]
+        newest: dict[str, dict[str, Any]] = {}
+        unique = [automation_id for automation_id in dict.fromkeys(automation_ids) if automation_id]
+        for offset in range(0, len(unique), ALIAS_BATCH_SIZE):
+            chunk = unique[offset:offset + ALIAS_BATCH_SIZE]
+            query = _aliased_index_query(definition["field"], definition["partitionKey"], "String", NEWEST_RUN_FIELDS, len(chunk), 1, newest_first=True)
+            result = self.graphql(query, {f"k{index}": value for index, value in enumerate(chunk)})
+            for index, automation_id in enumerate(chunk):
+                row = next((entry for entry in (result.get(f"r{index}") or {}).get("items") or [] if entry), None)
+                if row is None:
+                    continue
+                if not row_belongs_to_tenant("ProcedureRun", self.tenant_id, row):
+                    row = next(iter(self.agent_procedure_runs(automation_id, 1)), None)
+                if row:
+                    newest[automation_id] = row
+        return newest
+
     def get_record_unscoped(self, model_name: str, record_id: str) -> dict[str, Any] | None:
         definition = GET_DEFINITIONS[model_name]
         query = _get_query(definition["field"], definition["fields"])
@@ -1897,17 +1925,13 @@ class PapyrusGraphQLAuthoringClient:
         return _download_slot(result.get("createModelAttachmentDownload") or {})
 
     def create_model_attachment_downloads(self, attachment_ids: list[str]) -> dict[str, dict[str, Any]]:
-        """``create_model_attachment_download`` for many attachments (``{id: slot}``), 25 to one request: the same field, aliased, so ten downloads are one round trip."""
+        """``create_model_attachment_download`` for many attachments (``{id: slot}``), asked for side by side. It is a mutation, and the fields of one mutation run one after another on
+        the server, so ten aliased in one request took as long as ten requests in turn: 4 to 5 seconds of a run history (PPY-52a02a)."""
         ids = [attachment_id for attachment_id in dict.fromkeys(attachment_ids) if attachment_id]
-        slots: dict[str, dict[str, Any]] = {}
-        for offset in range(0, len(ids), ALIAS_BATCH_SIZE):
-            chunk = ids[offset:offset + ALIAS_BATCH_SIZE]
-            variables = ", ".join(f"$k{index}: ID!" for index in range(len(chunk)))
-            fields = "\n".join(f"  r{index}: createModelAttachmentDownload(attachmentId: $k{index}) {{ {DOWNLOAD_SLOT_FIELDS} }}" for index in range(len(chunk)))
-            result = self.graphql(f"mutation BatchCreateModelAttachmentDownload({variables}) {{\n{fields}\n}}", {f"k{index}": value for index, value in enumerate(chunk)})
-            for index, attachment_id in enumerate(chunk):
-                slots[attachment_id] = _download_slot(result.get(f"r{index}") or {})
-        return slots
+        if not ids:
+            return {}
+        with ThreadPoolExecutor(max_workers=min(DOWNLOAD_SLOTS_AT_ONCE, len(ids))) as pool:   # each thread keeps its own connection
+            return dict(zip(ids, pool.map(self.create_model_attachment_download, ids)))
 
 
 def _download_slot(slot: dict[str, Any]) -> dict[str, Any]:

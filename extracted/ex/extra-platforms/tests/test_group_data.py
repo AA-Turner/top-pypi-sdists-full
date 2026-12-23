@@ -53,8 +53,8 @@ from extra_platforms import (
     Shell,
     Terminal,
     Trait,
-    group_data as group_data_module,
 )
+from extra_platforms import group_data as group_data_module
 
 
 def test_group_class_metadata():

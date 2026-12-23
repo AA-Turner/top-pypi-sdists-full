@@ -31,6 +31,8 @@ class _LedgerEntryTypeEnumTypeWrapper(google.protobuf.internal.enum_type_wrapper
     """
     LEDGER_ENTRY_TYPE_WITHDRAWAL: _LedgerEntryType.ValueType  # 2
     """Credit used, e.g. the credit-only usage tallied at contract rollover."""
+    LEDGER_ENTRY_TYPE_EXPIRATION: _LedgerEntryType.ValueType  # 3
+    """Balance taken out because the account's most recent deposit is too old."""
 
 class LedgerEntryType(_LedgerEntryType, metaclass=_LedgerEntryTypeEnumTypeWrapper): ...
 
@@ -41,6 +43,8 @@ invoice is paid.
 """
 LEDGER_ENTRY_TYPE_WITHDRAWAL: LedgerEntryType.ValueType  # 2
 """Credit used, e.g. the credit-only usage tallied at contract rollover."""
+LEDGER_ENTRY_TYPE_EXPIRATION: LedgerEntryType.ValueType  # 3
+"""Balance taken out because the account's most recent deposit is too old."""
 global___LedgerEntryType = LedgerEntryType
 
 @typing.final
@@ -63,12 +67,13 @@ class LedgerEntry(google.protobuf.message.Message):
     account_id: builtins.str
     """Identifies one balance among the organization's accounts, e.g. "seer"."""
     amount_cents: builtins.int
-    """Signed: deposits are positive, withdrawals are negative."""
+    """Signed: deposits are positive, withdrawals and expirations are negative."""
     entry_type: global___LedgerEntryType.ValueType
     invoice_id: builtins.int
     """The invoice that shows the entry to the customer: for a deposit, the
     invoice that pays for it; for a withdrawal, the invoice that carries the
-    credit-only usage it pays for.
+    credit-only usage it pays for; for an expiration, the usage invoice that
+    shows the expired balance.
     """
     description: builtins.str
     counts_toward_balance: builtins.bool

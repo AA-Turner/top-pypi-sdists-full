@@ -277,6 +277,58 @@ def serve_inbox_access_findings(root: Path) -> tuple[ProjectDiagnostic, ...]:
     )
 
 
+def _hand_over_findings(root: Path, app: CayuApp) -> tuple[ProjectDiagnostic, ...]:
+    """The declared task types a deploy would interrupt for good.
+
+    With `[worker] until_idle = true`, Cayu Cloud stops the worker's run once a later Release
+    serves and starts that Release's. A task the run holds goes on there only when it is
+    restartable.
+    """
+
+    from cayu.cli._cloud_api import CloudApiError
+    from cayu.cli._cloud_project import CloudProjectManifest
+    from cayu.runtime.checks import DiagnosticSeverity, ProjectDiagnostic
+
+    path = root / "cayu-cloud.toml"
+    if not path.is_file():
+        return ()
+    try:
+        manifest = CloudProjectManifest.load(path)
+    except CloudApiError:
+        # `_cloud_manifest_findings` reports it.
+        return ()
+    if manifest.worker is None or not manifest.worker.until_idle:
+        return ()
+    lost = sorted(
+        spec.name
+        for spec in app.list_task_types()
+        if spec.creation is None or not spec.creation.restartable
+    )
+    if not lost:
+        return ()
+    return (
+        ProjectDiagnostic(
+            code="WORKER_HAND_OVER_LOSES_TASKS",
+            severity=DiagnosticSeverity.WARNING,
+            subject="cayu worker",
+            path="cayu-cloud.toml:[worker].until_idle",
+            message=(
+                "`[worker] until_idle = true` has a deploy stop the worker's run, and these "
+                f"declared task types aren't restartable: {', '.join(lost)}. A task of one that "
+                "the run holds is fenced and doesn't run again."
+            ),
+            hint=(
+                "Declare each with TaskCreationDefaults(restartable=True), save its steps with "
+                "task_steps and claim its effects with act_once. Or leave until_idle out and run "
+                "`cayu worker NAME --until-idle`, whose run finishes on its own release."
+            ),
+            tags=("configuration", "deploy"),
+            documentation_anchor="cayu guide diagnostics#worker-hand-over-loses-tasks",
+            verification_command="cayu check --deploy --json",
+        ),
+    )
+
+
 def _cloud_manifest_findings(root: Path) -> tuple[ProjectDiagnostic, ...]:
     """Check the same local web command and upload inputs as Cloud init/deploy, that
     `uv.lock` matches `pyproject.toml`, that the `[worker]` command starts as many
@@ -305,7 +357,12 @@ def _cloud_manifest_findings(root: Path) -> tuple[ProjectDiagnostic, ...]:
         command_findings = worker_command_findings(
             root, manifest.worker.command, manifest.runtime_environment or {}
         )
-        wake_findings = worker_wake_findings(root, manifest.worker.command)
+        wake_findings = worker_wake_findings(
+            root,
+            manifest.worker.command,
+            until_idle=manifest.worker.until_idle,
+            woken_only_by_cloud=manifest.worker.woken_only_by_cloud,
+        )
         seen = {(item.code, item.path) for item in command_findings}
         findings += command_findings + tuple(
             item for item in wake_findings if (item.code, item.path) not in seen
@@ -331,6 +388,7 @@ def check_project(
     from cayu.cli._check_keys import lent_memory_evidence_key
     from cayu.cli._knowledge_check_triggers import knowledge_check_trigger_findings
     from cayu.cli._local_alias_keys import keyring_required_diagnostic
+    from cayu.cli._mandatory_control_check import mandatory_control_findings
     from cayu.cli.project_control_plane import (
         build_project_control_plane_context,
         close_project_control_plane_context,
@@ -409,6 +467,7 @@ def check_project(
                 project.root, app, lent_memory_key=lent_memory_key, deploy=deploy_only
             )
             key_findings += knowledge_check_trigger_findings(project.root, app)
+            key_findings += mandatory_control_findings(project.root, manifest)
             check_evidence = ProjectControlPlaneCheckEvidence(
                 project_identity_configured=(control_plane_context.project_identity_configured),
                 eval_store_configured=control_plane_context.eval_store_configured,
@@ -435,6 +494,7 @@ def check_project(
                 from cayu.cli._artifact_store_check import local_artifact_store_findings
 
                 key_findings += local_artifact_store_findings(project.root, app)
+                key_findings += _hand_over_findings(project.root, app)
             report = _with_diagnostics(
                 report, filter_findings(key_findings, tags=tags, deploy_only=deploy_only)
             )

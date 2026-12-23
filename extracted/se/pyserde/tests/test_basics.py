@@ -13,14 +13,16 @@ from typing import (
     Optional,
     TypeVar,
     Any,
+    Union,
 )
-from collections import OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from types import MappingProxyType
 
 import pytest
 
 import serde
 import serde.toml
+import serde.yaml
 
 from . import data
 from .common import (
@@ -32,8 +34,10 @@ from .common import (
     format_toml,
     format_tuple,
     format_yaml,
+    formats_except,
     opt_case,
     opt_case_ids,
+    type_format_params,
     type_ids,
     types,
 )
@@ -43,14 +47,10 @@ log = logging.getLogger("test")
 serde.init(True)
 
 
-@pytest.mark.parametrize("t,T,f", types, ids=type_ids())
+@pytest.mark.parametrize("t,T,se,de", type_format_params())
 @pytest.mark.parametrize("opt", opt_case, ids=opt_case_ids())
-@pytest.mark.parametrize("se,de", all_formats)
-def test_simple(se: Any, de: Any, opt: Any, t: Any, T: Any, f: Any) -> None:
+def test_simple(se: Any, de: Any, opt: Any, t: Any, T: Any) -> None:
     log.info(f"Running test with se={se.__name__} de={de.__name__} opts={opt}")
-
-    if f(se, de, opt):
-        return
 
     @serde.serde(**opt)
     class C:
@@ -61,13 +61,9 @@ def test_simple(se: Any, de: Any, opt: Any, t: Any, T: Any, f: Any) -> None:
     assert c == de(C, se(c))
 
 
-@pytest.mark.parametrize("t,T,f", types, ids=type_ids())
+@pytest.mark.parametrize("t,T,se,de", type_format_params())
 @pytest.mark.parametrize("opt", opt_case, ids=opt_case_ids())
-@pytest.mark.parametrize("se,de", all_formats)
-def test_nested(se: Any, de: Any, opt: Any, t: Any, T: Any, f: Any) -> None:
-    if f(se, de, opt):
-        return
-
+def test_nested(se: Any, de: Any, opt: Any, t: Any, T: Any) -> None:
     @serde.serde(**opt)
     class Nested:
         t: T
@@ -80,13 +76,9 @@ def test_nested(se: Any, de: Any, opt: Any, t: Any, T: Any, f: Any) -> None:
     assert c == de(C, se(c))
 
 
-@pytest.mark.parametrize("t,T,f", types, ids=type_ids())
+@pytest.mark.parametrize("t,T,se,de", type_format_params(formats_except(format_toml)))
 @pytest.mark.parametrize("opt", opt_case, ids=opt_case_ids())
-@pytest.mark.parametrize(
-    "se,de",
-    (format_dict + format_json + format_yaml + format_msgpack + format_pickle + format_tuple),
-)
-def test_without_dataclass(se: Any, de: Any, opt: Any, t: Any, T: Any, f: Any) -> None:
+def test_without_dataclass(se: Any, de: Any, opt: Any, t: Any, T: Any) -> None:
     assert t == de(T, se(t))
 
 
@@ -281,6 +273,37 @@ def test_dict_with_numeric_keys(se: Any, de: Any, opt: Any) -> None:
         # the numeric key.
         p = Foo({1: "a", 2: "b"}, {1.5: "x", 2.0: "y"})
         assert p == de(Foo, se(p))
+
+
+@pytest.mark.parametrize("se,de", all_formats)
+@pytest.mark.parametrize(
+    "typ,value",
+    [
+        (dict[float, str], {1.5: "x", 2.0: "y"}),
+        (dict[str, dict[float, int]], {"a": {1.5: 1}}),
+        (list[dict[float, int]], [{1.5: 1}, {2.5: 2}]),
+        (Optional[dict[float, int]], {1.5: 1}),
+        (OrderedDict[float, int], OrderedDict({1.5: 1, 2.5: 2})),
+        (defaultdict[float, int], defaultdict(int, {1.5: 1})),
+        (Counter[float], Counter({1.5: 2})),
+    ],
+    ids=["dict", "nested", "list", "optional", "ordered_dict", "defaultdict", "counter"],
+)
+def test_top_level_dict_with_float_keys(se: Any, de: Any, typ: Any, value: Any) -> None:
+    # Msgpack and Toml can not represent non string keys.
+    if se not in (serde.msgpack.to_msgpack, serde.toml.to_toml):
+        # JSON stringifies the key 1.5 as "1.5". There is no dataclass field here, so
+        # the key is read by from_obj, which must not give the text to deserialize_numbers.
+        result = de(typ, se(value))
+        assert result == value
+        assert type(result) is type(value)
+
+
+def test_top_level_dict_with_a_key_that_is_not_a_float() -> None:
+    from serde.json import from_json
+
+    with pytest.raises(serde.SerdeError):
+        from_json(dict[float, int], '{"x":1}')
 
 
 def test_deserialize_enum_helper() -> None:
@@ -626,7 +649,7 @@ def test_default(se: Any, de: Any) -> None:
 
 @pytest.mark.parametrize(
     "se,de",
-    (format_dict + format_tuple + format_json + format_msgpack + format_yaml + format_pickle),
+    formats_except(format_toml),
 )
 def test_list_pri(se: Any, de: Any) -> None:
     p = [data.PRI, data.PRI]
@@ -638,7 +661,7 @@ def test_list_pri(se: Any, de: Any) -> None:
 
 @pytest.mark.parametrize(
     "se,de",
-    (format_dict + format_tuple + format_json + format_msgpack + format_yaml + format_pickle),
+    formats_except(format_toml),
 )
 def test_dict_pri(se: Any, de: Any) -> None:
     p = {"1": data.PRI, "2": data.PRI}
@@ -693,10 +716,9 @@ def test_rename_msgpack(se: Any, de: Any) -> None:
     assert f == de(Foo, se(f, named=False), named=False)
 
 
-@pytest.mark.parametrize(
-    "se,de", (format_dict + format_json + format_yaml + format_toml + format_pickle)
-)
-def test_rename_formats(se: Any, de: Any) -> None:
+def test_rename_formats(named_fmt: Any) -> None:
+    se, de = named_fmt
+
     @serde.serde(rename_all="camelcase")
     class Foo:
         class_name: str
@@ -705,10 +727,9 @@ def test_rename_formats(se: Any, de: Any) -> None:
     assert f == de(Foo, se(f))
 
 
-@pytest.mark.parametrize(
-    "se,de", (format_dict + format_json + format_yaml + format_toml + format_pickle)
-)
-def test_alias(se: Any, de: Any) -> None:
+def test_alias(named_fmt: Any) -> None:
+    se, de = named_fmt
+
     @serde.serde
     class Foo:
         a: str = serde.field(alias=["b", "c", "d"])  # type: ignore[literal-required]
@@ -932,7 +953,7 @@ def test_skip() -> None:
 
 @pytest.mark.parametrize(
     "se,de",
-    (format_dict + format_json + format_msgpack + format_yaml + format_toml + format_pickle),
+    formats_except(format_tuple),
 )
 def test_skip_if(se: Any, de: Any) -> None:
     @serde.serde
@@ -965,7 +986,7 @@ def test_skip_if_false(se: Any, de: Any) -> None:
 
 @pytest.mark.parametrize(
     "se,de",
-    (format_dict + format_json + format_msgpack + format_yaml + format_toml + format_pickle),
+    formats_except(format_tuple),
 )
 def test_skip_if_overrides_skip_if_false(se: Any, de: Any) -> None:
     @serde.serde
@@ -1469,6 +1490,54 @@ def test_ordereddict_in_container() -> None:
     assert isinstance(ff.w[0], OrderedDict)
 
 
+@pytest.mark.parametrize(
+    "se,de",
+    (format_dict + format_tuple + format_json + format_msgpack + format_yaml + format_pickle),
+)
+def test_ordereddict_top_level(se: Any, de: Any) -> None:
+    od = OrderedDict([("z", 1), ("a", 2), ("m", 3)])
+    restored = de(OrderedDict[str, int], se(od))
+    assert isinstance(restored, OrderedDict)
+    assert dict(restored) == dict(od)
+    if se is not serde.yaml.to_yaml:
+        # to_yaml sorts the keys (a known limit, see #843), so only the other formats
+        # keep the order.
+        assert list(restored) == ["z", "a", "m"]
+
+
+@pytest.mark.parametrize("se,de", all_formats)
+def test_ordereddict_in_union(se: Any, de: Any) -> None:
+    @serde.serde
+    class Foo:
+        v: Union[OrderedDict[str, int], int]
+
+    f = Foo(OrderedDict([("z", 1), ("a", 2)]))
+    ff = de(Foo, se(f))
+    assert isinstance(ff.v, OrderedDict)
+    assert dict(ff.v) == {"z": 1, "a": 2}
+    if se is not serde.yaml.to_yaml:
+        # to_yaml sorts the keys (a known limit, see #843).
+        assert list(ff.v) == ["z", "a"]
+
+    f = Foo(3)
+    assert de(Foo, se(f)) == f
+
+    assert isinstance(serde.from_dict(Foo, {"v": {"z": 1}}).v, OrderedDict)
+    assert serde.from_dict(Foo, {"v": 3}) == Foo(3)
+
+
+def test_ordereddict_wrong_value_type() -> None:
+    @serde.serde
+    class Foo:
+        v: OrderedDict[str, int]
+
+    with pytest.raises(serde.SerdeError):
+        serde.from_dict(Foo, {"v": {"z": "x"}})
+
+    with pytest.raises(serde.SerdeError):
+        serde.json.from_json(Foo, '{"v":{"z":"x"}}')
+
+
 def test_class_var() -> None:
     @serde.serde
     class Disabled:
@@ -1820,3 +1889,66 @@ def test_new_type_container_top_level() -> None:
     assert serde.json.from_json(Items, '[{"v": 1}]') == [Item(1)]
     assert serde.json.to_json(Items([Item(1)])) == '[{"v":1}]'
     assert serde.toml.from_toml(NItem, "v = 1") == Item(1)
+
+
+def test_to_dict_literal_and_field_paths() -> None:
+    # to_dict builds the dict as one literal when skip_none is False and every field
+    # is a plain key. Other classes, and skip_none=True, use the per-field code.
+    # Both must give the same keys, values and order.
+    @serde.serde(rename_all="camelcase")
+    class Inner:
+        inner_value: int
+        maybe: Optional[str]
+
+    @serde.serde
+    class Plain:
+        a: int
+        b: Optional[str]
+        renamed: int = serde.field(rename="Renamed")
+        hidden: int = serde.field(default=0, skip=True)
+        inner: Optional[Inner] = None
+
+    p = Plain(1, None, 2, 3, Inner(4, None))
+    assert serde.to_dict(p) == {
+        "a": 1,
+        "b": None,
+        "Renamed": 2,
+        "inner": {"innerValue": 4, "maybe": None},
+    }
+    assert list(serde.to_dict(p)) == ["a", "b", "Renamed", "inner"]
+    assert serde.to_dict(p, skip_none=True) == {"a": 1, "Renamed": 2, "inner": {"innerValue": 4}}
+    assert serde.from_dict(Plain, serde.to_dict(p)) == Plain(1, None, 2, 0, Inner(4, None))
+
+    # skip_if and flatten need the per-field code.
+    @serde.serde
+    class WithSkipIf:
+        a: int
+        b: list[int] = serde.field(default_factory=list, skip_if_false=True)
+
+    assert serde.to_dict(WithSkipIf(1)) == {"a": 1}
+    assert serde.to_dict(WithSkipIf(1, [2])) == {"a": 1, "b": [2]}
+
+    @serde.serde
+    class Point:
+        x: int
+        y: Optional[int]
+
+    @serde.serde
+    class Flattened:
+        a: int
+        point: Point = serde.field(flatten=True)
+
+    assert serde.to_dict(Flattened(1, Point(2, None))) == {"a": 1, "x": 2, "y": None}
+
+    T = TypeVar("T")
+
+    @serde.serde
+    class Box(Generic[T]):
+        value: T
+        rest: Optional[T] = None
+
+    assert serde.to_dict(Box[Inner](Inner(1, None))) == {
+        "value": {"innerValue": 1, "maybe": None},
+        "rest": None,
+    }
+    assert serde.to_dict(Box[Inner](Inner(1, None)), skip_none=True) == {"value": {"innerValue": 1}}

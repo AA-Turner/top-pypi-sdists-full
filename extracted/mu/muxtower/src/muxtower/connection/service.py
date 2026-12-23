@@ -6,13 +6,14 @@ again at that moment, never from a request's headers (`tests/test_connection_spo
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 
 from muxtower.connection import words
 from muxtower.connection.classify import Arrival, Seen, classify, listener_of
 from muxtower.connection.models import (
     ConnectionPath,
+    LanReach,
     PathKind,
     Reach,
     Tailnet,
@@ -21,9 +22,11 @@ from muxtower.connection.models import (
     TurnOffError,
     TurnOffState,
 )
+from muxtower.connection.offers import offers_of
 from muxtower.connection.ports import TailscalePort, TailscaleUnread
 from muxtower.connection.serve_config import ServedPort, TailnetState, floor
 from muxtower.errors import Conflict
+from muxtower.offers.models import Offers, without_addresses
 
 logger = logging.getLogger("muxtower.connection")
 
@@ -41,6 +44,9 @@ class Listening:
     port: int
     extra_hosts: list[str]
     lan: Callable[[str | None], bool]
+    lan_reach: Callable[[], LanReach | None] = lambda: None  # LAN mode as set; None: off
+    lan_addresses: Callable[[], Iterable[str]] = lambda: ()  # what LAN mode's listeners hold now
+    public_url: str | None = None
 
 
 class ConnectionService:
@@ -70,6 +76,7 @@ class ConnectionService:
         state, closable = self._tailnet()
         seen = _confirmed(classify(arrival, listener), state)
         funnel = [p.port for p in state.ports if p.funnel] if state else []
+        reach = at.lan_reach()
         return ConnectionPath(
             kind=seen.kind, reach=seen.reach, reported=seen.reported, listener=listener, client=arrival.client,
             detail=words.detail(seen),
@@ -78,7 +85,17 @@ class ConnectionService:
             tailnet=_shown(state),
             funnel_url=state.url(closable.port) if owner and state and closable else None,
             turn_off=self._turn_off(off=state is not None and not funnel),
+            lan=words.lan(reach) if reach else None,
+            offers=self._offers(state) if owner else without_addresses(self._offers(state)),
         )  # fmt: skip
+
+    def offers(self) -> Offers:
+        """Blocking (Tailscale, read at most every FRESH_SECONDS). Every way this daemon answers, for its hub."""
+        return self._offers(self._tailnet()[0])
+
+    def _offers(self, state: TailnetState | None) -> Offers:
+        at = self.listening
+        return offers_of(at.host, at.port, at.extra_hosts, at.lan_addresses(), at.public_url, state)
 
     def _tailnet(self, again: bool = False) -> Read:
         """At most FRESH_SECONDS old. While another request reads, the last answer as it is (none yet: not known), so
@@ -151,20 +168,21 @@ class ConnectionService:
 
     def _close(self, port: int, proxy: str, who: str) -> None:
         failed: TurnOffError | None = TurnOffError.UNCONFIRMED
-        try:
-            time.sleep(self.wait)
-            said = self.tailscale.serve(port, proxy)
-            state, _ = self._tailnet(again=True)  # the only thing that says "off"
-            if state is not None:
-                still = any(p.port == port and p.funnel for p in state.ports)
-                failed = (said or TurnOffError.STILL_ON) if still else None
-        except Exception as exc:  # noqa: BLE001 - its text or its traceback could name the tailnet
-            logger.error("turning Funnel off stopped: %s", type(exc).__name__)
-        try:
-            self.record(who, f"funnel-off {'failed' if failed else 'done'}",
-                        f"port {port}" + (f": {failed}" if failed else ""))  # fmt: skip
-        except Exception as exc:  # noqa: BLE001 - whatever it is, the run ends
-            logger.error("turning Funnel off was not recorded: %s", type(exc).__name__)
+        try:  # whatever stops it (a SystemExit too), the run ends
+            try:
+                time.sleep(self.wait)
+                said = self.tailscale.serve(port, proxy)
+                state, _ = self._tailnet(again=True)  # the only thing that says "off"
+                if state is not None:
+                    still = any(p.port == port and p.funnel for p in state.ports)
+                    failed = (said or TurnOffError.STILL_ON) if still else None
+            except Exception as exc:  # noqa: BLE001 - its text or its traceback could name the tailnet
+                logger.error("turning Funnel off stopped: %s", type(exc).__name__)
+            try:
+                self.record(who, f"funnel-off {'failed' if failed else 'done'}",
+                            f"port {port}" + (f": {failed}" if failed else ""))  # fmt: skip
+            except Exception as exc:  # noqa: BLE001 - an audit that fails does not undo the run
+                logger.error("turning Funnel off was not recorded: %s", type(exc).__name__)
         finally:
             self._failed = failed
             self._run.release()

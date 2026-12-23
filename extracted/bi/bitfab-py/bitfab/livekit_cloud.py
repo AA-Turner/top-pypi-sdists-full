@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TextIO
 
 import requests
@@ -161,6 +161,46 @@ def livekit_integration(registry: Any, pipeline: str) -> Any:
     return integration
 
 
+def print_import(
+    integration: Any, imported: Mapping[str, Any], source: str, stderr: TextIO
+) -> None:
+    verb = OUTCOME_VERBS.get(imported["outcome"], "Imported")
+    print(
+        f'[import] {verb} trace {imported["id"]} for "{integration._call_key}" '
+        f"from {source}.",
+        file=stderr,
+    )
+    if not imported["replayable"]:
+        print(
+            f"[import] The other party never spoke in {source}, so it "
+            "cannot be replayed.",
+            file=stderr,
+        )
+
+
+def import_every(
+    sources: Sequence[str],
+    import_one: Callable[[str], dict[str, Any]],
+    source_field: str,
+    stderr: TextIO,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    imported: list[dict[str, Any]] = []
+    failed: list[dict[str, str]] = []
+    for source in sources:
+        try:
+            imported.append(import_one(source))
+        except (ValueError, OSError, requests.RequestException) as error:
+            print(f"[import] Could not import {source}: {error}", file=stderr)
+            failed.append({source_field: source, "error": str(error)})
+    if failed:
+        print(
+            f"[import] {len(failed)} of {len(sources)} calls were not "
+            "imported: " + ", ".join(entry[source_field] for entry in failed),
+            file=stderr,
+        )
+    return imported, failed
+
+
 def import_cloud_session(
     integration: Any,
     session_id: str,
@@ -172,18 +212,7 @@ def import_cloud_session(
     imported = integration._import_call(
         read_cloud_session(session_id, project, stderr), **options
     )
-    verb = OUTCOME_VERBS.get(imported["outcome"], "Imported")
-    print(
-        f'[import] {verb} trace {imported["id"]} for "{integration._call_key}" '
-        f"from {session_id}.",
-        file=stderr,
-    )
-    if not imported["replayable"]:
-        print(
-            f"[import] The other party never spoke in {session_id}, so it "
-            "cannot be replayed.",
-            file=stderr,
-        )
+    print_import(integration, imported, session_id, stderr)
     return {"session": session_id, **imported}
 
 
@@ -195,26 +224,9 @@ def import_cloud_sessions(
     stderr: TextIO,
     **options: Any,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    imported: list[dict[str, Any]] = []
-    failed: list[dict[str, str]] = []
-    for session_id in session_ids:
-        try:
-            imported.append(
-                import_cloud_session(
-                    integration,
-                    session_id,
-                    project=project,
-                    stderr=stderr,
-                    **options,
-                )
-            )
-        except (ValueError, requests.RequestException) as error:
-            print(f"[import] Could not import {session_id}: {error}", file=stderr)
-            failed.append({"session": session_id, "error": str(error)})
-    if failed:
-        print(
-            f"[import] {len(failed)} of {len(session_ids)} calls were not "
-            "imported: " + ", ".join(entry["session"] for entry in failed),
-            file=stderr,
+    def import_one(session_id: str) -> dict[str, Any]:
+        return import_cloud_session(
+            integration, session_id, project=project, stderr=stderr, **options
         )
-    return imported, failed
+
+    return import_every(session_ids, import_one, "session", stderr)

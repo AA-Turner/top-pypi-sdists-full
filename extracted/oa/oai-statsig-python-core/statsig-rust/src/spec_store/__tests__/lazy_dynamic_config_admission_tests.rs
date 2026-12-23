@@ -200,3 +200,118 @@ async fn queued_getters_join_a_load_without_waiting_for_another_permit() {
         .unwrap();
     sdk.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn sync_admission_charges_runtime_lookup_and_registration_to_deadline() {
+    use std::time::Instant;
+    let (sdk, _server) = setup().await;
+    let store = sdk.get_context().spec_store;
+    let resolver = store.lazy_config_resolver.as_ref().unwrap();
+    for name in ["runtime_busy", "registry_busy", "slot_busy"] {
+        install(&store, name, config("cold", false));
+    }
+    let check = |name| {
+        let started = Instant::now();
+        let deadline = started + Duration::from_millis(30);
+        assert!(
+            store
+                .start_dynamic_config_load_sync(name, deadline)
+                .is_err()
+        );
+        assert!(started.elapsed() >= Duration::from_millis(30));
+        // The former spawn path waits five seconds per lock.
+        assert!(started.elapsed() < Duration::from_millis(200));
+    };
+    {
+        let global = crate::statsig_global::StatsigGlobal::get();
+        let _runtime = global.tokio_runtime.lock();
+        check("runtime_busy");
+    }
+    resolver
+        .runtime
+        .with_task_registry_locked_for_testing(|| check("registry_busy"));
+    {
+        let data = store.load_data();
+        let config = data
+            .snapshot
+            .dynamic_configs
+            .get(&InternedString::from_str_ref("slot_busy"))
+            .unwrap()
+            .deferred()
+            .unwrap();
+        let _slot = config.load_state.lock();
+        check("slot_busy");
+    }
+    assert_eq!(resolver.jobs.available_permits(), MAX_CONFIG_LOADS);
+    // No download started, so a subsequent async caller can retry as soon as
+    // these locks clear, without waiting through a shared failure cooldown.
+    for name in ["runtime_busy", "registry_busy", "slot_busy"] {
+        store.resolve_dynamic_config(name).await.unwrap();
+    }
+    sdk.shutdown().await.unwrap();
+}
+
+#[test]
+fn completion_lock_is_also_bounded_by_the_sync_deadline() {
+    use std::time::Instant;
+    let load = super::LazyDynamicConfigLoad::new(None, None, None);
+    let _completion = load.completion.lock();
+    let started = Instant::now();
+    assert!(
+        load.wait_until(started + Duration::from_millis(5))
+            .is_none()
+    );
+    assert!(started.elapsed() < Duration::from_millis(100));
+}
+
+#[tokio::test]
+async fn async_waiter_retries_a_joined_job_when_sync_admission_times_out() {
+    use std::time::Instant;
+    let (sdk, server) = setup().await;
+    let store = sdk.get_context().spec_store;
+    let resolver = store.lazy_config_resolver.as_ref().unwrap();
+    let pointer = config("cold", false);
+    let slot = Arc::clone(pointer.deferred().unwrap());
+    install(&store, "joined", pointer);
+
+    // Publish the same provisional state as a sync caller before runtime
+    // registration. Control its rejection explicitly so scheduling cannot let
+    // the 30ms admission deadline expire before the async caller joins it.
+    // Real runtime/registration deadlines are covered separately.
+    let permit = resolver.jobs.clone().try_acquire_owned().unwrap();
+    let provisional = Arc::new(super::LazyDynamicConfigLoad::new(Some(&slot), None, None));
+    slot.load_state.lock().shared_load = Some(Arc::clone(&provisional));
+    let mut joining = std::pin::pin!(store.resolve_dynamic_config("joined"));
+    assert!(futures::poll!(joining.as_mut()).is_pending());
+    assert!(Arc::ptr_eq(
+        slot.load_state.lock().shared_load.as_ref().unwrap(),
+        &provisional,
+    ));
+    assert_eq!(resolver.jobs.available_permits(), MAX_CONFIG_LOADS - 1);
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    provisional.complete(
+        Err(super::admission_timeout().into_error()),
+        Some(Instant::now()),
+    );
+    drop(permit);
+    assert_eq!(resolver.jobs.available_permits(), MAX_CONFIG_LOADS);
+    tokio::time::timeout(Duration::from_secs(2), joining)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(slot.ready().is_some());
+    assert!(!Arc::ptr_eq(
+        slot.load_state.lock().shared_load.as_ref().unwrap(),
+        &provisional,
+    ));
+    let downloads = server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|request| request.url.path().starts_with("/v1/dynamic_config_value/"))
+        .count();
+    assert_eq!(downloads, 1);
+    sdk.shutdown().await.unwrap();
+}

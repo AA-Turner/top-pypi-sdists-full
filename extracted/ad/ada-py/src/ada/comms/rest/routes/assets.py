@@ -60,6 +60,7 @@ from ada.assets.manifest import (
     manifest_summary,
     parse_manifest,
 )
+from ada.assets.parts import MAX_PARTS, parts_fingerprint, parts_node
 from ada.assets.projection import HierarchyError, parse_hierarchy
 from ada.assets.provider import BuildDelivery, MeshDelivery
 from ada.assets.provider_labels import (
@@ -337,7 +338,8 @@ async def api_asset_geometry(
 ) -> Response:
     """The collection's GEOMETRY ROLL-UP: per provider (and for ``any``), the subjects whose latest
     content carries loadable geometry (``here``), every row with such a subject somewhere below it
-    in the merged collection tree (``below``), and the ones no tree places (``unplaced``).
+    in the merged collection tree (``below``), the ones no tree places (``unplaced``), and the placed
+    ones with no such subject above them (``top``).
 
     What lets the browser mark a row it has never expanded: the tree arrives a level at a time, so
     without this every unopened branch reads "unknown" (see ``ada.assets.rollup`` for the rules).
@@ -386,7 +388,8 @@ async def api_asset_geometry(
 _ROLLUP_PREFIX = f"{DERIVED_ASSET_PREFIX}/_geometry"
 #: Bumped when the roll-up's RULES change, so an answer cached under the old ones is not served.
 #: 2: hierarchy patches overlay the tree (their keys are in the listing, so they move the token).
-_ROLLUP_VERSION = "2"
+#: 3: each section lists its topmost subjects (``top``).
+_ROLLUP_VERSION = "3"
 #: Hierarchy documents read at once. Low on purpose: a site spine can be tens of MB parsed.
 _ROLLUP_SPINE_CONCURRENCY = 4
 _ROLLUP_INFLIGHT: "dict[tuple[str, str], asyncio.Future]" = {}
@@ -926,9 +929,27 @@ async def api_asset_build(
     ``execution: "browser"`` and the ``build`` block the browser's builder runs from
     (``ada.assets.wasm_build``). The result comes back through ``POST /assets/build/result``,
     which composes this identity again and validates the upload against it.
+
+    ``nodes: [...]`` with ``subject``, instead of ``node`` -- several nodes of ONE published subject
+    as ONE model (:func:`submit_group_build`): what a saved group's load asks for.
     """
     asked_provider = str(body.get("provider") or PUBLISHED_PROVIDER_ID)
     collection = str(body.get("collection") or "")
+    if body.get("nodes") is not None:
+        answer = await submit_group_build(
+            ctx,
+            scope_obj,
+            asked_provider=asked_provider,
+            collection=collection,
+            nodes=body["nodes"],
+            subject=str(body.get("subject") or ""),
+            revision=body.get("revision"),
+            force=bool(body.get("force")),
+            request=request,
+            user=user,
+        )
+        answer.setdefault("scope", scope)
+        return JSONResponse(answer)
     node = str(body.get("node") or "")
     # WHICH SUBJECT SPEAKS FOR THE NODE. A node published in its own right is its own subject and
     # this is absent. A node COVERED by a publish rooted above it has no manifest of its own --
@@ -1055,6 +1076,124 @@ async def submit_node_build(
             scope_obj,
             "asset_build",
             key=plan.derived_key,
+            target_format="asset_build",
+            status="queued",
+            job_id=submitted.job_id,
+        ),
+    )
+    return {**answer, "job_id": submitted.job_id, "cached": False}
+
+
+#: Nodes of one group build planned at once: each reads the manifest and its exclusions.
+_GROUP_PLAN_CONCURRENCY = 8
+
+
+async def submit_group_build(
+    ctx: RestContext,
+    scope_obj: Scope,
+    *,
+    asked_provider: str,
+    collection: str,
+    nodes: object,
+    subject: str,
+    revision: str | None = None,
+    force: bool = False,
+    request: Request | None = None,
+    user: User | None = None,
+) -> dict:
+    """Several nodes of one published subject as ONE model (``ada.assets.parts``).
+
+    Every node is planned as a build of its own, so the claim, the exclusions and the overrides are
+    the ones it would have alone, and the job reuses whichever of them are built already. The answer
+    is :func:`submit_node_build`'s with ``nodes`` (sorted, each once) and, as ``node``, the token the
+    set is stored under. The same set answers from the store the next time, whatever its order."""
+    if not isinstance(nodes, list) or not all(isinstance(n, str) and n for n in nodes):
+        raise HTTPException(status_code=400, detail="'nodes' must be a list of node ids")
+    wanted = sorted(set(nodes))
+    if not collection or not subject or not wanted:
+        raise HTTPException(status_code=400, detail="'collection', 'subject' and 'nodes' are required")
+    if len(wanted) > MAX_PARTS:
+        raise HTTPException(status_code=400, detail=f"at most {MAX_PARTS} nodes can be built as one model")
+    ctx.jobs.require("asset_build")
+    pool = _db_pool(request)
+    gate = asyncio.Semaphore(_GROUP_PLAN_CONCURRENCY)
+
+    async def plan_one(node: str, at: str | None) -> NodeBuildPlan:
+        async with gate:
+            return await plan_node_build(
+                ctx,
+                scope_obj,
+                asked_provider=asked_provider,
+                collection=collection,
+                node=node,
+                subject=subject,
+                revision=at,
+                pool=pool,
+            )
+
+    # The first settles the revision, so a publish landing meanwhile cannot split the group.
+    first = await plan_one(wanted[0], revision)
+    plans = [first, *await asyncio.gather(*(plan_one(n, first.revision) for n in wanted[1:]))]
+    node = parts_node(wanted)
+    fingerprint = parts_fingerprint([(p.node, p.fingerprint) for p in plans])
+    identity = dict(
+        provider=first.provider,
+        collection=collection,
+        subject=first.subject,
+        revision=first.revision,
+        node=node,
+        fingerprint=fingerprint,
+    )
+    try:
+        prefix, derived_key = derived_asset_prefix(**identity), derived_asset_key(**identity)
+    except BuildError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    overrides = {(o["provider"], o["node"], o["revision"]): o for p in plans for o in p.answer["overrides"]}
+    answer = {
+        **first.answer,
+        "derived_key": derived_key,
+        "node": node,
+        "nodes": wanted,
+        "fingerprint": fingerprint,
+        "exclude_nodes": sorted({n for p in plans for n in p.exclude_nodes}),
+        "overrides": list(overrides.values()),
+    }
+    if first.store_build:
+        force = force and bool(getattr(user, "is_admin", False))
+    if not force:
+        try:
+            raw = await ctx.storage.get_bytes(first.scope, derived_key)
+        except (FileNotFoundError, KeyError):
+            raw = None
+        if raw is not None:
+            try:
+                return {**answer, "job_id": None, "cached": True, "summary": json.loads(raw)}
+            except ValueError:
+                return {**answer, "job_id": None, "cached": True}
+    submitted = await ctx.jobs.submit(
+        JobRequest(
+            source_key=f"_synthetic/asset_build/{first.provider}/{collection}/{first.subject}/{fingerprint}",
+            target_format="asset_build",
+            scope=first.scope,
+            feature="asset_build",
+            derived_prefix=prefix,
+            derived_key=derived_key,
+            conversion_options={
+                **identity,
+                "hierarchy_source": first.hierarchy_source,
+                "capability": first.capability,
+                "options": {},
+                "derived_prefix": prefix,
+                "parts": [p.conversion_options() for p in plans],
+            },
+            target_capability=first.capability,
+        ),
+        before_dispatch=lambda submitted: ctx.audit(
+            request,
+            user,
+            first.scope,
+            "asset_build",
+            key=derived_key,
             target_format="asset_build",
             status="queued",
             job_id=submitted.job_id,

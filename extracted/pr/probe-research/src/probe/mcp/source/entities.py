@@ -329,10 +329,7 @@ class EntityReadsMixin:
         """``paper:<uuid>``: the saved paper's row, then its digest.
 
         The row's 404 is the paper's not-found (a restricted or deleted paper
-        reads as absent). The digest is extra: a digest not written yet says
-        ``digest_status: "absent"``, and a digest read that fails says
-        ``"unavailable"`` while the row still comes back -- losing the whole
-        card to a side read would hide what the row already holds.
+        reads as absent). `Client.get_paper` says how a missing digest reads.
         """
         # Both reads put the id in a URL path, and the route types it a UUID:
         # refuse anything else here so a `/` or `..` cannot re-steer them.
@@ -345,21 +342,7 @@ class EntityReadsMixin:
                 f"from find_papers is not one; name that paper by its link",
                 status=422,
             ) from None
-        paper = dict(self.client.get_paper(value))
-        # Provider bookkeeping, not what the paper says.
-        paper.pop("extraction_metadata", None)
-        try:
-            digest = self.client.get_paper_digest(value) or {}
-        except errors.RosError:
-            paper["digest_status"] = "unavailable"
-            return paper
-        paper["digest_status"] = digest.get("status") or "absent"
-        if isinstance(digest.get("digest"), dict):
-            paper["digest"] = digest["digest"]
-        for key in ("stale", "generated_at"):
-            if digest.get(key) is not None:
-                paper[f"digest_{key}"] = digest[key]
-        return paper
+        return self.client.get_paper(value, should_include_digest=True)
 
     def experiment(self, experiment_id: str, *, project_id: str | None = None) -> dict:
         """One experiment through the experiment API (light experiments R4):

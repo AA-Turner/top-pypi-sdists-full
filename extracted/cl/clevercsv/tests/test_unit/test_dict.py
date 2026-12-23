@@ -13,7 +13,6 @@ import tempfile
 import unittest
 
 from typing import Any
-from typing import Dict
 
 import clevercsv
 
@@ -62,7 +61,7 @@ class DictTestCase(unittest.TestCase):
         with tempfile.TemporaryFile("w+", newline="") as fp:
             writer = clevercsv.DictWriter(fp, fieldnames=["f1", "f2", "f3"])
             # Of special note is the non-string key (CPython issue 19449)
-            content: Dict[Any, Any] = {"f4": 10, "f2": "spam", 1: "abc"}
+            content: dict[Any, Any] = {"f4": 10, "f2": "spam", 1: "abc"}
             with self.assertRaises(ValueError) as cx:
                 writer.writerow(content)
             exception = str(cx.exception)
@@ -88,6 +87,17 @@ class DictTestCase(unittest.TestCase):
         self.assertRaises(
             ValueError, clevercsv.DictWriter.writerow, writer, dictrow
         )
+
+    def test_extrasaction_raise_is_case_insensitive(self) -> None:
+        fp = io.StringIO()
+        writer = clevercsv.DictWriter(
+            fp,
+            ["id"],
+            extrasaction="RaIsE",  # ty: ignore[invalid-argument-type]
+        )
+        with self.assertRaisesRegex(ValueError, "score"):
+            writer.writerow({"id": 1, "score": 0.5})
+        self.assertEqual(fp.getvalue(), "")
 
     def test_write_field_not_in_field_names_ignore(self) -> None:
         fp = io.StringIO()
@@ -251,6 +261,19 @@ class DictTestCase(unittest.TestCase):
         )
         with self.assertWarns(UserWarning):
             reader.fieldnames
+
+    def test_read_empty_file_fieldnames_returns_none(self) -> None:
+        # Accessing .fieldnames on an empty file should return None (matching
+        # stdlib csv.DictReader behaviour), not raise AssertionError.
+        reader: DictReader[str] = clevercsv.DictReader(io.StringIO(""))
+        self.assertIsNone(reader.fieldnames)
+
+    def test_read_empty_file_iteration_raises_stopiteration(self) -> None:
+        # Iterating over an empty file should raise StopIteration, not
+        # AssertionError.
+        reader: DictReader[str] = clevercsv.DictReader(io.StringIO(""))
+        with self.assertRaises(StopIteration):
+            next(reader)
 
     # End tests added for CleverCSV #
     #################################

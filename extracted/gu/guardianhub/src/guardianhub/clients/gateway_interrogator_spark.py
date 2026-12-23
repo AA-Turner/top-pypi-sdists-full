@@ -32,6 +32,7 @@ from websockets.exceptions import ConnectionClosed
 from guardianhub import get_logger
 from guardianhub.agents.services.prompt_manager import SovereignPromptRegistry
 from guardianhub.config.settings import settings
+from guardianhub.privacy import PrivacyUnavailable, mask_messages
 
 # ============================================================================
 # CONFIGURATION & CONSTANTS
@@ -986,11 +987,17 @@ class GatewayInterrogatorSpark:
         return (f"Your reply has no {marker} line. Reply now with only that line and its JSON object, exactly as the "
                 f"task asked, from what you have already found. Run no more commands.")
 
+    @staticmethod
+    async def _masked(*texts: Optional[str]) -> List[Optional[str]]:
+        done = await mask_messages([{"role": "user", "content": t} for t in texts])
+        return [m["content"] for m in done]
+
     async def run_agent_task(self, agent_id: str, message: str, session_label: Optional[str] = None,
                              timeout: float = 900.0, poll_interval: float = 8.0,
                              on_progress: Any = None, result_marker: Optional[str] = None,
                              on_messages: Any = None, max_tool_calls: Optional[int] = None,
-                             wrap_up_message: Optional[str] = None, wrap_up_grace: float = 120.0) -> Dict[str, Any]:
+                             wrap_up_message: Optional[str] = None, wrap_up_grace: float = 120.0,
+                             masked: bool = False) -> Dict[str, Any]:
         """
         Run one task on an OpenClaw agent and wait for its answer.
 
@@ -1009,11 +1016,21 @@ class GatewayInterrogatorSpark:
         `timeout`); still no answer -> error "no final answer after the tool budget ...". A verify run asked for at
         most 4 commands made 57 and timed out with nothing (2026-12-01, LOKI_TELEMETRY-DNA-A63D5CE9-R9).
 
+        The task is masked first as the mission's purpose says (guardianhub.privacy); when that cannot be done it is
+        not sent. `masked`: the caller has masked the personal data in it (and kept its own instructions as they are).
+
         Returns {"ok", "session_key", "final_text", "tool_calls", "error"} (+ "budget_exhausted" when it was hit).
         """
         label = session_label or f"task_{uuid.uuid4().hex[:8]}"
         key = f"agent:{agent_id}:{label}"
         result: Dict[str, Any] = {"ok": False, "session_key": key, "final_text": "", "tool_calls": 0, "error": None}
+        if not masked:
+            try:
+                message, wrap_up_message = await self._masked(message, wrap_up_message)
+            except PrivacyUnavailable as e:
+                result["error"] = f"the task was not sent, its personal data could not be masked: {str(e)[:200]}"
+                logger.error(f"🔒 [OPENCLAW_HELD] {key}: {result['error']}")
+                return result
         if self.ws is None:
             registered = await self.register_self_with_gateway()
             if not (registered or {}).get("ok"):
@@ -1131,8 +1148,11 @@ class GatewayInterrogatorSpark:
     async def execute_tool_via_agent(self, agent_id: str, tool_call_msg: str, session_id: str = None) -> Any:
         """
         Execute tool through agent session via WebSocket.
-        Creates session, sends tool request, and listens for completion.
+        Creates session, sends tool request, and listens for completion. The request is masked as the mission's
+        purpose says; raises PrivacyUnavailable, and sends nothing, when it cannot be.
         """
+        if isinstance(tool_call_msg, str):
+            tool_call_msg, = await self._masked(tool_call_msg)
         active_session = session_id if session_id else f"run_{uuid.uuid4().hex[:6].upper()}"
         target_key = f"agent:{agent_id}:{active_session}"
         # target_key = f"agent:{agent_id}:main"

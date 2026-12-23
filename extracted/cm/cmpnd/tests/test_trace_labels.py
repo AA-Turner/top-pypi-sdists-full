@@ -200,6 +200,14 @@ class TestTheStartCarriesTheLabels:
         trace = TraceDraft(optimization_phase="reflection")
         assert _start_labels(trace)["cmpnd.optimization.phase"] == "reflection"
 
+    def test_frontend_reaches_api_once_even_for_repeated_calls(self):
+        trace = TraceDraft(labels={"cmpnd.execution": "frontend"}).start()
+        trace._entered_api()
+        trace._entered_api()
+        facts = completed_trace_body(trace.end())["metadata_facts"]
+        assert len(facts) == 2
+        assert facts[-1]["labels"]["set"] == {"cmpnd.execution": ["frontend", "api"]}
+
     def test_a_later_change_is_a_delta(self):
         trace = TraceDraft(labels={"env": "prod", "teams": ("a",)}).start()
         trace.change_labels(set={"env": "staging"}, remove=["teams"])

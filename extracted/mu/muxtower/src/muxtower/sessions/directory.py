@@ -10,17 +10,18 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Hashable, Iterable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import uuid4
 
 from muxtower.agents.home import AgentHome
 from muxtower.agents.processes import AgentProcesses
-from muxtower.approval.models import Answers, ApprovalResult
+from muxtower.approval.models import Answers, ApprovalResult, Typed
 from muxtower.approval.service import ApprovalService, send_steps
 from muxtower.attachments.ports import Upload
 from muxtower.attachments.store import as_pasted
-from muxtower.errors import Conflict, NotFound, NotSent, Unavailable
+from muxtower.errors import AgentEnded, BoxTaken, Conflict, InputDisabled, Invalid, NotFound, NotSent, Unavailable
 from muxtower.runtimes.models import PANEL, AgentState
 from muxtower.runtimes.spec import ANSI, Classification, Runtime
 from muxtower.sessions.anchors import ProjectAnchors
@@ -28,6 +29,7 @@ from muxtower.sessions.archive import SessionArchive
 from muxtower.sessions.archived_bridges import archived_owners, bridges_of, duplicate
 from muxtower.sessions.decorate import decorate
 from muxtower.sessions.finding import StoredFinder
+from muxtower.sessions.first_message import FirstMessages
 from muxtower.sessions.folder_paths import FolderPaths, FolderSpelling
 from muxtower.sessions.fresh_start import DEFAULT_MESSAGE, UNDER_WAY, with_role, without_playbook
 from muxtower.sessions.held import HeldInput, HeldInputStore, HeldState, held_mark
@@ -41,6 +43,7 @@ from muxtower.sessions.models import (
     Conversation,
     FreshStartMessage,
     HeldInputDelivery,
+    HeldInputKind,
     HeldInputView,
     Session,
     TriggerAsk,
@@ -57,6 +60,7 @@ from muxtower.sessions.ports import (
     InlineMediaSource,
     Interruptible,
     PaneInputSource,
+    SessionRecord,
     SessionSource,
     SessionSourcePort,
     TurnEndSource,
@@ -72,9 +76,9 @@ from muxtower.slash.service import parse as parse_slash
 from muxtower.sources.opencode.actions import ANSWERED_ELSEWHERE
 from muxtower.summaries.service import SummaryService
 from muxtower.teams.ports import Checkout, TeamRecord
-from muxtower.terminal.models import Resize, Screen, SendInput
+from muxtower.terminal.given_up import GONE, PUSH_SECONDS
+from muxtower.terminal.models import NO_PICTURES, Resize, Screen, SendInput
 from muxtower.terminal.service import TerminalService
-from muxtower.terminal.submit import GONE
 from muxtower.tokens.models import SessionContext, SessionUsage
 from muxtower.tokens.ports import TokenUsageSource
 
@@ -86,9 +90,14 @@ WHAT = {
     "terminate": "stopping", "rename": "renaming", "archive": "archiving", "place": "placing",
 }  # fmt: skip
 
+SHARED_SECONDS = 5.0  # how old a list `told_list` may give at most
 IMAGE_ITEMS = 2000  # how far back in a conversation its images can be read
 VERDICT_SLACK = 3.0  # past a runtime's own submit timings (`SubmitConfig`): the capture loop's ticks that check them
 PICTURES_ONLY = "this session takes pictures only"  # no pane here to paste a file's path into
+TEXT_ONLY = "this session takes no pictures or files yet, only text"  # nor pictures (`Capabilities.images`)
+
+
+Shown = tuple[str | None, str | None]  # a machine's name, and the owner's label for it
 
 
 def _as_listed(session: Session, listed_as: dict[str, str]) -> Session:
@@ -120,6 +129,14 @@ PROMPT_STATES = frozenset(
 def shown_is_dialog(shown: Classification | None) -> bool:
     """A dialog or the agent's own panel shows: what is typed would land in it (`PANEL`, e.g. a settings search)."""
     return shown is not None and (shown.state in PROMPT_STATES or shown.kind == PANEL)
+
+
+def by_remote_control(session: Session) -> bool:
+    """Its messages go structured (Remote Control with no pane, a Codex shared thread): they cannot land in a
+    prompt. A Claude Code pane also on Remote Control is typed into, like any pane."""
+    return session.source is SessionSource.REMOTE_CONTROL or (
+        session.remote_id is not None and session.capabilities.linked_thread
+    )
 
 
 def at_prompt(session: Session) -> bool:
@@ -159,6 +176,9 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         self.anchors = ProjectAnchors()
         self.folder_paths = FolderPaths()
         self._folder_spelling: FolderSpelling | None = None
+        # Each archived session as last listed: from which session (the same object: one is never changed in place),
+        # its folders spelled how, its machine shown how. Under `_listing`.
+        self._archived_spelled: dict[str, tuple[Session, tuple[tuple[str | None, ...], Shown], Session]] = {}
         self._bridges_noted: set[tuple[str, str]] = set()  # (session, bridge) already kept (`note_remote_ids`)
         self.name_store: SessionNames | None = None  # every name a session went by (`names.py`), set by the app
         self.accounts = accounts  # the account a session here runs as (`agents/accounts.py`)
@@ -182,6 +202,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         self.has_playbook: Callable[[str | None], bool] = lambda _: True
         self._held: dict[str, dict[str, HeldInput]] = {}
         self._held_login: set[str] = set()
+        self.firsts = FirstMessages()  # how each session's first message has waited
         self._login_dropped: dict[str, str] = {}
         self._input_locks = [threading.Lock() for _ in range(32)]  # serialize sends and edits for a pane
         self._held_lock = threading.Lock()
@@ -195,6 +216,9 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         # it again, as it was), under `_held_lock`.
         self._linked_unsent: dict[str, tuple[UnsentInput, SendInput]] = {}
         self.listed: Callable[[list[Session]], object] | None = None  # set by the app: told each new list
+        # When a change of the list was last told (`EventBus.told_at`), set by the app; until then `told_list` lists
+        # anew.
+        self.told_at: Callable[[], float] = lambda: float("inf")
         self._listed: tuple[float, list[Session]] = (float("-inf"), [])  # the latest `list()`, and when it began
         self._listing = threading.RLock()  # one `list()` at a time: those that wait for it take its result
         # The Remote Control sessions the latest `list()` left out as an archived session's (`archived_bridges.py`)
@@ -227,23 +251,36 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             else session
         )
 
+    def _shown_machine(self, machine: str | None, label: str | None) -> Shown:
+        """A session's machine as shown now, given how its entry has it: the owner's names (`nodes/directory.py`)."""
+        return machine, label
+
+    def _on_machine(self, session: Session, shown: Shown) -> Session:
+        if shown == (session.machine, session.machine_label):
+            return session
+        return session.model_copy(update={"machine": shown[0], "machine_label": shown[1]})
+
     def held_views(self, session_id: str) -> list[HeldInputView]:
         """Its held messages as the owner sees them (`Session.held_inputs`), as they are now."""
         with self._held_lock:
             return [
                 HeldInputView(
-                    id=key, delivery=HeldInputDelivery.AUTO if item.deliver_after else HeldInputDelivery.OWNER
+                    id=key,
+                    delivery=HeldInputDelivery.AUTO if item.deliver_after else HeldInputDelivery.OWNER,
+                    kind=HeldInputKind.FIRST if item.first else HeldInputKind.DIALOG,
+                    late=item.first and item.deliver_after and self.firsts.late(session_id),
                 )
                 for key, item in self._held.get(session_id, {}).items()
             ]
 
-    def _linked(self, local: Session) -> Session:
-        """A tmux session whose Claude Code also runs Remote Control is listed once (`merged`)."""
+    def _linked(self, local: Session, record: SessionRecord | None = None) -> Session:
+        """A tmux session whose Claude Code also runs Remote Control is listed once (`merged`). `record`: its
+        record, when the caller has just read it."""
         source = self.source_of(local.remote_id) if local.remote_id else None
         if source is None or local.remote_id is None:
             return local
         try:
-            record = self.local.repo.get(local.id)
+            record = record or self.local.repo.get(local.id)
             live = self.local.live.get(local.id)
             remote = source.get(local.remote_id)
             if self.name_store:
@@ -258,13 +295,24 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             return local
 
     def _locals(self) -> list[Session]:
-        return [self._linked(s) for s in self.local.list()]
+        return [self._linked(self.local.view(record), record) for record in self.local.repo.list()]
 
     def recent(self, max_age: float) -> list[Session]:
         """The latest `list()` when it is younger than `max_age` seconds (the stream lists at every change),
         else a new one: for those that look on their own schedule and can take one a little old."""
         at, found = self._listed
         return found[:] if time.monotonic() - at < max_age else self.list()
+
+    def told_list(self) -> list[Session]:
+        """For the hub's own looks after a change: the latest `list()` when it began after the last change anyone was
+        told of (`told_at`: a change is made, then told), so that change is in it, and it is not older than
+        SHARED_SECONDS (some changes are told nobody); else a new one."""
+        told = self.told_at()
+        with self._listing:
+            began, found = self._listed
+            if began > told and time.monotonic() - began < SHARED_SECONDS:
+                return found[:]
+        return self.list()
 
     def list(self) -> list[Session]:
         """Every session once: one reported by two sources (a Remote Control session a node reports
@@ -317,7 +365,26 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         self._folder_spelling = spelling
         live = self.anchors.apply(self._folder_paths(s, spelling) for s in decorated)
         self._note_bridges(live)
-        return live + [self._folder_paths(s, spelling) for s in archived]
+        return live + self._spell_archived(archived, spelling)
+
+    def _spell_archived(self, archived: builtins.list[Session], spelling: FolderSpelling) -> builtins.list[Session]:
+        """`_folder_paths` of each, on its machine as shown now (its entry has the label it was archived with): the
+        result of the last listing where nothing it depends on changed, the same object (the stream keeps its text)."""
+        spelled: dict[str, str] = {}
+        machines: dict[Shown, Shown] = {}  # hundreds of sessions, a few machines
+        kept: dict[str, tuple[Session, tuple[tuple[str | None, ...], Shown], Session]] = {}
+        for s in archived:
+            machine = (s.machine, s.machine_label)
+            if (shown := machines.get(machine)) is None:
+                shown = machines[machine] = self._shown_machine(*machine)
+            depends = (spelling.of(s, spelled) if self.owns_folder(s) else (), shown)
+            was = self._archived_spelled.get(s.id)
+            if was is not None and was[0] is s and was[1] == depends:
+                kept[s.id] = was
+            else:
+                kept[s.id] = (s, depends, self._on_machine(self._folder_paths(s, spelling), shown))
+        self._archived_spelled = kept
+        return [kept[s.id][2] for s in archived]
 
     def _archived_listed(self, linked: dict[str, str], node_archived: dict[str, Session]) -> builtins.list[Session]:
         """Under Archived: all but a bridge archived on its own that duplicates its archived session's entry."""
@@ -381,7 +448,9 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
 
     def _get(self, session_id: str) -> Session:
         if self.archive_store and (archived := self.archive_store.get(session_id)):
-            return self._continuable(archived)  # its own entry first, a bridge archived on its own too
+            # Its own entry first, a bridge archived on its own too.
+            shown = self._shown_machine(archived.machine, archived.machine_label)
+            return self._on_machine(self._continuable(archived), shown)
         if self.archive_store:
             # The Remote Control session of a session archived here: that one (`archived_bridges.py`).
             owner = self.local.repo.remote_ids().get(session_id)
@@ -438,6 +507,11 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         "none yet"."""
         runtime = self.local.runtimes.get(session.runtime)
         return self.local.transcript_key(session.runtime) is not None or bool(runtime and runtime.config.server)
+
+    def replied(self, session_id: str) -> tuple[str, float] | None:
+        """The latest reply a turn end here came with, and when; None for a session whose turn ends are not reported
+        here (a node's, Remote Control's own, one without hooks)."""
+        return self.local.live_of(session_id).replied if self.local.repo.get(session_id) else None
 
     def names(self, session_id: str) -> Sequence[NameSeen]:
         """Blocking. Its other names, latest first (`names.py`); its past ones read from its transcript once."""
@@ -583,8 +657,9 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         if self.get(session_id).capabilities.resize:  # nothing to give back otherwise
             self.terminal.release(session_id)
 
-    def send_input(self, session_id: str, body: SendInput, *, fresh_start: bool = False) -> None:
-        """`fresh_start`: typed by a fresh start of it (`sessions/fresh_start.py`), the one thing typed meanwhile."""
+    def send_input(self, session_id: str, body: SendInput, *, fresh_start: bool = False, push: bool = False) -> None:
+        """`fresh_start`: typed by a fresh start of it (`sessions/fresh_start.py`), the one thing typed meanwhile.
+        `push`: not the owner's own (`TerminalService.send`)."""
         if not fresh_start and (starts := self.local.fresh_starts) is not None and starts.phase(session_id):
             raise Conflict(UNDER_WAY)
         session = self.get(session_id)
@@ -598,16 +673,16 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             raise Conflict(f"this session takes only these keys: {', '.join(keys)}")
         source = self.source_of(session_id)
         if body.images and not session.capabilities.images:
-            raise Conflict("this session takes no images")
+            raise Conflict(NO_PICTURES)
         if body.attachments and source is not None:
-            raise Conflict(PICTURES_ONLY)
+            raise Conflict(PICTURES_ONLY if session.capabilities.images else TEXT_ONLY)
         remote = self.source_of(session.remote_id) if session.remote_id else None
         linker = self._linker(session_id) if source is None and body.text is not None else None
         if linker is not None and body.text is not None and self._slash_via_terminal(session.runtime, body.text):
             # Its TUI runs its own commands (`slash_via_terminal`): typed in. Not awaited as a turn (/model,
             # /sessions start none). Messages after it are typed too until its server shows activity: it may
             # have switched session (/new, /sessions) without a word to the server.
-            self.terminal.send(session_id, body)
+            self.terminal.send(session_id, body, push)
             linker.typed_slash(session_id)
         elif (
             linker is not None
@@ -618,7 +693,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             # and the TUI starts the session it shows (its link then hears of it). Not made over the API: that
             # session would not be the one the TUI shows, and showing it would mean driving the TUI's controls.
             # So too after a slash command, until its server says which session works (`via_terminal`).
-            self.terminal.send(session_id, body)
+            self.terminal.send(session_id, body, push)
             linker.typed(session_id)
         elif linker is not None and body.text is not None:
             # A pane linked to its agent's own server: the message goes to the session it shows, whole.
@@ -634,7 +709,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             # A session in tmux here: typed (or pasted) into its pane. A Claude Code one also on Remote Control
             # included: sent over Remote Control, Claude Code (2.1.3xx) takes a message for one from another
             # Claude session, asks the owner to approve it, and tells the agent it is not from its user.
-            self.terminal.send(session_id, body)
+            self.terminal.send(session_id, body, push)
         elif body.text is not None:
             source.send_text(session_id, body.text, body.images)  # a message is sent whole; `enter` is implied
         elif body.key is not None:
@@ -689,7 +764,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         if session.archived_at:
             raise Conflict("this session is archived")
         if self.source_of(session_id) is not None:
-            raise Conflict(PICTURES_ONLY)
+            raise Conflict(PICTURES_ONLY if session.capabilities.images else TEXT_ONLY)
         return self.terminal.attachments.begin(session_id, name, media_type)
 
     def _dialog_runtime(self, session: Session) -> Runtime | None:
@@ -706,6 +781,16 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         """Before a send whose sender must know it went: `sent_after` then looks at that message only."""
         return self.terminal.submits.mark()
 
+    def typed_id(self, session_id: str) -> str | None:
+        """What this thread typed last into this pane, by its id (`SubmitChecks.proved` says it when it went late)."""
+        return self.terminal.submits.typed_id(session_id)
+
+    def longest_verdict(self) -> float:
+        """Seconds a message can take from a send to its verdict (`sent_after`), whatever its runtime, one left there
+        before it sent first."""
+        waits = [r.config.submit.verdict_after for r in self.local.runtimes.values() if r.config.submit]
+        return max(waits, default=0.0) + PUSH_SECONDS + VERDICT_SLACK
+
     def sent_after(self, session_id: str, mark: int) -> bool | None:
         """Blocking, a few seconds at most. Whether what was typed into this pane since `mark` went: False when
         it stayed in the input box, its Enter not taken (`Session.unsent`); None when that cannot be told (another
@@ -720,20 +805,41 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         config = runtime.config.submit if runtime else None
         if config is None:
             return True
-        wait = config.retry_after + config.give_up_after + VERDICT_SLACK
+        wait = config.verdict_after + VERDICT_SLACK
         return self.terminal.submits.outcome(session_id, mark, wait)
 
     def send_if_no_dialog(self, session_id: str, body: SendInput) -> bool:
         """Send a teammate's message only after checking the pane under the same lock as owner input."""
         with self._input_lock(session_id):
-            if self._linker(session_id) is not None and (
-                self.get(session_id).state != AgentState.IDLE or not self._takes_message(session_id)
-            ):
-                return False  # a linked session takes a message only between turns (`_send_or_hold_linked`)
-            if self.get(session_id).needs_attention or shown_is_dialog(self._input_screen(session_id, required=True)):
+            if self._first_waiting(session_id) is not None:
                 return False
-            self.send_input(session_id, body)
+            state = self.get(session_id).state
+            after_error = bool(body.after_error) and state == AgentState.ERROR
+            if linked := self._linker(session_id) is not None:
+                if not (state == AgentState.IDLE or after_error) or not self._takes_message(session_id):
+                    return False  # a linked session takes a message only between turns (`_send_or_hold_linked`)
+            if self.get(session_id).needs_attention and not after_error:
+                return False
+            if shown_is_dialog(self._input_screen(session_id, required=True)):
+                return False
+            if after_error and not linked and not self._box_empty(session_id):
+                return False
+            self.send_input(session_id, body, push=True)
             return True
+
+    def _box_empty(self, session_id: str) -> bool:
+        """Its pane's input box shows for certain, with nothing in it (`Runtime.composer_empty`); a session with no
+        pane here takes its messages whole, and has none."""
+        if self.source_of(session_id) is not None:
+            return True
+        record = self.local.record(session_id)
+        runtime = self.local.runtime_of(record)
+        captured = self.local.tmux.capture_box(record.pane) if runtime else None
+        if runtime is None or captured is None:
+            return False
+        if runtime.input_disabled(captured[0]):
+            raise InputDisabled  # why it waits, not only that it does
+        return runtime.composer_empty(*captured)
 
     def _input_screen(self, session_id: str, *, required: bool = False) -> Classification | None:
         if self.source_of(session_id) is not None:
@@ -850,18 +956,21 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
                     return False
                 if body.dialog_rule is not None or (session.pending and session.pending.takes_text):
                     raise Conflict("that text dialog is no longer open")
+                if body.images and not session.capabilities.images:
+                    raise Conflict(NO_PICTURES)  # now, not once it was held: nobody would see that refusal
                 runtime = self._dialog_runtime(session)
-                if runtime and runtime.holds_input(shown.rule if shown else session.matched_rule):
+                first = self._first_waiting(session_id) is not None  # in every runtime, what follows it waits behind it
+                if first or (runtime and runtime.holds_input(shown.rule if shown else session.matched_rule)):
                     cached_prompt = self._at_prompt(session)
                     dialog = shown_is_dialog(shown) or cached_prompt
                     automatic = not dialog or bool(shown and shown.deliver_after)
-                    if cached_prompt and session.matched_rule not in runtime.deliver_after:
+                    if cached_prompt and (runtime is None or session.matched_rule not in runtime.deliver_after):
                         automatic = False
                     with self._held_lock:
                         waiting = self._held.get(session_id, {})
-                        held = dialog or any(item.deliver_after for item in waiting.values())
+                        held = first or dialog or any(item.deliver_after for item in waiting.values())
                         if held:
-                            waiting[uuid4().hex] = HeldInput(body, automatic)
+                            waiting[uuid4().hex] = HeldInput(body, automatic or first)
                             self._held[session_id] = waiting
                             if (shown and shown.login) or (session.pending and session.pending.login):
                                 self._held_login.add(session_id)
@@ -902,15 +1011,12 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         """One held message to a linked pane. Nothing sent (the link went down, no conversation yet): it goes back
         at the head of the queue. Its send tried and failed (it may have reached the server): not tried again by
         itself, but said as unsent, for the owner to send again or let go."""
-        body = self._take_held(session_id, key)
+        item = self._take_item(session_id, key)
+        body = item.body
         try:
             self.send_input(session_id, body)
         except (NotSent, NoConversation):
-            with self._held_lock:
-                waiting = self._held.get(session_id, {})
-                self._held[session_id] = {key: HeldInput(body, True), **waiting}
-            self._keep_held(session_id)
-            self.terminal.monitor.sessions_changed()
+            self._put_back(session_id, key, replace(item, deliver_after=True))
         except Exception:  # noqa: BLE001 - its text is not logged
             logger.warning("a held message to %s could not be sent: said as unsent", session_id)
             with self._held_lock:
@@ -926,6 +1032,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             self._held.pop(session_id, None)
             self._held_login.discard(session_id)
             self._login_dropped.pop(session_id, None)
+        self.firsts.forget(session_id)
         self._keep_held(session_id)
 
     def input_ended(self, session_id: str) -> None:
@@ -934,7 +1041,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         the owner: what was meant to go in by itself after a dialog would land in another run of its agent."""
         record = self.local.repo.get(session_id)
         if record is not None and record.interrupted_at is not None:
-            self._require_owner(session_id)
+            self._require_owner(session_id, first_too=True)
         else:
             self.forget_input(session_id)
 
@@ -973,7 +1080,7 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         with self._keeping_locks[hash(session_id) % len(self._keeping_locks)]:
             with self._held_lock:
                 state = HeldState(
-                    items=[(k, HeldInput(i.body, i.deliver_after)) for k, i in self._held.get(session_id, {}).items()],
+                    items=[(k, replace(i)) for k, i in self._held.get(session_id, {}).items()],
                     login=session_id in self._held_login,
                     login_notice=self._login_dropped.get(session_id),
                     unsent=self._linked_unsent.get(session_id),
@@ -992,7 +1099,11 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             else:
                 self._kept_held[session_id] = mark
 
-    def _require_owner(self, session_id: str) -> None:
+    def _require_owner(self, session_id: str, *, first_too: bool = False) -> None:
+        """What was to go in by itself waits for the owner. Not a first message still waiting for its agent, nor what
+        waits behind it, unless `first_too`: a dialog at its start (trust this folder?) is no reason to."""
+        if not first_too and self._first_waiting(session_id) is not None:
+            return
         with self._held_lock:
             changed = False
             for item in self._held.get(session_id, {}).values():
@@ -1012,7 +1123,8 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
 
     def _mark_login(self, session_id: str) -> None:
         with self._held_lock:
-            marked = session_id in self._held and session_id not in self._held_login
+            others = any(not item.first for item in self._held.get(session_id, {}).values())
+            marked = others and session_id not in self._held_login  # a login lets go of all but a first message
             if marked:
                 self._held_login.add(session_id)
         if marked:
@@ -1025,20 +1137,136 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             self._mark_login(session_id)
 
     def _take_held(self, session_id: str, input_id: str) -> SendInput:
+        return self._take_item(session_id, input_id).body
+
+    def _put_back(self, session_id: str, input_id: str, item: HeldInput) -> None:
+        """At the head: it was the next to go."""
+        with self._held_lock:
+            self._held[session_id] = {input_id: item, **self._held.get(session_id, {})}
+        self._keep_held(session_id)
+        self.terminal.monitor.sessions_changed()
+
+    def _take_item(self, session_id: str, input_id: str) -> HeldInput:
         with self._held_lock:
             waiting = self._held.get(session_id)
             if waiting is None or input_id not in waiting:
                 raise NotFound("that held message is no longer waiting")
-            body = waiting.pop(input_id).body
+            item = waiting.pop(input_id)
             if not waiting:
                 del self._held[session_id]
                 self._held_login.discard(session_id)
         self._keep_held(session_id)
         self.terminal.monitor.sessions_changed()
-        return body
+        return item
+
+    # A new session's first message (`first_message.py`)
+
+    def hold_first(self, session_id: str, body: SendInput) -> None:
+        with self._input_lock(session_id):
+            with self._held_lock:
+                self._held[session_id] = {uuid4().hex: HeldInput(body, True, first=True)}
+            self._keep_held(session_id)
+        self.terminal.monitor.sessions_changed()
+
+    def _first_waiting(self, session_id: str) -> str | None:
+        """The first message that still waits for its agent, by its id; None: none, or it waits for the owner."""
+        with self._held_lock:
+            items = self._held.get(session_id, {}).items()
+            return next((key for key, item in items if item.first and item.deliver_after), None)
+
+    def _deliver_first(self, session: Session, key: str) -> None:
+        """Types it in once its agent is ready; one look at it (under its input lock)."""
+        late = self.firsts.late(session.id)
+        try:
+            shown = self._input_screen(session.id, required=True)
+        except Conflict:
+            return
+        if session.pending and session.pending.login:
+            self._mark_login(session.id)
+        if (shown and shown.login) or (session.pending and session.pending.login):
+            self.firsts.dialog(session.id)
+        else:
+            self._drop_held_in_login(session.id)
+            if shown_is_dialog(shown) or at_prompt(session):
+                self.firsts.dialog(session.id)
+            elif session.state == AgentState.BUSY:
+                self.firsts.look(session.id, False)
+                if self._turn_told(session):
+                    # Someone set it to work (in its terminal): what this message was the first word of is under way.
+                    self._require_owner(session.id, first_too=True)
+            elif self.firsts.look(session.id, self._ready_for_first(session.id)):
+                self._send_first(session.id, key)
+        if self.firsts.late(session.id) != late:
+            self.terminal.monitor.sessions_changed()
+
+    def _turn_told(self, session: Session) -> bool:
+        """Whether a session at work is in a turn, by its agent's hooks. Its screen alone is no word for it: what an
+        agent does as it starts (Codex's MCP servers) reads as work too, also after its box first showed. The hook
+        itself is asked, not `state_source`: in most turns the screen shows the work as well, and is named there. With
+        no hooks, work after its box has shown ready is taken for a turn."""
+        runtime = self.local.runtimes.get(session.runtime)
+        if runtime is None or not runtime.config.hooks:
+            return self.firsts.drawn(session.id)
+        hook = self.local.live_of(session.id).hook
+        return hook is not None and hook.state == AgentState.BUSY
+
+    def _ready_for_first(self, session_id: str) -> bool:
+        try:
+            return self._box_empty(session_id) and self.terminal.runs(self.local.record(session_id))
+        except InputDisabled:
+            return False
+
+    def _send_first(self, session_id: str, key: str) -> None:
+        """Into its pane, always: one just started may not be known yet as a thread of its agent's shared server."""
+        item = self._take_item(session_id, key)
+        try:
+            self.terminal.send(session_id, item.body)
+        except (BoxTaken, InputDisabled, AgentEnded):  # before anything was typed
+            self._put_back(session_id, key, item)
+        except Exception:  # noqa: BLE001 - a paste may have landed; never retry it blindly
+            logger.warning("the first message to %s could not be sent", session_id)
+            self._put_back(session_id, key, replace(item, deliver_after=False))
+        else:
+            self.firsts.forget(session_id)
+
+    def _send_first_now(self, session_id: str, key: str) -> None:
+        """The owner's Send of a first message: as they would send any, told why when it cannot go."""
+        shown = self._input_screen(session_id, required=True)
+        if shown_is_dialog(shown) or at_prompt(self.get(session_id)):
+            raise Conflict("it shows a dialog: answer that first")
+        item = self._take_item(session_id, key)
+        try:
+            self.terminal.send(session_id, item.body)
+        except (BoxTaken, InputDisabled, AgentEnded):
+            self._put_back(session_id, key, item)
+            raise
+        except Exception:  # noqa: BLE001 - an input error may contain the text
+            self._put_back(session_id, key, replace(item, deliver_after=False))
+            raise Conflict("could not type it into the terminal") from None
+        self.firsts.forget(session_id)
+
+    def _drop_held_in_login(self, session_id: str) -> bool:
+        """Once a login ends: what was held during it is let go, with a notice (it may have been meant for the login),
+        but for a first message."""
+        with self._held_lock:
+            if session_id not in self._held_login:
+                return False
+            kept = {key: item for key, item in self._held.pop(session_id, {}).items() if item.first}
+            if kept:
+                self._held[session_id] = kept
+            self._held_login.discard(session_id)
+            self._login_dropped[session_id] = uuid4().hex
+        self._keep_held(session_id)
+        self.terminal.monitor.sessions_changed()
+        return True
 
     def resolve_held(self, session_id: str, input_id: str, *, type_now: bool) -> None:
         with self._input_lock(session_id):
+            with self._held_lock:
+                item = self._held.get(session_id, {}).get(input_id)
+            if type_now and item is not None and item.first:
+                self._send_first_now(session_id, input_id)
+                return
             if type_now:
                 shown = self._input_screen(session_id, required=True)
                 if not shown_is_dialog(shown):
@@ -1049,14 +1277,20 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
                 with self._held_lock:
                     if session_id in self._held_login:
                         raise Conflict("a message held during a login cannot be sent")
-            body = self._take_held(session_id, input_id)
+            item = self._take_item(session_id, input_id)
             if type_now:
-                self._type_into_dialog(session_id, body)
+                try:
+                    self._type_into_dialog(session_id, item.body)
+                except AgentEnded:  # before anything was typed
+                    self._put_back(session_id, input_id, item)
+                    raise
                 self._clear_login_notice(session_id)
 
     def _type_into_dialog(self, session_id: str, body: SendInput) -> None:
         try:
             self.send_input(session_id, body)
+        except AgentEnded:
+            raise
         except Exception:  # noqa: BLE001 - an input error may contain the text
             raise Conflict("could not type into the dialog") from None
 
@@ -1065,8 +1299,11 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
         with self._held_lock:
             waiting = list(self._held)
         for session_id in waiting:
-            with self._input_lock(session_id):
-                self._deliver_session_input(session_id)
+            try:
+                with self._input_lock(session_id):
+                    self._deliver_session_input(session_id)
+            except Exception as exc:  # noqa: BLE001 - one whose tmux gave no answer holds up no other: at the next tick
+                logger.warning("what is held for %s could not be looked at: %s", session_id, type(exc).__name__)
 
     def _deliver_session_input(self, session_id: str) -> None:
         session = self.find(session_id)
@@ -1074,7 +1311,10 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             self.forget_input(session_id)
             return
         if session.interrupted_at:  # kept for the owner (`input_ended`), and for its archived view's notice
-            self._require_owner(session_id)
+            self._require_owner(session_id, first_too=True)
+            return
+        if (key := self._first_waiting(session_id)) is not None:
+            self._deliver_first(session, key)  # what waits behind it goes at a later look
             return
         if self._linker(session_id) is not None:
             if session.state == AgentState.IDLE and self._takes_message(session_id):  # one turn per message
@@ -1096,30 +1336,24 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
                 return
             if shown and shown.login:
                 return
+            if self._drop_held_in_login(session_id):
+                return
             with self._held_lock:
-                login = session_id in self._held_login
-                if login:
-                    self._held.pop(session_id, None)
-                    self._held_login.discard(session_id)
-                    self._login_dropped[session_id] = uuid4().hex
                 automatic = next(
                     (key for key, item in self._held.get(session_id, {}).items() if item.deliver_after), None
                 )
-            if login:
-                self._keep_held(session_id)
-                self.terminal.monitor.sessions_changed()
-                return
             if automatic is None or shown_is_dialog(shown) or self._at_prompt(session):
                 return
             body = self._take_held(session_id, automatic)
             try:
                 self.send_input(session_id, body)
+            except AgentEnded:  # before anything was typed: it waits until the session is known to have ended
+                self._put_back(session_id, automatic, HeldInput(body, True))
+                return
             except Exception:  # noqa: BLE001 - a paste may have landed; never retry it blindly
                 logger.warning("a held message to %s could not be sent", session_id)
-                with self._held_lock:  # back first, for the owner to send or drop: never lost unsaid
-                    self._held[session_id] = {automatic: HeldInput(body, False), **self._held.get(session_id, {})}
-                self._keep_held(session_id)
-                self.terminal.monitor.sessions_changed()
+                # Back first, for the owner to send or drop: never lost unsaid.
+                self._put_back(session_id, automatic, HeldInput(body, False))
                 return
             self._clear_login_notice(session_id)
 
@@ -1146,22 +1380,30 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             raise Conflict(ANSWERED_ELSEWHERE)
 
     def approve(
-        self, session_id: str, option: str | None, answers: Answers | None = None, expected: str | None = None
-    ) -> ApprovalResult:
-        if answers is not None and (starts := self.local.fresh_starts) is not None and starts.phase(session_id):
+        self, session_id: str, option: str | None, answers: Answers | None = None, expected: str | None = None,
+        typed: Typed | None = None,
+    ) -> ApprovalResult:  # fmt: skip
+        if typed is not None and expected is None:  # wherever the session runs: words fit only what they answer
+            raise Invalid("a typed answer needs the request it is for (`expected`)")
+        if (
+            (answers is not None or typed is not None)
+            and (starts := self.local.fresh_starts) is not None
+            and starts.phase(session_id)
+        ):
             raise Conflict(UNDER_WAY)  # answers may hold words typed in; a choice is a key in its dialog, let through
         source = self.source_of(session_id)
         if source is None and (linker := self._linker(session_id)) and linker.answers_for(session_id):
             # Its server holds the request: answered there, as it lists it now (gone, or another: Conflict).
-            picked = linker.approve(session_id, option, answers, expected)
+            picked = linker.approve(session_id, option, answers, expected, typed)
             return ApprovalResult(session_id=session_id, state=AgentState.BUSY, option=picked)
         self._expecting(session_id, expected)
         if source is None:
             with self._input_lock(session_id):
                 if self.held(session_id):
                     self._observe_held_login(session_id)
-                return self.approvals.approve(session_id, option, answers=answers)
-        state, picked = source.approve(session_id, option, answers, expected)
+                self._expecting(session_id, expected)  # again: another prompt may have come up meanwhile
+                return self.approvals.approve(session_id, option, answers=answers, typed=typed, expected=expected)
+        state, picked = source.approve(session_id, option, answers, expected, typed)
         return ApprovalResult(session_id=session_id, state=state, option=picked)
 
     def fresh_start(
@@ -1278,5 +1520,6 @@ class SessionDirectory(OwnerMarks, Sharing, MediaReading):
             with self._input_lock(session_id):
                 if self.held(session_id):
                     self._observe_held_login(session_id)
+                self._expecting(session_id, expected)  # again: another prompt may have come up meanwhile
                 return self.approvals.deny(session_id)
         return ApprovalResult(session_id=session_id, state=source.deny(session_id, expected), option=None)

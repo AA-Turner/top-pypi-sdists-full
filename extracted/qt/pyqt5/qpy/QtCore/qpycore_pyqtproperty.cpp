@@ -1,6 +1,6 @@
 // This is the implementation of pyqtProperty.
 //
-// Copyright (c) 2024 Riverbank Computing Limited <info@riverbankcomputing.com>
+// Copyright (c) 2026 Riverbank Computing Limited <info@riverbankcomputing.com>
 // 
 // This file is part of PyQt5.
 // 
@@ -24,10 +24,7 @@
 #include "qpycore_chimera.h"
 #include "qpycore_pyqtproperty.h"
 #include "qpycore_pyqtsignal.h"
-
-
-// The type object.
-PyTypeObject *qpycore_pyqtProperty_TypeObject;
+#include "qpycore_state.h"
 
 
 // Forward declarations.
@@ -112,7 +109,6 @@ static PyMethodDef pyqtProperty_methods[] = {
 };
 
 
-#if PY_VERSION_HEX >= 0x03040000
 // Define the slots.
 static PyType_Slot qpycore_pyqtProperty_Slots[] = {
     {Py_tp_new,         (void *)PyType_GenericNew},
@@ -140,71 +136,6 @@ static PyType_Spec qpycore_pyqtProperty_Spec = {
     Py_TPFLAGS_DEFAULT|Py_TPFLAGS_HAVE_GC|Py_TPFLAGS_BASETYPE,
     qpycore_pyqtProperty_Slots
 };
-#else
-// Define the type.
-static PyTypeObject qpycore_pyqtProperty_Type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-#if PY_VERSION_HEX >= 0x02050000
-    "PyQt5.QtCore.pyqtProperty",
-#else
-    const_cast<char *>("PyQt5.QtCore.pyqtProperty"),
-#endif
-    sizeof (qpycore_pyqtProperty),
-    0,
-    pyqtProperty_dealloc,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    pyqtProperty_call,
-    0,
-    PyObject_GenericGetAttr,
-    0,
-    0,
-    Py_TPFLAGS_DEFAULT|Py_TPFLAGS_HAVE_GC|Py_TPFLAGS_BASETYPE,
-    pyqtProperty_doc,
-    pyqtProperty_traverse,
-    0,
-    0,
-    0,
-    0,
-    0,
-    pyqtProperty_methods,
-    pyqtProperty_members,
-    0,
-    0,
-    0,
-    pyqtProperty_descr_get,
-    pyqtProperty_descr_set,
-    0,
-    pyqtProperty_init,
-    PyType_GenericAlloc,
-    PyType_GenericNew,
-    PyObject_GC_Del,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-#if PY_VERSION_HEX >= 0x03040000
-    0,
-#endif
-};
-#endif
-
-
-// This is the sequence number to allocate to the next PyQt property to be
-// defined.  This ensures that properties appear in the QMetaObject in the same
-// order that they are defined in Python.
-static uint pyqtprop_sequence_nr = 0;
 
 
 // The pyqtProperty dealloc function.
@@ -224,11 +155,7 @@ static void pyqtProperty_dealloc(PyObject *self)
 
     delete pp->pyqtprop_parsed_type;
 
-#if PY_VERSION_HEX >= 0x03040000
     ((destructor)PyType_GetSlot(Py_TYPE(self), Py_tp_free))(self);
-#else
-    Py_TYPE(self)->tp_free(self);
-#endif
 }
 
 
@@ -354,6 +281,7 @@ static int pyqtProperty_traverse(PyObject *self, visitproc visit, void *arg)
 // The pyqtProperty init function.
 static int pyqtProperty_init(PyObject *self, PyObject *args, PyObject *kwds)
 {
+    QtCoreState *ms = get_qtcore_state();
     PyObject *type, *get = 0, *set = 0, *reset = 0, *del = 0, *doc = 0,
             *notify = 0;
     int scriptable = 1, stored = 1, user = 0, constant = 0, final = 0;
@@ -363,13 +291,13 @@ static int pyqtProperty_init(PyObject *self, PyObject *args, PyObject *kwds)
             "final", "notify", "revision", 0};
     qpycore_pyqtProperty *pp = (qpycore_pyqtProperty *)self;
 
-    pp->pyqtprop_sequence = pyqtprop_sequence_nr++;
+    pp->pyqtprop_sequence = ms->pyqtprop_sequence_nr++;
 
     if (!PyArg_ParseTupleAndKeywords(args, kwds,
             "O|OOOOOiiiiiiO!i:pyqtProperty",
             const_cast<char **>(kwlist), &type, &get, &set, &reset, &del, &doc,
             &designable, &scriptable, &stored, &user, &constant, &final,
-            qpycore_pyqtSignal_TypeObject, &notify, &revision))
+            ms->pyqtSignal_Type, &notify, &revision))
         return -1;
 
     if (get == Py_None)
@@ -575,7 +503,7 @@ static PyObject *pyqtProperty_reset(PyObject *self, PyObject *reset)
 static qpycore_pyqtProperty *clone(qpycore_pyqtProperty *orig)
 {
     qpycore_pyqtProperty *pp = (qpycore_pyqtProperty *)PyType_GenericNew(
-            Py_TYPE(orig), 0, 0);
+            Py_TYPE((PyObject *)orig), 0, 0);
 
     if (pp)
     {
@@ -639,17 +567,10 @@ static PyObject *getter_docstring(PyObject *getter)
 // Initialise the type and return true if there was no error.
 bool qpycore_pyqtProperty_init_type()
 {
-#if PY_VERSION_HEX >= 0x03040000
-    qpycore_pyqtProperty_TypeObject = (PyTypeObject *)PyType_FromSpec(
+    QtCoreState *ms = get_qtcore_state();
+
+    ms->pyqtProperty_Type = (PyTypeObject *)PyType_FromSpec(
             &qpycore_pyqtProperty_Spec);
 
-    return qpycore_pyqtProperty_TypeObject;
-#else
-    if (PyType_Ready(&qpycore_pyqtProperty_Type) < 0)
-        return false;
-
-    qpycore_pyqtProperty_TypeObject = &qpycore_pyqtProperty_Type;
-
-    return true;
-#endif
+    return ms->pyqtProperty_Type;
 }

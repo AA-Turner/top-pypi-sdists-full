@@ -2,7 +2,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use serde::{Deserialize, Deserializer, de::Error};
 use sha2::{Digest, Sha256};
 
-use super::{djb2::djb2, memo_sha_256::MemoSha256};
+use super::{IdListFingerprintWidth, djb2::djb2, memo_sha_256::MemoSha256};
 use std::fmt::Display;
 
 #[derive(Eq, PartialEq)]
@@ -52,20 +52,25 @@ impl Display for HashAlgorithm {
     }
 }
 
-/// Number of SHA-256 digest bits encoded in an ID-list key.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-#[non_exhaustive]
-pub enum IdListFingerprintWidth {
-    Bits48 = 48,
-}
-
 /// Encode the same fingerprint as the ID-list files into a stack buffer.
+// Inlining keeps the digest length constant for each loaded membership probe.
+#[inline(always)]
 pub fn with_id_list_fingerprint<T>(
     unit_id: &str,
     width: IdListFingerprintWidth,
     read: impl FnOnce(&str) -> T,
 ) -> T {
     match width {
+        IdListFingerprintWidth::Bits64
+        | IdListFingerprintWidth::Bits128
+        | IdListFingerprintWidth::Bits144 => {
+            let digest = Sha256::digest(unit_id.as_bytes());
+            let mut encoded = [0; (IdListFingerprintWidth::Bits144 as usize).div_ceil(6)];
+            let n = base64::prelude::BASE64_STANDARD_NO_PAD
+                .encode_slice(&digest[..width.bytes()], &mut encoded)
+                .expect("at most eighteen bytes fit the base64 buffer");
+            read(std::str::from_utf8(&encoded[..n]).expect("base64 is ASCII"))
+        }
         IdListFingerprintWidth::Bits48 => {
             let digest = Sha256::digest(unit_id.as_bytes());
             let mut fingerprint = [0; 8];

@@ -38,6 +38,10 @@ class DiscardReason(StrEnum):
     #: `probe doctor --fix` or the rescuer dropped dead letters no retry can deliver: a
     #: superseded attempt's, a trashed run's, or (doctor only) a run the server says does not exist.
     UNRECOVERABLE = "unrecoverable"
+    #: A finished run's exit-time log copy (B2) the server refused.
+    AFTER_FINISH = "after_finish"
+    #: One no key on this machine could send for a day.
+    AFTER_FINISH_NO_KEY = "after_finish_no_key"
 
 
 class InvokedBy(StrEnum):

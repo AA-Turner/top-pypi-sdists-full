@@ -719,6 +719,7 @@ def test_all_crossreferences_point_to_correct_pages(
     # Python docs, so they have no anchor on a local extra_platforms page to check.
     stdlib_symbols = {
         "os.environ",
+        "os.uname",
     }
     if (
         symbol in python_builtins
@@ -786,6 +787,11 @@ def test_all_crossreferences_point_to_correct_pages(
         expected_anchor,
         f"extra_platforms.{Path(source_file).stem}.{symbol_clean}",
     ]
+    # A reference that names the module defining the symbol, like
+    # ``extra_platforms.platform_info.os_release_id``, lands on that module's
+    # anchor, whichever module holds the docstring.
+    if symbol_bare.startswith("extra_platforms."):
+        possible_anchors.append(symbol_bare)
 
     html_content = read_html(built_docs, expected_page)
     found = any(f'id="{anchor}"' in html_content for anchor in possible_anchors)

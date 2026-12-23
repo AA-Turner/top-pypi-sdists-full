@@ -224,7 +224,8 @@ def test_membership_append_remove_and_new_file_reset(
 
 @pytest.mark.parametrize("lazy", [None, False, True], ids=["unset", "eager", "lazy"])
 @pytest.mark.parametrize("shared", [False, True], ids=["private", "shared-directory"])
-def test_lazy_loading_downloads_only_evaluated_lists(httpserver, lazy, shared, tmp_path):
+@pytest.mark.parametrize("selected", [[], ["members"], ["unused"]])
+def test_lazy_loading_downloads_only_evaluated_lists(httpserver, lazy, shared, tmp_path, selected):
     """Exercise the option through initialization and the synchronous Python getter."""
     body = f"+{_member_key('alice')}\n".encode()
     downloads = []
@@ -265,6 +266,7 @@ def test_lazy_loading_downloads_only_evaluated_lists(httpserver, lazy, shared, t
             specs_sync_interval_ms=60_000,
             id_lists_sync_interval_ms=60_000,
             shared_id_lists_dir=str(tmp_path / "id-lists") if shared else None,
+            id_lists_to_load_on_init=selected,
             fallback_to_statsig_api=False,
             output_log_level="none",
             **({"lazy_load_id_lists": lazy} if lazy is not None else {}),
@@ -274,14 +276,14 @@ def test_lazy_loading_downloads_only_evaluated_lists(httpserver, lazy, shared, t
         assert sdk.initialize().wait(10) and sdk.is_initialized()
         with lock:
             assert sorted(downloads) == (
-                [] if lazy else ["/lists/members", "/lists/unused"]
+                sorted(f"/lists/{name}" for name in selected) if lazy else ["/lists/members", "/lists/unused"]
             )
 
-        if shared and lazy:
+        if shared and lazy and not selected:
             assert not (tmp_path / "id-lists").exists()
 
         # Only call the public synchronous getter: it must initiate the load itself.
-        # A cold call may hit its 30 ms budget on a busy test host. The background
+        # A cold call may hit its 120 ms budget on a busy test host. The background
         # load must still finish, and subsequent evaluations must reuse that body.
         deadline = monotonic() + 5
         user = StatsigUser("alice")
@@ -292,7 +294,63 @@ def test_lazy_loading_downloads_only_evaluated_lists(httpserver, lazy, shared, t
             assert sdk.get_dynamic_config(user, "membership").value["member"] is True
         with lock:
             assert downloads.count("/lists/members") == 1
-            assert downloads.count("/lists/unused") == (0 if lazy else 1)
+            assert downloads.count("/lists/unused") == (1 if not lazy or "unused" in selected else 0)
         assert (tmp_path / "id-lists").exists() is shared
+    finally:
+        assert sdk.shutdown().wait(10)
+
+
+@pytest.mark.parametrize("in_manifest", [False, True], ids=["absent-name", "missing-body"])
+def test_unavailable_selected_list_keeps_existing_initialization_and_fallback(httpserver, in_manifest):
+    httpserver.expect_request("/v2/download_config_specs").respond_with_json(_specs())
+    entry = {
+        "name": "members",
+        "url": httpserver.url_for("/lists/members"),
+        "size": 10,
+        "creationTime": 1,
+        "fileID": "members",
+    }
+    httpserver.expect_request("/v1/get_id_lists").respond_with_json(
+        {"members": entry} if in_manifest else {}
+    )
+    available = False
+    body = f"+{_member_key('alice')}\n".encode()
+
+    def download(_request):
+        return Response(body if available else "not found", status=200 if available else 404)
+
+    httpserver.expect_request("/lists/members").respond_with_handler(download)
+    sdk = Statsig(
+        "secret-local-selected-list-test",
+        StatsigOptions(
+            specs_url=httpserver.url_for("/v2/download_config_specs"),
+            id_lists_url=httpserver.url_for("/v1/get_id_lists"),
+            lazy_load_id_lists=True,
+            id_lists_to_load_on_init=["members"],
+            fallback_to_statsig_api=False,
+            disable_all_logging=True,
+            disable_country_lookup=True,
+            output_log_level="none",
+        ),
+    )
+    try:
+        assert sdk.initialize().wait(10)
+        details = sdk.get_initialize_details()
+        assert details.init_success and details.is_config_spec_ready
+        # An absent selection isn't an init error; an attempted 404 isn't list-ready.
+        assert details.is_id_list_ready is not in_manifest
+        config = sdk.get_dynamic_config(StatsigUser("alice"), "membership")
+        assert config.value == {"member": False}
+        expected_reasons = ["PartialEvaluation:IdListLoadFailure"]
+        if in_manifest:
+            expected_reasons.append("PartialEvaluation:IdListLoadTimeout")
+        assert any(reason in config.details.reason for reason in expected_reasons)
+        if in_manifest:
+            # A failed preload must not require a manifest poll before getters can retry.
+            available = True
+            deadline = monotonic() + 2
+            while not sdk.get_dynamic_config(StatsigUser("alice"), "membership").value["member"]:
+                assert monotonic() < deadline
+                sleep(0.01)
     finally:
         assert sdk.shutdown().wait(10)

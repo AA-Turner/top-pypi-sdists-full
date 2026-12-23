@@ -1,7 +1,9 @@
-import pytest
-from iminuit import minimize
 import numpy as np
+import pytest
 from numpy.testing import assert_allclose, assert_equal
+
+from iminuit import minimize
+from iminuit._core import MnPrint
 
 opt = pytest.importorskip("scipy.optimize")
 
@@ -69,6 +71,27 @@ def test_disp(capsys):
     assert capsys.readouterr()[0] != ""
 
 
+@pytest.mark.parametrize("level", (0, 1))
+@pytest.mark.parametrize("disp", (False, True))
+def test_disp_restores_print_level(level, disp):
+    # minimize must not change the C++ print level of the current thread
+    def failing(x):
+        raise ZeroDivisionError
+
+    prev = MnPrint.global_level
+    try:
+        MnPrint.global_level = level
+
+        minimize(func, (1, 1, 1), options={"disp": disp})
+        assert MnPrint.global_level == level
+
+        with pytest.raises(ZeroDivisionError):
+            minimize(failing, 0, options={"disp": disp})
+        assert MnPrint.global_level == level
+    finally:
+        MnPrint.global_level = prev
+
+
 def test_hessinv():
     r = minimize(func, (1, 1, 1))
     href = np.zeros((3, 3))
@@ -82,6 +105,18 @@ def test_unsupported():
         minimize(func, (1, 1, 1), constraints=[])
     with pytest.raises(ValueError):
         minimize(func, (1, 1, 1), jac=True)
+    # see item 37 in #1192
+    with pytest.raises(ValueError, match="jac='2-point' is not supported"):
+        minimize(func, (1, 1, 1), jac="2-point")
+
+
+def test_hess_inv_without_covariance():
+    # see item 37 in #1192
+    r = minimize(lambda x: 1.0, (1, 1))
+    assert not r.success
+    assert r.minuit.covariance is None
+    assert r.hess_inv.shape == (2, 2)
+    assert np.all(np.isnan(r.hess_inv))
 
 
 def test_call_limit():
@@ -160,3 +195,21 @@ def test_simplex():
     r = minimize(func, (1.5, 1.7, 1.5), method="simplex", tol=1e-4)
     assert r.success
     assert_allclose(r.x, (0, 1, 2), atol=2e-3)
+
+
+def test_deprecated_module(monkeypatch):
+    import sys
+
+    import iminuit
+    from iminuit._minimize import minimize as minimize_func
+
+    monkeypatch.delitem(sys.modules, "iminuit.minimize", raising=False)
+    monkeypatch.setattr(iminuit, "minimize", minimize_func)
+
+    with pytest.warns(FutureWarning, match="iminuit.minimize module is deprecated"):
+        from iminuit.minimize import minimize as m
+
+    assert m is minimize_func
+    # importing the old module rebinds iminuit.minimize, which must stay callable
+    r = iminuit.minimize(func, (1, 1, 1))
+    assert_allclose(r.x, (0, 1, 2), atol=1e-8)

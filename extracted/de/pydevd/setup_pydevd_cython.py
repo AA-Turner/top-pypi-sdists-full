@@ -20,6 +20,23 @@ IS_PY311_ONWARDS = sys.version_info[:2] >= (3, 11)
 IS_PY312_ONWARDS = sys.version_info[:2] >= (3, 12)
 
 
+def keep_cython_c_output_reproducible():
+    """Keep generated .c files identical on CPython 3.11 through 3.15.
+
+    Cython 3.3 adds a zstd string-compression branch when ``compression.zstd``
+    is importable, which is true on CPython 3.14+. The committed sources and the
+    Windows/macOS release ``check_no_git_modifications.py`` step expect the zlib
+    form produced on CPython 3.11-3.13.
+    """
+    sys.modules["compression.zstd"] = None
+    code_mod = sys.modules.get("Cython.Compiler.Code")
+    if code_mod is not None and hasattr(code_mod, "compression_algorithms"):
+        code_mod.compression_algorithms = [
+            (algo_number, algo_name, None if algo_name == "zstd" else compress)
+            for algo_number, algo_name, compress in code_mod.compression_algorithms
+        ]
+
+
 def process_args():
     extension_folder = None
     target_pydevd_name = None
@@ -133,7 +150,11 @@ def build_extension(dir_name, extension_name, target_pydevd_name, force_cython, 
                     os.remove(c_file)
                 except:
                     pass
+            keep_cython_c_output_reproducible()
             from Cython.Build import cythonize  # @UnusedImport
+            # Cython.Compiler.Code may already have imported zstd; disable it
+            # again after the import so 3.14+ output matches the committed .c.
+            keep_cython_c_output_reproducible()
             # Generate the .c files in cythonize (will not compile at this point).
 
             target = "%s/%s.pyx" % (
@@ -177,11 +198,41 @@ def build_extension(dir_name, extension_name, target_pydevd_name, force_cython, 
                 c_file_contents = c_file_contents.replace(r"_pydevd_bundle\\pydevd_cython.pxd", "_pydevd_bundle/pydevd_cython.pxd")
                 c_file_contents = c_file_contents.replace(r"_pydevd_bundle\\pydevd_cython.pyx", "_pydevd_bundle/pydevd_cython.pyx")
 
+                # Suppress Flawfinder false positive (CWE-120) in the Cython 3.x
+                # `__Pyx_PyUnicode_Join` boilerplate: the destination `result_uval` was just
+                # allocated via `PyUnicode_New(result_ulength, max_char)`, and the immediately
+                # preceding `(PY_SSIZE_T_MAX >> kind_shift) - ulength < char_pos` check guards
+                # against char_pos+ulength overflow before the memcpy. The size argument is
+                # `ulength << kind_shift` which is bounded by the pre-allocated buffer length.
+                c_file_contents = c_file_contents.replace(
+                    "            memcpy((char *)result_udata + (char_pos << kind_shift), udata, (size_t) (ulength << kind_shift));\n",
+                    "            memcpy((char *)result_udata + (char_pos << kind_shift), udata, (size_t) (ulength << kind_shift)); /* Flawfinder: ignore */\n",
+                )
+
+                # Suppress Flawfinder false positive (CWE-120) in the Cython 3.x
+                # CIntToPyUnicode boilerplate (`__Pyx____Pyx_PyUnicode_From_int`): the destination
+                # `dpos` is a stack buffer of size `sizeof(int)*3+2`, and `dpos -= 2` immediately
+                # precedes a 2-byte memcpy from the 128-byte constant table `DIGIT_PAIRS_8`
+                # indexed by `digit_pos * 2` where `digit_pos = abs(remaining % 64)`.
+                c_file_contents = c_file_contents.replace(
+                    "            memcpy(dpos, DIGIT_PAIRS_8 + digit_pos * 2, 2);\n",
+                    "            memcpy(dpos, DIGIT_PAIRS_8 + digit_pos * 2, 2); /* Flawfinder: ignore */\n",
+                )
+
+                # Suppress Flawfinder false positive (CWE-120/CWE-20) in the
+                # Cython 3.x ModuleStateLookup boilerplate (`__Pyx_State_ConvertFromInterpIdAsIndex`):
+                # `read` is a bounded pointer iterator (not POSIX read()), and the loop is
+                # guarded by `read < end` where `end = read + data->count`.
+                c_file_contents = c_file_contents.replace(
+                    "    for (; read<end; ++read) {\n",
+                    "    for (; read<end; ++read) { /* Flawfinder: ignore */\n",
+                )
+
                 with open(c_file, "w") as stream:
                     stream.write(c_file_contents)
 
         # Always compile the .c (and not the .pyx) file (which we should keep up-to-date by running build_tools/build.py).
-        from distutils.extension import Extension
+        from setuptools import Extension
 
         extra_compile_args = []
         extra_link_args = []

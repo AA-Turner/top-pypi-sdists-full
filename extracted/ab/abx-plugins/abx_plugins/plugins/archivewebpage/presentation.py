@@ -85,6 +85,13 @@ def _replay_worker_body(body: bytes) -> bytes:
             "ArchiveWeb.page replay storage fix requires the pinned 0.17.0 worker bundle",
         )
     for before, after in (
+        # Wabac redirects to the selected WACZ record after looking it up.
+        # Keep its milliseconds (QH), because truncating to seconds (ap) can
+        # select an earlier Chrome HTTPS upgrade instead of the final page.
+        (
+            b"r=(0,M.ap)(l.date.toISOString()),c=t,o=l",
+            b"r=(0,M.QH)(l.date.toISOString()),c=t,o=l",
+        ),
         (
             b"var proto = target.__proto__;",
             b"var proto = Object.getPrototypeOf(target);",
@@ -580,6 +587,10 @@ def render_replay_html(
         # An incomplete replacement must not reopen an older hash-only browser
         # collection. A saved hashes row cannot validate an unreadable ZIP.
         replay_revision = ""
+    if replay_index and source_revision:
+        # The worker can fetch its very first range from another replica.
+        # Pin the served ETag without modifying the cached ZIP metadata.
+        replay_index = {**replay_index, "etag": f'"{source_revision}"'}
     if replay_revision:
         # A distinct collection enables payload caching for viewers previously
         # opened with noCache. Replacing the archive also creates a new identity.
@@ -718,7 +729,7 @@ def _add_replay_archive_fallbacks(response):
     };
     const splitReplay = (url, prefix) => {
       if (!url.startsWith(prefix)) return null;
-      return url.slice(prefix.length).match(/^((?::[^/]+\/)?\d{0,14})(?:[a-z]+_)?\/((?:https?:)?\/\/.+)$/);
+      return url.slice(prefix.length).match(/^((?::[^/]+\/)?\d{0,17})(?:[a-z]+_)?\/((?:https?:)?\/\/.+)$/);
     };
     replay.handleFetch = async function(event) {
       // Never catch/retry the original operation: preserve its normal behavior.

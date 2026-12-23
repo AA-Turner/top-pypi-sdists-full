@@ -95,6 +95,36 @@ endmodule
     NO_COMPILATION_ERRORS;
 }
 
+TEST_CASE("Wildcard imported name stays visible after a later conflicting wildcard import") {
+    auto tree = SyntaxTree::fromText(R"(
+package p; localparam int x = 1; endpackage
+package q; localparam int x = 2; endpackage
+
+module m1;
+    import p::*;
+    localparam int a = x;
+    import q::*;
+    localparam int b = x;
+endmodule
+
+module m2;
+    import p::*;
+    import q::*;
+    localparam int c = x;
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+
+    auto& diags = compilation.getAllDiagnostics();
+    REQUIRE(diags.size() == 1);
+    CHECK(diags[0].code == diag::AmbiguousWildcardImport);
+
+    auto& b = compilation.getRoot().lookupName<ParameterSymbol>("m1.b");
+    CHECK(b.getValue().integer() == 1);
+}
+
 TEST_CASE("Wildcard import lookup 2") {
     auto tree = SyntaxTree::fromText(R"(
 package p;
@@ -3477,6 +3507,86 @@ endmodule
 )");
 
     Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Package variable declared after use is not hidden by top-level instance") {
+    auto tree = SyntaxTree::fromText(R"(
+package p;
+  class catcher;
+    static function void summarize();
+      top.info(1);
+      top.info();
+    endfunction
+  endclass
+  class root;
+    function void info(int i = 0); endfunction
+  endclass
+  const root top = new;
+
+  checker chk;
+    function automatic void f(); top.info(1); endfunction
+    root top = new;
+  endchecker
+endpackage
+
+module top;
+  initial p::catcher::summarize();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Module variable declared after use is not hidden by top-level instance") {
+    auto tree = SyntaxTree::fromText(R"(
+class root;
+  function void info(int i); endfunction
+endclass
+
+module m;
+  function void f(); top.info(1); endfunction
+  root top = new;
+endmodule
+
+module n;
+  function void f(); other.info(1); endfunction
+  root other = new;
+endmodule
+
+module top;
+  m m1();
+endmodule
+
+module other;
+  function void info(string s, int j); endfunction
+  n n1();
+endmodule
+)");
+
+    Compilation compilation;
+    compilation.addSyntaxTree(tree);
+    NO_COMPILATION_ERRORS;
+}
+
+TEST_CASE("Coverpoint expression with allow-use-before-declare prefers earlier sample arg") {
+    auto tree = SyntaxTree::fromText(R"(
+module top;
+  covergroup cg with function sample(bit [2:0] clear, bit [1:0] state);
+    clear_cp: coverpoint clear;
+    clear_x_state: cross clear, state;
+  endgroup
+  cg c = new;
+endmodule
+)");
+
+    CompilationOptions options;
+    options.flags |= CompilationFlags::AllowUseBeforeDeclare;
+
+    Compilation compilation(options);
     compilation.addSyntaxTree(tree);
     NO_COMPILATION_ERRORS;
 }

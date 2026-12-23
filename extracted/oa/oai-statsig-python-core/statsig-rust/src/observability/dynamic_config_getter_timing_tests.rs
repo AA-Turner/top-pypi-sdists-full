@@ -1,6 +1,8 @@
 use super::*;
-use crate::observability::ops_stats::OpsStatsEvent;
-use std::collections::HashSet;
+use crate::{
+    __tests__::mock_observability_client::observer, observability::ops_stats::OpsStatsEvent,
+};
+use std::{collections::HashSet, sync::Arc};
 use tokio::sync::broadcast::{Receiver, error::TryRecvError};
 
 fn details(reason: &str) -> EvaluationDetails {
@@ -34,7 +36,7 @@ fn receive(receiver: &mut Receiver<OpsStatsEvent>) -> ObservabilityEvent {
 }
 
 #[test]
-fn flags_require_exact_enable_and_explicit_disable_wins() {
+fn without_an_exporter_only_the_exact_enable_flag_enables_timing() {
     let ops = OpsStatsForInstance::new();
     let mut events = ops.subscribe_for_test();
     for flags in [
@@ -60,6 +62,7 @@ fn flags_require_exact_enable_and_explicit_disable_wins() {
 
 #[test]
 fn cached_collection_control_is_independent_of_loading_opt_in() {
+    let observer = observer();
     for (lazy, mode) in [
         (None, "eager"),
         (Some(false), "eager"),
@@ -68,15 +71,14 @@ fn cached_collection_control_is_independent_of_loading_opt_in() {
         let ops = OpsStatsForInstance::new();
         let mut events = ops.subscribe_for_test();
         let mut options = StatsigOptions {
-            experimental_flags: Some(HashSet::from([ENABLE_TIMINGS.to_owned()])),
+            observability_client: Some(Arc::downgrade(&observer)),
             enable_lazy_load_dc_to_lazy_load: lazy,
             ..Default::default()
         };
         let timing = DynamicConfigGetterTiming::from_options(&options);
         options
             .experimental_flags
-            .as_mut()
-            .unwrap()
+            .get_or_insert_default()
             .insert(DISABLE_TIMINGS.to_owned());
         let timer = timing
             .start(&ops)
@@ -90,6 +92,42 @@ fn cached_collection_control_is_independent_of_loading_opt_in() {
                 .is_none()
         );
     }
+}
+
+#[test]
+fn exporter_default_respects_disable_and_ignores_unrecognized_flags() {
+    let observer = observer();
+    let ops = OpsStatsForInstance::new();
+    for (flags, expected) in [
+        (vec![], true),
+        (vec!["enable_lazy_dynamic_config_load_timings=true"], true),
+        (vec!["disable_lazy_dynamic_config_load_timings=true"], true),
+        (vec![DISABLE_TIMINGS], false),
+        (vec![ENABLE_TIMINGS, DISABLE_TIMINGS], false),
+    ] {
+        let options = StatsigOptions {
+            observability_client: Some(Arc::downgrade(&observer)),
+            experimental_flags: Some(flags.into_iter().map(str::to_owned).collect()),
+            ..Default::default()
+        };
+        assert_eq!(
+            DynamicConfigGetterTiming::from_options(&options)
+                .start(&ops)
+                .is_some(),
+            expected
+        );
+    }
+    let options = StatsigOptions {
+        observability_client: Some(Arc::downgrade(&observer)),
+        ..Default::default()
+    };
+    drop(observer);
+    assert!(
+        DynamicConfigGetterTiming::from_options(&options)
+            .start(&ops)
+            .is_none(),
+        "an expired exporter must not enable collection"
+    );
 }
 
 #[test]
@@ -161,6 +199,40 @@ fn completed_timer_emits_one_unsampled_millisecond_distribution() {
 }
 
 #[test]
+fn completed_ready_success_skips_timing_and_emission_but_ready_failures_remain() {
+    for (reason, expected) in [
+        ("Network:Recognized", None),
+        ("LocalOverride:Recognized", None),
+        ("Network:Unavailable", Some("unavailable")),
+        ("Error:failure", Some("error")),
+        ("Uninitialized", Some("uninitialized")),
+        ("Network:Unrecognized", Some("unrecognized")),
+        ("Network:Unsupported", Some("unsupported")),
+        ("CountryLookupNotLoaded:Recognized", Some("partial")),
+    ] {
+        let ops = OpsStatsForInstance::new();
+        let mut events = ops.subscribe_for_test();
+        let mut timer = enabled_timing(Some(true)).start(&ops).unwrap();
+        timer.started = Instant::now() - Duration::from_secs(1);
+        timer.set_evaluation_details(&details(reason));
+        timer.complete();
+        if expected.is_none() {
+            assert_eq!(timer.completed, Some(Duration::ZERO));
+        }
+        drop(timer);
+        if let Some(outcome) = expected {
+            let event = receive(&mut events);
+            let tags = event.tags.unwrap();
+            assert_eq!(tags["path"], "ready");
+            assert_eq!(tags["outcome"], outcome);
+            assert!(event.value >= 1_000.0);
+        } else {
+            assert!(matches!(events.try_recv(), Err(TryRecvError::Empty)));
+        }
+    }
+}
+
+#[test]
 fn dropping_an_incomplete_timer_records_cancellation_despite_selected_result() {
     let ops = OpsStatsForInstance::new();
     let mut events = ops.subscribe_for_test();
@@ -199,9 +271,11 @@ fn completion_without_evaluation_details_is_conservatively_an_error() {
 
 #[test]
 fn suppressing_diagnostics_disables_collection_even_when_explicitly_enabled() {
+    let observer = observer();
     let ops = OpsStatsForInstance::new();
     let mut events = ops.subscribe_for_test();
     let options = StatsigOptions {
+        observability_client: Some(Arc::downgrade(&observer)),
         experimental_flags: Some(HashSet::from([ENABLE_TIMINGS.to_owned()])),
         enable_lazy_load_dc_to_lazy_load: Some(true),
         ..Default::default()

@@ -5,7 +5,9 @@ use tokio::sync::Notify;
 use super::http_types::NetworkRequest;
 use super::http2::http2_enabled;
 use super::network_error::NetworkError;
+#[cfg(not(feature = "custom_network_provider"))]
 use super::providers::get_network_provider;
+use super::providers::{NetworkProviderHandle, ProviderScope, get_network_provider_with_scope};
 use super::{
     HttpMethod, NetworkProvider, RequestArgs, Response, get_source_service_and_request_path,
     should_log_network_request_latency,
@@ -20,8 +22,10 @@ use crate::statsig_metadata::StatsigMetadata;
 use crate::utils::get_loggable_sdk_key;
 use crate::{StatsigErr, StatsigOptions, log_d, log_i, log_w};
 use std::collections::HashMap;
+use std::sync::Arc;
+#[cfg(any(test, not(feature = "custom_network_provider")))]
+use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 const NON_RETRY_CODES: [u16; 6] = [
@@ -46,7 +50,7 @@ const DELTAS_USED_TAG: &str = "deltas_used";
 const TAG: &str = stringify!(NetworkClient);
 
 enum RequestTransport {
-    Provider(Weak<dyn NetworkProvider>),
+    Provider(NetworkProviderHandle),
     #[cfg(not(feature = "custom_network_provider"))]
     PooledConfigSync(Weak<dyn NetworkProvider>),
     #[cfg(not(feature = "custom_network_provider"))]
@@ -157,7 +161,7 @@ impl NetworkClient {
 
     #[cfg(test)]
     pub(crate) fn set_network_provider_for_test(&mut self, provider: Weak<dyn NetworkProvider>) {
-        self.transport = RequestTransport::Provider(provider);
+        self.transport = RequestTransport::Provider(NetworkProviderHandle::Shared(provider));
     }
 
     #[must_use]
@@ -166,12 +170,25 @@ impl NetworkClient {
         headers: Option<HashMap<String, String>>,
         options: Option<&StatsigOptions>,
     ) -> Self {
+        Self::new_with_provider_scope(sdk_key, headers, options, ProviderScope::Shared)
+    }
+
+    /// Select provider ownership without exposing an SDK option or choosing a
+    /// concrete provider here. Isolated built-in providers have independent pools.
+    pub(crate) fn new_with_provider_scope(
+        sdk_key: &str,
+        headers: Option<HashMap<String, String>>,
+        options: Option<&StatsigOptions>,
+        scope: ProviderScope,
+    ) -> Self {
         Self::new_with_transport(sdk_key, headers, options, || {
             #[cfg(not(feature = "custom_network_provider"))]
-            if options.is_some_and(|opts| opts.log_event_connection_reuse == Some(true)) {
+            if scope == ProviderScope::Shared
+                && options.is_some_and(|opts| opts.log_event_connection_reuse == Some(true))
+            {
                 return RequestTransport::PooledConfigSync(get_network_provider());
             }
-            RequestTransport::Provider(get_network_provider())
+            RequestTransport::Provider(get_network_provider_with_scope(scope))
         })
     }
 
@@ -480,10 +497,15 @@ impl NetworkClient {
         attempt: u32,
         retries: u32,
     ) -> Result<Response, NetworkError> {
-        // A membership response can echo sensitive input in an error.
-        let redact_response_diagnostics = read_kind == Some(ReadKind::Membership);
+        // An error response on either path could contain a reversible user ID.
+        let membership = read_kind == Some(ReadKind::Membership);
+        let redact_response_diagnostics = membership
+            || (read_kind == Some(ReadKind::File)
+                && request_args.id_list_file_id.as_deref().is_some_and(|id| {
+                    id.starts_with(crate::id_lists_adapter::file_format::FILE_PREFIX)
+                }));
         let disable_redirects = disable_redirects || redact_response_diagnostics;
-        let state_read = read_kind.is_some() && !redact_response_diagnostics;
+        let state_read = read_kind.is_some() && !membership;
         self.output_policy
             .scope(async {
                 let is_shutdown = request_args
